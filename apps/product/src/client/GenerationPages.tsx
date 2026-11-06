@@ -1,6 +1,6 @@
 import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
 import { memo, useMemo } from "react";
-import { generationPageSize, prototypeSize, type Prototype } from "./model";
+import { generationInterruptionLabel, generationPageSize, prototypeSize, type Prototype } from "./model";
 import { GenerationActivity } from "./GenerationActivity";
 
 const PagePreview = memo(function PagePreview({ document, title }: { document: HtmlPrototypeDocument; title: string }) {
@@ -27,7 +27,7 @@ export function GenerationPages({ prototype }: { prototype: Prototype }) {
       {entryPreview ? null : <progress value={readyCount} max={pages.length} aria-label="Pages ready" />}
       <GenerationActivity prototype={prototype} />
     </div>}
-    {failed ? <p className="generation-pages-failure" role="status"><strong>{prototype.generationRecovery?.status === "running" ? "Checking generation" : "Generation stopped"}</strong><span>{prototype.generationLabel ?? "The request could not be completed."}</span></p> : null}
+    {failed ? <p className="generation-pages-failure" role="status"><strong>{generationInterruptionLabel(prototype)}</strong><span>{prototype.generationLabel ?? "The request could not be completed."}</span></p> : null}
     <div className="generation-page-row">
       {pages.map((page, index) => {
         const size = generationPageSize(prototype, page);

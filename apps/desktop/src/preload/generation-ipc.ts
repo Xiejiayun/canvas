@@ -9,7 +9,7 @@ interface GenerationIpc {
 
 let nextRequest = 0;
 
-export async function generatePrototypeWithProgress(ipc: GenerationIpc, input: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void): Promise<unknown> {
+export async function generatePrototypeWithProgress(ipc: GenerationIpc, input: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void, channel: "models:generate-prototype" | "models:resume-generation" = "models:generate-prototype"): Promise<unknown> {
   const requestId = `${Date.now()}:${++nextRequest}`;
   const listener = (_event: unknown, value: unknown) => {
     if (typeof value !== "object" || value === null || !("requestId" in value) || value.requestId !== requestId || !("progress" in value)) return;
@@ -21,6 +21,6 @@ export async function generatePrototypeWithProgress(ipc: GenerationIpc, input: u
   };
   ipc.on("models:generation-progress", listener);
   ipc.on("models:generation-interaction", interactionListener);
-  try { return await ipc.invoke("models:generate-prototype", input, requestId, onInteraction !== undefined); }
+  try { return await ipc.invoke(channel, input, requestId, onInteraction !== undefined); }
   finally { ipc.removeListener("models:generation-progress", listener); ipc.removeListener("models:generation-interaction", interactionListener); }
 }

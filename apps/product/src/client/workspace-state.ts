@@ -33,6 +33,8 @@ import {
 } from "./model";
 import { nextClientId } from "./client-id";
 import { generationCompletion } from "./generation-completion";
+import { desktopSessionSnapshot } from "./desktop-session-snapshot";
+import { mergeLocalSnapshots } from "../../../desktop/src/shared/local-snapshot-merge";
 
 export interface SelectionState {
   prototypeId?: string;
@@ -101,6 +103,7 @@ export interface WorkspaceState {
   viewport: Viewport;
   previewPrototypeId?: string;
   syncStatus: "saved" | "saving" | "local" | "offline" | "error";
+  desktopSaveMessage?: string;
   pendingSavePrototypeIds: string[];
   editSequenceByPrototype: Record<string, number>;
   saveInFlight?: DraftSaveInFlight;
@@ -126,6 +129,8 @@ export type WorkspaceAction =
   | { type: "canvasCreated"; placeholderId: string; projectId: string; boardId: string }
   | { type: "workspaceLoaded"; placeholderId: string; snapshot: WorkspaceSnapshot }
   | { type: "workspaceReconciled"; snapshot: WorkspaceSnapshot; basePrototypes?: Prototype[]; expectedSessionId?: string; clearHistory?: boolean }
+  | { type: "desktopSnapshotSaved"; snapshot: WorkspaceSnapshot; baseSnapshot: WorkspaceSnapshot; expectedSessionId: string; completedPlaceholderId?: string }
+  | { type: "desktopSaveFailed"; message: string; expectedSessionId: string }
   | { type: "artifactRevisionsReconciled"; snapshot: WorkspaceSnapshot; basePrototypes: Prototype[]; response: ConversationEntry }
   | { type: "workspaceFailed"; placeholderId: string; message: string }
   | { type: "setTool"; tool: CanvasTool }
@@ -138,7 +143,8 @@ export type WorkspaceAction =
   | { type: "clearNodeSelection" }
   | { type: "movePrototype"; prototypeId: string; x: number; y: number }
   | { type: "moveNode"; prototypeId: string; pageId?: string; nodeId: string; x: number; y: number }
-  | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string; size?: Size }
+  | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string; size?: Size; retainedSubmission?: boolean }
+  | { type: "generationSubmissionObserved"; placeholderId: string; snapshot: WorkspaceSnapshot; basePrototypes: Prototype[] }
   | { type: "generationResumed"; placeholderId: string; mode?: "manual" }
   | { type: "generationProgressed"; placeholderId: string; phase: GenerationProgressUpdate }
   | { type: "generationResolved"; placeholderId: string; prototype: Prototype; prompt: ConversationEntry; response: ConversationEntry; boardId?: string; boardRevision?: number; contextRevisionId?: string }
@@ -377,7 +383,7 @@ function computedSyncStatus(state: WorkspaceState): WorkspaceState["syncStatus"]
   if (
     state.pendingSavePrototypeIds.length > 0
     || state.hasLocalOnlyChanges
-    || state.prototypes.some((prototype) => prototype.generationRecovery === undefined && (prototype.artifactRevisionId === undefined || prototype.artifactRevisionId.startsWith("development:")) && prototype.status !== "generating")
+    || state.prototypes.some((prototype) => prototype.generationRecovery === undefined && prototype.retainedSubmissionId !== prototype.id && (prototype.artifactRevisionId === undefined || prototype.artifactRevisionId.startsWith("development:")) && prototype.status !== "generating")
   ) return "local";
   return "saved";
 }
@@ -510,6 +516,7 @@ function completedGeneration(prototype: Prototype | undefined, pending: Prototyp
   const completed = { ...prototype };
   delete completed.generationPages;
   delete completed.generationRecovery;
+  delete completed.retainedSubmissionId;
   const steps = prototype.generationSteps ?? pending?.generationSteps;
   const sources = prototype.generationSources ?? pending?.generationSources;
   const warnings = prototype.generationWarnings ?? pending?.generationWarnings;
@@ -703,6 +710,25 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         history: [{ id: `${Date.now()}:create`, label: "Created first structured draft", createdAt: new Date().toISOString() }],
       });
     }
+    case "desktopSaveFailed": return action.expectedSessionId === state.sessionId ? { ...state, syncStatus: "error", desktopSaveMessage: action.message } : state;
+    case "desktopSnapshotSaved": {
+      if (action.expectedSessionId !== state.sessionId || state.projectId !== action.snapshot.projectId) return state;
+      try {
+        const current = desktopSessionSnapshot(state, true);
+        if (action.completedPlaceholderId !== undefined) current.prototypes = current.prototypes.filter(prototype => prototype.id !== action.completedPlaceholderId || prototype.artifactRevisionId !== undefined);
+        const snapshot = mergeLocalSnapshots(action.baseSnapshot, current, action.snapshot);
+        const prototypeIds = new Set(snapshot.prototypes.map(prototype => prototype.id));
+        const saved = JSON.stringify(desktopSessionSnapshot({ ...state, ...snapshot })) === JSON.stringify(action.snapshot);
+        return { ...state, ...snapshot, frames: snapshot.frames ?? [], desktopSaveMessage: undefined,
+          syncStatus: saved ? "saved" : "local", hasLocalOnlyChanges: !saved,
+          busyGenerationIds: state.busyGenerationIds.filter(id => id !== action.completedPlaceholderId),
+          selection: state.selection.prototypeId === undefined || prototypeIds.has(state.selection.prototypeId) ? state.selection : { nodeIds: [] },
+          past: action.completedPlaceholderId === undefined ? state.past : [], future: action.completedPlaceholderId === undefined ? state.future : [],
+        };
+      } catch (error) {
+        return { ...state, syncStatus: "error", desktopSaveMessage: error instanceof Error ? error.message : "本机修改与已保存画布冲突，当前内容仍保留。" };
+      }
+    }
     case "workspaceReconciled": {
       if (action.expectedSessionId !== undefined && action.expectedSessionId !== state.sessionId) return state;
       if (
@@ -829,14 +855,27 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       }
     }, "Moved node");
     case "generationStarted": {
+      const existing = state.prototypes.find(prototype => prototype.id === action.placeholderId);
+      if (state.busyGenerationIds.includes(action.placeholderId) || existing !== undefined && (existing.retainedSubmissionId !== action.placeholderId || existing.artifactRevisionId !== undefined)) return state;
       const placeholder = createPlaceholder(action.placeholderId, action.anchor, action.label, action.size);
+      if (action.retainedSubmission) { placeholder.retainedSubmissionId = action.placeholderId; placeholder.generationPlaceholderId = action.placeholderId; }
       return {
         ...state,
-        prototypes: [...state.prototypes, placeholder],
+        prototypes: existing === undefined ? [...state.prototypes, placeholder] : state.prototypes.map(prototype => prototype.id === action.placeholderId ? placeholder : prototype),
         selection: { prototypeId: placeholder.id, nodeIds: [] },
         busyGenerationIds: [...state.busyGenerationIds, placeholder.id],
         syncStatus: "saving",
       };
+    }
+    case "generationSubmissionObserved": {
+      // Recovery reads can finish after another generation or edit has advanced
+      // the board. Apply the same revision fence as ordinary workspace reads.
+      if (
+        action.snapshot.projectId !== state.projectId
+        || action.snapshot.boardId !== state.boardId
+        || (state.boardRevision !== undefined && (action.snapshot.boardRevision ?? -1) < state.boardRevision)
+      ) return state;
+      return reconcileWorkspace({ ...state, busyGenerationIds: state.busyGenerationIds.filter(id => id !== action.placeholderId) }, action.snapshot, action.basePrototypes);
     }
     case "generationResumed": {
       const prototype = state.prototypes.find((item) => item.id === action.placeholderId);
@@ -903,12 +942,13 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
           ...prototype,
           status: "failed",
           generationLabel: action.message,
-          generationSteps: prototype.generationSteps?.map((step) => step.status === "active" ? { ...step, status: "failed" as const } : step),
+          generationSteps: prototype.retainedSubmissionId === prototype.id ? prototype.generationSteps : prototype.generationSteps?.map((step) => step.status === "active" ? { ...step, status: "failed" as const } : step),
         }
         : prototype),
       busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
     });
-    case "conversationAdded": return { ...state, conversations: [...state.conversations, action.entry] };
+    case "conversationAdded": return state.conversations.some(entry => entry.id === action.entry.id)
+      ? state : { ...state, conversations: [...state.conversations, action.entry] };
     case "keepSelected": {
       if (!matchesMutationTarget(state, action.target) || (state.editSequenceByPrototype[action.target.prototypeId] ?? 0) !== action.target.editSequence) return state;
       const prototypeId = action.target.prototypeId;

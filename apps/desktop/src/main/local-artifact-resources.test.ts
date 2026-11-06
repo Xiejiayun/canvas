@@ -134,17 +134,17 @@ describe("desktop artifact resources", () => {
     expect(() => store.artifacts.stageResource({ sessionId: "a", uploadId: "u", resource: ref(), bytes })).toThrow(/archived/u);
   });
 
-  it("upgrades schema 2 to schema 5 without rewriting its sessions", () => {
+  it("upgrades schema 2 to schema 7 without rewriting its sessions", () => {
     const f = fixture();
     f.store.close();
     const previous = new DatabaseSync(f.path);
     // Reconstruct the old schema by removing every table introduced after it.
-    previous.exec("DROP TABLE desktop_native_user_review; DROP TABLE desktop_native_mutation; DROP TABLE desktop_native_placement; DROP TABLE desktop_native_board; DROP TABLE desktop_native_revision; DROP TABLE desktop_native_artifact; DROP TABLE desktop_artifact_draft; DROP TABLE desktop_artifact_manifest; DROP TABLE desktop_artifact_resource; PRAGMA user_version = 2;");
+    previous.exec("DROP TABLE desktop_generation_receipt; DROP TABLE desktop_native_user_review; DROP TABLE desktop_native_mutation; DROP TABLE desktop_native_placement; DROP TABLE desktop_native_board; DROP TABLE desktop_native_revision; DROP TABLE desktop_native_artifact; DROP TABLE desktop_artifact_draft; DROP TABLE desktop_artifact_manifest; DROP TABLE desktop_artifact_resource; PRAGMA user_version = 2;");
     previous.close();
     f.holder.store = new LocalSessionStore(f.path);
     const db = new DatabaseSync(f.path);
     try {
-      expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 5 });
+      expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 7 });
       expect(f.store.read("a")?.snapshot).toEqual(snapshot());
     } finally { db.close(); }
   });
@@ -155,14 +155,14 @@ describe("desktop artifact resources", () => {
     for (const change of [{ knownSender: false }, { mainFrame: false }, { url: "https://example.com" }, { url: "file:///C:/unrelated.html" }, { url: "about:srcdoc" }]) expect(() => assertArtifactIpcSender({ ...allowed, ...change }, rendererUrl)).toThrow();
   });
 
-  it("adds schema 4 and 5 native tables without changing schema 3 resources or retained drafts", () => {
+  it("adds native and generation tables without changing schema 3 resources or retained drafts", () => {
     const f = fixture(), draftTarget = { sessionId: "a", placementId: "p", artifactId: "artifact" };
     f.store.artifacts.stageResource({ sessionId: "a", uploadId: "retained", resource: ref(), bytes });
     const { generationId } = f.store.artifacts.openDraft(draftTarget);
     f.store.artifacts.writeDraft({ ...draftTarget, generationId, baseRevisionId: "r1", kind: "scene", encoding: "draft", bytes, editSequence: 4, checkpointSequence: 2 });
     f.store.close();
     const previous = new DatabaseSync(f.path);
-    previous.exec("DROP TABLE desktop_native_user_review; DROP TABLE desktop_native_mutation; DROP TABLE desktop_native_placement; DROP TABLE desktop_native_board; DROP TABLE desktop_native_revision; DROP TABLE desktop_native_artifact; PRAGMA user_version = 3;");
+    previous.exec("DROP TABLE desktop_generation_receipt; DROP TABLE desktop_native_user_review; DROP TABLE desktop_native_mutation; DROP TABLE desktop_native_placement; DROP TABLE desktop_native_board; DROP TABLE desktop_native_revision; DROP TABLE desktop_native_artifact; PRAGMA user_version = 3;");
     previous.close();
     f.holder.store = new LocalSessionStore(f.path);
     expect(f.store.read("a")?.snapshot).toEqual(snapshot());

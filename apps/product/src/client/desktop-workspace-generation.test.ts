@@ -6,12 +6,27 @@ import { LocalSessionStore } from "../../../desktop/src/main/local-session-store
 import { prepareNativeArtifactEditResult } from "../../../../packages/product-runtime/src/native-artifact-edit-provider.js";
 import { emptyNativeGenerationDocument } from "../../../../packages/product-runtime/src/native-artifact-generation.js";
 import { collectArtifactResourceRefs } from "@societas/editable-artifact-contracts";
+import { generateDemoPrototype } from "@societas/prototype-artifacts";
 import { inspectGlb } from "@societas/scene-core";
-import { createDesktopNativeWorkspace } from "./App";
+import { createDesktopWorkspace } from "./App";
 import { createDesktopProductAdapter, type ProductAdapter } from "./product-adapter";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 
 const request = { artifactKind: "scene" as const, intent: "Create a walnut speaker", preset: "custom" as const, placeholderId: "speaker", anchor: { x: 30, y: 40 } };
+
+it.each(["web", "mobile", "diagram"] as const)("saves the original session before non-native %s generation", async kind => {
+  const order: string[] = [];
+  const generatePrototype = vi.fn(async (input: { sessionId?: string; prototypeId: string }) => {
+    order.push("generate"); expect(input.sessionId).toBe("original-session");
+    return { document: generateDemoPrototype({ kind, prototypeId: input.prototypeId, intent: "Original brief", now: "2026-11-06T00:00:00Z" }), providerId: "controlled" };
+  });
+  const save = vi.fn(async () => { order.push("save"); });
+  const bridge = { sessions: { save }, models: { generatePrototype } } as unknown as CanvasDesktopBridge;
+  const result = await createDesktopWorkspace(bridge, createDesktopProductAdapter(bridge), { intent: "Original brief", preset: kind === "diagram" ? "custom" : kind, ...(kind === "diagram" ? { customOutput: "software-diagram" as const } : {}), placeholderId: "original", anchor: { x: 10, y: 20 }, desktopExpectedAccountId: null }, "original-session");
+  expect(order).toEqual(["save", "generate"]);
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ expectedAccountId: null, sessionId: "original-session", snapshot: expect.objectContaining({ projectId: "project:original", prototypes: [] }) }));
+  expect(result.projectId).toBe("project:original");
+});
 
 it("creates the local session before quality generation and saves real resources without leaking upload receipts into the workspace", async () => {
   const directory = mkdtempSync(join(tmpdir(), "canvas-desktop-workspace-"));
@@ -37,7 +52,7 @@ it("creates the local session before quality generation and saves real resources
     } },
   } as unknown as CanvasDesktopBridge;
   try {
-    const snapshot = await createDesktopNativeWorkspace(bridge, createDesktopProductAdapter(bridge), request, sessionId);
+    const snapshot = await createDesktopWorkspace(bridge, createDesktopProductAdapter(bridge), request, sessionId);
     expect(snapshot).not.toHaveProperty("generatedResources");
     expect(snapshot).not.toHaveProperty("resourceSessionId");
     const prototype = snapshot.prototypes[0];
@@ -57,6 +72,6 @@ it("creates the local session before quality generation and saves real resources
 it("does not start model generation when the initial local session cannot be saved", async () => {
   const createWorkspace = vi.fn();
   const bridge = { sessions: { save: async () => { throw new Error("Local storage unavailable"); } } } as unknown as CanvasDesktopBridge;
-  await expect(createDesktopNativeWorkspace(bridge, { createWorkspace } as unknown as ProductAdapter, request, "new-canvas")).rejects.toThrow("Local storage unavailable");
+  await expect(createDesktopWorkspace(bridge, { createWorkspace } as unknown as ProductAdapter, request, "new-canvas")).rejects.toThrow("Local storage unavailable");
   expect(createWorkspace).not.toHaveBeenCalled();
 });

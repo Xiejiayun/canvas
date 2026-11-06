@@ -19,6 +19,11 @@ export type GenerationPhase = "understanding" | "structuring" | "validating" | "
 export type GenerationProgressUpdate = GenerationPhase | PrototypeGenerationProgress;
 export type GenerationStepStatus = "pending" | "active" | "complete" | "skipped" | "failed";
 
+export function generationInterruptionLabel(prototype: Pick<Prototype, "retainedSubmissionId" | "generationRecovery">): string {
+  if (prototype.generationRecovery?.status === "running") return "Checking generation";
+  return prototype.retainedSubmissionId !== undefined && prototype.generationRecovery === undefined ? "Submission unconfirmed" : "Generation stopped";
+}
+
 export interface GenerationStep {
   id: string;
   label: string;
@@ -172,6 +177,8 @@ interface PrototypeBase {
   artifactUpdatedAt?: string;
   generationId?: string;
   generationPlaceholderId?: string;
+  /** A transient generation placeholder whose complete request is saved locally. */
+  retainedSubmissionId?: string;
   generationRecovery?: {
     intent: string;
     status: "running" | "interrupted" | "failed";
@@ -336,10 +343,13 @@ export function normalizeWorkspaceSnapshot(snapshot: WorkspaceSnapshotInput): Wo
 
 export interface EntryRequest {
   desktopSessionId?: string;
+  desktopSubmissionId?: string;
+  desktopExpectedAccountId?: string | null;
+  onDesktopPrepared?(record: import("../../../desktop/src/shared/generation-recovery").DesktopGenerationRecord): void | Promise<void>;
   artifactKind?: "poster" | "scene";
   purpose?: "design" | "prototype";
-  referenceImages?: import("./generation-image-attachments").GenerationImageAttachment[];
-  imageReferences?: import("./generation-image-attachments").GenerationImageReference[];
+  referenceImages?: import("../shared/generation-images").GenerationImageAttachment[];
+  imageReferences?: import("../shared/generation-images").GenerationImageReference[];
   intent: string;
   preset: EntryPreset;
   referenceScenario?: "booking" | "work-items";
@@ -354,9 +364,12 @@ export interface EntryRequest {
 
 export interface GenerationRequest {
   desktopSessionId?: string;
+  desktopSubmissionId?: string;
+  desktopExpectedAccountId?: string | null;
+  onDesktopPrepared?(record: import("../../../desktop/src/shared/generation-recovery").DesktopGenerationRecord): void | Promise<void>;
   purpose?: "design" | "prototype";
-  referenceImages?: import("./generation-image-attachments").GenerationImageAttachment[];
-  imageReferences?: import("./generation-image-attachments").GenerationImageReference[];
+  referenceImages?: import("../shared/generation-images").GenerationImageAttachment[];
+  imageReferences?: import("../shared/generation-images").GenerationImageReference[];
   prompt: string;
   artifactKind?: "mobile" | "web" | "diagram" | "poster" | "scene" | DiagramType;
   scope: PromptScope;

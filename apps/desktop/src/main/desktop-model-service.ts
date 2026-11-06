@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { isDiagramType, parseHtmlAppPurpose, type DemoGenerationKind } from "@societas/prototype-artifacts";
 import { parseArtifactEditInput, type ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
 import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
 import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
-import { generateRequestedArtifact, type HtmlAppInspector, type NativeGenerationInput } from "@societas/product-runtime";
+import { generateRequestedArtifact, parseAccountGenerationBinding, type AccountGenerationBinding, type HtmlAppInspector, type NativeGenerationInput } from "@societas/product-runtime";
 import { parsePrototypeGenerationImages, parsePrototypeGenerationImageReferences, type PrototypeGenerationImage, type PrototypeGenerationImageReference } from "@societas/product-runtime/generation-images";
 import { collectArtifactResourceRefs, readArtifactDocument } from "@societas/editable-artifact-contracts";
 import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
@@ -14,7 +15,7 @@ import { normalizeModelSettings, type ModelSettingsDraft, type ModelSettingsStor
 import { AccountModelClient, CanvasAccountChangedError, type AccountModelSettings } from "./account-model-client.js";
 import type { DesktopCopilotService } from "./desktop-copilot-service.js";
 
-interface GeneratePrototypeInput {
+export interface GeneratePrototypeInput {
   sessionId?: string;
   purpose?: "design" | "prototype";
   intent: string;
@@ -31,13 +32,17 @@ export interface ModelConnectionResult {
   message: string;
 }
 
+export type DesktopGenerationBinding =
+  | { source: "local"; revision: string; connection: Omit<PublicModelSettings, "hasApiKey"> }
+  | { source: "account"; revision: string; actorId: string; origin: string; connection: AccountGenerationBinding };
+
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined;
 }
 
-function generationInput(value: unknown): GeneratePrototypeInput {
+export function parseDesktopGenerationInput(value: unknown): GeneratePrototypeInput {
   const input = record(value);
   if (input === undefined) throw new Error("Prototype generation input must be an object.");
   if (Object.keys(input).some((key) => !["intent", "prototypeId", "artifactKind", "artifactEdit", "imageReferences", "referenceImages", "purpose", "sessionId"].includes(key))) throw new Error("Prototype generation input contains an unsupported field.");
@@ -140,8 +145,50 @@ export class DesktopModelService {
     await this.#account.respondToGenerationInteraction(id, response);
   }
 
-  async generatePrototype(value: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void, signal?: AbortSignal, onInteraction?: (interaction: GenerationInteraction) => void): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress } & LocalGeneratedArtifactResources> {
-    const input = generationInput(value);
+  async captureGenerationBinding(): Promise<DesktopGenerationBinding> {
+    const revision = this.#settings.generationRevision();
+    if (!this.#settings.usesAccountSource()) {
+      return { source: "local", revision, connection: normalizeModelSettings(this.#settings.get()) };
+    }
+    const identity = this.#account?.generationIdentity();
+    if (identity?.actorId === undefined) throw new Error("Sign in to the original Canvas account before preparing generation.");
+    const copilot = await this.copilot?.readGenerationConnection();
+    let connection: AccountGenerationBinding;
+    if (copilot?.connection.selected) {
+      const selected = copilot.connection;
+      connection = parseAccountGenerationBinding({ source: "github-copilot", version: selected.version, model: selected.model, timeoutMs: selected.timeoutMs, updatedAt: selected.updatedAt });
+    } else {
+      if (this.#settings.usesCopilotSource()) throw new Error("The selected GitHub Copilot connection is unavailable.");
+      const selected = await this.#account!.getSettings();
+      if (selected === undefined) throw new Error("The selected account model connection is unavailable.");
+      connection = parseAccountGenerationBinding({ source: "openai", version: selected.version, protocol: selected.protocol, baseUrl: selected.baseUrl, model: selected.model, timeoutMs: selected.timeoutMs, updatedAt: selected.updatedAt });
+    }
+    const binding: DesktopGenerationBinding = { source: "account", revision, origin: identity.origin, actorId: identity.actorId, connection };
+    this.assertGenerationBinding(binding);
+    return binding;
+  }
+
+  assertGenerationBinding(binding: DesktopGenerationBinding): void {
+    if (this.#settings.generationRevision() !== binding.revision || this.#settings.usesAccountSource() !== (binding.source === "account")) throw new Error("The original model connection changed. Keep this request and start a separate generation to use another model.");
+    if (binding.source === "account") {
+      const current = this.#account?.generationIdentity();
+      if (current?.actorId !== binding.actorId || current?.origin !== binding.origin) throw new CanvasAccountChangedError();
+    } else {
+      const current = normalizeModelSettings(this.#settings.get()), expected = binding.connection;
+      if (current.baseUrl !== expected.baseUrl || current.model !== expected.model || current.protocol !== expected.protocol || current.timeoutMs !== expected.timeoutMs) throw new Error("The original local model connection changed.");
+    }
+  }
+
+  async validateGenerationBinding(binding: DesktopGenerationBinding): Promise<void> {
+    this.assertGenerationBinding(binding);
+    const current = await this.captureGenerationBinding();
+    if (!isDeepStrictEqual(current, binding)) throw new Error("The original model connection changed.");
+    this.assertGenerationBinding(binding);
+  }
+
+  async generatePrototype(value: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void, signal?: AbortSignal, onInteraction?: (interaction: GenerationInteraction) => void, binding?: DesktopGenerationBinding): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress } & LocalGeneratedArtifactResources> {
+    const input = parseDesktopGenerationInput(value);
+    if (binding !== undefined) this.assertGenerationBinding(binding);
     if (input.imageReferences?.length && !input.referenceImages?.length) throw new Error("Image data is unavailable for this generation. Reattach the images before generating.");
     const native = input.artifactKind === "scene" || input.artifactKind === "poster", sessionId = input.sessionId;
     const session = native && sessionId !== undefined ? this.nativeStorage?.read(sessionId) : undefined;
@@ -155,6 +202,7 @@ export class DesktopModelService {
       // Account generation also works on this local session. Its attachment IDs
       // are not durable Project revisions; send the validated image bytes.
       const result = await this.#account.generatePrototype({ intent: input.intent, prototypeId: input.prototypeId, artifactKind: input.artifactKind,
+        ...(binding?.source === "account" ? { expectedConnection: binding.connection } : {}),
         ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
         ...(input.artifactEdit === undefined ? {} : { artifactEdit: input.artifactEdit }),
         ...(input.referenceImages === undefined ? {} : { referenceImages: input.referenceImages }) }, onProgress, signal, onInteraction);

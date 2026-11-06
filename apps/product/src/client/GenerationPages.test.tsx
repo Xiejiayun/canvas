@@ -19,6 +19,16 @@ const firstPage = { steps: [{ id: "build", label: "Build pages", status: "active
 const started = () => workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 }, kind: "mobile" });
 
 describe("progressive page generation", () => {
+  it("retains received previews and pending steps when a durable local submission has an uncertain receipt", () => {
+    const initial = workspaceReducer(createInitialWorkspaceState(), { type: "generationStarted", placeholderId: "retained", anchor: { x: 0, y: 0 }, label: "App", retainedSubmission: true });
+    const progressed = workspaceReducer(initial, { type: "generationProgressed", placeholderId: "retained", phase: firstPage });
+    const unconfirmed = workspaceReducer(progressed, { type: "generationFailed", placeholderId: "retained", message: "Response lost" });
+    const prototype = unconfirmed.prototypes[0]!;
+    expect(prototype.generationSteps?.[0]?.status).toBe("active");
+    const markup = renderToStaticMarkup(<BlankView prototype={prototype} />);
+    expect(markup).toContain("Submission unconfirmed"); expect(markup).not.toContain("Generation stopped"); expect(markup.match(/<iframe /gu)).toHaveLength(1);
+  });
+
   it("shows an entrypoint draft without implying every App page or review is complete", () => {
     const update = { ...firstPage, pages: [{ ...pagePlan[0]!, scope: "entrypoint" as const }], steps: [{ id: "review", label: "Reviewing the App", status: "active" as const }] };
     const progressed = workspaceReducer(started(), { type: "generationProgressed", placeholderId: "pending", phase: update });

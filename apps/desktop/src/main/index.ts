@@ -5,6 +5,7 @@ import { setImmediate } from "node:timers";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { LocalSessionStore } from "./local-session-store.js";
+import { DesktopGenerationController } from "./desktop-generation-controller.js";
 import { artifactIpcInput, assertArtifactIpcSender } from "./artifact-ipc.js";
 import type { LocalArtifactResources } from "./local-artifact-resources.js";
 import type { LocalNativeArtifacts } from "./local-native-artifacts.js";
@@ -29,6 +30,7 @@ const developmentRenderer = join(moduleDirectory, "../../../product/dist/desktop
 const packagedRenderer = join(process.resourcesPath, "renderer/index.html");
 let localSessions: LocalSessionStore | undefined;
 let desktopModels: DesktopModelService | undefined;
+let desktopGenerations: DesktopGenerationController | undefined;
 let desktopCopilot: DesktopCopilotService | undefined;
 let desktopAccounts: DesktopAccountStore | undefined;
 let googleOAuth: DesktopGoogleOAuthService | undefined;
@@ -46,6 +48,11 @@ const generationInteractionOwners = new Map<string, { senderId: number; frameId:
 function modelService(): DesktopModelService {
   if (desktopModels === undefined) throw new Error("Desktop model service is not ready.");
   return desktopModels;
+}
+
+function generationController(): DesktopGenerationController {
+  if (desktopGenerations === undefined) throw new Error("Desktop generation recovery is not ready.");
+  return desktopGenerations;
 }
 
 function accountStore(): DesktopAccountStore {
@@ -250,6 +257,11 @@ if (!ownsInstance) {
     }
     return localSessions?.save(input as Parameters<LocalSessionStore["save"]>[0]);
   });
+  ipcMain.handle("sessions:save-changes", (event, input: unknown) => {
+    artifactStorage(event);
+    if (typeof input !== "object" || input === null || Array.isArray(input)) throw new Error("Save changes input must be an object.");
+    return localSessions!.saveChanges(input as Parameters<LocalSessionStore["saveChanges"]>[0]);
+  });
   ipcMain.handle("sessions:archive", (_event, sessionId: unknown) => {
     if (typeof sessionId !== "string") throw new Error("Session id must be a string.");
     localSessions?.archive(sessionId);
@@ -268,7 +280,12 @@ if (!ownsInstance) {
   ipcMain.handle("models:get-settings", () => modelService().getSettings());
   ipcMain.handle("models:save-settings", (_event, input: unknown) => modelService().saveSettings(input as ModelSettingsDraft));
   ipcMain.handle("models:test-connection", (_event, input: unknown) => modelService().testConnection(input));
-  ipcMain.handle("models:generate-prototype", async (event, input: unknown, requestId?: unknown, supportsInteraction?: unknown) => {
+  ipcMain.handle("models:prepare-generation", (event, input: unknown) => { artifactStorage(event); return generationController().prepare(input); });
+  ipcMain.handle("models:list-generations", (event, input: unknown) => { artifactStorage(event); return generationController().list(input); });
+  ipcMain.handle("models:read-generation", (event, input: unknown) => { artifactStorage(event); return generationController().read(input); });
+  ipcMain.handle("models:deliver-generation", (event, input: unknown) => { artifactStorage(event); return generationController().deliver(input); });
+  ipcMain.handle("models:prepare-new-generation", (event, input: unknown) => { artifactStorage(event); return generationController().prepareNewAttempt(input); });
+  const generateWithWindow = async (event: Electron.IpcMainInvokeEvent, input: unknown, requestId?: unknown, supportsInteraction?: unknown, retained = false) => {
     // Generation may stage immutable native resources, so it shares the trusted
     // application-frame boundary used by the local artifact IPC methods.
     artifactStorage(event);
@@ -282,20 +299,26 @@ if (!ownsInstance) {
     event.sender.once("destroyed", cancel);
     event.sender.on("did-start-navigation", navigate);
     try {
-      return await service.generatePrototype(input, (progress) => {
+      const onProgress: NonNullable<Parameters<DesktopModelService["generatePrototype"]>[1]> = (progress) => {
         if (requestId !== undefined && !controller.signal.aborted && !event.sender.isDestroyed()) event.senderFrame?.send("models:generation-progress", { requestId, progress });
-      }, controller.signal, supportsInteraction !== true ? undefined : (interaction) => {
+      };
+      const onInteraction: Parameters<DesktopModelService["generatePrototype"]>[3] = supportsInteraction !== true ? undefined : (interaction) => {
         if (requestId === undefined || controller.signal.aborted || event.sender.isDestroyed() || !event.senderFrame) throw new Error("The generation window cannot receive user input.");
         interactionIds.add(interaction.id);
         generationInteractionOwners.set(interaction.id, { senderId: event.sender.id, frameId, service });
         event.senderFrame?.send("models:generation-interaction", { requestId, interaction });
-      });
+      };
+      return retained
+        ? await generationController().resume(input, { onProgress, signal: controller.signal, ...(onInteraction === undefined ? {} : { onInteraction }) })
+        : await service.generatePrototype(input, onProgress, controller.signal, onInteraction);
     } finally {
       for (const id of interactionIds) generationInteractionOwners.delete(id);
       event.sender.removeListener("destroyed", cancel);
       event.sender.removeListener("did-start-navigation", navigate);
     }
-  });
+  };
+  ipcMain.handle("models:generate-prototype", (event, input: unknown, requestId?: unknown, supportsInteraction?: unknown) => generateWithWindow(event, input, requestId, supportsInteraction));
+  ipcMain.handle("models:resume-generation", (event, input: unknown, requestId?: unknown, supportsInteraction?: unknown) => generateWithWindow(event, input, requestId, supportsInteraction, true));
   ipcMain.handle("models:respond-generation-interaction", async (event, id: unknown, response: unknown) => {
     const pending = typeof id === "string" ? generationInteractionOwners.get(id) : undefined;
     if (pending === undefined || pending.senderId !== event.sender.id || pending.frameId !== `${event.senderFrame?.processId}:${event.senderFrame?.routingId}`) throw new Error("This generation request does not belong to this window.");
@@ -385,6 +408,7 @@ if (!ownsInstance) {
     );
     desktopModels = new DesktopModelService(modelSettings, fetch, accountModels, desktopCopilot, new ElectronHtmlAppInspector(), localSessions);
     localSessions.setActiveAccount(desktopAccounts.state().account?.actorId);
+    desktopGenerations = new DesktopGenerationController(localSessions, desktopModels, () => accountStore().state().account?.actorId);
     installApplicationMenu();
     installNativeDownloads();
     createWindow();
@@ -396,6 +420,7 @@ if (!ownsInstance) {
     localSessions?.close();
     localSessions = undefined;
     desktopModels = undefined;
+    desktopGenerations = undefined;
     desktopCopilot = undefined;
     desktopAccounts = undefined;
     googleOAuth = undefined;

@@ -5,6 +5,40 @@ source does not establish that it is deployed or that users accept its results.
 Each milestone must pass the local CI gate and be reviewed before its PR is
 merged to `main`. Production publication is a separate operation.
 
+## Retain submissions and recover their original results (implementation in validation)
+
+Web Home, Canvas creation and Agent edits retain the complete prepared request
+before clearing its input. Recovery preserves the original scope, images,
+references and request identity; an admitted Agent is observed rather than
+created again. Unreadable Home records require an explicit separate-create
+choice. Later unsent input survives the earlier submission's acknowledgement.
+
+Desktop prepares requests in SQLite with a fixed model/connection identity.
+Completed output is retained before delivery. Home and Canvas Chat distinguish
+unstarted requests, saved results and unconfirmed execution. An independent
+retry requires a separate action and retains the original record. Delivery,
+native resource placement and its receipt commit atomically; retrying delivery
+does not restore an artifact the user subsequently deleted. Changed edit targets
+retain their result and offer an independent copy.
+
+Desktop autosave merges only changes since that renderer's last snapshot under
+the SQLite write lock. Disjoint edits and newly recovered artifacts survive old
+renderer saves; conflicting edits stop with a visible error and retain local
+input. This is not cross-device synchronization or automatic conflict resolution.
+
+Focused acceptance covers Web recovery in the actual App, desktop transactions
+and process restart, and rebuilt Electron/preload/main/SQLite with controlled
+HTTP models. The desktop E2E checks keyboard recovery, a 540px viewport,
+independent retries with the current model, preserved unsent text, disjoint
+changes and another full restart. It is included in the standard E2E command.
+Recovered execution also owns its progress and question lifecycle. A controlled
+Electron IPC question verifies that the actual App waits for the user's answer
+and releases its busy state if recovery stops; this is not live Copilot evidence.
+Full clean-source and actual-merge local CI remain required. Desktop Home
+same-content deduplication, native-editor submission retention across reload,
+and cross-device recovery remain separate work. These checks establish recovery
+behavior, not live model quality or user acceptance.
+
 ## Preserve chat input until an intentional, available submission (implementation in validation)
 
 Canvas chat keeps text while Enter confirms input-method composition, including

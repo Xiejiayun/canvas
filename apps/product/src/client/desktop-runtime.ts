@@ -77,7 +77,8 @@ export interface CanvasDesktopBridge {
   readonly sessions: {
     list(): Promise<DesktopSessionSummary[]>;
     read(sessionId: string): Promise<DesktopSessionRecord | undefined>;
-    save(input: { sessionId: string; snapshot: WorkspaceSnapshot }): Promise<DesktopSessionSummary>;
+    save(input: { sessionId: string; snapshot: WorkspaceSnapshot; expectedAccountId?: string | null; expectedLocalRevision?: number }): Promise<DesktopSessionSummary>;
+    saveChanges?(input: { sessionId: string; baseSnapshot: WorkspaceSnapshot; snapshot: WorkspaceSnapshot; expectedAccountId: string | null }): Promise<DesktopSessionRecord>;
     archive(sessionId: string): Promise<void>;
   };
   readonly lifecycle: {
@@ -88,6 +89,14 @@ export interface CanvasDesktopBridge {
     onOpenAccount(handler: () => void): () => void;
   };
   readonly models: ModelConnectionApi & {
+    retainedGeneration?: {
+      prepare(input: { submissionId: string; generation: Record<string, unknown>; presentation?: import("../../../desktop/src/shared/generation-recovery").DesktopGenerationPresentation; expectedAccountId?: string | null }): Promise<import("../../../desktop/src/shared/generation-recovery").DesktopGenerationRecord>;
+      list(input: { sessionId: string }): Promise<{ records: import("../../../desktop/src/shared/generation-recovery").DesktopGenerationRecord[]; unreadable: number }>;
+      read(input: { sessionId: string; submissionId: string }): Promise<import("../../../desktop/src/shared/generation-recovery").DesktopGenerationRecord>;
+      deliver?(input: { sessionId: string; submissionId: string; expectedLocalRevision: number; resolution?: "original" | "copy" }): Promise<{ session: DesktopSessionRecord; replayed: boolean }>;
+      prepareNewAttempt?(input: { sessionId: string; submissionId: string; newSubmissionId: string }): Promise<import("../../../desktop/src/shared/generation-recovery").DesktopGenerationRecord>;
+      resume(input: { sessionId: string; submissionId: string }, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void): Promise<import("../../../desktop/src/shared/generation-recovery").DesktopRecoveryOutcome>;
+    };
     respondToGenerationInteraction(id: string, response: GenerationInteractionResponse): Promise<void>;
     generatePrototype(input: { intent: string; prototypeId: string; artifactKind: "mobile" | "web" | "diagram" | string; sessionId?: string; purpose?: "design" | "prototype"; artifactEdit?: import("@societas/product-runtime/artifact-edit-input").ArtifactEditInput; referenceImages?: import("./generation-image-attachments").GenerationImageAttachment[]; imageReferences?: import("./generation-image-attachments").GenerationImageReference[] }, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress } & LocalGeneratedArtifactResources>;
   };

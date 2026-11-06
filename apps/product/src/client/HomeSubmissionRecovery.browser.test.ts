@@ -1,0 +1,304 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+import { expect, it } from "vitest";
+import type { SubmissionRecoveryRecord } from "./submission-recovery-store";
+
+const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
+const now = "2026-11-06T00:00:00.000Z";
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+interface HomeHarnessWindow extends Window { renderAccount(actor?: string, edit?: boolean): void }
+
+it("retains Home requests across receipt loss, reload and later navigation without replacing a newer brief", async () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const output = resolve(root, "../../output/submission-recovery/home-browser-reattach");
+  mkdirSync(output, { recursive: true });
+  const cacheRoot = resolve(root, "node_modules/.cache/home-recovery-tests");
+  mkdirSync(cacheRoot, { recursive: true });
+  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
+  const context = { id: "context-original", projectId: "project-home", revisionNumber: 1, projectGoals: [], targetAudiences: [], brandVoice: [], semanticRationale: [], forbiddenPatterns: [], createdBy: "home-owner", createdAt: now,
+    accessibilityPolicy: { minimumContrastRatio: 4.5, requireKeyboardNavigation: true, respectReducedMotion: true, minimumTargetSizePx: 44, requireAltText: true } };
+  const user = { actorId: "home-owner", email: "home@example.invalid", displayName: "Home recovery", authMethod: "development" };
+  const access = { projectId: context.projectId, actor: user, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
+  const fixture = `import React from'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';import{App}from'/src/client/App.tsx';import'/src/client/styles.css';
+    const root=createRoot(document.getElementById('root'));window.renderAccount=(actor=${JSON.stringify(user.actorId)},edit=true)=>flushSync(()=>root.render(React.createElement(App,{authUser:{...${JSON.stringify(user)},actorId:actor},initialWorkspaceAccess:{...${JSON.stringify(access)},actor:{...${JSON.stringify(user)},actorId:actor},capabilities:{...${JSON.stringify(access.capabilities)},edit}}})));window.renderAccount();`;
+  const creations: Array<Record<string, unknown>> = [], generations: Array<Record<string, unknown>> = [];
+  const canvases = new Map<string, Record<string, unknown>>();
+  let lostCanvasReceipts = 2, contextReads = 0, uploads = 0;
+  let releaseGeneration: (() => void) | undefined;
+  let generationResponse: "fail" | "complete" = "fail";
+  let streamGeneration = false;
+  let holdContext = false, contextHeld = false, releaseContext: (() => void) | undefined;
+  let emitInteraction: ((interaction: Record<string, unknown>) => void) | undefined;
+  const answers: Array<{ id: string; body: Record<string, unknown> }> = [];
+  const failures: string[] = [];
+  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+    plugins: [{ name: "home-recovery-test", resolveId(id) { if (id === "virtual:home-recovery-test") return "\0home-recovery-test"; }, load(id) { if (id === "\0home-recovery-test") return fixture; }, configureServer(server) {
+      server.middlewares.use(async (request, response, next) => {
+        const url = new URL(request.url ?? "/", "http://127.0.0.1"), path = url.pathname;
+        if (path === "/test") { response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:home-recovery-test"></script></body></html>')); return; }
+        if (!path.startsWith("/api/")) return next();
+        response.setHeader("content-type", "application/json");
+        const json = (body: unknown) => response.end(JSON.stringify(body));
+        try {
+          if (path === "/api/account/model-connection") { json({ connection: { protocol: "openai-responses", baseUrl: "http://127.0.0.1/controlled-fixture", model: "fixture", timeoutMs: 180000, hasApiKey: false, version: 1, verifiedAt: now, updatedAt: now } }); return; }
+          if (path.endsWith("/context")) { contextReads++; if (holdContext) { holdContext = false; contextHeld = true; await new Promise<void>(done => { releaseContext = done; }); } json({ context }); return; }
+          if (path.endsWith("/canvases") && request.method === "GET") { json({ canvases: [...canvases.values()] }); return; }
+          if (path.endsWith("/workspace")) {
+            const id = url.searchParams.get("boardId") ?? "board-home";
+            json({ boardId: id, board: { boardRevision: 1, contextRevisionId: context.id }, prototypes: [], ...(canvases.has(id) ? { canvas: canvases.get(id) } : {}) }); return;
+          }
+          if (path.startsWith("/api/account/generation-interactions/") && request.method === "POST") {
+            let source = ""; for await (const chunk of request) source += chunk.toString();
+            answers.push({ id: path.split("/").at(-1)!, body: JSON.parse(source) as Record<string, unknown> });
+            response.statusCode = 204; response.end(); return;
+          }
+          if (request.method === "POST" && (path.endsWith("/canvases") || path.endsWith("/generations") || path.endsWith("/image-assets/uploads"))) {
+            let source = ""; for await (const chunk of request) source += chunk.toString();
+            const body = JSON.parse(source) as Record<string, unknown>;
+            if (path.endsWith("/image-assets/uploads")) {
+              uploads++; response.statusCode = 201;
+              json({ schemaVersion: 1, artifactId: "image-reference", revisionId: "uploaded-reference", revisionNumber: 1,
+                contentUrl: "/api/projects/project-home/image-assets/uploaded-reference/content", mediaType: "image/png", width: 1, height: 1, sizeBytes: Buffer.from(png, "base64").length,
+                contentHash: `sha256:${"a".repeat(64)}`, recipe: { kind: "image", schemaVersion: 1, sourceBlobId: `sha256:${"a".repeat(64)}`, steps: [] }, provenance: { schemaVersion: 1, source: "upload" }, createdAt: now }); return;
+            }
+            if (path.endsWith("/canvases")) {
+              creations.push(body);
+              const id = String(body["canvasId"]), previous = canvases.get(id);
+              const canvas = previous ?? { ...body, projectId: context.projectId, prototypeCount: 0, createdAt: now, updatedAt: now };
+              canvases.set(id, canvas); response.statusCode = 201;
+              if (lostCanvasReceipts-- > 0) response.end('{"canvas":'); else json({ canvas });
+              return;
+            }
+            generations.push(body);
+            const streaming = streamGeneration;
+            if (streaming) {
+              response.setHeader("content-type", "application/x-ndjson");
+              response.write(`${JSON.stringify({ type: "progress", progress: { steps: [{ id: "plan", label: "Retained original planning", status: "active" }], sources: [] } })}\n`);
+              emitInteraction = interaction => { response.write(`${JSON.stringify({ type: "interaction", interaction })}\n`); };
+            }
+            await new Promise<void>(done => { releaseGeneration = done; });
+            if (generationResponse === "fail") { response.statusCode = 503; json({ rejection: { code: "controlled_unavailable", message: "生成服务暂时不可用，原提交仍保留。" } }); return; }
+            const id = `diagram-${generations.length}`;
+            // Explicit protocol fixture: this verifies App recovery, not model quality or server idempotency.
+            const result = { boardId: url.searchParams.get("boardId"), boardRevision: 2, contextRevisionId: body["contextRevisionId"], drafts: [{ generationId: `generation-${id}`,
+              placement: { elementId: `placement-${id}`, transform: body["anchor"], width: 600, height: 300 },
+              revision: { revisionId: `revision-${id}`, revisionNumber: 1, status: "draft", document: { schemaVersion: 1, kind: "diagram", prototypeId: id, name: "Recovered architecture", diagramType: "architecture",
+                nodeOrder: ["client", "service"], nodes: { client: { id: "client", type: "service", label: "Client", x: 40, y: 40, width: 160, height: 80 }, service: { id: "service", type: "service", label: "Service", x: 260, y: 40, width: 160, height: 80 } },
+                edgeOrder: ["request"], edges: { request: { id: "request", sourceNodeId: "client", targetNodeId: "service", kind: "dependency" } }, createdAt: now, updatedAt: now } },
+            }] };
+            if (streaming) {
+              response.write(`${JSON.stringify({ type: "progress", progress: { steps: [{ id: "plan", label: "Retained original planning", status: "complete" }], sources: [] } })}\n`);
+              response.end(`${JSON.stringify({ type: "result", statusCode: 201, body: result })}\n`);
+            } else json(result);
+            return;
+          }
+          response.statusCode = 404; json({ rejection: { code: "fixture_endpoint_unused", message: "Outside this controlled browser test." } });
+        } catch (error) { failures.push(String(error)); response.statusCode = 500; json({ rejection: { code: "fixture_error", message: String(error) } }); }
+      });
+    } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
+  await vite.listen();
+  const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
+  const browser = await chromium.launch({ headless: true, ...(process.env["BROWSER_EXECUTABLE_PATH"] ? { executablePath: process.env["BROWSER_EXECUTABLE_PATH"] } : {}) });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
+    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
+    const prompt = page.getByRole("textbox", { name: "Creation prompt", exact: true }), create = page.getByRole("button", { name: "Create session", exact: true });
+    const recovery = page.getByRole("region", { name: "保留的提交", exact: true });
+    const brief = "创建架构图，保留原需求与参考图片。";
+    await prompt.fill(brief);
+    await page.locator('.generation-image-actions input[type="file"]').setInputFiles({ name: "reference.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+    await page.getByRole("button", { name: "Remove image reference.png", exact: true }).waitFor();
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      await create.click();
+      await expect.poll(() => creations.length).toBe(attempt);
+      await expect.poll(async () => await recovery.getByRole("button", { name: "继续原提交", exact: true }).isEnabled()).toBe(true);
+      expect(await prompt.inputValue()).toBe(brief);
+      expect(await recovery.getByRole("img", { name: "reference.png", exact: true }).isVisible()).toBe(true);
+    }
+    expect(canvases.size).toBe(1); expect(creations[1]).toEqual(creations[0]); expect(generations).toEqual([]); expect(uploads).toBe(1);
+    const originalContextReads = contextReads;
+    context.id = "context-newer";
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await recovery.getByText(brief, { exact: true }).waitFor();
+    const newerBrief = "新的需求草稿，不能被原任务的结果覆盖。";
+    await prompt.fill(newerBrief);
+    await recovery.getByRole("button", { name: "继续原提交", exact: true }).click();
+    await expect.poll(() => generations.length).toBe(1);
+    expect(creations[2]).toEqual(creations[0]); expect(generations[0]).toMatchObject({ intent: brief, contextRevisionId: "context-original", imageReferences: [{ revisionId: "uploaded-reference", name: "reference.png", role: "reference" }] });
+    expect(contextReads).toBe(originalContextReads); expect(uploads).toBe(1);
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    expect(await prompt.inputValue()).toBe(newerBrief);
+    await page.screenshot({ path: resolve(output, "new-draft-while-original-runs.png") });
+    releaseGeneration!();
+    await expect.poll(async () => await recovery.getByRole("button", { name: "继续原提交", exact: true }).isEnabled()).toBe(true);
+    expect(await prompt.inputValue()).toBe(newerBrief); expect(await page.getByRole("button", { name: "Back to sessions", exact: true }).count()).toBe(0);
+    generationResponse = "complete";
+    await recovery.getByRole("button", { name: "继续原提交", exact: true }).click();
+    await expect.poll(() => generations.length).toBe(2);
+    expect(generations[1]).toEqual(generations[0]); expect(creations.length).toBe(3);
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    releaseGeneration!();
+    await expect.poll(async () => await recovery.count()).toBe(0);
+    expect(await prompt.inputValue()).toBe(newerBrief); expect(await create.isEnabled()).toBe(true);
+    await page.screenshot({ path: resolve(output, "new-draft-after-original-completes.png") });
+    await page.locator('.generation-image-actions input[type="file"]').setInputFiles({ name: "new-reference.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+    await page.getByRole("button", { name: "Remove image new-reference.png", exact: true }).waitFor();
+    await page.evaluate(() => {
+      const original = IDBObjectStore.prototype.add;
+      (window as Window & { restoreSubmissionStorage?: () => void }).restoreSubmissionStorage = () => { IDBObjectStore.prototype.add = original; };
+      IDBObjectStore.prototype.add = function () { throw new DOMException("Controlled submission storage-full fault", "QuotaExceededError"); };
+    });
+    await create.click();
+    await page.getByText("Controlled submission storage-full fault", { exact: true }).waitFor();
+    expect(creations.length).toBe(3); expect(generations.length).toBe(2);
+    expect(await prompt.inputValue()).toBe(newerBrief);
+    expect(await page.getByRole("button", { name: "Remove image new-reference.png", exact: true }).isVisible()).toBe(true);
+    await page.screenshot({ path: resolve(output, "storage-full-preserves-input.png") });
+    await page.evaluate(() => { (window as Window & { restoreSubmissionStorage?: () => void }).restoreSubmissionStorage!(); });
+    lostCanvasReceipts = 1;
+    await create.click();
+    await expect.poll(() => creations.length).toBe(4);
+    await expect.poll(async () => await recovery.getByRole("button", { name: "继续原提交", exact: true }).isEnabled()).toBe(true);
+    expect(creations[3]).not.toEqual(creations[0]);
+    await page.evaluate(() => { (window as unknown as Window & { renderAccount(actor: string): void }).renderAccount("another-owner"); });
+    await prompt.waitFor();
+    await expect.poll(async () => await recovery.count()).toBe(0);
+    expect(await prompt.inputValue()).toBe(""); expect(creations.length).toBe(4);
+    await page.evaluate(() => { (window as unknown as Window & { renderAccount(actor: string): void }).renderAccount("home-owner"); });
+    await recovery.getByText(newerBrief, { exact: true }).waitFor();
+    expect(await recovery.getByRole("img", { name: "new-reference.png", exact: true }).isVisible()).toBe(true);
+    expect(creations.length).toBe(4); expect(generations.length).toBe(2);
+    // A background stream can ask for input after Home is already visible.
+    // Both the recovery card and the saved-canvas card must attach to that same
+    // stream, including progress, questions and the eventual result.
+    streamGeneration = true;
+    const nextBrief = "下一份草稿，与等待回答的原任务无关。";
+    await prompt.fill(nextBrief);
+    await recovery.getByRole("button", { name: "继续原提交", exact: true }).click();
+    await expect.poll(() => generations.length).toBe(3);
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    expect(await prompt.inputValue()).toBe(nextBrief);
+    emitInteraction!({ id: "retained-question", kind: "question", question: "原方案服务哪些用户？", choices: ["研发团队", "产品团队"], allowFreeform: true });
+    await recovery.getByText("原提交正在等待你的回答，请打开后继续。", { exact: true }).waitFor();
+    expect(await prompt.isVisible()).toBe(true);
+    await page.screenshot({ path: resolve(output, "background-question-at-home.png") });
+    await recovery.getByRole("button", { name: "查看原提交", exact: true }).click();
+    const question = page.getByRole("region", { name: "Question from Canvas", exact: true });
+    await question.getByText("原方案服务哪些用户？", { exact: true }).waitFor();
+    await page.getByText("Retained original planning", { exact: true }).first().waitFor();
+    expect(generations.length).toBe(3); expect(creations.length).toBe(5);
+    await page.screenshot({ path: resolve(output, "reattached-question-and-progress.png") });
+    await question.getByRole("textbox", { name: "Your answer", exact: true }).fill("供研发团队评审，保留原参考图。");
+    await question.getByRole("button", { name: "Send answer", exact: true }).click();
+    await expect.poll(async () => await question.count()).toBe(0);
+    expect(answers).toEqual([{ id: "retained-question", body: { kind: "answer", answer: "供研发团队评审，保留原参考图。", wasFreeform: true } }]);
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    await page.locator("button.home-recent-card").filter({ hasText: newerBrief }).click();
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).waitFor();
+    expect(await question.count()).toBe(0); expect(generations.length).toBe(3); expect(creations.length).toBe(5);
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    emitInteraction!({ id: "retained-permission", kind: "permission", toolName: "controlled-research", description: "原任务需要一次研究权限。" });
+    await recovery.getByText("原提交正在等待你的回答，请打开后继续。", { exact: true }).waitFor();
+    await page.locator("button.home-recent-card").filter({ hasText: newerBrief }).click();
+    const permission = page.getByRole("region", { name: "Tool permission request", exact: true });
+    await permission.getByText("原任务需要一次研究权限。", { exact: true }).waitFor();
+    await permission.getByRole("button", { name: "Reject", exact: true }).click();
+    await expect.poll(async () => await permission.count()).toBe(0);
+    expect(answers[1]).toEqual({ id: "retained-permission", body: { kind: "permission", approved: false } });
+    releaseGeneration!();
+    await page.getByText("Created a durable diagram Draft.", { exact: true }).waitFor();
+    await expect.poll(async () => await recovery.count()).toBe(0);
+    await page.screenshot({ path: resolve(output, "reattached-result.png") });
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    expect(await prompt.inputValue()).toBe(nextBrief);
+    expect(creations.length).toBe(5); expect(generations.length).toBe(3); expect(uploads).toBe(2);
+    // Delay makeRequest's real context lookup, then change account/permission.
+    // The original captured input remains recoverable, with no creation POST.
+    const preparedPrompts: string[] = [];
+    for (const boundary of ["permission", "account", "storage-permission"] as const) {
+      const original = `准备首页请求期间改变${boundary}，保留原文与图片。`; preparedPrompts.push(original);
+      await prompt.fill(original);
+      await page.locator('.generation-image-actions input[type="file"]').setInputFiles({ name: `${boundary}.png`, mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+      await page.getByRole("button", { name: `Remove image ${boundary}.png`, exact: true }).waitFor();
+      if (boundary === "storage-permission") {
+        await page.evaluate(() => {
+          const add = IDBObjectStore.prototype.add;
+          IDBObjectStore.prototype.add = function (value, key) {
+            IDBObjectStore.prototype.add = add; const request = key === undefined ? add.call(this, value) : add.call(this, value, key);
+            (window as unknown as HomeHarnessWindow).renderAccount(undefined, false); return request;
+          };
+        });
+        await create.click();
+      } else {
+        holdContext = true; contextHeld = false; await create.click(); await expect.poll(() => contextHeld).toBe(true);
+        await page.evaluate((boundary: string) => { (window as unknown as HomeHarnessWindow).renderAccount(boundary === "account" ? "another-owner" : undefined, boundary !== "permission"); }, boundary);
+        if (boundary === "account") await prompt.fill("另一账户自己的新输入");
+        releaseContext!(); releaseContext = undefined;
+      }
+      if (boundary === "account") {
+        await expect.poll(async () => await create.isEnabled()).toBe(true);
+        expect(await prompt.inputValue()).toBe("另一账户自己的新输入"); expect(await recovery.count()).toBe(0);
+        await page.evaluate(() => { (window as unknown as HomeHarnessWindow).renderAccount(); });
+      }
+      const card = page.getByRole("article", { name: `保留的提交：${original}`, exact: true }); await card.waitFor();
+      if (boundary !== "account") {
+        await expect.poll(async () => await card.getByRole("button", { name: "继续原提交", exact: true }).isDisabled()).toBe(true);
+        expect(await prompt.inputValue()).toBe(original);
+        expect(await page.getByRole("button", { name: `Remove image ${boundary}.png`, exact: true }).isVisible()).toBe(true);
+        await page.evaluate(() => { (window as unknown as HomeHarnessWindow).renderAccount(); });
+      }
+      expect(creations.length).toBe(5); expect(generations.length).toBe(3);
+      for (const button of await page.getByRole("button", { name: /^Remove image / }).all()) await button.click();
+    }
+    await page.screenshot({ path: resolve(output, "preparation-authority-preserves-originals.png") });
+    // A future-version/damaged record stays byte-for-byte intact. Ordinary
+    // creation blocks; only the explicit separate-create control can proceed.
+    const rawOriginal = await page.evaluate(async (prompt: string) => {
+      const open = indexedDB.open("canvas-submission-recovery", 1);
+      const db = await new Promise<IDBDatabase>((done, fail) => { open.onsuccess = () => done(open.result); open.onerror = () => fail(open.error); });
+      let raw: { key: string; value: SubmissionRecoveryRecord } | undefined;
+      await new Promise<void>((done, fail) => {
+        const tx = db.transaction("submissions", "readwrite"), store = tx.objectStore("submissions"), read = store.getAll();
+        read.onsuccess = () => { raw = read.result.find((row: { value: SubmissionRecoveryRecord }) => row.value.draft.prompt === prompt); if (raw === undefined) { tx.abort(); return; } (raw.value as unknown as { schemaVersion: number }).schemaVersion = 999; store.put(raw); };
+        tx.oncomplete = () => done(); tx.onabort = () => fail(tx.error);
+      }); db.close(); return raw;
+    }, preparedPrompts[0]);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await recovery.getByText("1 条本机提交记录暂时无法读取，原记录仍保留。", { exact: false }).waitFor();
+    const independent = "明确创建新的独立架构图，保留旧记录。"; await prompt.fill(independent);
+    await page.locator('.generation-image-actions input[type="file"]').setInputFiles({ name: "independent.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+    await page.getByRole("button", { name: "Remove image independent.png", exact: true }).waitFor();
+    await create.click(); await page.getByText("部分本机提交记录无法读取，暂时不能确认是否已提交。原输入与记录仍保留，请重试读取，或选择保留旧记录并继续创建。", { exact: true }).waitFor();
+    expect(creations.length).toBe(5); expect(generations.length).toBe(3); expect(await prompt.inputValue()).toBe(independent);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await recovery.getByText("旧记录无法读取时继续创建", { exact: true }).click();
+    await recovery.getByText("无法确认旧提交是否已执行。提交当前输入可能产生重复画布。所有旧记录仍保留，可以稍后重试读取。", { exact: true }).waitFor();
+    const separateCreate = recovery.getByRole("button", { name: "保留旧记录并继续创建", exact: true });
+    await separateCreate.scrollIntoViewIfNeeded(); const bounds = await separateCreate.boundingBox(); assert.ok(bounds);
+    expect(bounds.x).toBeGreaterThanOrEqual(0); expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+    await page.screenshot({ path: resolve(output, "unreadable-records-explicit-narrow-choice.png") });
+    streamGeneration = false; lostCanvasReceipts = 1;
+    await separateCreate.focus(); await page.keyboard.press("Enter"); await expect.poll(() => creations.length).toBe(6);
+    const independentCard = page.getByRole("article", { name: `保留的提交：${independent}`, exact: true });
+    await expect.poll(async () => await independentCard.getByRole("button", { name: "继续原提交", exact: true }).isEnabled()).toBe(true);
+    expect(await prompt.inputValue()).toBe(independent); expect(generations.length).toBe(3);
+    const rawAfter = await page.evaluate(async (key: string) => {
+      const open = indexedDB.open("canvas-submission-recovery", 1), db = await new Promise<IDBDatabase>((done, fail) => { open.onsuccess = () => done(open.result); open.onerror = () => fail(open.error); });
+      const read = db.transaction("submissions").objectStore("submissions").get(key);
+      const value = await new Promise<unknown>((done, fail) => { read.onsuccess = () => done(read.result); read.onerror = () => fail(read.error); }); db.close(); return value;
+    }, rawOriginal!.key);
+    expect(rawAfter).toEqual(rawOriginal);
+    await page.screenshot({ path: resolve(output, "unreadable-record-preserved-after-explicit-create.png") });
+    expect(failures).toEqual([]); expect(errors).toEqual([]);
+    writeFileSync(resolve(output, "result.json"), JSON.stringify({ status: "passed", scope: "Actual App, real Chromium/IndexedDB, controlled HTTP fixtures; no database or live model", creations, generations, uploads, answers, preparedPrompts, rawOriginal, rawAfter, errors, failures }, null, 2));
+  } catch (error) { await page.screenshot({ path: resolve(output, "failure.png") }); writeFileSync(resolve(output, "failure-dom.txt"), await page.locator("body").innerText()); throw error; }
+  finally {
+    releaseGeneration?.(); releaseContext?.(); await browser.close(); await vite.close();
+    assert.equal(dirname(cacheDir), cacheRoot); rmSync(cacheDir, { recursive: true });
+  }
+}, 120_000);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode } from "react";
 import { ArrowRight, ArrowUpRight, House, ImagePlus, Layers, LayoutGrid, LoaderCircle, LogOut, Menu, PanelsTopLeft, Plus, RefreshCw, Search, Settings2, Smartphone, Star, Trash2, Workflow, X } from "lucide-react";
 import { version as canvasVersion } from "../../../../package.json";
 import type { AuthUser } from "./auth-client";
@@ -38,6 +38,8 @@ export interface HomePageProps {
   loadSessionPreview?(sessionId: string): Promise<WorkspaceSnapshot | undefined>;
   nativeThumbnailSource?: HomeNativeThumbnailResolver;
   openingSession?: boolean;
+  preparingSubmission?: boolean;
+  submissionRecovery?: ReactNode;
   images?: GenerationImageAttachment[];
   onImagesChange?(images: GenerationImageAttachment[]): void;
   onImagesBusyChange?(busy: boolean): void;
@@ -64,7 +66,7 @@ export function HomePage(props: HomePageProps) {
   return <HomeScreen key={scope} {...props} preferenceScope={scope} />;
 }
 
-function HomeScreen({ state, dispatch, onCreate, onOpenSession, onDeleteSession, authUser, onSignOut, sessions, activeSessionId, onNewSession, onOpenSettings, modelConfigured, onConnectGoogle, sessionsLoading = false, sessionsMessage, onReloadSessions, loadSessionPreview, nativeThumbnailSource, openingSession = false, images = [], onImagesChange, onImagesBusyChange, imageUpload, imagesBusy = false, purpose = "auto", onPurposeChange, preferenceScope }: HomePageProps & { preferenceScope: string }) {
+function HomeScreen({ preparingSubmission = false, submissionRecovery, state, dispatch, onCreate, onOpenSession, onDeleteSession, authUser, onSignOut, sessions, activeSessionId, onNewSession, onOpenSettings, modelConfigured, onConnectGoogle, sessionsLoading = false, sessionsMessage, onReloadSessions, loadSessionPreview, nativeThumbnailSource, openingSession = false, images = [], onImagesChange, onImagesBusyChange, imageUpload, imagesBusy = false, purpose = "auto", onPurposeChange, preferenceScope }: HomePageProps & { preferenceScope: string }) {
   const [exampleOpen, setExampleOpen] = useState(false);
   const exampleButton = useRef<HTMLButtonElement>(null);
   const exampleFocus = useRef<"opener" | "composer" | undefined>(undefined);
@@ -175,7 +177,7 @@ function HomeScreen({ state, dispatch, onCreate, onOpenSession, onDeleteSession,
     if (!writeCanvasFavorites(preferenceScope, next)) setNotice("当前浏览器无法保存收藏，本次使用仍可用。");
   };
   const closeExample = (returnToComposer = false) => { exampleFocus.current = returnToComposer ? "composer" : "opener"; setExampleOpen(false); };
-  const submit = (event: FormEvent<HTMLFormElement>) => { if (openingSession || imagesBusy || !state.intent.trim()) { event.preventDefault(); return; } onCreate(event); };
+  const submit = (event: FormEvent<HTMLFormElement>) => { if (openingSession || preparingSubmission || imagesBusy || !state.intent.trim()) { event.preventDefault(); return; } onCreate(event); };
 
   return <div className={`home-shell${menuOpen ? " home-menu-open" : ""}`}>
     <a className="skip-link" href="#home-main">跳转到主要内容</a>
@@ -205,17 +207,18 @@ function HomeScreen({ state, dispatch, onCreate, onOpenSession, onDeleteSession,
       <header className="home-topbar"><div className="home-breadcrumb"><button ref={menuButton} className="home-menu-toggle" type="button" aria-controls="home-sidebar" aria-expanded={menuOpen} aria-label={menuOpen ? "收起导航菜单" : "展开导航菜单"} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={20} /> : <Menu size={20} />}</button><span className="home-mobile-brand"><CanvasBrandIcon size={25} />Canvas</span><span className="home-desktop-breadcrumb">工作空间<span>/</span><strong>{viewLabels[view]}</strong></span></div><span className="home-account-label">{authUser === undefined ? "个人工作空间" : authUser.displayName}</span></header>
       {view !== "home" ? null : <section className="home-hero" aria-labelledby="home-title">
         <div className="home-intro"><h1 id="home-title">今天，想做点什么？</h1></div>
-        <form className="home-composer" onSubmit={submit} aria-busy={openingSession || imagesBusy}>
+        <form className="home-composer" onSubmit={submit} aria-busy={openingSession || imagesBusy || preparingSubmission}>
           <textarea ref={composer} required name="creation-prompt" autoComplete="off" rows={3} value={state.intent} disabled={openingSession} onChange={event => dispatch({ type: "setIntent", value: event.target.value })} onKeyDown={event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); if (!imagesBusy && !openingSession) event.currentTarget.form?.requestSubmit(); } }} placeholder="描述你的想法，或添加一张参考图…" aria-label="Creation prompt" />
           <div className="home-composer-toolbar">
             {onImagesChange === undefined ? <span /> : <GenerationImageAttachments images={images} onChange={onImagesChange} onBusyChange={onImagesBusyChange} upload={imageUpload} disabled={openingSession} pasteTargetRef={composer} compact locale="zh" />}
             {onPurposeChange === undefined ? null : <GenerationOutputControl value={purpose} onChange={onPurposeChange} disabled={openingSession || imagesBusy} compact locale="zh" />}
-            <button className="home-create" type="submit" disabled={!state.intent.trim() || openingSession || imagesBusy} aria-label="Create session" title="开始创建 · Ctrl / ⌘ + Enter" aria-keyshortcuts="Control+Enter Meta+Enter">{openingSession ? <LoaderCircle size={16} className="home-spinner" aria-hidden="true" /> : null}<span>{imagesBusy ? "准备图片…" : openingSession ? "正在打开…" : "开始创建"}</span><ArrowUpRight size={17} aria-hidden="true" /></button>
+            <button className="home-create" type="submit" disabled={!state.intent.trim() || openingSession || imagesBusy || preparingSubmission} aria-label="Create session" title="开始创建 · Ctrl / ⌘ + Enter" aria-keyshortcuts="Control+Enter Meta+Enter">{openingSession || preparingSubmission ? <LoaderCircle size={16} className="home-spinner" aria-hidden="true" /> : null}<span>{imagesBusy ? "准备图片…" : openingSession ? "正在打开…" : preparingSubmission ? "正在保留输入…" : "开始创建"}</span><ArrowUpRight size={17} aria-hidden="true" /></button>
           </div>
         </form>
         <div className="prompt-examples" aria-label="创作灵感">{examples.map(({ label, icon: Icon, prompt }) => <button type="button" key={label} disabled={openingSession} onClick={() => { dispatch({ type: "setIntent", value: prompt }); composer.current?.focus(); }}><Icon size={14} aria-hidden="true" />{label}</button>)}</div>
         <button ref={exampleButton} type="button" className={`home-example-entry${availableSessions.length > 0 ? " home-example-compact" : ""}`} disabled={openingSession} onClick={() => setExampleOpen(true)}><Smartphone size={22} aria-hidden="true" /><span><strong>先试试交互示例</strong><small>无需连接模型 · 体验跑步 App 原型</small></span><ArrowUpRight size={18} aria-hidden="true" /></button>
       </section>}
+      {submissionRecovery}
       <section className="home-recent" aria-labelledby="home-recent-title">
         <header><div><h2 id="home-recent-title">{normalizedQuery ? "搜索结果" : view === "home" ? "最近的画布" : viewLabels[view]}</h2><span className="home-catalog-count">{availableSessions.length}</span></div>{view !== "home" ? null : <button type="button" className="home-view-all" onClick={() => navigate("all")}>查看全部<ArrowRight size={15} aria-hidden="true" /></button>}</header>
         {view !== "favorites" ? null : <p className="home-library-description">收藏保存在此设备上，方便下次继续。</p>}
