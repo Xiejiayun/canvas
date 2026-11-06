@@ -79,16 +79,16 @@ it("keeps connection attempts inside their dialog session and locks the exact dr
     await opener.focus(); await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Model connection", exact: true });
     await dialog.waitFor();
-    expect(await dialog.evaluate(element => element.contains(document.activeElement))).toBe(true);
-    await opener.evaluate(element => element.focus());
-    expect(await dialog.evaluate(element => element.contains(document.activeElement))).toBe(true);
+    expect(await dialog.evaluate((element: HTMLElement) => element.contains(document.activeElement))).toBe(true);
+    await opener.evaluate((element: HTMLElement) => element.focus());
+    expect(await dialog.evaluate((element: HTMLElement) => element.contains(document.activeElement))).toBe(true);
     for (let index = 0; index < 18; index++) {
       await page.keyboard.press(index < 9 ? "Tab" : "Shift+Tab");
       // The browser's own controls may take focus; background page controls may not.
-      expect(await dialog.evaluate(element => document.activeElement === document.body || element.contains(document.activeElement))).toBe(true);
+      expect(await dialog.evaluate((element: HTMLElement) => document.activeElement === document.body || element.contains(document.activeElement))).toBe(true);
     }
     await page.keyboard.press("Escape"); await dialog.waitFor({ state: "detached" });
-    expect(await opener.evaluate(element => element === document.activeElement)).toBe(true);
+    expect(await opener.evaluate((element: HTMLElement) => element === document.activeElement)).toBe(true);
     await page.keyboard.press("Enter"); await dialog.waitFor();
     const chooseApi = async () => {
       const provider = page.getByLabel("Provider", { exact: false });
