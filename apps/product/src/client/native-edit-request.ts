@@ -1,6 +1,9 @@
 import { validateScopedNativeArtifactEdit } from "@societas/editable-artifact-contracts";
 import { isNativePrototype, type Prototype } from "./model";
 import type { CreateTaskInput } from "./lifecycle-api";
+import type { SubmissionRecoveryDraft } from "./submission-recovery-store";
+
+export interface NativeEditSubmissionAcknowledgement { retained: true }
 
 export interface NativeEditRequest {
   placementId: string;
@@ -10,6 +13,17 @@ export interface NativeEditRequest {
   scope: "document" | "page" | "selection";
   pageId?: string;
   objectIds: string[];
+}
+
+/** The readable recovery card and executable request describe the same saved source. */
+export function nativeEditSubmission(request: NativeEditRequest, target: Prototype | undefined, boardRevision: number | undefined, contextRevisionId: string | undefined, idempotencyKey: string): { input: CreateTaskInput; draft: SubmissionRecoveryDraft } {
+  const input = nativeEditTaskInput(request, target, boardRevision, contextRevisionId, idempotencyKey);
+  const pageId = input.selectionProjection.selectedPageId;
+  return { input, draft: { prompt: request.goal.trim(), images: [], artifactReferences: [],
+    target: { label: target!.title, boardElementId: request.placementId, artifactRevisionId: request.revisionId,
+      ...(pageId === undefined ? {} : { pageId }),
+    },
+  } };
 }
 
 /** Freeze the editor's saved revision and selection against an authoritative workspace read. */

@@ -33,7 +33,7 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     const adapter=createHttpProductAdapter({projectId:'project',boardId:'board'}),port=createNativeArtifactHttpPort('project','board'),store=createBrowserNativeDraftStore();window.nativeStore=store;
     const initial=createInitialWorkspaceState(workspaceSnapshotFromBody(${JSON.stringify(workspace())},'project'));initial.selection={nodeIds:[]};initial.viewport={x:90,y:100,zoom:.9};const noop=()=>{};
     function Test(){const[state,dispatch]=useReducer(workspaceReducer,initial),[view,setView]=useState('canvas'),[mount,setMount]=useState(0);window.currentState=state;window.dispatch=dispatch;window.remount=()=>setMount(value=>value+1);
-    const nativeArtifacts={scope:{actorId:'owner',projectId:'project',boardId:'board'},port,store,create:noop,edit:async request=>{if(window.failNativeEdit){window.failNativeEdit=false;throw new Error("Task transport failed");}window.nativeEditRequest=request;},saved:async receipt=>{const snapshot=await adapter.loadWorkspace();dispatch({type:'workspaceReconciled',snapshot,basePrototypes:state.prototypes,expectedSessionId:state.sessionId});}};
+    const nativeArtifacts={scope:{actorId:'owner',projectId:'project',boardId:'board'},port,store,create:noop,edit:async request=>{if(window.failNativeEdit){window.failNativeEdit=false;throw new Error("Task retention failed");}window.nativeEditRequest=request;if(window.missingNativeAcknowledgement){window.missingNativeAcknowledgement=false;return;}return {retained:true};},saved:async receipt=>{const snapshot=await adapter.loadWorkspace();dispatch({type:'workspaceReconciled',snapshot,basePrototypes:state.prototypes,expectedSessionId:state.sessionId});}};
     return React.createElement(WorkspaceShell,{key:state.sessionId+':'+mount,state,operator:initialOperatorState,nativeArtifacts,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{read:true,edit:true,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(document.getElementById('root')).render(React.createElement(Test));`;
   const cacheRoot = resolve(root, "node_modules/.cache/native-host-tests"); mkdirSync(cacheRoot, { recursive: true }); const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
   onTestFinished(() => { if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory."); rmSync(cacheDir, { recursive: true, force: true }); });
@@ -246,6 +246,12 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     await page.getByLabel("页面名称", { exact: true }).fill("Page saved before AI");
     await page.getByLabel("AI 编辑范围", { exact: true }).selectOption("page");
     await page.getByLabel("AI 编辑要求", { exact: true }).fill("Change the page background");
+    await page.evaluate("window.missingNativeAcknowledgement=true");
+    await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "尚未确认原请求已保留" }).waitFor();
+    expect(await page.locator(".native-artifact-host").isVisible()).toBe(true);
+    expect(await page.getByLabel("AI 编辑要求", { exact: true }).inputValue()).toBe("Change the page background");
+    expect(await page.getByLabel("AI 编辑范围", { exact: true }).inputValue()).toBe("page");
     await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
     await page.waitForFunction("window.nativeEditRequest?.artifactId==='poster'");
     expect(await page.evaluate("window.nativeEditRequest")).toMatchObject({ artifactId: "poster", placementId: "P", revisionId: "r3", scope: "page", pageId: "page-1", objectIds: [], goal: "Change the page background" });
@@ -268,8 +274,8 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     await page.screenshot({ path: resolve(output, "scene-ai-save-unconfirmed.png") });
     await page.evaluate("window.failNativeEdit=true");
     await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
-    await page.getByRole("alert").filter({ hasText: "Task transport failed" }).waitFor();
-    expect(await page.getByRole("alert").innerText()).toContain("提交前的编辑已保存，本机恢复点仍保留。AI 任务尚未确认");
+    await page.getByRole("alert").filter({ hasText: "Task retention failed" }).waitFor();
+    expect(await page.getByRole("alert").innerText()).toContain("提交前的编辑已保存，本机恢复点仍保留。尚未确认 AI 请求已保留");
     expect(await page.getByLabel("AI 编辑要求", { exact: true }).inputValue()).toBe("Move this selected object");
     await page.screenshot({ path: resolve(output, "scene-ai-task-unconfirmed.png") });
     await page.setViewportSize({ width: 540, height: 900 });

@@ -13,7 +13,7 @@ import { nextClientId } from "./client-id";
 import { createBoardHistoryApi, type BoardHistoryEntry } from "./board-history";
 import { createDesktopResourceLibraryApi, createResourceLibraryApi, type ResourceAction } from "./resource-library";
 import type { AuthUser } from "./auth-client";
-import { createLifecycleApi, LifecycleApiError, type AgentTask, type CandidateSet, type CreateTaskInput, type DurableTaskAttempt, type LifecycleApi } from "./lifecycle-api";
+import { createLifecycleApi, LifecycleApiError, type AgentTask, type CandidateSet, type CreateTaskInput, type LifecycleApi } from "./lifecycle-api";
 import { createRendererSpikeSnapshot, normalizeWorkspaceSnapshot, generationPlaceholderForKind, isHtmlPrototype, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type EntryRequest, type GenerationProgressUpdate, type Prototype, type WorkspaceSnapshot } from "./model";
 import { initialOperatorState, operatorReducer } from "./operator-state";
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, ProductApiError, type ArtifactRestoreResult, type ProductAdapter } from "./product-adapter";
@@ -36,7 +36,7 @@ import { createBrowserNativeDraftStore, createDesktopNativeDraftStore } from "./
 import { createDesktopNativeArtifactPort, type NativeArtifactWorkspace } from "./native-artifact-workspace";
 import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, NativeArtifactDocument } from "@societas/editable-artifact-contracts";
 import type { SceneToPosterAttempt } from "./scene-to-poster";
-import { nativeEditTaskInput, type NativeEditRequest } from "./native-edit-request";
+import { nativeEditSubmission, type NativeEditRequest } from "./native-edit-request";
 import { createCandidateApplyAttempt } from "./candidate-apply-attempt";
 import { variantGenerationUnavailableReason, variantSourceStillCurrent } from "./variant-generation";
 import { useHomeSubmissionRecovery, type HomeRecoveryCallbacks } from "./use-home-submission-recovery";
@@ -251,7 +251,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const resourceMutationLock = useRef<string | undefined>(undefined);
   const nativeCreateAttempts = useRef(new Map<string, { mutation: ArtifactPlacementMutation; receipt?: ArtifactPlacementMutationResult }>());
   const sceneToPosterAttempts = useRef(new Map<string, SceneToPosterAttempt>());
-  const nativeEditAttempts = useRef(new Map<string, { boardId: string; input: CreateTaskInput; created?: DurableTaskAttempt }>());
+  const nativeEditAttempts = useRef(new Map<string, ReturnType<typeof nativeEditSubmission>>());
   const resourceMutationPending = resourceMutationSession === state.sessionId;
   const recoveryWorkspace = useRef(state);
   const resumingGenerations = useRef(new Set<string>());
@@ -1765,8 +1765,9 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     port: nativePort,
     saved: refreshNative,
     ...(usesWebCanvases ? { async edit(request: NativeEditRequest) {
-      if (effectiveWorkspaceAccess?.capabilities.edit !== true || state.boardId === undefined || resourceMutationLock.current === state.sessionId || state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0) throw new Error("请等待画布同步完成，再请求 AI 编辑。");
-      const sessionId = state.sessionId, navigation = canvasNavigationRequest.current, key = JSON.stringify([sessionId, request]);
+      if (!webSubmissionCanEdit || accountActorId === undefined || state.projectId === undefined || state.boardId === undefined || resourceMutationLock.current === state.sessionId || state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0) throw new Error("请等待画布同步完成，再请求 AI 编辑。");
+      const sessionId = state.sessionId, navigation = canvasNavigationRequest.current, key = JSON.stringify([accountActorId, sessionId, request]);
+      const scope = { actorId: accountActorId, projectId: state.projectId, boardId: state.boardId };
       resourceMutationLock.current = sessionId; setResourceMutationSession(sessionId);
       try {
         let attempt = nativeEditAttempts.current.get(key);
@@ -1774,17 +1775,14 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
           const snapshot = await adapter.loadWorkspace();
           if (snapshot.projectId !== state.projectId || snapshot.boardId !== state.boardId || recoveryWorkspace.current.sessionId !== sessionId) throw new Error("画布已切换，请重新打开目标文档。");
           const target = snapshot.prototypes.find(prototype => prototype.id === request.placementId);
-          attempt = { boardId: snapshot.boardId, input: nativeEditTaskInput(request, target, snapshot.boardRevision, snapshot.contextRevisionId, nextClientId("native-edit")) };
+          attempt = nativeEditSubmission(request, target, snapshot.boardRevision, snapshot.contextRevisionId, nextClientId("native-edit"));
           nativeEditAttempts.current.set(key, attempt);
           dispatch({ type: "workspaceReconciled", snapshot, basePrototypes: state.prototypes, expectedSessionId: sessionId });
         }
-        dispatchOperator({ type: "context", boardId: attempt.boardId });
-        dispatchOperator({ type: "busy", action: "create" });
-        const created = attempt.created ??= await lifecycleApi.createTask(attempt.boardId, attempt.input);
-        if (navigation !== canvasNavigationRequest.current || recoveryWorkspace.current.sessionId !== sessionId) throw new Error("任务已提交，但画布已切换。请返回原画布查看。");
-        dispatch({ type: "conversationAdded", entry: { id: nextClientId("conversation"), role: "user", text: request.goal, createdAt: new Date().toISOString() } });
-        dispatchOperator({ type: "taskLoaded", taskAttempt: created });
-        void monitorTask(attempt.boardId, created.task.task.id).catch(error => { if (navigation === canvasNavigationRequest.current) rejectLifecycle(error); });
+        if (navigation !== canvasNavigationRequest.current || recoveryWorkspace.current.sessionId !== sessionId) throw new Error("画布已切换，请返回原画布继续提交。");
+        const acknowledgement = await agentRecovery.start(attempt.input, attempt.draft, scope);
+        if (acknowledgement?.retained !== true) throw new Error("正在保留另一项提交，请稍后重试。原编辑要求仍保留。");
+        return acknowledgement;
       } catch (error) { rejectLifecycle(error); throw error; }
       finally { if (resourceMutationLock.current === sessionId) resourceMutationLock.current = undefined; setResourceMutationSession(current => current === sessionId ? undefined : current); }
     } } : {}),

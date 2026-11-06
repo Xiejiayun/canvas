@@ -7,7 +7,7 @@ import type { NativeArtifactPort } from "./native-artifact-api";
 import type { NativeDraftScope, NativeDraftStore } from "./native-artifact-drafts";
 import { NativeArtifactSession, StaleNativeSessionError, type NativeCheckpointContext } from "./native-artifact-session";
 import type { ResourceSource } from "./resource-library";
-import type { NativeEditRequest } from "./native-edit-request";
+import type { NativeEditRequest, NativeEditSubmissionAcknowledgement } from "./native-edit-request";
 import { NativeArtifactExportPanel } from "./NativeArtifactExportPanel";
 import { NativeUserReviewPanel } from "./NativeUserReviewPanel";
 import "./native-artifact-host.css";
@@ -27,7 +27,7 @@ export interface NativeArtifactHostProps {
   onSaved(receipt: ArtifactPlacementMutationResult, document: NativeArtifactDocument): Promise<void> | void;
   onDirtyChange?(dirty: boolean): void;
   onCreatePosterFromScene?(source: ResourceSource): Promise<void>;
-  onNativeEdit?(request: NativeEditRequest): Promise<void>;
+  onNativeEdit?(request: NativeEditRequest): Promise<NativeEditSubmissionAcknowledgement>;
   onClose(): void;
 }
 /** A single active editor overlays Canvas; React Flow's viewport remains mounted underneath. */
@@ -161,19 +161,19 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
       await handle.flushDraft();
       if (checkpointState.current?.revisionId !== session.currentRevisionId || checkpointState.current.dirty) throw new Error("仍有未保存的编辑，请完成保存后再请求 AI 编辑。");
       stage = "submit";
-      await props.onNativeEdit({ placementId: props.target.placementId, artifactId: props.target.artifactId, revisionId: session.currentRevisionId, goal, scope: capturedScope,
+      const acknowledgement = await props.onNativeEdit({ placementId: props.target.placementId, artifactId: props.target.artifactId, revisionId: session.currentRevisionId, goal, scope: capturedScope,
         ...(document.kind === "poster" && capturedScope !== "document" && capturedSelection.pageId !== undefined ? { pageId: capturedSelection.pageId } : {}), objectIds: capturedScope === "selection" ? capturedSelection.objectIds : [] });
+      if (acknowledgement?.retained !== true) throw new Error("尚未确认原请求已保留，请保持要求和范围不变后重试。");
       stage = "cleanup";
       // The captured edits now belong to a durable revision. A clean recovery
       // package must not conflict when the reviewed candidate advances this pin.
       await session.discardRecovery(); session.close(); latest.current.onClose();
     } catch (reason) {
       const detail = reason instanceof Error ? reason.message : String(reason);
-      // A lost response cannot tell us whether the task was admitted. The App
-      // retains its exact attempt for a retry in this editor; do not claim failure
-      // or suggest a reload that would discard that in-memory identity.
+      // A saved document is not an acknowledgement that the AI request was
+      // retained. Keep the editor and its input until that separate step succeeds.
       setError(stage === "submit"
-        ? `提交前的编辑已保存，本机恢复点仍保留。AI 任务尚未确认；请按错误提示处理后，保持要求和范围不变，在当前编辑器内再次提交。${detail}`
+        ? `提交前的编辑已保存，本机恢复点仍保留。尚未确认 AI 请求已保留；请按错误提示处理后重试。如已有保留的提交，请继续原提交。${detail}`
         : stage === "save" ? `未能确认保存完成，本次未发送 AI 请求。请保留编辑器并重试。${detail}` : detail);
     }
     finally { setBusy(false); }

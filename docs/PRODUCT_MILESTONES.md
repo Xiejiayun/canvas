@@ -5,7 +5,43 @@ source does not establish that it is deployed or that users accept its results.
 Each milestone must pass the local CI gate and be reviewed before its PR is
 merged to `main`. Production publication is a separate operation.
 
-## Retain submissions and recover their original results (implementation in validation)
+## Retain native editor AI submissions across reload (implementation in validation)
+
+Web Poster and Scene editors save their current document, then retain the exact
+AI request in the existing browser submission store before closing. The request
+pins its account, project, placement, saved document revision, board/context
+revision and document/page/object scope. The readable recovery card names the
+original document and scope; whole-document edits are not labeled canvas layout.
+
+Storage failure or a missing retained acknowledgement keeps the editor, goal and
+scope available. Once retained, admission or observation errors belong to that
+record. Reloading uses its original request identity until admission is confirmed,
+then only reads the admitted task. A late source read cannot adopt a different
+account or canvas for submission. Native document draft recovery remains separate;
+clearing browser site data does not preserve locally retained requests.
+
+Acceptance covers missing acknowledgements and storage failures, plus actual
+App/HTTP/PostgreSQL Scene selection and Poster page/document requests. The real
+harness loses a response after admission, restarts the runtime and reloads the
+browser, replays the exact request, interrupts event reads, and recovers by
+keyboard at 540px without additional model execution. Model responses and identity
+are controlled fixtures; this does not establish live inference or human
+acceptance. Complete clean-source and actual-merge CI gates remain required.
+Desktop native AI editing and cross-device request recovery are outside this
+milestone.
+
+### Preserve accurate desktop save status (implementation in validation)
+
+The source gate for `c6a0fa7` passed the Web native submission acceptance but
+failed after an offline desktop restart: the restored editor was available,
+while the saved Canvas incorrectly remained labeled unsaved. SQLite returned
+the same snapshot with board metadata in a different object-property order.
+The renderer now uses the existing order-independent content comparison when
+acknowledging desktop saves. A newer local edit still remains unsaved when an
+older receipt arrives. Regression tests reproduce the property-order failure
+before the correction; complete source and actual-merge CI remain required.
+
+## Retain submissions and recover their original results (merged)
 
 Web Home, Canvas creation and Agent edits retain the complete prepared request
 before clearing its input. Recovery preserves the original scope, images,
@@ -45,9 +81,9 @@ identities survive the round trip. The rebuilt Electron native and submission
 recovery suites, seven focused desktop generation tests, Product typecheck and
 changed-code lint pass on the correction. Complete source and actual-merge CI
 remain required.
-Desktop Home
-same-content deduplication, native-editor submission retention across reload,
-and cross-device recovery remain separate work. These checks establish recovery
+Desktop Home same-content deduplication and cross-device recovery remain
+separate work; native-editor submission retention is tracked above.
+These checks establish recovery
 behavior, not live model quality or user acceptance.
 
 ## Preserve chat input until an intentional, available submission (implementation in validation)

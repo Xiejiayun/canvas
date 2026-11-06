@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createBlankPrototype, createMobilePrototype, type WorkspaceSnapshot } from "./model";
+import { desktopSessionSnapshot } from "./desktop-session-snapshot";
 import { AUTOMATIC_LAYOUT_MAX_ROW_WIDTH, canReloadFailedInitialGeneration, createInitialWorkspaceState, nextAutomaticPrototypeAnchor, prototypeMutationTarget, workspaceReducer, type WorkspaceState } from "./workspace-state";
 
 function mutationTargetFor(state: WorkspaceState, prototypeId = state.selection.prototypeId) {
@@ -30,6 +31,33 @@ function durableSnapshot(): WorkspaceSnapshot {
 }
 
 describe("workspace reducer", () => {
+  it("marks a desktop snapshot saved when SQLite returns the same content with a different property order", () => {
+    const initial = createInitialWorkspaceState({ ...durableSnapshot(), boardId: "local-board", boardRevision: 3 });
+    const baseSnapshot = desktopSessionSnapshot(initial);
+    const { boardId, boardRevision, ...fields } = baseSnapshot;
+    const saved: WorkspaceSnapshot = { ...fields, boardId, boardRevision,
+      prototypes: fields.prototypes.map(({ id, ...prototype }) => ({ ...prototype, id })),
+    };
+    expect(saved).toEqual(baseSnapshot);
+    expect(JSON.stringify(saved)).not.toBe(JSON.stringify(baseSnapshot));
+    const result = workspaceReducer({ ...initial, syncStatus: "local", hasLocalOnlyChanges: true }, {
+      type: "desktopSnapshotSaved", snapshot: saved, baseSnapshot, expectedSessionId: initial.sessionId,
+    });
+    expect(result.syncStatus).toBe("saved");
+    expect(result.hasLocalOnlyChanges).toBe(false);
+    expect(desktopSessionSnapshot(result)).toEqual(baseSnapshot);
+  });
+
+  it("keeps a newer desktop edit unsaved when an older save receipt arrives", () => {
+    const initial = createInitialWorkspaceState({ ...durableSnapshot(), boardId: "local-board", boardRevision: 3 });
+    const baseSnapshot = desktopSessionSnapshot(initial);
+    const editing = { ...initial, projectName: "New unsaved title", hasLocalOnlyChanges: true };
+    const result = workspaceReducer(editing, { type: "desktopSnapshotSaved", snapshot: baseSnapshot, baseSnapshot, expectedSessionId: initial.sessionId });
+    expect(result.projectName).toBe("New unsaved title");
+    expect(result.syncStatus).toBe("local");
+    expect(result.hasLocalOnlyChanges).toBe(true);
+  });
+
   it("ignores a retained-generation snapshot superseded while its read was pending", () => {
     const original = { ...durableSnapshot(), boardId: "board-1", boardRevision: 8, contextRevisionId: "context-8" };
     const initial = createInitialWorkspaceState(original);

@@ -31,7 +31,7 @@ export function SubmissionRecoveryPanel({ records, runningIds, waitingIds, disab
       const selection = original?.currentPrototype !== null && typeof original?.currentPrototype === "object" ? original.currentPrototype as Record<string, unknown> : undefined;
       const agentInput = agent && typeof record.request.input === "object" && record.request.input !== null ? record.request.input as Record<string, unknown> : undefined;
       const agentIntent = typeof agentInput?.structuredIntent === "object" && agentInput.structuredIntent !== null ? agentInput.structuredIntent as Record<string, unknown> : undefined;
-      const agentScope = agentIntent?.scope === "prototype" ? "作品" : agentIntent?.scope === "page" ? "页面" : agentIntent?.scope === "selection" ? "所选对象" : "画布布局";
+      const agentScope = agentIntent?.scope === "prototype" ? "作品" : agentIntent?.scope === "document" ? "整个文档" : agentIntent?.scope === "page" ? "页面" : agentIntent?.scope === "selection" ? "所选对象" : "画布布局";
       const target = agent ? record.draft.target : undefined;
       return <article key={record.id} aria-label={`保留的提交：${record.draft.prompt}`}>
         <p className="submission-recovery-prompt">{record.draft.prompt}</p>
