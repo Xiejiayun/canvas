@@ -153,7 +153,9 @@ describe('declarative quality assets', () => {
         expect(new Set(data.filter((_, i) => i % 4 === 2))).toEqual(new Set([255]));
       } else {
         expect(new Set(data.filter((_, i) => i % 4 === 0)).size).toBeGreaterThan(5);
-        expect(Math.min(...data.filter((_, i) => i % 4 === 0))).toBeGreaterThan(220);
+        // Wood grain and fabric gaps now deliberately modulate albedo more than
+        // the nearly white leather map; no preset becomes an opaque black mask.
+        expect(Math.min(...data.filter((_, i) => i % 4 === 0))).toBeGreaterThan(image.name.startsWith('weave') ? 80 : image.name.startsWith('wood') ? 180 : 220);
       }
     }
     expect(result.bytes.length).toBeLessThan(2 * 1024 * 1024);
@@ -177,6 +179,41 @@ describe('declarative quality assets', () => {
     expect(changed.scene.nodes[shade[0]]).toEqual(document.scene.nodes[shade[0]]);
     expect(changed.scene.nodes[base[0]]!.transform.position).toEqual([1, 0, 0]);
     expect(inspectGlb(compiled.bytes).nodes).toHaveLength(3);
+  });
+
+  it('avoids a dominant repeated stripe in generated wood grain', () => {
+    const { json, binary } = parseGlb(compileQualityAsset({ name: 'Walnut sample', parts: [{ key: 'wood', geometry: rounded, material: { preset: 'walnut' } }] }).bytes);
+    const image = (json.images as { name: string; bufferView: number }[]).find(image => image.name === 'wood color')!;
+    const view = (json.bufferViews as BufferView[])[image.bufferView]!, data = pixels(binary.subarray(view.byteOffset, view.byteOffset + view.byteLength));
+    // The failed render's grain put >95% of row variation in one frequency.
+    // This guards that concrete banding defect; it does not certify aesthetics.
+    for (const row of [32, 96, 160, 224]) {
+      const values = Array.from({ length: 256 }, (_, x) => data[(row * 256 + x) * 4]!);
+      const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+      const powers = Array.from({ length: 128 }, (_, offset) => {
+        const frequency = offset + 1; let real = 0, imaginary = 0;
+        values.forEach((value, x) => { const phase = 2 * Math.PI * frequency * x / values.length; real += (value - mean) * Math.cos(phase); imaginary += (value - mean) * Math.sin(phase); });
+        return real * real + imaginary * imaginary;
+      });
+      expect(Math.max(...powers) / powers.reduce((sum, power) => sum + power, 0)).toBeLessThan(0.6);
+    }
+  });
+
+  it('retains woven albedo contrast when the embedded texture is minified', () => {
+    const { json, binary } = parseGlb(compileQualityAsset({ name: 'Fabric sample', parts: [{ key: 'fabric', geometry: rounded, material: { preset: 'linen' } }] }).bytes);
+    const image = (json.images as { name: string; bufferView: number }[]).find(image => image.name === 'weave color')!;
+    const view = (json.bufferViews as BufferView[])[image.bufferView]!, data = pixels(binary.subarray(view.byteOffset, view.byteOffset + view.byteLength));
+    // Approximate a 4x mip level independently. The earlier map's standard
+    // deviation fell to ~1.6/255, erasing fabric contrast in the fitted view.
+    const samples: number[] = [];
+    for (let y = 0; y < 256; y += 4) for (let x = 0; x < 256; x += 4) {
+      let sum = 0;
+      for (let row = y; row < y + 4; row++) for (let column = x; column < x + 4; column++) sum += data[(row * 256 + column) * 4]!;
+      samples.push(sum / 16);
+    }
+    const mean = samples.reduce((sum, value) => sum + value, 0) / samples.length;
+    const deviation = Math.sqrt(samples.reduce((sum, value) => sum + (value - mean) ** 2, 0) / samples.length);
+    expect(deviation).toBeGreaterThan(8);
   });
 
   it.each([

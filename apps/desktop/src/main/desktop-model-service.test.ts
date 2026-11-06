@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DesktopModelService } from "./desktop-model-service";
 import { ModelSettingsStore, type CredentialCipher } from "./model-settings";
 import { AccountModelClient } from "./account-model-client";
+import { DesktopCopilotService } from "./desktop-copilot-service";
 import { generateDemoPrototype } from "@societas/prototype-artifacts";
 import type { HtmlAppInspector } from "@societas/product-runtime";
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
@@ -24,6 +25,40 @@ const referenceImage = { revisionId: "image-revision", name: "Design reference",
 afterEach(() => directories.splice(0).forEach((directory) => rmSync(directory, { force: true, recursive: true })));
 
 describe("DesktopModelService", () => {
+  it.each(["openai", "github-copilot"] as const)("pins the original account %s selection without silently choosing a local model", async (source) => {
+    const directory = mkdtempSync(join(tmpdir(), "canvas-account-model-binding-")); directories.push(directory);
+    const settings = new ModelSettingsStore(directory, cipher);
+    settings.save({ protocol: "openai-responses", baseUrl: "https://local.example/v1", model: "local-model", timeoutMs: 30_000 });
+    settings.setAccountSource(true, source === "github-copilot" ? "github-copilot" : undefined);
+    let actor = "original-actor", outage = false, version = 7, generated = 0;
+    const calls: unknown[] = [];
+    const updatedAt = "2026-11-06T00:00:00.000Z";
+    const fetcher: typeof fetch = async (url, init) => {
+      if (outage) return new Response(null, { status: 503 });
+      if (String(url).endsWith("/github-copilot")) return Response.json({ enabled: true, connection: { selected: source === "github-copilot", authorized: true, version, model: "original-model", timeoutMs: 30_000, updatedAt } });
+      if (String(url).endsWith("/model-connection")) return Response.json({ connection: { protocol: "openai-responses", baseUrl: "https://account-model.example/v1", model: "original-model", timeoutMs: 30_000, version, updatedAt, verifiedAt: updatedAt, hasApiKey: true } });
+      generated++; calls.push(JSON.parse(String(init?.body)));
+      return Response.json({ document: generateDemoPrototype({ kind: "diagram", prototypeId: "bound", intent: "Flow", now: updatedAt }), providerId: "account" });
+    };
+    const account = new AccountModelClient("https://canvas.example.com", async () => "google-fixture-token", fetcher, () => actor);
+    const copilot = new DesktopCopilotService("https://canvas.example.com", async () => "google-fixture-token", settings, async () => undefined, fetcher, () => actor);
+    const service = new DesktopModelService(settings, async () => { throw new Error("A local model must not run"); }, account, copilot);
+    const binding = await service.captureGenerationBinding();
+    expect(binding).toMatchObject({ source: "account", actorId: actor, connection: { source, version: 7, model: "original-model" } });
+    await service.validateGenerationBinding(binding);
+    await service.generatePrototype({ intent: "Flow", prototypeId: "bound", artifactKind: "diagram" }, undefined, undefined, undefined, binding);
+    expect(calls[0]).toMatchObject({ expectedConnection: binding.connection });
+    expect(generated).toBe(1);
+    version++;
+    await expect(service.validateGenerationBinding(binding)).rejects.toThrow(/original model connection changed/);
+    outage = true;
+    await expect(service.captureGenerationBinding()).rejects.toThrow();
+    expect(settings.usesAccountSource()).toBe(true);
+    actor = "different-actor";
+    expect(() => service.assertGenerationBinding(binding)).toThrow(/account changed/);
+    expect(generated).toBe(1);
+  });
+
   it("reviews local HTML generation through the injected desktop inspector and publishes review progress", async () => {
     const directory = mkdtempSync(join(tmpdir(), "canvas-model-inspection-")); directories.push(directory);
     const settings = new ModelSettingsStore(directory, cipher);

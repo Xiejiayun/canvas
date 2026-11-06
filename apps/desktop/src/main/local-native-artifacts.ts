@@ -116,12 +116,12 @@ export class LocalNativeArtifacts {
     this.resources.attachRevisionManifest(sessionId, artifact.artifactId, revision.revisionId, collectArtifactResourceRefs(revision.document), this.#bindings(revision.document, bindings));
   }
 
-  async mutate(input: { sessionId: string; mutation: ArtifactPlacementMutation }): Promise<ArtifactPlacementMutationResult> {
+  async mutate(input: { sessionId: string; mutation: ArtifactPlacementMutation }, transaction?: { beforeWrite(): void; afterWrite(): void }): Promise<ArtifactPlacementMutationResult> {
     const sessionId = id(input.sessionId), mutation = parseArtifactPlacementMutation(input.mutation), initial = this.#session(sessionId);
     const semantic = Object.fromEntries(Object.entries(mutation).filter(([key]) => key !== "clientTimestamp"));
     const requestHash = hash({ projectId: initial.project_id, mutation: semantic });
     const replay = this.#receipt(sessionId, mutation.mutationId, requestHash);
-    if (replay) return replay;
+    if (replay && transaction === undefined) return replay;
     const artifactId = "target" in mutation ? mutation.target.artifactId : mutation.operation === "create" ? mutation.document.prototypeId : mutation.source.artifactId;
     let admissionDocument: NativeArtifactDocument | undefined;
     let admissionBindings: ArtifactResourceBinding[] = [];
@@ -132,7 +132,7 @@ export class LocalNativeArtifacts {
       const source = this.#revision(initial.project_id, artifactId, revisionId);
       admissionDocument = native(source.document); admissionBindings = this.#inherited(source);
     }
-    if (admissionDocument) {
+    if (admissionDocument && replay === undefined) {
       if (admissionDocument.kind === "poster") await validatePosterResourceOriginSources(admissionDocument, async source => this.#revision(initial.project_id, source.artifactId, source.revisionId));
       const bindings = this.#bindings(admissionDocument, admissionBindings);
       await admitNativeArtifactResources(admissionDocument, async resource => {
@@ -144,10 +144,11 @@ export class LocalNativeArtifacts {
     // No SQLite transaction spans await. A different window may have saved/archived during admission.
     this.database.exec("BEGIN IMMEDIATE");
     try {
+      transaction?.beforeWrite();
       const current = this.#session(sessionId);
       if (current.project_id !== initial.project_id || current.account_id !== initial.account_id) throw new Error("Local workspace identity changed during resource admission.");
       const accepted = this.#receipt(sessionId, mutation.mutationId, requestHash);
-      if (accepted) { this.database.exec("COMMIT"); return accepted; }
+      if (accepted) { transaction?.afterWrite(); this.database.exec("COMMIT"); return accepted; }
       if (admissionDocument) for (const binding of this.#bindings(admissionDocument, admissionBindings)) {
         this.resources.readResource({ sessionId, ...binding });
       }
@@ -248,6 +249,7 @@ export class LocalNativeArtifacts {
         transactionId: changed ? randomUUID() : null, boardRevision: board.board_revision, placement: row && !row.removed ? JSON.parse(row.element_json) as Placement : null,
         ...(artifact ? { artifact } : {}), ...(revision ? { revision } : {}), ...(forkedFrom ? { forkedFrom } : {}) };
       this.database.prepare("INSERT INTO desktop_native_mutation VALUES (?, ?, ?, ?)").run(sessionId, mutation.mutationId, requestHash, JSON.stringify(result));
+      transaction?.afterWrite();
       this.database.exec("COMMIT"); return result;
     } catch (error) { this.database.exec("ROLLBACK"); throw error; }
   }

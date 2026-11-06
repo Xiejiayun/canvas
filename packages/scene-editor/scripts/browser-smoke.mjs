@@ -10,14 +10,16 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..'), workspace =
 const require = createRequire(import.meta.url), {chromium} = require('playwright');
 assert.equal(require('playwright/package.json').version, '1.61.1');
 const output = resolve(workspace, 'output/scene-editor-browser'); await mkdir(output, {recursive: true});
-const server = await createServer({root, configFile: false, plugins: [{name: 'compiled-editor-under-test', enforce: 'pre', resolveId(source, importer) {if (source === '../src/index.js' && importer?.replaceAll('\\', '/').endsWith('/test/browser-harness.tsx')) return resolve(root, 'dist/entry.js');}}], server: {port: 4183, strictPort: true, host: '127.0.0.1', fs: {allow: [workspace]}}}); await server.listen();
+const server = await createServer({root, configFile: false, plugins: [{name: 'compiled-editor-under-test', enforce: 'pre', resolveId(source, importer) {if (source === '../src/index.js' && importer?.replaceAll('\\', '/').endsWith('/test/browser-harness.tsx')) return resolve(root, 'dist/entry.js');}}], server: {port: 4183, host: '127.0.0.1', fs: {allow: [workspace]}}}); await server.listen();
+const address = server.httpServer.address(); assert.ok(address && typeof address !== 'string');
+const baseURL = `http://127.0.0.1:${address.port}`;
 const browser = await chromium.launch({headless: true, args: ['--use-angle=swiftshader-webgl', '--enable-unsafe-swiftshader']});
 const page = await browser.newPage({viewport: {width: 1440, height: 1000}}), errors = [];
 page.on('pageerror', error => errors.push(error.message)); page.on('console', message => {if (message.type() === 'error') errors.push(message.text());});
 const ready = async () => {await page.getByTestId('scene-editor').waitFor({timeout: 60000}); await page.locator('.viewport canvas').waitFor({timeout: 60000});};
 const switchPlacement = async id => {await page.getByTestId(`placement-${id}`).click(); await page.waitForFunction(id => globalThis.sceneBrowserTest.value().revisionId === globalThis.sceneBrowserTest.values[id].revisionId, id); await ready();};
 try {
-  await page.goto('http://127.0.0.1:4183/test/browser.html'); await ready();
+  await page.goto(`${baseURL}/test/browser.html`); await ready();
   const node = await page.evaluate(() => Object.entries(globalThis.sceneBrowserTest.value().content.scene.nodes).find(([, node]) => node.kind === 'primitive'));
   assert.ok(node); await page.getByRole('button', {name: `选择 ${node[1].name}`, exact: true}).click();
   const name = page.getByLabel('对象名称', {exact: true});
@@ -72,7 +74,7 @@ try {
   for (let i = 0; i < 4; i++) await switchPlacement(i % 2);
   await page.screenshot({path: resolve(output, 'editor-after-roundtrip.png')});
   const modelingChecks = await runModelingChecks(page, output);
-  const viewportChecks = await runViewportChecks(browser, 'http://127.0.0.1:4183', output);
+  const viewportChecks = await runViewportChecks(browser, baseURL, output);
   assert.deepEqual(errors, []); assert.equal(await page.getByTestId('host-error').textContent(), '');
   await writeFile(resolve(output, 'report.json'), JSON.stringify({browser: await browser.version(), playwright: '1.61.1', errors, files: (await page.evaluate(() => globalThis.sceneBrowserTest.downloads)).map(({base64, ...file}) => ({...file, bytes: Buffer.from(base64, 'base64').length})), checks: ['real WebGL2 scene','Chinese fields and IME guard','property persistence/CAS','undo ownership','placement isolation','offline pending GLB recovery','PNG/GLB/native ZIP export and native reimport','read-only preview close/reopen','compact side panels','rapid placement switching', ...modelingChecks, ...viewportChecks]}, null, 2));
   console.log(`Scene native browser smoke passed; ${downloads.length} exports; no console/page errors`);

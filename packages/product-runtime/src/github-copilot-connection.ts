@@ -296,9 +296,10 @@ export class GitHubCopilotConnectionService {
     } };
   }
 
-  async resolveProvider(actorId: string): Promise<PrototypeGenerationProvider | undefined> {
+  async resolveProvider(actorId: string, expected?: { version: number; model: string; timeoutMs: number; updatedAt: string }): Promise<PrototypeGenerationProvider | undefined> {
     const current = await this.#store.get(this.#tenantId, actorId);
     if (current?.selected !== true) return undefined;
+    if (expected !== undefined && (current.version !== expected.version || current.model !== expected.model || current.timeoutMs !== expected.timeoutMs || current.updatedAt !== expected.updatedAt)) throw new Error("The original GitHub Copilot model connection changed.");
     return inspectedHtmlGenerationProvider(this.#sdk.createProvider({
       ...(this.#htmlAppInspector === undefined ? {} : { htmlAppInspector: this.#htmlAppInspector }),
       tokenProvider: async () => {

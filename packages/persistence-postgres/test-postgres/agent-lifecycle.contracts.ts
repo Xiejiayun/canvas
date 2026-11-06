@@ -497,6 +497,42 @@ export function registerAgentLifecycleContracts(harness: PostgresContractHarness
     });
   });
 
+  for (const scenario of [
+    { id: "AL09B", name: "created", pollOffset: -1, queueOffset: 0 },
+    { id: "AL09C", name: "queued", pollOffset: 10, queueOffset: 20 },
+  ]) {
+    test(`[${scenario.id}] a task ${scenario.name} after the poll timestamp stays queued until the next eligible poll`, async () => {
+      await harness.withDatabase(async ({ lifecycleFacade, pool }) => {
+        const input = createQueuedTaskInput(`task-${scenario.id.toLowerCase()}`);
+        const createdAt = Date.parse(input.task.createdAt);
+        input.queuedAt = new Date(createdAt + scenario.queueOffset).toISOString();
+        input.outboxEvent.createdAt = input.queuedAt;
+        const early = claimInput(`${scenario.id}-early`, new Date(createdAt + scenario.pollOffset).toISOString());
+        // The worker samples its clock before the SQL selection sees new commits.
+        await lifecycleFacade.createQueuedTask(input);
+        const before = await lifecycleFacade.getCurrentTaskAttempt(input.task.id);
+        const beforeCounts = await counts(pool);
+
+        assert.deepEqual(await lifecycleFacade.claimOrReclaim(early), { claimed: false });
+        assert.deepEqual(await lifecycleFacade.getCurrentTaskAttempt(input.task.id), before);
+        assert.deepEqual(await counts(pool), beforeCounts, "Deferring a future queue timestamp must not emit events or mutate state.");
+
+        const next = await lifecycleFacade.claimOrReclaim(claimInput(`${scenario.id}-next`, input.queuedAt));
+        assert.equal(next.claimed, true);
+        if (!next.claimed) throw new Error("expected the next eligible poll to claim the queued task");
+        assert.equal(next.taskAttempt.task.task.id, input.task.id);
+        assert.equal(next.taskAttempt.task.updatedAt, input.queuedAt);
+        assert.equal(next.taskAttempt.attempt.attempt.startedAt, input.queuedAt);
+        assert.equal(next.taskAttempt.attempt.lease?.leaseToken, `lease-${scenario.id}-next`);
+        const events = await pool.query("SELECT created_at FROM outbox_event WHERE event_type = 'agent.attempt.running.v1'");
+        assert.equal(events.rows.length, 1);
+        const eventCreatedAt = events.rows[0]?.["created_at"];
+        assert.ok(eventCreatedAt instanceof Date);
+        assert.equal(eventCreatedAt.toISOString(), input.queuedAt);
+      });
+    });
+  }
+
   test("[AL10] expired running attempt is reclaimed in place and stale completion is fenced", async () => {
     await harness.withDatabase(async ({ lifecycleFacade, pool }) => {
       await lifecycleFacade.createQueuedTask(createQueuedTaskInput("task-al10"));

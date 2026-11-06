@@ -819,6 +819,42 @@ describe("HTTP product adapter", () => {
 });
 
 describe("desktop product adapter", () => {
+  it("acknowledges durable preparation before resuming and retains the full original presentation", async () => {
+    const document = generateDemoPrototype({ kind: "diagram", prototypeId: "retained-artifact", intent: "Architecture", now: "2026-11-06T00:00:00Z" });
+    let accept!: () => void;
+    const acknowledgement = new Promise<void>(resolve => { accept = resolve; });
+    const prepare = vi.fn(async (input: Record<string, unknown>) => ({ id: input.submissionId, input, state: "prepared" }));
+    const resume = vi.fn(async () => ({ status: "completed", replayed: true, result: { document, providerId: "controlled" } }));
+    const generatePrototype = vi.fn();
+    const onDesktopPrepared = vi.fn(() => acknowledgement);
+    const adapter = createDesktopProductAdapter({ models: { retainedGeneration: { prepare, resume }, generatePrototype } } as unknown as CanvasDesktopBridge);
+    const request = { prompt: "Architecture", scope: "generate-here" as const, desktopSessionId: "original-session", desktopSubmissionId: "independent-submission", desktopExpectedAccountId: null,
+      placeholderId: "retained-artifact", anchor: { x: 123, y: 456 }, selectedNodeIds: [], contextRevisionId: "original-context", artifactReferences: [{ label: "Original source", boardElementId: "source", artifactRevisionId: "source-revision" }], onDesktopPrepared };
+    const pending = adapter.generate(request);
+    await vi.waitFor(() => expect(onDesktopPrepared).toHaveBeenCalledTimes(1));
+    expect(resume).not.toHaveBeenCalled(); expect(generatePrototype).not.toHaveBeenCalled();
+    expect(prepare.mock.calls[0]![0]).toMatchObject({ submissionId: request.desktopSubmissionId, expectedAccountId: null, generation: { sessionId: "original-session", prototypeId: "retained-artifact", intent: "Architecture" }, presentation: { surface: "canvas", request: { anchor: { x: 123, y: 456 }, contextRevisionId: "original-context", artifactReferences: request.artifactReferences } } });
+    expect(JSON.stringify(prepare.mock.calls[0]![0])).not.toContain("onDesktopPrepared");
+    accept();
+    expect((await pending).prototype).toMatchObject({ generationId: "independent-submission", x: 123, y: 456 });
+    expect(resume).toHaveBeenCalledWith({ sessionId: "original-session", submissionId: "independent-submission" }, expect.any(Function), expect.any(Function));
+    expect(generatePrototype).not.toHaveBeenCalled();
+  });
+
+  it("does not resume when preparation or its observer fails, and never bypasses unknown receipts", async () => {
+    const prepare = vi.fn(async () => ({ id: "submission" }));
+    const resume = vi.fn(async () => ({ status: "unconfirmed", message: "Original result unconfirmed" }));
+    const generatePrototype = vi.fn();
+    const adapter = createDesktopProductAdapter({ models: { retainedGeneration: { prepare, resume }, generatePrototype } } as unknown as CanvasDesktopBridge);
+    const request = { prompt: "Architecture diagram", scope: "canvas" as const, desktopSessionId: "original-session", desktopSubmissionId: "submission", placeholderId: "artifact", anchor: { x: 0, y: 0 }, selectedNodeIds: [] };
+    prepare.mockRejectedValueOnce(new Error("Storage unavailable"));
+    await expect(adapter.generate(request)).rejects.toThrow("Storage unavailable");
+    await expect(adapter.generate({ ...request, onDesktopPrepared: () => { throw new Error("Navigation changed"); } })).rejects.toThrow("Navigation changed");
+    expect(resume).not.toHaveBeenCalled();
+    await expect(adapter.generate(request)).rejects.toThrow("Original result unconfirmed");
+    expect(resume).toHaveBeenCalledTimes(1); expect(generatePrototype).not.toHaveBeenCalled();
+  });
+
   it("preserves generated native resource receipts for the requested Canvas session", async () => {
     const document = emptyNativeGenerationDocument({ kind: "scene", intent: "Scene", prototypeId: "scene", now: "2026-11-04T00:00:00.000Z" });
     const resource = { kind: "canvas-resource", hash: `sha256:${"a".repeat(64)}`, mediaType: "model/gltf-binary", sizeBytes: 120 };

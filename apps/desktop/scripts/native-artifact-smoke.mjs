@@ -46,6 +46,37 @@ async function closeWindow() {
 }
 try {
   await launch();
+  const beforeExample = await page.evaluate(() => window.canvasDesktop.sessions.list());
+  const examplePrompt = page.getByRole("textbox", { name: "Creation prompt", exact: true });
+  await examplePrompt.fill("保留我的离线产品想法");
+  const exampleOpener = page.getByRole("button", { name: /先试试交互示例/u });
+  await exampleOpener.focus(); await page.keyboard.press("Enter");
+  const exampleDialog = page.getByRole("dialog", { name: "先体验一个可以操作的想法", exact: true });
+  await exampleDialog.locator('[data-app-state="ready"]').waitFor();
+  // Electron exposes the rendered opaque frames even when Playwright omits them.
+  // Read through WebFrameMain; all interaction remains real keyboard input.
+  const readExample = script => application.evaluate(({ BrowserWindow }, expression) => {
+    const wrappers = BrowserWindow.getAllWindows()[0].webContents.mainFrame.frames.filter(frame => frame.url === "about:srcdoc");
+    if (wrappers.length !== 1 || wrappers[0].frames.length !== 1 || wrappers[0].frames[0].url !== "about:srcdoc") throw new Error("Expected the example's two opaque sandbox frames.");
+    return wrappers[0].frames[0].executeJavaScript(expression);
+  }, script);
+  const focusExample = async selector => {
+    for (let attempt = 0; attempt < 12; attempt++) {
+      await page.keyboard.press("Tab");
+      if (await readExample(`document.hasFocus() && document.activeElement?.matches(${JSON.stringify(selector)})`)) return;
+    }
+    throw new Error(`The example control is not keyboard reachable: ${selector}`);
+  };
+  await focusExample('.section-title button[data-view="plan"]'); await page.keyboard.press("Enter");
+  await focusExample("#goal"); await page.keyboard.press("End");
+  await focusExample('#goal-form button[type="submit"]'); await page.keyboard.press("Enter");
+  assert.equal(await readExample('document.getElementById("weekly-goal").textContent'), "40");
+  await page.screenshot({ path: join(output, "offline-first-use-example.png") });
+  await page.keyboard.press("Escape"); await exampleDialog.waitFor({ state: "detached" });
+  await page.waitForFunction(() => window.document.activeElement?.classList.contains("home-example-entry"));
+  assert.equal(await examplePrompt.inputValue(), "保留我的离线产品想法");
+  assert.deepEqual(await page.evaluate(() => window.canvasDesktop.sessions.list()), beforeExample);
+  check("authored first-use sample works offline in Electron, preserves the prompt and creates no local session");
   const created = await page.evaluate(async ({ blankScene, fontPoster, uploads }) => {
     const api = window.canvasDesktop;
     await api.sessions.save({ sessionId: "native-smoke", snapshot: { projectId: "native-smoke-project", projectName: "Native artifact smoke", intent: "Offline native artifact smoke", prototypes: [], frames: [], conversations: [] } });
@@ -93,13 +124,16 @@ try {
   assert.equal(await page.getByRole("button", { name: "载入桌面样例", exact: true }).count(), 0);
   await expectSaveBadge(true);
   await page.getByRole("button", { name: "保存版本", exact: true }).click();
-  await page.waitForFunction(async () => {
-    const record = await window.canvasDesktop.sessions.read("native-smoke");
-    const scene = record.snapshot.prototypes.find(value => value.id === "scene-placement");
-    return scene?.version === 2 && Object.keys(scene.document.content.scene.assets).length === 1;
-  });
   await page.waitForFunction(() => window.document.querySelector('[data-testid="scene-editor"]')?.getAttribute("data-dirty") === "false");
   await expectSaveBadge(false);
+  // Poll synchronous UI completion, then await the persisted record explicitly.
+  // An async waitForFunction predicate can return a truthy Promise before saving.
+  const savedScene = await page.evaluate(async () => {
+    const record = await window.canvasDesktop.sessions.read("native-smoke");
+    return record.snapshot.prototypes.find(value => value.id === "scene-placement");
+  });
+  assert.equal(savedScene?.version, 2);
+  assert.equal(Object.keys(savedScene.document.content.scene.assets).length, 1);
   await page.waitForFunction(() => window.document.querySelector(".native-user-review summary")?.textContent?.includes("待验收"));
   await reviewPanel().locator("summary").click();
   await reviewPanel().getByLabel("验收备注", { exact: true }).fill("Review the imported GLB");

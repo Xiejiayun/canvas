@@ -234,3 +234,11 @@
 @media (prefers-reduced-motion: reduce) {
   .home-shell *, .home-shell *::before, .home-shell *::after { animation: none !important; transition: none !important; }
 }
+
+.home-example-entry { display:flex; align-items:center; gap:14px; width:100%; margin-top:22px; padding:17px 19px; border:1px solid var(--ui-line); border-radius:12px; background:#eef2e8; color:var(--ui-ink); text-align:left; }
+.home-example-entry > span { display:grid; flex:1; gap:5px; min-width:0; }
+.home-example-entry strong { font-size:13px; font-weight:550; }
+.home-example-entry small { color:#607157; font-size:11px; line-height:1.5; }
+.home-example-entry:hover:not(:disabled) { background:#e7eddf; }
+.home-example-compact { width:fit-content; max-width:100%; min-height:44px; margin:10px auto 0; padding:8px 12px; gap:10px; }
+.home-example-compact > span { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; }

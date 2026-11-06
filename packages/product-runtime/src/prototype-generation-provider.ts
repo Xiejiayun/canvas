@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { NATIVE_EDIT_INSTRUCTIONS, NATIVE_EDIT_SCHEMA, nativeArtifactEditPrompt, prepareNativeArtifactEditResult, type NativeArtifactEditInput, type NativeArtifactEditResult } from "./native-artifact-edit-provider.js";
+import { NATIVE_EDIT_INSTRUCTIONS, NATIVE_EDIT_SCHEMA, nativeArtifactEditModelPrompt, prepareNativeArtifactEditResult, type NativeArtifactEditInput, type NativeArtifactEditResult } from "./native-artifact-edit-provider.js";
 import { createGenerationFetch } from "./generation-fetch.js";
 import { NATIVE_REVIEW_INSTRUCTIONS, NATIVE_REVIEW_SCHEMA, nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, readNativeReviewResponse, type NativeArtifactReviewInput, type NativeArtifactReviewResult } from "./native-artifact-review-provider.js";
 
@@ -497,7 +497,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
 
   async editNative(input: NativeArtifactEditInput): Promise<NativeArtifactEditResult> {
     input.signal?.throwIfAborted();
-    const prompt = nativeArtifactEditPrompt(input), transport = createGenerationFetch(this.#fetch);
+    const prompt = await nativeArtifactEditModelPrompt(input), transport = createGenerationFetch(this.#fetch);
     try {
       const apiKey = (this.#apiKey ?? (this.#apiKeyFile === undefined ? "" : await this.#readApiKey(this.#apiKeyFile))).trim();
       const responses = this.#protocol === "openai-responses", format = { name: "canvas_native_edit", strict: true, schema: NATIVE_EDIT_SCHEMA };

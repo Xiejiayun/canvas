@@ -30,6 +30,59 @@ function durableSnapshot(): WorkspaceSnapshot {
 }
 
 describe("workspace reducer", () => {
+  it("ignores a retained-generation snapshot superseded while its read was pending", () => {
+    const original = { ...durableSnapshot(), boardId: "board-1", boardRevision: 8, contextRevisionId: "context-8" };
+    const initial = createInitialWorkspaceState(original);
+    const retained = workspaceReducer(initial, { type: "generationStarted", placeholderId: "retained", anchor: { x: 2000, y: 0 }, label: "Original", retainedSubmission: true });
+    const failed = workspaceReducer(retained, { type: "generationFailed", placeholderId: "retained", message: "Receipt unavailable" });
+    const result = { ...createMobilePrototype("result", "Original result", { x: 2000, y: 0 }), artifactRevisionId: "result-r1", generationId: "generation", generationPlaceholderId: "retained" };
+    const latest = workspaceReducer(failed, { type: "workspaceReconciled", basePrototypes: failed.prototypes, snapshot: {
+      ...original, boardRevision: 10, contextRevisionId: "context-10", projectName: "Updated project",
+      prototypes: [...original.prototypes, { ...result, title: "Revised original result", artifactRevisionId: "result-r2" }],
+      frames: [{ id: "frame-1", name: "New group", x: 0, y: 0, width: 900, height: 1900, locked: false, collapsed: false, bookmarked: false, childElementIds: [] }],
+    } });
+    const editing = workspaceReducer(latest, { type: "movePrototype", prototypeId: original.prototypes[0]!.id, x: 120, y: 140 });
+    for (const boardRevision of [9, undefined]) {
+      const observed = workspaceReducer(editing, { type: "generationSubmissionObserved", placeholderId: "retained", basePrototypes: failed.prototypes,
+        snapshot: { ...original, boardRevision, prototypes: [...original.prototypes, result] },
+      });
+      expect(observed).toBe(editing);
+      expect(observed).toMatchObject({ boardRevision: 10, contextRevisionId: "context-10", projectName: "Updated project", pendingSavePrototypeIds: [original.prototypes[0]!.id] });
+      expect(observed.frames[0]?.name).toBe("New group");
+      expect(observed.prototypes.find(prototype => prototype.id === result.id)?.artifactRevisionId).toBe("result-r2");
+    }
+  });
+
+  it("keeps a locally retained failed submission visible without blocking saved Canvas navigation", () => {
+    const initial = createInitialWorkspaceState(durableSnapshot());
+    const action = { type: "generationStarted" as const, placeholderId: "retained", anchor: { x: 800, y: 0 }, label: "Original request", retainedSubmission: true };
+    const running = workspaceReducer(initial, action);
+    expect(workspaceReducer(running, action)).toBe(running);
+    const failed = workspaceReducer(running, { type: "generationFailed", placeholderId: "retained", message: "Receipt unavailable" });
+    expect(failed.syncStatus).toBe("saved"); expect(failed.prototypes.at(-1)).toMatchObject({ status: "failed", generationLabel: "Receipt unavailable", retainedSubmissionId: "retained" });
+    const replaying = workspaceReducer(failed, action);
+    expect(replaying.prototypes).toHaveLength(2); expect(replaying.busyGenerationIds).toEqual(["retained"]);
+    const completed = workspaceReducer(replaying, { type: "generationResolved", placeholderId: "retained", prototype: { ...createMobilePrototype("created", "Result", { x: 800, y: 0 }), artifactRevisionId: "created-revision", generationId: "generation" }, prompt: { id: "prompt", role: "user", text: "Original", createdAt: "now" }, response: { id: "response", role: "assistant", text: "Created", createdAt: "now" } });
+    expect(completed.prototypes.at(-1)?.retainedSubmissionId).toBeUndefined(); expect(completed.prototypes.at(-1)?.generationPlaceholderId).toBe("retained");
+  });
+
+  it("replaces the transient retained placeholder with the original saved run and its failed checks", () => {
+    const original = { ...durableSnapshot(), boardId: "board-1", boardRevision: 1 };
+    const running = workspaceReducer(createInitialWorkspaceState(original), { type: "generationStarted", placeholderId: "retained", anchor: { x: 800, y: 0 }, label: "Original", retainedSubmission: true });
+    const snapshot: WorkspaceSnapshot = { ...original, prototypes: [...original.prototypes, { ...createBlankPrototype("retained", "Saved run", { x: 800, y: 0 }), status: "interrupted", generationId: "generation", generationPlaceholderId: "retained", generationRecovery: { intent: "Original", status: "failed", canResume: true, hasCheckpoint: true, createdAt: "now" }, generationSteps: [{ id: "verify", label: "Verify", status: "failed" }] }] };
+    const loaded = workspaceReducer(running, { type: "generationSubmissionObserved", placeholderId: "retained", snapshot, basePrototypes: original.prototypes });
+    expect(loaded.busyGenerationIds).toEqual([]); expect(loaded.prototypes).toHaveLength(2); expect(loaded.syncStatus).toBe("saved");
+    expect(loaded.prototypes.at(-1)).toMatchObject({ generationRecovery: { status: "failed", canResume: true }, generationSteps: [{ id: "verify", status: "failed" }] });
+  });
+
+  it("keeps one message when the same task result is observed again, while retaining later attempts", () => {
+    const entry = { id: "agent-result:task:1", role: "assistant" as const, text: "Prepared one candidate", createdAt: "now" };
+    const state = workspaceReducer(createInitialWorkspaceState(snapshot()), { type: "conversationAdded", entry });
+    expect(workspaceReducer(state, { type: "conversationAdded", entry: { ...entry, createdAt: "later" } })).toBe(state);
+    const next = workspaceReducer(state, { type: "conversationAdded", entry: { ...entry, id: "agent-result:task:2" } });
+    expect(next.conversations.map(message => message.id)).toEqual([entry.id, "agent-result:task:2"]);
+  });
+
   it("updates the board revision together with a newly generated artifact", () => {
     const state = workspaceReducer(createInitialWorkspaceState({ ...snapshot(), boardId: "board-1", boardRevision: 1, contextRevisionId: "context-1" }), {
       type: "generationStarted", placeholderId: "pending", anchor: { x: 800, y: 0 }, label: "Second diagram",

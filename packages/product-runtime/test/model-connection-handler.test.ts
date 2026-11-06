@@ -173,6 +173,43 @@ test("account model connection saves encrypted credentials and returns only reda
   assert.equal(other.statusCode, 404);
 });
 
+test("retained account generation pins the saved OpenAI selection and preserves unbound clients", async () => {
+  const store = new MemoryStore();
+  let selected = false, calls = 0;
+  const fetcher = modelFetch();
+  const service = new UserModelConnectionService(store, { tenantId: "tenant-1", allowLoopbackHttp: true, htmlAppInspector: htmlInspectorFixture(),
+    fetchImpl: async (...args) => { calls++; return fetcher(...args); },
+    copilot: { async resolveWorkflowModel() { return undefined; }, async deactivate() {}, async resolveProvider() {
+      return selected ? { ...deterministicPrototypeGenerationProvider, async generate(input) { calls++; return deterministicPrototypeGenerationProvider.generate(input); } } : undefined;
+    } },
+  });
+  const connection = await service.save(identity.actorId, 0, { protocol: "openai-responses", baseUrl: "http://127.0.0.1:18181/v1", model: "gpt-test", timeoutMs: 180_000 });
+  const expectedConnection = { source: "openai", version: connection.version, model: connection.model, timeoutMs: connection.timeoutMs,
+    protocol: connection.protocol, baseUrl: connection.baseUrl, updatedAt: connection.updatedAt };
+  const input = { intent: "Build a running app", prototypeId: "pinned-model", artifactKind: "mobile", expectedConnection };
+  calls = 0;
+  for (const changes of [{ version: connection.version + 1 }, { model: "another-model" }, { timeoutMs: 90_000 }, { protocol: "openai-chat-completions" }, { baseUrl: "https://another.example/v1" }, { updatedAt: "2026-10-01T00:00:00Z" }]) {
+    await assert.rejects(service.generate(identity.actorId, { ...input, expectedConnection: { ...expectedConnection, ...changes } }), GenerationFailure);
+  }
+  selected = true;
+  await assert.rejects(service.generate(identity.actorId, input), GenerationFailure);
+  selected = false;
+  await assert.rejects(service.generate(identity.actorId, { ...input, expectedConnection: { source: "github-copilot", version: 1, model: "gpt-test", timeoutMs: 180_000, updatedAt: connection.updatedAt } }), GenerationFailure);
+  await assert.rejects(service.generate("different-actor", input), GenerationFailure);
+  assert.equal(calls, 0, "No changed selection or account may invoke either provider");
+  assert.equal((await service.generate(identity.actorId, input)).providerId, "account-model-connection");
+  assert.ok(calls > 0);
+  const before = calls;
+  assert.equal((await service.generate(identity.actorId, { intent: input.intent, prototypeId: "legacy-model", artifactKind: "mobile" })).providerId, "account-model-connection");
+  assert.ok(calls > before, "Existing clients without an expected connection remain compatible");
+  const handler = createUserModelConnectionHandler(service);
+  const beforeInvalid = calls;
+  for (const expected of [{ ...expectedConnection, apiKey: "forbidden-fixture-key" }, { ...expectedConnection, version: 0 }, { ...expectedConnection, baseUrl: "https://user:password@example.test/v1" }, { source: "github-copilot", version: 1, model: "m", timeoutMs: 5000, updatedAt: connection.updatedAt, baseUrl: "https://example.test" }]) {
+    assert.equal((await handler({ method: "POST", path: "/api/account/model-connection/generate", body: { ...input, expectedConnection: expected } }, identity)).statusCode, 400);
+  }
+  assert.equal(calls, beforeInvalid);
+});
+
 test("account generation preserves typed failures and sanitizes provider TypeErrors", async () => {
   for (const error of [new GenerationFailure("generation_timeout", { provider: "copilot-sdk", stage: "task", model: "gpt-test", timeoutMs: 180000, elapsedMs: 180000 }), new TypeError("private-provider-token")]) {
     const service = new UserModelConnectionService(new MemoryStore(), { tenantId: "tenant-1", allowLoopbackHttp: false });

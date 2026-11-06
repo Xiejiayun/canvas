@@ -19,6 +19,7 @@
     "test": "vitest run",
     "test:html-inspector": "node scripts/html-app-inspection-smoke.mjs",
     "test:native-artifacts": "node scripts/native-artifact-smoke.mjs",
+    "test:submission-recovery": "node scripts/submission-recovery-smoke.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

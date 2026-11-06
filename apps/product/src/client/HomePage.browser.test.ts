@@ -207,7 +207,7 @@ describe("home canvas library in the browser", () => {
             horizontalOverflow: element.scrollWidth - element.clientWidth,
             scrollTop: element.scrollTop,
           })),
-          controls: [cards[0]!, cards[cards.length - 1]!, document.querySelector(".home-create")!, document.querySelector(".home-footer")!].map(bounds),
+          controls: [cards[0]!, cards[cards.length - 1]!, document.querySelector(".home-create")!, document.querySelector(".home-example-entry")!, document.querySelector(".home-footer")!].map(bounds),
           previews: Array.from(document.querySelectorAll(".recent-card-preview"), bounds),
         };
       });

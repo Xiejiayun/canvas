@@ -1,13 +1,5 @@
-export interface GenerationImageAttachment {
-  revisionId: string;
-  name: string;
-  role: "reference" | "asset";
-  mediaType: "image/png" | "image/jpeg" | "image/webp";
-  base64: string;
-  width: number;
-  height: number;
-}
-export type GenerationImageReference = Pick<GenerationImageAttachment, "revisionId" | "name" | "role">;
+import type { GenerationImageAttachment, GenerationImageReference } from "../shared/generation-images";
+export type { GenerationImageAttachment, GenerationImageReference } from "../shared/generation-images";
 export const generationImageReferences = (images: readonly GenerationImageAttachment[]): GenerationImageReference[] => images.map(({ revisionId, name, role }) => ({ revisionId, name, role }));
 export const generationImageBytes = (image: GenerationImageAttachment): number => image.base64.length * 3 / 4 - (image.base64.endsWith("==") ? 2 : image.base64.endsWith("=") ? 1 : 0);
 

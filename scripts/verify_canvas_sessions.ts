@@ -5,6 +5,7 @@
  * Google identity and model selection are loopback fixtures; exact sample prompts
  * are routed to built-in references at the isolated server boundary without model credentials.
  */
+import { verifyFirstUseExample } from "./test-support/first-use-example.js";
 import { startTestPostgres } from "./test-support/postgres.js";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -190,6 +191,7 @@ window.fetch = (input, init) => {
   const method = init?.method ?? (input instanceof Request ? input.method : "GET");
   if (url.origin === location.origin && url.pathname === "/api/account/model-connection" && method === "GET") {
     window.__acceptanceModelSettingsRead = true;
+    if (new URLSearchParams(location.search).has("firstUse")) return Promise.resolve(new Response("{}", { status: 404, headers: { "content-type": "application/json" } }));
     return Promise.resolve(new Response(JSON.stringify({ connection: { protocol: "openai-responses", baseUrl: location.origin + "/acceptance-model-not-called", model: "reference-fixture", timeoutMs: 180000, hasApiKey: false, version: 1, verifiedAt: "2026-09-14T00:00:00.000Z", updatedAt: "2026-09-14T00:00:00.000Z" } }), { headers: { "content-type": "application/json" } }));
   }
   return realFetch(input, init);
@@ -199,6 +201,10 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     await vite.listen();
     const address = vite.httpServer!.address(); assert.ok(address !== null && typeof address !== "string");
     const origin = `http://127.0.0.1:${address.port}`;
+    const beforeExample = await list();
+    report.firstUse = await verifyFirstUseExample(origin, output);
+    assert.deepEqual(await list(), beforeExample, "Trying the example must not create or change a saved canvas.");
+    assert.deepEqual(await workspace(config.boardId), legacyBefore, "Trying the example must preserve the existing saved artifact.");
     browser = new CdpBrowser({ headless: true, viewport: { width: 1600, height: 1400 } });
     await browser.launch();
     const targets = await browser.send("Target.getTargets");

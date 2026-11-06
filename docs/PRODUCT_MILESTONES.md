@@ -5,6 +5,84 @@ source does not establish that it is deployed or that users accept its results.
 Each milestone must pass the local CI gate and be reviewed before its PR is
 merged to `main`. Production publication is a separate operation.
 
+## Retain submissions and recover their original results (implementation in validation)
+
+Web Home, Canvas creation and Agent edits retain the complete prepared request
+before clearing its input. Recovery preserves the original scope, images,
+references and request identity; an admitted Agent is observed rather than
+created again. Unreadable Home records require an explicit separate-create
+choice. Later unsent input survives the earlier submission's acknowledgement.
+
+Desktop prepares requests in SQLite with a fixed model/connection identity.
+Completed output is retained before delivery. Home and Canvas Chat distinguish
+unstarted requests, saved results and unconfirmed execution. An independent
+retry requires a separate action and retains the original record. Delivery,
+native resource placement and its receipt commit atomically; retrying delivery
+does not restore an artifact the user subsequently deleted. Changed edit targets
+retain their result and offer an independent copy.
+
+Desktop autosave merges only changes since that renderer's last snapshot under
+the SQLite write lock. Disjoint edits and newly recovered artifacts survive old
+renderer saves; conflicting edits stop with a visible error and retain local
+input. This is not cross-device synchronization or automatic conflict resolution.
+
+Focused acceptance covers Web recovery in the actual App, desktop transactions
+and process restart, and rebuilt Electron/preload/main/SQLite with controlled
+HTTP models. The desktop E2E checks keyboard recovery, a 540px viewport,
+independent retries with the current model, preserved unsent text, disjoint
+changes and another full restart. It is included in the standard E2E command.
+Recovered execution also owns its progress and question lifecycle. A controlled
+Electron IPC question verifies that the actual App waits for the user's answer
+and releases its busy state if recovery stops; this is not live Copilot evidence.
+Full clean-source and actual-merge local CI remain required. Desktop Home
+same-content deduplication, native-editor submission retention across reload,
+and cross-device recovery remain separate work. These checks establish recovery
+behavior, not live model quality or user acceptance.
+
+## Preserve chat input until an intentional, available submission (implementation in validation)
+
+Canvas chat keeps text while Enter confirms input-method composition, including
+the browser key-code 229 compatibility path. Ordinary Enter submits once without
+adding a stray newline; Shift+Enter inserts a newline.
+
+The form and keyboard use the same readiness conditions as the send button.
+Generation, pending saves, an in-flight save, unavailable project context, sync
+errors and active agent work cannot bypass that boundary or clear the draft.
+Existing read-only, upload and empty-input guards remain part of the same check.
+
+Acceptance includes actual React/browser composition events and native form
+submission, plus the real App and controlled HTTP generation boundary: confirming
+composition sends no request, a second prompt stays intact during a held first
+generation, and normal generation and scoped editing still work after it completes.
+Synthetic browser events do not establish acceptance with every operating-system
+input method. Complete clean-source and actual-merge CI remain required.
+
+### Preserve requirements when an edit target is unavailable (implementation in validation)
+
+The chat composer and App submission guard share the same edit-target validation.
+Missing artifacts, stale pages or objects, generating or historical versions,
+and documents requiring another editor make Send unavailable before submission.
+The reason stays visible beside the input even with Options closed and is linked
+to the input and Send control for assistive technology. Enter and native form
+submission retain the text, images and artifact references. Choosing a valid
+target or an explicit creation scope keeps the draft available for intentional
+submission; an invalid edit never silently becomes new artifact creation.
+
+Browser acceptance must cover rejected-target input retention and recovery with
+actual composer events, plus the actual App/HTTP boundary. Complete clean-source
+and actual-merge gates remain required. These checks do not establish live model
+output quality or physical-device assistive technology behavior.
+
+### Keep newly queued tasks eligible for a later poll (implementation in validation)
+
+An Agent task committed after the worker samples its poll time remains queued
+until a poll at or after its queue timestamp. This prevents an ordinary enqueue
+race from stopping the worker with a backwards-time transition rejection. Lease
+expiry, concurrent claim locks and state-machine time validation remain intact.
+PostgreSQL regression checks cover creation and later queueing across that
+boundary, unchanged state during deferral, and exactly one subsequent claim.
+Complete clean-source and actual-merge gates remain required.
+
 ## M1 — Discover and continue unfinished Web tasks (implemented)
 
 Source implementation and focused acceptance are complete. The PR's local CI
@@ -145,7 +223,7 @@ even when the candidate contains rejected text. Direct local edits use the
 original pinned document. Full text budgets include both documents and reject
 oversized input without silently truncating the source.
 
-Quality policy `native-generation-quality/2` invalidates old approvals. Changing
+Quality policy `native-generation-quality/3` invalidates old approvals. Changing
 the original source also invalidates approval and rejection hashes. Re-review
 starts from the saved candidate; a policy change alone does not regenerate it.
 PostgreSQL recovery retains the pinned original even if its current head changes.
@@ -163,6 +241,95 @@ film-night unsupported edition/entry-rule case, fresh generation, fictional
 content, source-based variants and explicit corrections. Human acceptance remains
 separate. Complete clean-source and actual-merge local gates remain required.
 
+### Preserve inspection feedback during native operation repair (implementation in validation)
+
+When a render or visual repair produces invalid operations, its bounded validation
+retry retains the specific inspection feedback and focused-edit constraints. The
+durable candidate and rejection remain intact until a valid repair is inspected.
+The existing validation/render/quality budgets and failure behavior are unchanged.
+
+A same-process validation retry also receives the unapplied operation proposal,
+including malformed JSON, as explicitly untrusted reference data. This lets the
+model correct its previous attempt instead of reconstructing it from an error
+code alone. The proposal is held outside serializable error metadata, is never
+added to saved documents or checkpoints, and is cleared after a valid candidate.
+Oversized proposals are explicitly omitted within the existing complete prompt
+budget; the pinned document is never truncated to make room. Scope, resource and
+factual-source checks still apply to every corrected batch.
+
+For a retained, parseable operation array that fits beside the complete pinned
+source, validation repair requires indexed replacements. The model supplies only
+the original slots that need correction, and the host preserves all other
+operations exactly. Replacements can remove or split an invalid operation; unique
+ordered indices, the final operation count and serialized size remain bounded.
+The host validates and authorizes the reconstructed complete batch before any
+resource upload. Malformed JSON and omitted proposals retain complete-batch
+correction. This does not make the rejected proposal a factual source or widen
+the allowed edit scope. Real-model repair must still be inspected for unnecessarily
+changed slots and visual regressions.
+
+Scene prompts explain directional lux versus point/spot candela, the absence of
+distance attenuation for directional lights, and the built-in product stage's
+lighting/exposure starting values. Overexposure repairs target lighting before
+changing correct materials. These are authoring instructions, not clamps on saved
+documents or a guarantee of generated quality. Quality-object prompts also expose
+the compiler's part, distinct-material and triangle limits, including how material
+overrides count, and instruct the model to split large compositions while retaining
+their required detail. Triangle planning uses the compiler's actual allocation
+calculation: 2,028 per rounded box and 3,968 per sphere; the per-object triangle
+limit allows 24 rounded boxes even though the part limit is 32. Whole-scene
+triangle, node and asset-byte limits still apply across the split objects.
+Known geometry and budget failures supply fixed repair
+guidance, including the rounded-box radius/thickness constraint; raw validator
+messages, object names and IDs are not forwarded. Real-model PNG inspection remains
+required, separately from transport and state-machine regression tests.
+
+Scene-wide lighting failures retain a typed budget identity and return specific
+guidance for the four-light/one-shadow limit, instead of asking the model to split
+geometry or simplify materials. Creation prompts include that same limit. The
+engine still rejects excess lights atomically before staging generated resources;
+the limits, document format and validation retry budget are unchanged.
+
+Newly compiled wood assets use periodic anisotropic grain with subtle normal
+relief, instead of a dominant evenly repeated stripe. Woven assets preserve
+thread/interstice albedo contrast under mip filtering so fitted product views
+retain the material detail. Existing immutable GLBs are not regenerated or
+reinterpreted. Regression checks detect the observed stripe-frequency and
+minified-contrast failures; they do not certify natural appearance. A controlled
+texture-only render retains the exact geometry, UVs, PBR factors, lights and
+camera, followed by separate real-model review and fresh-generation validation.
+
+Requested recesses and openings require real empty space and surface depth, not
+smaller plates stacked on solid boxes. Quality-object instructions describe an
+open shell and inset surfaces; the reviewer checks visible depth relationships
+and cross-checks modeled mesh bounds with current node/ancestor transforms,
+instead of trusting object names such as "recessed". Bounds alone do not prove
+an opening, and modeled coordinates do not certify physical dimensions. This follows a recorded
+speaker whose protruding grille was incorrectly approved. Policy version 3
+rechecks cached version 2 approvals against the saved candidate. These instructions
+do not establish geometric correctness by themselves: retain the false-positive
+PNG and GLB, re-review it with the real model, and inspect fresh generation and
+surface bounds before accepting the change.
+
+Native Scene edit prompts also receive bounded appearance facts extracted from
+the pinned and original GLBs through the host's authorized resource reader.
+Resource hashes, lengths, media types and imported metadata are verified before
+the model sees base color factors, sRGB equivalents, roughness, metalness,
+texture-presence flags and each mesh primitive's material assignment. Existing
+node/component material overrides remain authoritative. Missing readers and
+omitted records are explicit unknowns; failed reads stop inference. Cancellation
+does not wait indefinitely for an unresponsive resource reader.
+
+These facts describe base material factors, not rendered pixel colors or an
+inferred texture preset. Edits should retain immutable resources when their
+appearance cannot be reproduced; explicit recoloring remains supported within
+the selected scope. OpenAI Responses/Chat and Copilot tests cover transport,
+scoped recoloring, integrity failures and cancellation. Real PostgreSQL checks
+cover generated-resource repair and source-version variants, including restart
+and immutable resource retention. Real-model repeated-edit and rendered review
+remain required; this mechanism alone does not establish that color drift is
+eliminated or certify the quality of arbitrary imported textures.
+
 ## M3 — Complete one valuable creation journey
 
 Initial product hypothesis: product managers and small teams turn requirements
@@ -170,6 +337,32 @@ and references into editable interaction proposals. Validate requirements and
 reference input → alternatives → selection → local revision → review → final
 handoff. Make capabilities, account requirements, language and errors consistent.
 Do not present every experimental output as equally mature.
+
+### Try an authored interactive example before model setup (implementation in validation)
+
+Home offers a clearly labeled running-App example without requiring a model
+connection. It uses fictional data and demonstrates frontend interaction only:
+changing a weekly goal and starting/ending a demonstration run. It does not
+create an account artifact, record exercise or imply backend functionality.
+Closing resets the example; the original requirement and reference images stay
+in the composer. Empty workspaces show a prominent entry, while returning users
+get a compact entry that preserves the six-card desktop overview.
+
+The lazy native dialog uses the existing opaque HTML sandbox and recoverable
+module loading. Modal hosts can opt into Escape forwarding; consumed or
+scripted keys do not trigger it, and both sandbox boundaries retain their
+window/channel checks. Default previews and standalone exports do not forward
+Escape. A download contains the original authored HTML and remains interactive
+offline. Load, preview and download failures remain visible and dismissible.
+
+Acceptance covers keyboard entry/exit, native modal background isolation, focus
+return, prompt/image preservation, narrow layouts, preview reload, late module
+completion and offline export. Real App/HTTP/PostgreSQL and rebuilt offline
+Electron checks must confirm unchanged saved works and the original model
+requirement for real creation. Clean-source and actual-merge CI remain required.
+This example demonstrates the supported output type; it does not establish
+generated quality, improved activation or user acceptance.
+
 
 ### Personal native version review (implementation in validation)
 

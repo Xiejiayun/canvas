@@ -145,3 +145,16 @@ test('quality prompt explains backward aliases, trusted compilation and preserva
   assert.equal(hasSceneQualityOperations([quality()]), true); assert.equal(hasSceneQualityOperations([{ type: 'setEnvironment' }]), false);
   const prompt = sceneQualityOperationsPrompt(); assert.match(prompt, /createQualityObject/); assert.match(prompt, /createProductStage/); assert.match(prompt, /never emit importAsset/); assert.match(prompt, /editable CAD source/);
 });
+
+test('quality authoring guidance accounts for the rounded-box allocation limit before the part limit', () => {
+  const parts = Array.from({ length: 25 }, (_, index) => ({
+    key: `part${index}`, geometry: { type: 'rounded-box', size: [1, 1, 1], radius: 0.1 }, material: { preset: 'plastic' },
+  }));
+  assert.throws(() => compileQualityAsset({ name: 'Furniture', parts }), /triangle allocation budget/);
+  const allowed = compileQualityAsset({ name: 'Furniture', parts: parts.slice(0, 24) });
+  assert.equal(inspectGlb(allowed.bytes).triangleCount, 24 * 2028);
+  const prompt = sceneQualityOperationsPrompt();
+  assert.match(prompt, /rounded-box reserves 2028 triangles/);
+  assert.match(prompt, /at most 24 rounded-box parts/);
+  assert.match(prompt, /whole scene.*200000 triangles/);
+});

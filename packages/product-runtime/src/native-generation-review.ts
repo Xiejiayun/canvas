@@ -7,7 +7,7 @@ import { NativeExportRenderError, type NativeExportRenderedFile, type NativeExpo
 import { nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, type NativeArtifactReviewInput, type NativeArtifactReviewResult } from "./native-artifact-review-provider.js";
 
 export const NATIVE_GENERATION_RENDER_POLICY = "native-generation-render/2";
-export const NATIVE_GENERATION_QUALITY_POLICY = "native-generation-quality/2";
+export const NATIVE_GENERATION_QUALITY_POLICY = "native-generation-quality/3";
 export interface NativeGenerationReviewResult { approved: boolean; feedback: string; renderApproved?: true; qualityApproved?: boolean }
 export type NativeGenerationResourceReader = (resource: ArtifactResourceRef) => Promise<AuthorizedArtifactResource>;
 export interface NativeGenerationQualityContext {

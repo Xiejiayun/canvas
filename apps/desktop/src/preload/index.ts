@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
     list: (): Promise<unknown> => ipcRenderer.invoke("sessions:list") as Promise<unknown>,
     read: (sessionId: string): Promise<unknown> => ipcRenderer.invoke("sessions:read", sessionId) as Promise<unknown>,
     save: (input: unknown): Promise<unknown> => ipcRenderer.invoke("sessions:save", input) as Promise<unknown>,
+    saveChanges: (input: unknown): Promise<unknown> => ipcRenderer.invoke("sessions:save-changes", input),
     archive: (sessionId: string): Promise<void> => ipcRenderer.invoke("sessions:archive", sessionId) as Promise<void>,
   }),
   lifecycle: Object.freeze({
@@ -49,6 +50,14 @@ contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
     },
   }),
   models: Object.freeze({
+    retainedGeneration: Object.freeze({
+      prepare: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:prepare-generation", input),
+      list: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:list-generations", input),
+      read: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:read-generation", input),
+      deliver: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:deliver-generation", input),
+      prepareNewAttempt: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:prepare-new-generation", input),
+      resume: (input: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void): Promise<unknown> => generatePrototypeWithProgress(ipcRenderer, input, onProgress, onInteraction, "models:resume-generation"),
+    }),
     getSettings: (): Promise<unknown> => ipcRenderer.invoke("models:get-settings") as Promise<unknown>,
     saveSettings: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:save-settings", input) as Promise<unknown>,
     testConnection: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:test-connection", input) as Promise<unknown>,

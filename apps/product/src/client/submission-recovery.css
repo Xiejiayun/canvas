@@ -1,0 +1,14 @@
+.submission-recovery { margin: 12px 0; padding: 14px; border: 1px solid var(--ui-line); border-radius: 12px; background: var(--ui-bg); color: var(--ui-ink); font-size: 13px; }
+.submission-recovery > header { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; }
+.submission-recovery > header > span { color: var(--ui-muted); font-size: 12px; }
+.submission-recovery article { padding-top: 12px; }
+.submission-recovery article + article { margin-top: 12px; border-top: 1px solid var(--ui-line); }
+.submission-recovery p { margin: 6px 0; overflow-wrap: anywhere; }
+.submission-recovery-prompt { white-space: pre-wrap; max-height: 120px; overflow: auto; }
+.submission-recovery-images { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 8px 0; }
+.submission-recovery-images li { display: grid; gap: 4px; width: 76px; overflow-wrap: anywhere; font-size: 11px; }
+.submission-recovery-images img { width: 72px; height: 54px; object-fit: contain; background: var(--ui-panel); border: 1px solid var(--ui-line); border-radius: 6px; }
+.submission-recovery-error { color: #863719; }
+.submission-recovery button { min-height: 36px; padding: 6px 10px; border: 1px solid #b6c1b6; border-radius: 8px; background: var(--ui-panel); color: inherit; cursor: pointer; }
+.submission-recovery button:disabled { opacity: .6; cursor: default; }
+.submission-recovery button:focus-visible { outline: 2px solid #276749; outline-offset: 2px; }

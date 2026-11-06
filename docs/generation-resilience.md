@@ -39,12 +39,22 @@ the local HTTP native renderer, and screenshot-informed review:
 $env:CANVAS_NATIVE_PROVIDER = 'copilot'
 $env:CANVAS_NATIVE_TEST_MODEL = 'gpt-5.6-sol'
 $env:CANVAS_NATIVE_QUALITY_SCENARIO = 'floor-plan-300'
-pnpm --filter @societas/browser-runner build
-pnpm exec tsx scripts/verify_native_generation_quality_live.ts
+pnpm test:native-quality:live
 ```
 
+This command rebuilds the native editors before Browser Runner. Rebuilding only
+Browser Runner can bundle stale editor output from a reused worktree, so those
+images cannot establish rendering quality for the reported source commit.
+The harness records the renderer entry and editor bundle hashes with source
+identity; run it through this command after changing or integrating source.
+
 Results, source identity, editable documents, checkpoints, review feedback and PNGs
-are retained under `output/native-generation-quality-live/`. Credentials are kept
+are retained under `output/native-generation-quality-live/`. Invalid edit attempts
+also retain their bounded rejected operations and pinned synthetic document for
+local compiler replay; the record explicitly identifies an omitted oversized
+proposal. Provider settings and credentials are excluded. This diagnostic output
+belongs only to the opt-in fixed-brief harness, not production checkpoints.
+Credentials are kept
 in memory. This does not exercise production OAuth or certify physical dimensions;
 inspect the rendered result before treating the run as accepted. Omitting
 `CANVAS_NATIVE_PROVIDER` preserves the OpenAI-compatible local-model path.

@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { NATIVE_EDIT_INSTRUCTIONS, NATIVE_EDIT_SCHEMA, NativeArtifactEditValidationError, nativeArtifactEditPrompt, prepareNativeArtifactEditResult, type NativeArtifactEditInput, type NativeArtifactEditResult } from "./native-artifact-edit-provider.js";
+import { NATIVE_EDIT_INSTRUCTIONS, NATIVE_EDIT_SCHEMA, NativeArtifactEditValidationError, nativeArtifactEditPrompt, nativeArtifactEditModelPrompt, prepareNativeArtifactEditResult, type NativeArtifactEditInput, type NativeArtifactEditResult } from "./native-artifact-edit-provider.js";
 import { NATIVE_REVIEW_INSTRUCTIONS, NATIVE_REVIEW_SCHEMA, nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, type NativeArtifactReviewInput, type NativeArtifactReviewResult } from "./native-artifact-review-provider.js";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -446,10 +446,10 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
     if (input.modelId !== undefined && input.modelId !== this.#options.model) throw diagnostics.failure("generation_model_mismatch");
     const signal = input.signal ?? this.#options.signal;
     if (signal?.aborted) throw diagnostics.failure("generation_cancelled");
-    let prompt: string;
-    try { prompt = nativeArtifactEditPrompt(input); }
+    try { nativeArtifactEditPrompt(input); }
     catch { throw diagnostics.failure("generation_configuration_invalid"); }
     return withCopilot({ ...this.#options, ...(signal === undefined ? {} : { signal }) }, async context => {
+      const prompt = await nativeArtifactEditModelPrompt({ ...input, signal: context.signal });
       let result: NativeArtifactEditResult | undefined;
       let validationFailure: GenerationFailure | undefined;
       let resourceFailure: GenerationFailure | undefined;

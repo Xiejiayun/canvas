@@ -327,13 +327,15 @@ export async function claimOrReclaim(
   tx: SqlExecutor,
   input: ClaimInput,
 ): Promise<ClaimOutcome> {
+  // A task can be committed after the worker samples now but before this query.
+  // Leave newer queue entries for the next poll so the claim keeps forward time.
   const selected = await tx.query(
     `SELECT task.task_id
      FROM agent_task task
      JOIN agent_attempt attempt
        ON attempt.task_id = task.task_id
       AND attempt.attempt_number = task.current_attempt_number
-     WHERE task.status = 'queued'
+     WHERE (task.status = 'queued' AND task.queued_at <= $1)
         OR (task.status = 'running' AND attempt.lease_expires_at <= $1)
      ORDER BY task.queued_at ASC, task.task_id ASC, attempt.attempt_number ASC
      FOR UPDATE OF task, attempt SKIP LOCKED
