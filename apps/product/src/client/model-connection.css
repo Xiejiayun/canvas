@@ -1,3 +1,6 @@
+.model-connection-web-backdrop { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; }
+.model-connection-web-backdrop:not([open]) { display: none; }
+.model-connection-web-backdrop::backdrop { background: transparent; }
 .desktop-settings-dialog.model-connection-dialog { width: min(560px, 100%); max-height: calc(100dvh - 48px); }
 .desktop-settings-dialog.model-connection-dialog > header { padding: 22px 24px 20px; }
 .desktop-settings-dialog.model-connection-dialog > header > div { min-width: 0; }

@@ -18,7 +18,7 @@ it("keeps connection attempts inside their dialog session and locks the exact dr
     const request=async(path,body)=>{const response=await fetch('/fixture/'+path,body===undefined?undefined:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});return response.json()};
     const models={getSettings:()=>request('settings'),testConnection:draft=>request('probe',draft),saveSettings:draft=>request('save',draft)};
     const state={enabled:true,connection:{version:1,authorized:true,selected:true,model:'copilot-model',timeoutMs:180000}};
-    function Harness(){const[open,setOpen]=useState(true),[saved,setSaved]=useState(0),[deactivated,setDeactivated]=useState(0);
+    function Harness(){const[open,setOpen]=useState(false),[saved,setSaved]=useState(0),[deactivated,setDeactivated]=useState(0);
       const[copilot]=useState(()=>({getConnection:async()=>state,getModels:async()=>[{id:'copilot-model',name:'Copilot model'}],deactivate:async()=>{setDeactivated(n=>n+1)}}));
       return React.createElement(React.Fragment,null,React.createElement('button',{onClick:()=>setOpen(true)},'Open settings'),
         React.createElement('output',{'data-testid':'callbacks'},'Saved '+saved+'; deactivated '+deactivated),
@@ -75,6 +75,21 @@ it("keeps connection attempts inside their dialog session and locks the exact dr
     const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
     page.on("pageerror", (error: Error) => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${address.port}/test`);
+    const opener = page.getByRole("button", { name: "Open settings", exact: true });
+    await opener.focus(); await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Model connection", exact: true });
+    await dialog.waitFor();
+    expect(await dialog.evaluate(element => element.contains(document.activeElement))).toBe(true);
+    await opener.evaluate(element => element.focus());
+    expect(await dialog.evaluate(element => element.contains(document.activeElement))).toBe(true);
+    for (let index = 0; index < 18; index++) {
+      await page.keyboard.press(index < 9 ? "Tab" : "Shift+Tab");
+      // The browser's own controls may take focus; background page controls may not.
+      expect(await dialog.evaluate(element => document.activeElement === document.body || element.contains(document.activeElement))).toBe(true);
+    }
+    await page.keyboard.press("Escape"); await dialog.waitFor({ state: "detached" });
+    expect(await opener.evaluate(element => element === document.activeElement)).toBe(true);
+    await page.keyboard.press("Enter"); await dialog.waitFor();
     const chooseApi = async () => {
       const provider = page.getByLabel("Provider", { exact: false });
       await expect.poll(() => provider.isEnabled()).toBe(true);

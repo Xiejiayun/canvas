@@ -67,6 +67,18 @@ function ModelConnectionSession({
   const [loadedModels, setLoadedModels] = useState<ModelConnectionApi>();
   const requestVersion = useRef(0);
   const operationPending = useRef(false);
+  const webDialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (desktop) return;
+    const dialog = webDialog.current, previousFocus = document.activeElement;
+    dialog?.showModal();
+    closeButton.current?.focus();
+    return () => {
+      dialog?.close();
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+    };
+  }, [desktop]);
   useLayoutEffect(() => {
     requestVersion.current += 1;
     operationPending.current = false;
@@ -118,11 +130,11 @@ function ModelConnectionSession({
   }, [accountAvailable, models, open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !desktop) return;
     const close = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [onClose, open]);
+  }, [desktop, onClose, open]);
 
   if (!open) return null;
 
@@ -236,9 +248,8 @@ function ModelConnectionSession({
 
   const busy = loadedModels !== models || status !== "idle";
   const currentSignature = signature(draft());
-  return <div className="desktop-settings-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="desktop-settings-dialog model-connection-dialog" role="dialog" aria-modal="true" aria-labelledby="model-connection-title">
-      <header><div><span><PlugZap size={18} /></span><div><h2 id="model-connection-title">Model connection</h2><p>Choose the model Canvas uses to create.</p></div></div><button type="button" onClick={onClose} aria-label="Close model settings"><X size={17} /></button></header>
+  const content = <section className="desktop-settings-dialog model-connection-dialog" role={desktop ? "dialog" : undefined} aria-modal={desktop || undefined} aria-labelledby="model-connection-title">
+      <header><div><span><PlugZap size={18} /></span><div><h2 id="model-connection-title">Model connection</h2><p>Choose the model Canvas uses to create.</p></div></div><button ref={closeButton} type="button" onClick={onClose} aria-label="Close model settings"><X size={17} /></button></header>
       {copilot === undefined ? null : <div className="desktop-account-content model-connection-provider"><label><span>Provider</span><select value={provider} disabled={busy} onChange={(event) => setProvider(event.target.value as typeof provider)}><option value="openai">OpenAI-compatible API</option><option value="github-copilot">GitHub Copilot</option></select></label></div>}
       {provider === "github-copilot" && copilot !== undefined ? <GitHubCopilotConnection key={accountId ?? "anonymous"} api={copilot} accountAvailable={accountAvailable} accountId={accountId} accountEmail={accountEmail} desktop={desktop} onSignIn={onConnectAccount} initialState={copilotState} callback={copilotCallback} onChanged={updateCopilotConnection} /> : <form onSubmit={save}>
         {loadedModels !== models || status === "loading" ? <p className="model-connection-loading" role="status"><LoaderCircle size={15} className="spin" aria-hidden="true" /><span>Loading model settings…</span></p> : null}
@@ -258,6 +269,9 @@ function ModelConnectionSession({
           {accountOnly ? null : <button type="submit" aria-busy={status === "saving"} disabled={busy || settings.model.trim() === "" || verified !== currentSignature}>{status === "saving" ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : null}Save locally</button>}
         </footer>
       </form>}
-    </section>
-  </div>;
+    </section>;
+  return desktop
+    ? <div className="desktop-settings-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>{content}</div>
+    : <dialog ref={webDialog} className="desktop-settings-backdrop model-connection-web-backdrop" aria-labelledby="model-connection-title"
+      onCancel={event => { event.preventDefault(); onClose(); }} onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>{content}</dialog>;
 }

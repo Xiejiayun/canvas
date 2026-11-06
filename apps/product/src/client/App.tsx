@@ -361,6 +361,13 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     ? state.projectId === undefined || activeDesktopSessionId === undefined || window.canvasDesktop?.artifacts === undefined ? undefined : createDesktopResourceLibraryApi(state.projectId, activeDesktopSessionId, window.canvasDesktop.artifacts)
     : usesWebCanvases && state.projectId !== undefined && state.boardId !== undefined ? createResourceLibraryApi(state.projectId, state.boardId) : undefined }), [activeDesktopSessionId, usesWebCanvases, state.projectId, state.boardId, state.sessionId]).api;
   const [modelSettingsOpen, setModelSettingsOpen] = useState(copilotCallback !== undefined);
+  const webModelSettingsOpener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (modelSettingsOpen || isCanvasDesktop()) return;
+    const opener = webModelSettingsOpener.current;
+    webModelSettingsOpener.current = null;
+    if (opener?.isConnected) opener.focus();
+  }, [modelSettingsOpen]);
   const [modelConfigured, setModelConfigured] = useState<boolean>();
   const modelSettingsRequest = useRef(0);
   const effectiveModelConfigured = copilotSelected || modelConfigured;
@@ -372,6 +379,8 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   }, [setCopilotState]);
   const [desktopAccountOpen, setDesktopAccountOpen] = useState(false);
   const openModelSettings = useCallback(() => {
+    // Capture before the lazy-loading dialog temporarily takes keyboard focus.
+    if (!isCanvasDesktop()) webModelSettingsOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setCopilotCallback(undefined);
     setDesktopAccountOpen(false);
     setModelSettingsOpen(true);

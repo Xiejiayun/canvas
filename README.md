@@ -227,6 +227,10 @@ and [macOS](docs/DESKTOP_MAC.md) guides for setup, packaging, and platform limit
 | GitHub Copilot | Sign into Canvas with Google, connect GitHub, select an entitled model, and test the connection. The server must have the OAuth App and credential encryption configured. |
 | Service provider | `PROVIDER_MODE=fake` is the local deterministic default. `aerial` requires its endpoint, credential file, and Browser Runner; it serves explicitly configured service workflows. |
 
+In the Web app, Model Settings keeps keyboard focus inside the modal while it is
+open. Escape closes it and returns focus to the control that opened it; the
+creation prompt remains available to continue after setup.
+
 Account model credentials are stored encrypted by the Product server; local
 desktop keys use Electron `safeStorage`. Saving an account connection with an
 API key requires `MODEL_CONNECTION_ENCRYPTION_KEY_FILE`, including in development.
