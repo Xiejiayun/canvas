@@ -1141,8 +1141,9 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     return placementId;
   };
   const submitNativeEdit = nativeArtifacts?.edit === undefined ? undefined : async (request: import("./native-edit-request").NativeEditRequest) => {
-    await nativeArtifacts.edit!(request);
-    setAssistantOpen(true);
+    const acknowledgement = await nativeArtifacts.edit!(request);
+    if (acknowledgement?.retained === true) setAssistantOpen(true);
+    return acknowledgement;
   };
   const leaveWorkspace = (leave: () => void) => {
     if (nativeEditorPrototypeId !== undefined) { setResourceMessage("Close the native editor before leaving this canvas."); return; }

@@ -9,6 +9,8 @@ function canonical(value: unknown): string | undefined {
   return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`).join(",")}}`;
 }
 const same = (left: unknown, right: unknown) => canonical(left) === canonical(right);
+/** JSON object property order does not represent a local edit. */
+export const localSnapshotEquals = same;
 export class LocalSnapshotConflict extends Error {
   constructor(readonly field: string) { super(`画布在另一处发生了相同内容的修改（${field}）。当前修改仍保留，请先处理冲突；没有覆盖已保存内容。`); }
 }
