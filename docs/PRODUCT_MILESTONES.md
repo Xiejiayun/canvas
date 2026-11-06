@@ -562,6 +562,40 @@ add native variants to Desktop or generate new image/font/GLB bytes.
 
 ## M4 — Broaden executable tasks and professional handoff
 
+### Personal local Image workflows (implementation in validation)
+
+Signed-in users can upload an image and run crop, adjustments and non-generative
+expansion without connecting a model. Local Image recipes no longer hit the
+blanket personal-model rejection. Generate mode, prompts (including connected
+instructions) and generative fill still fail before provider calls or recovery
+of a prior output; no service-model fallback is introduced.
+
+Image revision writes receive the current block execution, so cached executors
+cannot reuse an earlier run's authority. The active lease, cancellation and
+current project editing membership are checked and held in the same transaction
+as the image revision, bytes and idempotency record. Unit regression and actual
+PostgreSQL checks pass for disconnected accounts, source lineage, restart,
+revocation, cancellation and membership locking through image commit. Actual
+App/HTTP/PostgreSQL acceptance passes for UI upload, crop, keyboard adjustment,
+local expansion, preview, download/reopen, restart and keyboard download at
+540px. Source-edit nodes list the configured edits without displaying unused
+generation size, quality or format as output specifications. Full source/merge
+gates remain required. Controlled identity and raster
+fixtures do not establish live OAuth or generated image quality.
+
+Visual review during reintegration found that expansion exposed discarded source
+pixels despite passing dimension/download checks. New recipes clip the source
+before adjustments and expansion. Edge fill repeats the edited boundary pixels
+and corners; transparent fill leaves the added area empty. Browser acceptance
+also samples the actual SVG pixels for both modes. New revisions record image
+workflow tool version 1.0.1; existing immutable results are not rewritten.
+The real App/HTTP/PostgreSQL acceptance passes with the revised materializer,
+including saved SVG pixels, maximum expansion, transparent and translucent input,
+reopening after restart and keyboard download at 540px. Visual review checks the
+displayed preview; scaled pixel sweeps include crop joins and reject both gaps and
+overlapping alpha. These are controlled raster fixtures. Complete source and
+actual-merge gates remain required.
+
 Personal AI List/Table now resolve the current account connection for each block,
 using OpenAI Responses/Chat Completions structured output or an isolated Copilot
 submission tool. Validators preserve supplied table columns and non-empty manual

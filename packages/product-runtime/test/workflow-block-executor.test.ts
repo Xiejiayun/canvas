@@ -698,7 +698,7 @@ test("Image generation persists protected output and recovers a late-successful 
   assert.deepEqual(recovered, first);
 });
 
-test("Image local edits work without a generation provider and do not duplicate the prior source blob", async () => {
+for (const allowServiceModels of [true, false]) test(`Image local edits work for ${allowServiceModels ? "service" : "personal"} workflows without a model and preserve source lineage`, async () => {
   const bytes = imagePng();
   const sourceHash = imageHash(bytes);
   const source: StoredImageArtifactRevision = {
@@ -724,7 +724,8 @@ test("Image local edits work without a generation provider and do not duplicate 
     sizeBytes: bytes.length,
   };
   let write: WriteImageArtifactRevisionInput | undefined;
-  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1", actorId: "agent-1" }, {
+  let writeExecution: WorkflowBlockExecutionInput | undefined;
+  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1", actorId: allowServiceModels ? "agent-1" : "human-1", allowServiceModels }, {
     workspaceHandler: async () => ({ statusCode: 500, body: {} }),
     researchProvider: deterministicWorkflowResearchProvider,
     listProvider: deterministicWorkflowListProvider,
@@ -734,8 +735,9 @@ test("Image local edits work without a generation provider and do not duplicate 
     imageAssets: {
       async getRevision(_projectId, revisionId) { return revisionId === source.revision.id ? source : undefined; },
       async readContent() { return { record: source, bytes }; },
-      async writeRevision(input) {
+      async writeRevision(input, execution) {
         write = input;
+        writeExecution = execution;
         return { artifact: input.artifact, revision: input.revision, mediaType: input.mediaType, width: input.width, height: input.height, sizeBytes: input.sizeBytes };
       },
     },
@@ -763,6 +765,42 @@ test("Image local edits work without a generation provider and do not duplicate 
   assert.deepEqual(write?.revision.sourceBlobIds, [sourceHash]);
   assert.deepEqual(write?.additionalBlobs, []);
   assert.equal(write?.mediaType, "image/svg+xml");
+  assert.equal(write?.width, 74);
+  assert.equal(write?.height, 60);
+  assert.equal(write?.revision.createdBy, allowServiceModels ? "agent-1" : "human-1");
+  assert.equal(writeExecution?.runId, "run-1");
+});
+
+test("personal Image workflows reject every model operation before reading recovered output or invoking a service provider", async () => {
+  let reads = 0, calls = 0, writes = 0;
+  const forbidden = async (): Promise<never> => { calls++; throw new Error("Shared image provider must not run"); };
+  const executor = new ProductWorkflowBlockExecutor({ projectId: "project-1", actorId: "human-1", allowServiceModels: false }, {
+    workspaceHandler: async () => ({ statusCode: 500, body: {} }),
+    researchProvider: deterministicWorkflowResearchProvider, listProvider: deterministicWorkflowListProvider,
+    tableProvider: deterministicWorkflowTableProvider, deepResearchProvider: deterministicWorkflowDeepResearchProvider,
+    browserProvider: deterministicWorkflowBrowserProvider,
+    imageProvider: { ...deterministicWorkflowImageProvider, generate: forbidden, edit: forbidden },
+    imageAssets: {
+      async getRevision() { reads++; throw new Error("Unsupported operation cannot reuse an old output"); },
+      async readContent() { reads++; throw new Error("Unsupported operation cannot read a source"); },
+      async writeRevision() { writes++; throw new Error("Unsupported operation cannot write a revision"); },
+    },
+  });
+  const block: Extract<WorkflowBlock, { kind: "image" }> = {
+    blockId: "image", kind: "image", label: "Image", position: { x: 0, y: 0 },
+    config: { mode: "edit", prompt: "", sourceRevisionId: "source", maskRevisionId: "", size: "1024x1024", quality: "medium", format: "png",
+      crop: { enabled: false, x: 0, y: 0, width: 100, height: 80 }, adjustments: { brightness: 0, contrast: 0, saturation: 0, blur: 0 },
+      expand: { enabled: false, top: 0, right: 0, bottom: 0, left: 0, fillMode: "edge", prompt: "" } },
+  };
+  const cases = [
+    executeInput({ ...block, config: { ...block.config, mode: "generate", prompt: "Draw a tree", sourceRevisionId: "" } }),
+    executeInput({ ...block, config: { ...block.config, prompt: "Replace the background" } }),
+    executeInput(block, [{ portId: "instructions", values: [{ kind: "text", value: "Replace the background" }] }]),
+    executeInput({ ...block, config: { ...block.config, expand: { ...block.config.expand, enabled: true, right: 20, fillMode: "generate" } } }),
+  ];
+  for (const input of cases) await assert.rejects(executor.executeBlock(input), (error: unknown) =>
+    error instanceof WorkflowBlockExecutionError && error.code === "account_model_not_supported" && !error.retryable);
+  assert.equal(reads, 0); assert.equal(calls, 0); assert.equal(writes, 0);
 });
 
 test("List fan-out fails closed without starting later items after an item failure", async () => {

@@ -1034,11 +1034,15 @@ export function workflowConfigSummary(block: WorkflowBlock): string {
     return `${block.config.readOnly ? "Read-only" : "Interactive"} · ${block.config.maxSteps} step${block.config.maxSteps === 1 ? "" : "s"} · ${block.config.allowedDomains.length} domain${block.config.allowedDomains.length === 1 ? "" : "s"}`;
   }
   if (block.kind === "image") {
+    if (block.config.mode === "edit" && block.config.prompt.trim().length === 0
+      && !(block.config.expand.enabled && block.config.expand.fillMode === "generate")) {
+      return ["Edit source", block.config.crop.enabled ? "Crop" : "",
+        Object.values(block.config.adjustments).some(value => value !== 0) ? "Adjust" : "",
+        block.config.expand.enabled ? "Expand" : ""].filter(Boolean).join(" · ");
+    }
     const operation = block.config.mode === "generate"
       ? "Generate"
-      : block.config.prompt.trim().length > 0
-        ? "AI edit"
-        : "Local edit";
+      : "AI edit";
     return `${operation} · ${block.config.size} · ${block.config.quality} · ${block.config.format.toUpperCase()}`;
   }
   if (block.kind === "prototype" || block.kind === "diagram") return block.config.intent || "No generation intent";

@@ -343,10 +343,32 @@ export function materializeLocalImageRecipe(
   integer(height, "Edited image height", 1, 6_144);
   const dataUrl = `data:${source.mediaType};base64,${Buffer.from(source.bytes).toString("base64")}`;
   const filters = filterDefinition(config);
-  const background = localExpansion && expand.fillMode === "edge"
-    ? `<image href="${dataUrl}" x="0" y="0" width="${width}" height="${height}" preserveAspectRatio="xMidYMid slice" opacity=".68" filter="url(#edge)"/>`
-    : "";
-  const svg = `<svg data-canvas-image="1" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg"><defs>${filters.definition}<filter id="edge"><feGaussianBlur stdDeviation="28"/></filter></defs>${background}<image href="${dataUrl}" x="${(localExpansion ? expand.left : 0) - crop.x}" y="${(localExpansion ? expand.top : 0) - crop.y}" width="${source.width}" height="${source.height}"${filters.attribute}/></svg>`;
+  const left = localExpansion ? expand.left : 0, top = localExpansion ? expand.top : 0;
+  // Crop before filtering or expanding. Enlarging only the outer viewport can
+  // expose discarded source pixels, even when the requested fill is transparent.
+  const cropped = `<svg id="cropped" width="${crop.width}" height="${crop.height}" viewBox="${crop.x} ${crop.y} ${crop.width} ${crop.height}" overflow="hidden"><image href="${dataUrl}" width="${source.width}" height="${source.height}" image-rendering="pixelated"/></svg>`;
+  const edgeExpansion = localExpansion && expand.fillMode === "edge";
+  // Extend from boundary pixel centers. The center's pattern must not sample
+  // its opposite edge through texture wrapping at a fractional display scale.
+  const paintX = (x: number) => !edgeExpansion ? x : expand.left > 0 && x === left ? x + .5 : expand.right > 0 && x === left + crop.width ? x - .5 : x;
+  const paintY = (y: number) => !edgeExpansion ? y : expand.top > 0 && y === top ? y + .5 : expand.bottom > 0 && y === top + crop.height ? y - .5 : y;
+  let tileId = 0;
+  const tile = (x: number, y: number, w: number, h: number, sx: number, sy: number, sw: number, sh: number) => {
+    if (w === 0 || h === 0) return "";
+    // Paint each entire strip once. Crisp adjacent rectangles avoid fractional
+    // viewport seams without overlap, which would darken translucent pixels.
+    const id = `tile-${tileId++}`;
+    return `<pattern id="${id}" patternUnits="userSpaceOnUse" x="${x}" y="${y}" width="${w}" height="${h}" viewBox="${sx} ${sy} ${sw} ${sh}" preserveAspectRatio="none"><use href="#edited" image-rendering="pixelated"/></pattern><rect x="${paintX(x)}" y="${paintY(y)}" width="${paintX(x + w) - paintX(x)}" height="${paintY(y + h) - paintY(y)}" fill="url(#${id})" shape-rendering="crispEdges"/>`;
+  };
+  let content = tile(left, top, crop.width, crop.height, 0, 0, crop.width, crop.height);
+  if (edgeExpansion) {
+    // Repeat only the edited boundary pixels; corners use the boundary's 1×1
+    // pixel. The source bytes are embedded once, including for prior SVG edits.
+    const columns = [[0, left, 0, 1], [left, crop.width, 0, crop.width], [left + crop.width, expand.right, crop.width - 1, 1]] as const;
+    const rows = [[0, top, 0, 1], [top, crop.height, 0, crop.height], [top + crop.height, expand.bottom, crop.height - 1, 1]] as const;
+    content = rows.flatMap(([y, h, sy, sh]) => columns.map(([x, w, sx, sw]) => tile(x, y, w, h, sx, sy, sw, sh))).join("");
+  }
+  const svg = `<svg data-canvas-image="1" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg"><defs>${filters.definition}${cropped}<g id="edited"${filters.attribute}><use href="#cropped"/></g></defs>${content}</svg>`;
   const bytes = new TextEncoder().encode(svg);
   if (bytes.length > 30_000_000) throw new Error("Materialized image recipe exceeds the output byte limit");
   return { image: inspectImageBytes(bytes, "image/svg+xml", true), steps };
