@@ -92,8 +92,10 @@ export function useAgentSubmissionRecovery(options: AgentRecoveryOptions) {
     runningIds,
     refresh,
     resume,
-    async start(input: CreateTaskInput, draft: SubmissionRecoveryDraft) {
-      const scope = current.current.scope;
+    async start(input: CreateTaskInput, draft: SubmissionRecoveryDraft, expectedScope?: SubmissionRecoveryScope) {
+      // Callers that save/read a native source first must not adopt an account
+      // or canvas selected while that asynchronous preparation was in flight.
+      const scope = expectedScope ?? current.current.scope;
       if (scope === undefined || preparation.current) return;
       authorize(scope);
       preparation.current = true;

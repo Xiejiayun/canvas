@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { createDeskDocument } from "@societas/scene-core";
 import { initialPosterScene } from "@societas/poster-core";
 import { prototypeFromRevisionResponse } from "./product-adapter";
-import { nativeEditTaskInput, type NativeEditRequest } from "./native-edit-request";
+import { nativeEditSubmission, nativeEditTaskInput, type NativeEditRequest } from "./native-edit-request";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createElement } from "react";
+import { SubmissionRecoveryPanel } from "./SubmissionRecoveryPanel";
 import type { NativeArtifactDocument } from "@societas/editable-artifact-contracts";
 
 const timestamp = "2026-10-30T00:00:00.000Z";
@@ -11,6 +14,16 @@ const target = (document: NativeArtifactDocument) => ({ ...prototypeFromRevision
 const request: NativeEditRequest = { placementId: "A", artifactId: "scene", revisionId: "r2", goal: " Change this object ", scope: "selection", objectIds: [Object.keys(scene.content.scene.nodes)[0]!] };
 
 describe("native AI saved revision projection", () => {
+  it.each(["document", "selection"] as const)("retains the %s request with readable source identity", scope => {
+    const scoped = { ...request, scope, objectIds: scope === "selection" ? [...request.objectIds] : [] };
+    const { input, draft } = nativeEditSubmission(scoped, target(scene), 7, "context", "original-id");
+    expect(draft).toEqual({ prompt: "Change this object", images: [], artifactReferences: [], target: { label: "Scene", boardElementId: "A", artifactRevisionId: "r2" } });
+    scoped.objectIds.length = 0;
+    expect(input.selectionProjection.selectedSemanticObjectIds).toEqual(scope === "selection" ? request.objectIds : []);
+    const markup = renderToStaticMarkup(createElement(SubmissionRecoveryPanel, { records: [{ schemaVersion: 1, id: input.idempotencyKey, scope: { actorId: "owner", projectId: "project", boardId: "board" }, entry: "agent", request: { input }, draft, revision: 1, createdAt: timestamp, updatedAt: timestamp, checkpoint: { phase: "prepared" } }], runningIds: [], waitingIds: [], onRetry() {}, onRefresh() {} }));
+    expect(markup).toContain(scope === "document" ? "整个文档" : "所选对象");
+    expect(markup).not.toContain("画布布局");
+  });
   it("pins the exact saved placement, selection and context", () => {
     expect(nativeEditTaskInput(request, target(scene), 7, "context", "retry-id")).toEqual({ capability: "native-edit", structuredIntent: { goal: "Change this object", scope: "selection" }, selectionProjection: { selectedElementIds: ["A"], selectedArtifactRevisionId: "r2", selectedSemanticObjectIds: request.objectIds, pinnedContextRevisionId: "context", allowedOperationTypes: ["replaceArtifactRevision"] }, contextRevisionId: "context", baseBoardRevision: 7, visibility: "private", idempotencyKey: "retry-id" });
   });
@@ -24,6 +37,7 @@ describe("native AI saved revision projection", () => {
     const poster: NativeArtifactDocument = { schemaVersion: 1, kind: "poster", prototypeId: "poster", name: "Poster", createdAt: timestamp, updatedAt: timestamp, content: { format: "canvas-poster/1", scene: initialPosterScene(), resources: {} } };
     const page = { ...request, artifactId: "poster", scope: "page" as const, pageId: "page-1", objectIds: [] };
     expect(nativeEditTaskInput(page, target(poster), 7, "context", "id").selectionProjection).toMatchObject({ selectedPageId: "page-1", selectedSemanticObjectIds: [] });
+    expect(nativeEditSubmission(page, target(poster), 7, "context", "id").draft.target).toEqual({ label: "Poster", boardElementId: "A", artifactRevisionId: "r2", pageId: "page-1" });
     expect(() => nativeEditTaskInput({ ...page, scope: "selection", objectIds: ["not-in-page"] }, target(poster), 7, "context", "id")).toThrow("pinned Poster page");
   });
 });

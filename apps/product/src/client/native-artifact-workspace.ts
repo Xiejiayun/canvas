@@ -3,7 +3,7 @@ import type { LocalArtifactStorageApi } from "../../../desktop/src/shared/artifa
 import type { NativeArtifactPort } from "./native-artifact-api";
 import type { NativeDraftScope, NativeDraftStore } from "./native-artifact-drafts";
 import type { ResourceSource } from "./resource-library";
-import type { NativeEditRequest } from "./native-edit-request";
+import type { NativeEditRequest, NativeEditSubmissionAcknowledgement } from "./native-edit-request";
 import { createDesktopNativeUserReviewPort } from "./native-user-review-api";
 
 export interface NativeArtifactWorkspace {
@@ -12,7 +12,7 @@ export interface NativeArtifactWorkspace {
   store: NativeDraftStore;
   create(kind: "poster" | "scene"): Promise<void>;
   fromScene?(source: ResourceSource): Promise<string>;
-  edit?(request: NativeEditRequest): Promise<void>;
+  edit?(request: NativeEditRequest): Promise<NativeEditSubmissionAcknowledgement>;
   saved(receipt: ArtifactPlacementMutationResult, document: NativeArtifactDocument): Promise<void>;
 }
 export function createDesktopNativeArtifactPort(api: LocalArtifactStorageApi, sessionId: string): NativeArtifactPort {

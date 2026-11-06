@@ -22,6 +22,8 @@ import { startNativeModelHttpFixture } from "./test-support/native-model-http.js
 import { startNativeRunnerHttp } from "./test-support/native-runner-http.js";
 import { nativeVariantSource } from "./test-support/native-variant-source.js";
 import { CanvasClient, type CanvasNativeExportRequest } from "../packages/canvas-sdk/src/index.js";
+import type { SubmissionRecoveryRecord } from "../apps/product/src/client/submission-recovery-store.js";
+import type { CreateTaskInput } from "../apps/product/src/client/lifecycle-api.js";
 
 const root = resolve(process.cwd());
 const { chromium } = createRequire(resolve(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
@@ -296,6 +298,23 @@ async function main() {
     assert.equal(sceneCall.scope.objectIds.length, 1);
     const selectedNodeId = sceneCall.scope.objectIds[0]!;
     assert.equal(sceneCall.document.content.scene.nodes[selectedNodeId]!.name, "Unsaved conversion draft");
+    const retainedSubmissions = () => page.evaluate(async () => {
+      const opening = globalThis.indexedDB.open("canvas-submission-recovery", 1);
+      const db = await new Promise<IDBDatabase>((done, fail) => { opening.onsuccess = () => done(opening.result); opening.onerror = () => fail(opening.error); });
+      try {
+        const request = db.transaction("submissions").objectStore("submissions").getAll();
+        return await new Promise<SubmissionRecoveryRecord[]>((done, fail) => { request.onsuccess = () => done(request.result.map((row: { value: SubmissionRecoveryRecord }) => row.value)); request.onerror = () => fail(request.error); });
+      } finally { db.close(); }
+    });
+    const sceneSubmission = (await retainedSubmissions()).find(record => record.draft.prompt === "Rename only the selected object")!;
+    assert.ok(sceneSubmission.checkpoint.taskId);
+    assert.deepEqual((sceneSubmission.request.input as CreateTaskInput).selectionProjection.selectedSemanticObjectIds, [selectedNodeId]);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    const retainedScene = page.getByRole("article", { name: "保留的提交：Rename only the selected object", exact: true });
+    await retainedScene.getByRole("button", { name: "查看原任务", exact: true }).click();
+    await candidate.waitFor({ timeout: 60_000 });
+    assert.equal(modelHttp.calls.length, 1, "Recovering the admitted selection task must not execute the model again");
+    assert.equal((await retainedSubmissions()).find(record => record.id === sceneSubmission.id)!.checkpoint.taskId, sceneSubmission.checkpoint.taskId);
     const aiBase = (await read()).prototypes.find(item => item.elementId === "scene-A")!.revision;
     assert.notEqual(aiBase.revisionId, saved.revisionId, "Dirty state is saved before the task captures its base");
     await candidate.getByRole("button", { name: "Preview", exact: true }).click();
@@ -317,6 +336,22 @@ async function main() {
     await openPoster("poster-P");
     await page.getByLabel("AI 编辑范围", { exact: true }).selectOption("page");
     await page.getByLabel("AI 编辑要求", { exact: true }).fill("Rename this Poster page");
+    await page.evaluate(() => {
+      const add = globalThis.IDBObjectStore.prototype.add;
+      globalThis.IDBObjectStore.prototype.add = function (value, key) {
+        if (this.name === "submissions") {
+          globalThis.IDBObjectStore.prototype.add = add;
+          throw new DOMException("Controlled native submission storage full", "QuotaExceededError");
+        }
+        return key === undefined ? add.call(this, value) : add.call(this, value, key);
+      };
+    });
+    await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "Controlled native submission storage full" }).waitFor();
+    assert.equal(await page.getByLabel("AI 编辑要求", { exact: true }).inputValue(), "Rename this Poster page");
+    assert.equal(await page.getByLabel("AI 编辑范围", { exact: true }).inputValue(), "page");
+    assert.equal(modelHttp.calls.length, 1, "Storage failure must not invoke the native model");
+    await page.screenshot({ path: resolve(output, "04a-native-submission-storage-full.png") });
     // Drop a response only AFTER real HTTP admission. Retrying must recover the
     // same durable task, not create another candidate or save another revision.
     const taskSubmissions: Array<{ input: unknown; taskId: string }> = [];
@@ -331,26 +366,77 @@ async function main() {
       else await route.fulfill({ response });
     });
     await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
-    await page.getByRole("alert").filter({ hasText: "提交前的编辑已保存，本机恢复点仍保留。AI 任务尚未确认" }).waitFor();
-    assert.equal(taskSubmissions.length, 1);
-    assert.equal(await page.getByLabel("AI 编辑要求", { exact: true }).inputValue(), "Rename this Poster page");
-    assert.equal(await page.getByLabel("AI 编辑范围", { exact: true }).inputValue(), "page");
-    const posterBeforeRetry = (await read()).prototypes.find(item => item.elementId === "poster-P")!.revision;
-    await page.screenshot({ path: resolve(output, "04b-native-task-confirmation-lost.png") });
-    await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
     await page.locator(".native-artifact-host").waitFor({ state: "detached" });
+    const retainedPoster = page.getByRole("article", { name: "保留的提交：Rename this Poster page", exact: true });
+    await retainedPoster.locator(".submission-recovery-error").waitFor();
+    assert.equal(taskSubmissions.length, 1);
+    const posterBeforeRetry = (await read()).prototypes.find(item => item.elementId === "poster-P")!.revision;
+    const posterSubmission = (await retainedSubmissions()).find(record => record.draft.prompt === "Rename this Poster page")!;
+    assert.equal(posterSubmission.checkpoint.phase, "unconfirmed");
+    assert.deepEqual(posterSubmission.request.input, taskSubmissions[0]!.input);
+    assert.equal(posterSubmission.draft.target!.artifactRevisionId, posterBeforeRetry.revisionId);
+    assert.equal(posterSubmission.draft.target!.pageId, (taskSubmissions[0]!.input as CreateTaskInput).selectionProjection.selectedPageId);
+    await page.screenshot({ path: resolve(output, "04b-native-task-confirmation-lost.png") });
+    // Wait for the original worker to finish before restarting the runtime;
+    // this tests lost admission recovery rather than intentionally re-executing
+    // an unfinished provider operation after a worker crash.
+    await until(async () => {
+      const response = await fetch(`${backend}/api/boards/${config.boardId}/agent-tasks/${taskSubmissions[0]!.taskId}`);
+      assert.ok(response.ok); return await response.json() as { taskAttempt: { task: { task: { status: string } } } };
+    }, value => value.taskAttempt.task.task.status === "ready", "Original Poster task completes before runtime restart", 60_000);
+    await runtime.stop(); runtime = createRuntime(); await runtime.start();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await retainedPoster.waitFor();
+    assert.ok((await retainedPoster.getByLabel("原任务目标", { exact: true }).innerText()).includes("原范围：页面"));
+    await page.route(`**/agent-tasks/${taskSubmissions[0]!.taskId}/events*`, route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ rejection: { code: "controlled_native_events_unavailable", message: "Controlled native task event read failure" } }) }), { times: 1 });
+    await retainedPoster.getByRole("button", { name: "继续原提交", exact: true }).click();
+    await retainedPoster.getByText("Controlled native task event read failure", { exact: true }).waitFor();
     assert.equal(taskSubmissions.length, 2);
     assert.deepEqual(taskSubmissions[1], taskSubmissions[0], "Retry must preserve exact input and recover the same admitted task");
     assert.equal((await read()).prototypes.find(item => item.elementId === "poster-P")!.revision.revisionId, posterBeforeRetry.revisionId);
-    await page.unroute(taskRoute);
-    report.taskTransportRecovery = { fault: "controlled response loss after real HTTP and PostgreSQL task admission", requestCount: taskSubmissions.length, taskId: taskSubmissions[0]!.taskId, exactRetryInput: true, savedRevisionUnchanged: true };
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Ask Canvas", exact: true }).click();
+    await page.setViewportSize({ width: 540, height: 1000 });
+    const originalTaskButton = retainedPoster.getByRole("button", { name: "查看原任务", exact: true });
+    await originalTaskButton.focus(); await originalTaskButton.press("Enter");
     await candidate.waitFor({ timeout: 60_000 });
+    assert.equal(taskSubmissions.length, 2, "An admitted task is observed after reload, never created again");
+    assert.equal(modelHttp.calls.length, 2, "Admission replay and observer recovery use the original model result");
+    await page.screenshot({ path: resolve(output, "04c-native-submission-recovered-compact.png") });
+    await page.setViewportSize({ width: 1700, height: 1200 });
+    await page.unroute(taskRoute);
+    report.taskTransportRecovery = { fault: "controlled storage failure, lost real admission response, and event read failure", runtimeRestart: true, browserReloads: 2, requestCount: taskSubmissions.length, modelCallCount: 1, taskId: taskSubmissions[0]!.taskId, exactRetryInput: true, savedRevisionUnchanged: true, keyboardRecovery: true };
     await candidate.getByRole("button", { name: "Preview", exact: true }).click();
     await candidate.getByRole("button", { name: "Apply", exact: true }).click();
     await candidate.getByText("Applied", { exact: true }).waitFor();
     assert.equal(modelHttp.calls.length, 2);
     assert.equal(modelHttp.calls[1]!.document.kind, "poster"); assert.equal(modelHttp.calls[1]!.scope.scope, "page");
     await checkpoint("poster-page-ai-model-http-review-apply");
+
+    await openPoster("poster-P");
+    await page.getByLabel("AI 编辑范围", { exact: true }).selectOption("document");
+    await page.getByLabel("AI 编辑要求", { exact: true }).fill("Prepare an alternative for the entire Poster");
+    await page.route("**/agent-tasks/*/events*", route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ rejection: { code: "controlled_document_events_unavailable", message: "Controlled document task observation interruption" } }) }), { times: 1 });
+    await page.getByRole("button", { name: "保存并生成候选", exact: true }).click();
+    await page.locator(".native-artifact-host").waitFor({ state: "detached" });
+    const retainedDocument = page.getByRole("article", { name: "保留的提交：Prepare an alternative for the entire Poster", exact: true });
+    await retainedDocument.getByText("Controlled document task observation interruption", { exact: true }).waitFor();
+    assert.ok((await retainedDocument.getByLabel("原任务目标", { exact: true }).innerText()).includes("原范围：整个文档"));
+    const documentSubmission = (await retainedSubmissions()).find(record => record.draft.prompt === "Prepare an alternative for the entire Poster")!;
+    const documentInput = documentSubmission.request.input as CreateTaskInput;
+    assert.equal(documentInput.structuredIntent.scope, "document");
+    assert.equal(documentInput.selectionProjection.selectedPageId, undefined);
+    assert.deepEqual(documentInput.selectionProjection.selectedSemanticObjectIds, []);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await retainedDocument.getByRole("button", { name: "查看原任务", exact: true }).click();
+    await candidate.waitFor({ timeout: 60_000 });
+    assert.equal(modelHttp.calls.length, 3);
+    assert.equal(modelHttp.calls[2]!.scope.scope, "document");
+    const reopenedDocument = (await retainedSubmissions()).find(record => record.id === documentSubmission.id)!;
+    assert.deepEqual(reopenedDocument.request, documentSubmission.request);
+    assert.equal(reopenedDocument.checkpoint.taskId, documentSubmission.checkpoint.taskId);
+    report.nativeSubmissionScopes = ["Scene selection", "Poster page", "Poster document"];
+    await checkpoint("native-document-submission-reopens-original-task-after-observer-interruption");
 
     await context.close(); await runtime.stop(); runtime = createRuntime(); await runtime.start();
     context = await browser.newContext({ viewport: { width: 1700, height: 1200 } }); page = await context.newPage(); recordErrors(); page.setDefaultTimeout(30_000);
