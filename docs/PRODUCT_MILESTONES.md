@@ -30,6 +30,17 @@ acceptance. Complete clean-source and actual-merge CI gates remain required.
 Desktop native AI editing and cross-device request recovery are outside this
 milestone.
 
+### Preserve accurate desktop save status (implementation in validation)
+
+The source gate for `c6a0fa7` passed the Web native submission acceptance but
+failed after an offline desktop restart: the restored editor was available,
+while the saved Canvas incorrectly remained labeled unsaved. SQLite returned
+the same snapshot with board metadata in a different object-property order.
+The renderer now uses the existing order-independent content comparison when
+acknowledging desktop saves. A newer local edit still remains unsaved when an
+older receipt arrives. Regression tests reproduce the property-order failure
+before the correction; complete source and actual-merge CI remain required.
+
 ## Retain submissions and recover their original results (merged)
 
 Web Home, Canvas creation and Agent edits retain the complete prepared request

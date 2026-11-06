@@ -34,7 +34,7 @@ import {
 import { nextClientId } from "./client-id";
 import { generationCompletion } from "./generation-completion";
 import { desktopSessionSnapshot } from "./desktop-session-snapshot";
-import { mergeLocalSnapshots } from "../../../desktop/src/shared/local-snapshot-merge";
+import { localSnapshotEquals, mergeLocalSnapshots } from "../../../desktop/src/shared/local-snapshot-merge";
 
 export interface SelectionState {
   prototypeId?: string;
@@ -718,7 +718,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         if (action.completedPlaceholderId !== undefined) current.prototypes = current.prototypes.filter(prototype => prototype.id !== action.completedPlaceholderId || prototype.artifactRevisionId !== undefined);
         const snapshot = mergeLocalSnapshots(action.baseSnapshot, current, action.snapshot);
         const prototypeIds = new Set(snapshot.prototypes.map(prototype => prototype.id));
-        const saved = JSON.stringify(desktopSessionSnapshot({ ...state, ...snapshot })) === JSON.stringify(action.snapshot);
+        const saved = localSnapshotEquals(desktopSessionSnapshot({ ...state, ...snapshot }), action.snapshot);
         return { ...state, ...snapshot, frames: snapshot.frames ?? [], desktopSaveMessage: undefined,
           syncStatus: saved ? "saved" : "local", hasLocalOnlyChanges: !saved,
           busyGenerationIds: state.busyGenerationIds.filter(id => id !== action.completedPlaceholderId),
