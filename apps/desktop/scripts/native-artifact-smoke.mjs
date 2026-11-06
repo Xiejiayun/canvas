@@ -182,6 +182,15 @@ try {
   check("Home renders GLB and uploaded-font covers from separate session IPC stores, survives process restart and opens the selected card by keyboard");
   await openScene();
   await expectSaveBadge(false);
+  const reopenedSessions = await page.evaluate(async () => Promise.all((await window.canvasDesktop.sessions.list()).map(async ({ sessionId }) => {
+    const session = await window.canvasDesktop.sessions.read(sessionId);
+    return { sessionId, projectId: session.projectId };
+  })));
+  assert.deepEqual(reopenedSessions.sort((a, b) => a.sessionId.localeCompare(b.sessionId)), [
+    { sessionId: "native-cover-poster", projectId: "native-cover-project" },
+    { sessionId: "native-smoke", projectId: "native-smoke-project" },
+  ], "Switching projects must reopen the saved native editor without creating or retargeting a local session");
+  check("cross-project navigation preserves both saved session identities and reopens the original Scene editor");
   await page.waitForFunction(() => window.document.querySelector(".native-user-review summary")?.textContent?.includes("需要修改"));
   const savedReview = await page.evaluate(async revisionId => window.canvasDesktop.artifacts.getUserReview({ sessionId: "native-smoke", artifactId: "offline-scene", revisionId }), persisted.revisions.items[0].revisionId);
   assert.equal(savedReview.latest.note, "Review the imported GLB");

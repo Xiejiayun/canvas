@@ -70,11 +70,20 @@ changes and another full restart. It is included in the standard E2E command.
 Recovered execution also owns its progress and question lifecycle. A controlled
 Electron IPC question verifies that the actual App waits for the user's answer
 and releases its busy state if recovery stops; this is not live Copilot evidence.
-PR #91 merged after the complete source CI and receipt verification passed.
-The merged revision also requires its own successful local CI receipt.
-Desktop Home same-content deduplication
-and cross-device recovery remain separate work; native-editor submission
-retention is tracked above. These checks establish recovery
+PR #91 passed its clean-source CI and receipt verification before merging.
+Its actual merge revision, `401b2e6`, failed the desktop native E2E gate: after
+visiting a Poster in another project, reopening the original Scene used a
+nonexistent local session ID. The failed receipt and diagnostic trace are retained;
+that revision does not have a successful merge gate. A corrective change keeps
+the desktop session and project identities in the same React render, including
+navigation and recovery. The desktop smoke also checks that both original session
+identities survive the round trip. The rebuilt Electron native and submission
+recovery suites, seven focused desktop generation tests, Product typecheck and
+changed-code lint pass on the correction. Complete source and actual-merge CI
+remain required.
+Desktop Home same-content deduplication and cross-device recovery remain
+separate work; native-editor submission retention is tracked above.
+These checks establish recovery
 behavior, not live model quality or user acceptance.
 
 ## Preserve chat input until an intentional, available submission (implementation in validation)
