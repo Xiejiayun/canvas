@@ -902,7 +902,7 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
       source: "agent",
       providerId,
       modelOrAgentId: modelId,
-      toolVersions: { "canvas-image-workflow": "1.0.0" },
+      toolVersions: { "canvas-image-workflow": "1.0.1" },
       inputRevisionIds: [
         ...(sourceRevisionId === undefined ? [] : [sourceRevisionId]),
         ...(config.maskRevisionId.length === 0 ? [] : [config.maskRevisionId]),

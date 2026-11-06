@@ -125,6 +125,10 @@ to personal accounts. Local results retain the original source revision and stor
 an SVG recipe result that can be previewed, downloaded and reopened. Each image
 write checks the active run lease, cancellation and current project editing
 membership inside the transaction that commits the revision and its bytes.
+Crop is applied before adjustments and expansion. **Extend edge** repeats the
+edited crop's boundary pixels, including corners; **Transparent** leaves the
+added area transparent. Neither fill reveals pixels discarded by the crop.
+Existing saved SVG results retain their original bytes.
 
 Each AI List/Table block resolves the current account connection. Explicit branch
 model choices must still match that connection at execution time; replacing or
