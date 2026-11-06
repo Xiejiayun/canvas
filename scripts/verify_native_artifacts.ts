@@ -608,8 +608,11 @@ async function main() {
       const callsBefore = modelHttp.calls.length;
       await page.getByLabel("Generation options", { exact: true }).click();
       await page.getByRole("button", { name: "2 variants", exact: true }).click();
-      const workspace = await until(() => api<Workspace>(`/workspace?boardId=${canvasId}`), current => current.prototypes.length === 3
-        || current.generations?.length === 2 && current.generations.every(run => run.status !== "running"), `${kind} creates two saved-source variants`, 120_000);
+      // Workspace projection reads placements before the generation catalogue.
+      // A completed run may be newer than this response's placement snapshot;
+      // wait for its actual delivery, while still stopping on terminal failure.
+      const workspace = await until(() => api<Workspace>(`/workspace?boardId=${canvasId}`), current => current.prototypes.length >= 3
+        || current.generations?.length === 2 && current.generations.every(run => run.status !== "running") && current.generations.some(run => run.status !== "completed"), `${kind} creates two saved-source variants`, 120_000);
       assert.equal(workspace.prototypes.length, 3, JSON.stringify(workspace.generations));
       const variants = workspace.prototypes.filter(item => item.revision.artifactId !== sourceRevision.artifactId);
       const calls = modelHttp.calls.slice(callsBefore);
