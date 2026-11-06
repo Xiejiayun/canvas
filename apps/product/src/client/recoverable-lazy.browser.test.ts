@@ -125,6 +125,7 @@ it("recovers actual App workspace and settings imports while retaining the curre
     await h.page.keyboard.press("Escape");
     await h.page.locator(".module-load-dialog").waitFor({ state: "detached" });
     expect(await h.page.getByRole("textbox", { name: "Creation prompt", exact: true }).inputValue()).toBe("Unsaved next project brief");
+    expect(await h.page.getByRole("button", { name: "模型设置", exact: false }).evaluate((element: HTMLElement) => element === document.activeElement)).toBe(true);
     blockSettings = false;
     await h.page.getByRole("button", { name: "模型设置", exact: false }).click();
     await h.page.getByRole("heading", { name: "模型设置暂时无法加载", exact: true }).waitFor();
@@ -134,6 +135,9 @@ it("recovers actual App workspace and settings imports while retaining the curre
     await h.page.getByRole("button", { name: "Back to sessions", exact: true }).click();
     await h.page.getByRole("button", { name: "模型设置", exact: false }).click();
     await h.page.getByRole("dialog", { name: "Model connection", exact: true }).waitFor({ timeout: 60_000 });
+    await h.page.keyboard.press("Escape");
+    await h.page.getByRole("dialog", { name: "Model connection", exact: true }).waitFor({ state: "detached" });
+    expect(await h.page.getByRole("button", { name: "模型设置", exact: false }).evaluate((element: HTMLElement) => element === document.activeElement)).toBe(true);
     expect(h.errors).toEqual([]);
     writeFileSync(resolve(output, "app-result.json"), JSON.stringify({ passed: true, scope: "Actual App and module requests with controlled HTTP failure and in-memory adapter; no backend durability claim", diagnostics: h.diagnostics }, null, 2));
   } catch (error) {
