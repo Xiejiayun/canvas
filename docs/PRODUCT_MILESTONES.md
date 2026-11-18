@@ -5,7 +5,16 @@ source does not establish that it is deployed or that users accept its results.
 Each milestone must pass the local CI gate and be reviewed before its PR is
 merged to `main`. Production publication is a separate operation.
 
-## Retain native editor AI submissions across reload (implementation in validation)
+Implementation statuses were reconciled against `main`
+`527eb910c58229537220d3be6cc6b2db4feafbbe` (Canvas 1.4.1, 2026-11-06; full
+9-stage local CI verified through `e39cd3bbd7066c89306b1f73c1e97f4abf352008`, plus
+Web validation on `527eb910c58229537220d3be6cc6b2db4feafbbe`).
+**Implemented** describes the bounded feature in its section; it does not certify
+the enclosing product milestone, live-model quality, human acceptance or deployment.
+CI receipts remain tied to their exact source. Subsequent changes and incomplete
+actual-merge gates still require complete source and actual-merge validation.
+
+## Retain native editor AI submissions across reload (implemented for Web)
 
 Web Poster and Scene editors save their current document, then retain the exact
 AI request in the existing browser submission store before closing. The request
@@ -30,7 +39,7 @@ acceptance. Complete clean-source and actual-merge CI gates remain required.
 Desktop native AI editing and cross-device request recovery are outside this
 milestone.
 
-### Preserve accurate desktop save status (implementation in validation)
+### Preserve accurate desktop save status (implemented)
 
 The source gate for `c6a0fa7` passed the Web native submission acceptance but
 failed after an offline desktop restart: the restored editor was available,
@@ -41,7 +50,7 @@ acknowledging desktop saves. A newer local edit still remains unsaved when an
 older receipt arrives. Regression tests reproduce the property-order failure
 before the correction; complete source and actual-merge CI remain required.
 
-## Retain submissions and recover their original results (merged)
+## Retain submissions and recover their original results (implemented)
 
 Web Home, Canvas creation and Agent edits retain the complete prepared request
 before clearing its input. Recovery preserves the original scope, images,
@@ -86,7 +95,7 @@ separate work; native-editor submission retention is tracked above.
 These checks establish recovery
 behavior, not live model quality or user acceptance.
 
-## Preserve chat input until an intentional, available submission (implementation in validation)
+## Preserve chat input until an intentional, available submission (implemented)
 
 Canvas chat keeps text while Enter confirms input-method composition, including
 the browser key-code 229 compatibility path. Ordinary Enter submits once without
@@ -104,7 +113,7 @@ generation, and normal generation and scoped editing still work after it complet
 Synthetic browser events do not establish acceptance with every operating-system
 input method. Complete clean-source and actual-merge CI remain required.
 
-### Preserve requirements when an edit target is unavailable (implementation in validation)
+### Preserve requirements when an edit target is unavailable (implemented)
 
 The chat composer and App submission guard share the same edit-target validation.
 Missing artifacts, stale pages or objects, generating or historical versions,
@@ -120,7 +129,7 @@ actual composer events, plus the actual App/HTTP boundary. Complete clean-source
 and actual-merge gates remain required. These checks do not establish live model
 output quality or physical-device assistive technology behavior.
 
-### Keep newly queued tasks eligible for a later poll (implementation in validation)
+### Keep newly queued tasks eligible for a later poll (implemented)
 
 An Agent task committed after the worker samples its poll time remains queued
 until a poll at or after its queue timestamp. This prevents an ordinary enqueue
@@ -149,7 +158,7 @@ receipt establishes the exact verified commit; this document is not a CI receipt
 - Desktop SQLite recovery and cloud continuity need separate acceptance. This
   milestone covers discovery; native rendered covers are tracked separately below.
 
-### Recognizable native Home covers (implementation in validation)
+### Recognizable native Home covers (implemented)
 
 Home renders the first eligible saved Poster or Scene with the same native PNG
 renderer as Canvas, including uploaded fonts/images and imported GLBs. Category
@@ -233,7 +242,7 @@ Representative live-model tasks and human acceptance remain required before this
 quality milestone is complete. A model approval is explicitly not human
 acceptance, factual verification, floor-area measurement or engineering approval.
 
-## M2c — Continue rejected native drafts by hand (implementation in validation)
+## M2c — Continue rejected native drafts by hand (implemented)
 
 Stopped Web native tasks with a source-valid saved candidate offer **Open saved
 draft** to the initiating project editor. The action creates one immutable
@@ -253,7 +262,7 @@ read-only tokens, and actual browser/native-editor save and reload. Complete
 source and merged-commit local gates remain required. This does not add desktop
 cloud recovery or certify the rejected draft's quality.
 
-## M2d — Preserve supplied facts (implementation in validation)
+## M2d — Preserve supplied facts (mechanism implemented; quality validation pending)
 
 Native generation, scoped edits and image review share a factual-fidelity policy.
 An explicit user correction takes precedence; unrelated source facts and exact
@@ -288,7 +297,7 @@ film-night unsupported edition/entry-rule case, fresh generation, fictional
 content, source-based variants and explicit corrections. Human acceptance remains
 separate. Complete clean-source and actual-merge local gates remain required.
 
-### Preserve inspection feedback during native operation repair (implementation in validation)
+### Preserve inspection feedback during native operation repair (mechanism implemented; quality validation pending)
 
 When a render or visual repair produces invalid operations, its bounded validation
 retry retains the specific inspection feedback and focused-edit constraints. The
@@ -385,7 +394,12 @@ reference input → alternatives → selection → local revision → review →
 handoff. Make capabilities, account requirements, language and errors consistent.
 Do not present every experimental output as equally mature.
 
-### Try an authored interactive example before model setup (implementation in validation)
+The [product task evaluation pack](PRODUCT_TASK_EVALUATION.md) defines four
+synthetic journeys and twenty stage cases with pinned inputs, human acceptance
+criteria, recipient handoff and next-day continuation. It is preparation for live
+model and target-user trials, not evidence that these journeys already pass.
+
+### Try an authored interactive example before model setup (implemented)
 
 Home offers a clearly labeled running-App example without requiring a model
 connection. It uses fictional data and demonstrates frontend interaction only:
@@ -411,7 +425,7 @@ This example demonstrates the supported output type; it does not establish
 generated quality, improved activation or user acceptance.
 
 
-### Personal native version review (implementation in validation)
+### Personal native version review (implemented)
 
 Web and offline Desktop expose a personal decision for a saved Poster or Scene:
 ready, needs changes with a reason, or withdrawn. Each record binds the user,
@@ -440,7 +454,7 @@ interaction, real App/HTTP persistence, and offline Electron/main/preload checks
 Clean-source and actual-merge gates are required before completion. Implementation
 tests do not establish human adoption or the quality of generated results.
 
-### Review saved HTML App versions (implementation in validation)
+### Review saved HTML App versions (implemented for Web)
 
 Web version history adds a personal decision for the selected immutable HTML App
 revision, next to its preview and exports. The decision binds the account,
@@ -468,7 +482,7 @@ canvas may still show a different version. The acceptance script is included in
 `test:e2e`. Complete source and actual-merge gates remain required. These checks
 do not establish live-model quality or real-user acceptance.
 
-### Keep model connection attempts with their initiating account and dialog (implementation in validation)
+### Keep model connection attempts with their initiating account and dialog (implemented)
 
 The browser model client invalidates its cached account connection on an actor
 change, including direct account switches and sign-out/sign-in cycles. An older
@@ -494,7 +508,7 @@ retesting, valid saving, provider deactivation and narrow layout. Fixture respon
 do not establish live credentials, OAuth, provider availability or production
 deployment. Clean-source and actual-merge local gates remain required.
 
-### Recover unloaded product surfaces (implementation in validation)
+### Recover unloaded product surfaces (implemented)
 
 An import failure for the workspace, account/model settings, shared page or
 native editor/preview shows an explicit recovery notice while the parent remains
@@ -514,7 +528,7 @@ loading; it neither proves the cause of the earlier intermittent transport
 failure nor certifies the entire creation journey. Complete source and merged
 gates remain required.
 
-### Distinguish ready drafts from generation warnings (implementation in validation)
+### Distinguish ready drafts from generation warnings (implemented)
 
 Native results with all four recorded checks complete and only a human-review
 reminder show **Ready for your review**. The reminder remains visible separately
@@ -536,7 +550,7 @@ reload, including retained failed checks after manual takeover. Their controlled
 models do not establish live model quality or human acceptance.
 Complete source and actual-merge local gates remain required.
 
-### Native variants from saved sources (implementation in validation)
+### Native variants from saved sources (implemented for Web)
 
 Web **2 variants** starts Poster and Scene alternatives from the selected saved
 revision with independent artifact identities and selected model routes. The
@@ -562,7 +576,7 @@ add native variants to Desktop or generate new image/font/GLB bytes.
 
 ## M4 — Broaden executable tasks and professional handoff
 
-### Personal local Image workflows (implementation in validation)
+### Personal local Image workflows (implemented for Web; full merge gate pending)
 
 Signed-in users can upload an image and run crop, adjustments and non-generative
 expansion without connecting a model. Local Image recipes no longer hit the
@@ -647,7 +661,7 @@ This script runs in the standard E2E gate. These checks do not
 establish live model output quality or Copilot entitlement. Full source and
 actual-merge gates remain required.
 
-### Clear native save and export actions (implementation in validation)
+### Clear native save and export actions (implemented)
 
 Canvas supplies one visible version-save action for embedded Poster and Scene
 editors. Native packages retain their default toolbar action for other hosts;
@@ -689,6 +703,14 @@ Record task acceptance, time/cost to an accepted result, revision rounds, handof
 usage and repeat editing with appropriate privacy boundaries. Run representative
 tasks repeatedly and pilot real projects with target users. Activation, retention
 and willingness to pay cannot be verified solely by repository tests.
+
+Use the [evaluation protocol and result record](PRODUCT_TASK_EVALUATION.md) to
+keep engineering operability (`operable`), automatic review (`modelApproved`)
+and target-user adoption (`humanDecision`) separate, alongside first-result
+quality, final acceptance, elapsed time, cost, human revision effort and actual
+reuse. Preserve `failed` and `abandoned` attempts in `attemptedEligibleStages`,
+and do not treat correlated stages or repeated synthetic trials as independent
+users.
 
 The backlog covers observed gaps; it is not evidence that every competitor
 feature should be implemented. Reorder based on failed acceptance criteria and

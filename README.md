@@ -379,6 +379,7 @@ rollback, and the one-time legacy bootstrap procedure; use the
 | Native Apps, content/source editing, design resources, exports | [HTML Apps](docs/HTML_APPS.md) |
 | UI-node prototypes, diagrams, and reference experiences | [Web/Mobile prototypes](docs/WEB_MOBILE_PROTOTYPES.md) |
 | Design guidance used during generation | [UI UX Pro Max](docs/UI_UX_PRO_MAX.md) |
+| Product task trials, three-state outcomes, human acceptance criteria and baselines | [Task evaluation](docs/PRODUCT_TASK_EVALUATION.md) |
 | Google login, personal workspaces, account capabilities | [Google authentication](docs/GOOGLE_AUTH.md) |
 | GitHub connection, models, credential handling | [GitHub Copilot](docs/GITHUB_COPILOT.md) |
 | Interrupted Web generation and checkpoints | [Generation recovery](docs/GENERATION_RECOVERY.md) |
