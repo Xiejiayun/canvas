@@ -138,9 +138,14 @@ With `manual-data-recovery`, any failure after attempting the template PATCH
 records `manual-recovery-required`, retains the current cloud state and local
 evidence, and does not roll back the template or automatically resume generation.
 Even a failed or timed-out PATCH may have started a process that migrated or wrote
-data before readiness. Inspect the actual revision, transition, images, database
-ledger and writes before choosing a forward fix or a reviewed data recovery.
-The saved old template remains a recovery artifact, not proof it is safe to run.
+data before readiness. Before touching Azure configuration or deciding on recovery,
+you can run the read-only entry diagnostic `scripts/diagnose_production_entry.mjs`
+(writing any report only outside the repository or to a Git-ignored path such as
+`output/diagnostics/production-entry.json`) to classify unrouted 404s, 5xx/timeout
+failures, or version/auth policy drift. Inspect the actual revision, transition,
+images, database ledger and writes before choosing a forward fix or a reviewed data
+recovery. The saved old template remains a recovery artifact, not proof it is safe
+to run.
 
 The generation lease lasts fifteen minutes and does not stop ordinary saves,
 uploads, exports, or background workers. Keeping it after a failure is not a
@@ -150,6 +155,16 @@ a separate copy of the failed database state, verify the backup and owner / ACL
 restore procedure, and account for writes since the backup. Do not automatically
 restore an old snapshot over newer user data. Do not drop a shared database or
 use `DROP SCHEMA ... CASCADE` as a shortcut.
+Use `scripts/verify_managed_recovery_plan.mjs` during managed database recovery
+preflight and verification: `--verify-pause <pause.json>` rejects generation-drain-only
+evidence and requires zero active writable replicas/workers/external writers/transactions/connections;
+`--filter-toc <toc-file>` strips only `SCHEMA - canvas`, `COMMENT - SCHEMA canvas`,
+and `ACL - SCHEMA canvas` while rejecting unsupported DDL or foreign schemas;
+`--rewrite-timeouts <sql-file>` enforces and rewrites the four PG17 `SET *_timeout = 0;`
+header statements to bounded `SET LOCAL` values (`60s` / `5s` / `60s` / `120s`) and rejects
+any subsequent timeout override, `RESET ALL`, `set_config`, or role switch; and
+`--verify-parity <before.json> <after.json>` verifies migration ledger, table row-count
+and sorted SHA-256 content digest, sequence state, and optional namespace parity.
 The [native artifact release and recovery notes](NATIVE_ARTIFACT_RELEASE.md)
 record the actual owner permissions, source comparison limits, and rehearsed
 namespace-preserving recovery for migrations 39–43.

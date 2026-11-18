@@ -114,11 +114,16 @@ generation lease 只有 15 分钟，且不阻止普通保存、上传、导出�
 保留 lease 不能作为持久维护模式。不要删除 deployment claim 或覆盖日志来强制重试。
 
 先记录实际运行和接收流量的 revisions、镜像 digest、迁移 ledger、失败时间、任务状态
-及备份后的写入。优先用经验证的向前修复保留新数据。若确需恢复快照：
+及备份后的写入。若需只读排查公网入口 404、5xx、版本或认证策略漂移，可先运行
+`scripts/diagnose_production_entry.mjs`（只发 GET 请求、不写入生产状态，可选结果写入
+`output/diagnostics/production-entry.json` 等 Git 忽略路径），不要直接修改 Azure 配置。
+优先用经验证的向前修复保留新数据。若确需恢复快照：
 
 1. 阻止新业务写请求，停止所有可写 Product revisions / replicas 及其 worker，
    并停止外部脚本、SDK 客户端和其他写入方；确认现有事务已结束、连接已释放。
    这一步是数据恢复的前提。仅切流量、暂停交互式生成或观察没有写锁均不充分。
+   可用 `node scripts/verify_managed_recovery_plan.mjs --verify-pause <pause-evidence.json>`
+   校验停写证据（拒绝仅依赖 15 分钟 `generationDrain` / `generation_drain` lease 的采样）。
 2. 在恢复操作前，单独备份失败后的数据库状态和相关配置、任务及日志，保留原文件，
    不覆盖发布前备份。该副本用于对账和救回新数据；如果无法保护现场，先解决这一点。
 3. 明确恢复点与失败状态之间的新增/修改数据，包括 worker、恢复逻辑和验证操作的写入。
@@ -143,6 +148,10 @@ owner。无需授予 database CREATE、超级用户权限或重新创建生产�
    `pg_restore --list` 检查 archive 的 owner、ACL grantee 和全部对象类型。
 2. 从 TOC 列表中仅排除 `SCHEMA - canvas`、`COMMENT - SCHEMA canvas` 及可能存在的
    `ACL - SCHEMA canvas`，保留现有 schema。实际演练备份只排除了前两项，ACL 项为零。
+   可用 `node scripts/verify_managed_recovery_plan.mjs --filter-toc <raw-toc-list> --output <reviewed-toc-list>`
+   自动校验对象类型并剔除这三项（遇到 `VIEW`、`MATERIALIZED VIEW`、`DOMAIN`、`TYPE`、
+   `EXTENSION`、`EVENT TRIGGER`、`PUBLICATION`、`SUBSCRIPTION`、`FOREIGN TABLE`、
+   `SERVER`、跨 schema DDL 或 `SET SESSION AUTHORIZATION` 时直接拒绝）。
    其他对象的 owner / ACL 条目保留；若旧备份 schema ACL 与现状不同，须单独审阅授权
    影响，不能默默套用。生成恢复 SQL 并确认没有 schema DDL 或会话身份切换：
 
@@ -156,6 +165,8 @@ owner。无需授予 database CREATE、超级用户权限或重新创建生产�
    并检查文件后续没有额外 SET / RESET 或 `set_config` 放宽超时；未知头部应停止并审阅，
    不盲目替换。演练使用 `SET LOCAL`，statement / lock / idle-in-transaction /
    transaction timeout 分别为 60 / 5 / 60 / 120 秒，prelude 也设置相同值。
+   可用 `node scripts/verify_managed_recovery_plan.mjs --rewrite-timeouts <private-restore.sql> --output <reviewed-restore.sql>`
+   校验头部、改写为上述 `SET LOCAL` 值并扫描后续非法超时或角色切换语句。
    在提交前另行用 `current_setting` 核对四项实际值，避免只检查文件文本。
    客户端进程的 180 秒外层 deadline 是另一层保护，不能替代数据库内的有限超时。
 
@@ -181,7 +192,10 @@ owner。无需授予 database CREATE、超级用户权限或重新创建生产�
    不能改成 `CASCADE` 强行继续。演练已经验证外部依赖触发失败时原有数据保持。
 6. 在恢复后且重新放行写入前核对：namespace OID / owner / ACL 未变化；对象 owner、
    序列状态、迁移 ledger 和 checksum 符合选定恢复点；每张表行数及内容摘要与该备份
-   一致；应撤除的新对象没有残留。对象内部 OID 会重建，外部缓存与动态引用要重新建立。
+   一致；应撤除的新对象没有残留。可用
+   `node scripts/verify_managed_recovery_plan.mjs --verify-parity <before.json> <after.json>`
+   自动比对迁移 ledger、表行数与排序摘要、序列状态及可选 namespace 元数据。
+   对象内部 OID 会重建，外部缓存与动态引用要重新建立。
    然后启动与恢复后 schema / 数据匹配的已验证应用及 renderer，完成健康、认证与关键路径
    检查，再有序恢复写入；已发生的外部副作用需要单独对账。
 
