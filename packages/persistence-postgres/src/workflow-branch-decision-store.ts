@@ -4,7 +4,7 @@ import {
   type DecideWorkflowBranchInput,
   type WorkflowBranchDecision,
   type WorkflowBranchDecisionStore,
-} from "@societas/workflow-graph";
+} from "@canvas/workflow-graph";
 
 import { PostgresCodecError } from "./codec.js";
 import type { SqlClient, SqlExecutor, SqlRow } from "./sql-client.js";

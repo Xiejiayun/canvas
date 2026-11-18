@@ -1,4 +1,4 @@
-import type { ArtifactResourceRef } from '@societas/blob-store-contracts';
+import type { ArtifactResourceRef } from '@canvas/blob-store-contracts';
 
 export type Vec3 = [number, number, number];
 export type Quaternion = [number, number, number, number];

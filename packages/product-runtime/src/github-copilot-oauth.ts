@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import type { GitHubCopilotOAuthAttemptStorePort } from "@societas/persistence-postgres";
+import type { GitHubCopilotOAuthAttemptStorePort } from "@canvas/persistence-postgres";
 import type { GitHubCopilotConfig } from "./config.js";
 import type { GitHubCopilotConnectionService, GitHubCopilotCredential } from "./github-copilot-connection.js";
 

@@ -75,7 +75,7 @@ pnpm exec tsx scripts/verify_web_mobile_prototypes.ts
 For the actual editor flow, start a local product server and run the editor verification script with its optional local URL argument:
 
 ```powershell
-pnpm --filter @societas/product exec vite --host 127.0.0.1 --port 5187 --strictPort
+pnpm --filter @canvas/product exec vite --host 127.0.0.1 --port 5187 --strictPort
 pnpm exec tsx scripts/verify_web_mobile_editor.ts http://127.0.0.1:5187
 ```
 

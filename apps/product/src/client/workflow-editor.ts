@@ -5,9 +5,9 @@ import {
   type WorkflowBlockKind,
   type WorkflowEdge,
   type WorkflowGraphDocument,
-} from "@societas/workflow-graph/client";
-import { BROWSER_ACTION_TYPES, type BrowserActionType } from "@societas/browser-protocol";
-import { NATIVE_EXPORT_MAX_OUTPUT_BYTES } from "@societas/editable-artifact-contracts";
+} from "@canvas/workflow-graph/client";
+import { BROWSER_ACTION_TYPES, type BrowserActionType } from "@canvas/browser-protocol";
+import { NATIVE_EXPORT_MAX_OUTPUT_BYTES } from "@canvas/editable-artifact-contracts";
 
 const BLOCK_LABELS: Readonly<Record<WorkflowBlockKind, string>> = {
   input: "Input",

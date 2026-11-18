@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { Pool } from "pg";
 import { deterministicPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
-import { generateDemoPrototype } from "@societas/prototype-artifacts";
+import { generateDemoPrototype } from "@canvas/prototype-artifacts";
 
 import {
   createPostgresRuntimeComposition,

@@ -1,5 +1,5 @@
 {
-  "name": "@societas/presence-transport",
+  "name": "@canvas/presence-transport",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/persistence-ports": "workspace:*",
-    "@societas/presence-projection": "workspace:*"
+    "@canvas/persistence-ports": "workspace:*",
+    "@canvas/presence-projection": "workspace:*"
   }
 }

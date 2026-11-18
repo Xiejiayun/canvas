@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   nativeUserReviewId, parseNativeUserReview, parseNativeUserReviewRequest, plainRecord, validateEditableArtifactDocument,
   type NativeUserReview, type NativeUserReviewResult, type NativeUserReviewState,
-} from "@societas/editable-artifact-contracts";
+} from "@canvas/editable-artifact-contracts";
 import type { LocalNativeArtifacts } from "./local-native-artifacts.js";
 
 interface ReviewRow { project_id: string; actor_id: string; artifact_id: string; revision_id: string; review_id: string; sequence: number; request_hash: string; review_json: string }

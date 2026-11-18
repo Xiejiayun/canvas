@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { WorkflowGraphDocument } from "@societas/workflow-graph";
+import type { WorkflowGraphDocument } from "@canvas/workflow-graph";
 
 import {
   createPgSqlClient,

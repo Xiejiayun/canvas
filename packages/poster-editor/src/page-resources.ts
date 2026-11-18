@@ -1,4 +1,4 @@
-import { BUILTIN_FONTS, type ImageElement, type LocalAssetBytes, type PosterDraftScene, type TextLayout } from '@societas/poster-core';
+import { BUILTIN_FONTS, type ImageElement, type LocalAssetBytes, type PosterDraftScene, type TextLayout } from '@canvas/poster-core';
 import { preparePageFonts, visiblePageElements } from './font-resources.js';
 import { prepareV4TextResources } from './v4-text-resources.js';
 import { validateImageHeader } from './image-header.js';

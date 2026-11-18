@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CandidateRevision } from "../../agent-contracts/src/index.js";
-import type { BoardOperation } from "@societas/board-schema";
+import type { BoardOperation } from "@canvas/board-schema";
 import {
   CommandRejected,
   rebaseCandidate,

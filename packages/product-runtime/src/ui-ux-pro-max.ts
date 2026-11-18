@@ -1,4 +1,4 @@
-import type { GeneratedSourceFile } from "@societas/prototype-artifacts";
+import type { GeneratedSourceFile } from "@canvas/prototype-artifacts";
 import { UI_UX_PRO_MAX_DATA, UI_UX_PRO_MAX_LICENSE, UI_UX_PRO_MAX_SOURCE } from "./ui-ux-pro-max-data.js";
 
 type Row = Readonly<Record<string, string>>;

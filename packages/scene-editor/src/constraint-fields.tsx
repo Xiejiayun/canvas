@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { formatParameterExpression, newId, parseParameterExpression, type LengthParameter, type ParameterExpression, type Sketch, type SketchConstraint, type SketchConstraintSystem, type SketchPoint, type SketchPointRef } from '@societas/scene-core';
+import { formatParameterExpression, newId, parseParameterExpression, type LengthParameter, type ParameterExpression, type Sketch, type SketchConstraint, type SketchConstraintSystem, type SketchPoint, type SketchPointRef } from '@canvas/scene-core';
 
 type PointDraft = [string, string];
 type ConstraintDraft =

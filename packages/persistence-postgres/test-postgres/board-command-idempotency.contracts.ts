@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { BoardCommand, CreateElementOperation } from "@societas/board-schema";
-import { BoardService, type ApplyCommandContext } from "@societas/board-service";
+import type { BoardCommand, CreateElementOperation } from "@canvas/board-schema";
+import { BoardService, type ApplyCommandContext } from "@canvas/board-service";
 
 import {
   createPgSqlClient,

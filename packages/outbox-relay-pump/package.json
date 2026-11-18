@@ -1,5 +1,5 @@
 {
-  "name": "@societas/outbox-relay-pump",
+  "name": "@canvas/outbox-relay-pump",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,11 +13,11 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/board-schema": "workspace:*",
-    "@societas/outbox-projection": "workspace:*",
-    "@societas/outbox-relay": "workspace:*",
-    "@societas/persistence-ports": "workspace:*",
-    "@societas/undo-lineage-projection": "workspace:*",
-    "@societas/undo-lineage-store": "workspace:*"
+    "@canvas/board-schema": "workspace:*",
+    "@canvas/outbox-projection": "workspace:*",
+    "@canvas/outbox-relay": "workspace:*",
+    "@canvas/persistence-ports": "workspace:*",
+    "@canvas/undo-lineage-projection": "workspace:*",
+    "@canvas/undo-lineage-store": "workspace:*"
   }
 }

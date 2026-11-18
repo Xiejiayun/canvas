@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { canonicalNativeExportJson, parseNativeExportRequest, parseNativeExportSelection, selectNativeExportDiagnostics, parseMeshExportReport } from "../src/native-exports.js";
-import { createDeskDocument, exportSceneStl } from "@societas/scene-core";
+import { createDeskDocument, exportSceneStl } from "@canvas/scene-core";
 
 test("fixed-revision export options normalize defaults without losing PDF page order", () => {
   assert.deepEqual(parseNativeExportRequest({ schemaVersion: 1, idempotencyKey: "export-1", format: "jpeg", options: { pageId: "p1" } }, "poster"),

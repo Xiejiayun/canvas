@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { generatePrototypeWithProgress } from "./generation-ipc.js";
-import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
-import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
+import type { GenerationInteraction, GenerationInteractionResponse } from "@canvas/product-runtime/generation-interaction";
+import type { PrototypeGenerationProgress } from "@canvas/product-runtime/prototype-generation-provider";
 import type { LocalArtifactStorageApi } from "../shared/artifact-storage.js";
 import { createCloseCoordinator } from "./close-coordinator.js";
 

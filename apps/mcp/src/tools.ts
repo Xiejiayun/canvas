@@ -11,7 +11,7 @@ import {
   CanvasTransportError,
   type CanvasWorkflowBlock,
   type CanvasWorkflowEdge,
-} from "@societas/canvas-sdk";
+} from "@canvas/canvas-sdk";
 
 export type CanvasClientPort = Pick<CanvasClient,
   | "listResources"

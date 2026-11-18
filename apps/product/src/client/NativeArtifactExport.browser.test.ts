@@ -4,9 +4,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
-import { createDeskDocument } from "@societas/scene-core";
-import { initialPosterScene } from "@societas/poster-core";
-import { parseNativeExportRequest, type NativeArtifactDocument, type NativeExportJob } from "@societas/editable-artifact-contracts";
+import { createDeskDocument } from "@canvas/scene-core";
+import { initialPosterScene } from "@canvas/poster-core";
+import { parseNativeExportRequest, type NativeArtifactDocument, type NativeExportJob } from "@canvas/editable-artifact-contracts";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 const createdAt = "2026-10-30T00:00:00.000Z";

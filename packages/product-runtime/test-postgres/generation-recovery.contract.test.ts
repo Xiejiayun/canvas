@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { Pool } from "pg";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
-import { createPgSqlClient } from "@societas/persistence-postgres";
+import { createPgSqlClient } from "@canvas/persistence-postgres";
 import { parseProductRuntimeConfig } from "../src/config.js";
 import { buildDocument, type PrototypeGenerationCheckpoint, type PrototypeGenerationInput, type PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
 import { GenerationFailure } from "../src/generation-failure.js";

@@ -1,4 +1,4 @@
-import { applyRichTextStyle, assertRichText, diffTextReplacement, inlineStyleAt, replaceRichText, setRichTextWholeStyle, graphemeBoundaries, type InlineStyle, type InlineStylePatch, type TextElementV4 } from '@societas/poster-core';
+import { applyRichTextStyle, assertRichText, diffTextReplacement, inlineStyleAt, replaceRichText, setRichTextWholeStyle, graphemeBoundaries, type InlineStyle, type InlineStylePatch, type TextElementV4 } from '@canvas/poster-core';
 
 export interface NativeTextSelection { start: number; end: number; direction: 'forward' | 'backward' | 'none' }
 /** Local transaction: composition and cursor styling never mutate the document. */

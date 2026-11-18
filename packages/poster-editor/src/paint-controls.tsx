@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { assertPaint, type Paint } from '@societas/poster-core';
+import { assertPaint, type Paint } from '@canvas/poster-core';
 
 const solid = (paint: Paint): string => typeof paint === 'string' ? paint === 'transparent' ? '#000000' : paint.slice(0, 7) : paint.stops[0].color.slice(0, 7);
 export function PaintControls({ label, value, onApply }: { label: string; value: Paint; onApply(paint: Paint): void }) {

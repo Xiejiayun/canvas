@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { diagramToSvg } from "./diagram-export";
 import { createDiagramPrototype } from "./model";
-import { diagramEdgeAnchors } from "@societas/prototype-artifacts";
+import { diagramEdgeAnchors } from "@canvas/prototype-artifacts";
 
 describe("diagram SVG export", () => {
   it("connects a containing group to the near side of its child so arrows remain visible", () => {

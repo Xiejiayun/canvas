@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { createEmptyDocument } from "@societas/scene-core";
+import { createEmptyDocument } from "@canvas/scene-core";
 import { createHttpProductAdapter, prototypeDocumentForContext, prototypeFromRevisionResponse } from "./product-adapter";
 import { createInitialWorkspaceState, workspaceReducer } from "./workspace-state";
 

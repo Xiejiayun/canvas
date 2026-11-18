@@ -1,5 +1,5 @@
-import { rejectPersistence } from "@societas/persistence-ports";
-import type { OutboxEvent, OutboxEventDraft } from "@societas/persistence-ports";
+import { rejectPersistence } from "@canvas/persistence-ports";
+import type { OutboxEvent, OutboxEventDraft } from "@canvas/persistence-ports";
 
 import {
   canonicalizeOutboxDraftInput,

@@ -1,4 +1,4 @@
-import { applyOperations, assertPosterScene, clonePoster, createPosterPage, effectivePageSize, initialPosterScene, multiplyTransform, newPosterId, normalizeTextRuns, pageIdOf, parentIdOf, validateAssetBytes, worldTransform, type ElementStylePatch, type LocalAssetBytes, type Paint, type PosterDraftScene, type PosterElement, type PosterOperation } from '@societas/poster-core';
+import { applyOperations, assertPosterScene, clonePoster, createPosterPage, effectivePageSize, initialPosterScene, multiplyTransform, newPosterId, normalizeTextRuns, pageIdOf, parentIdOf, validateAssetBytes, worldTransform, type ElementStylePatch, type LocalAssetBytes, type Paint, type PosterDraftScene, type PosterElement, type PosterOperation } from '@canvas/poster-core';
 import { boundsOf, captureSelection, pasteSelection, selectionRoots, type TargetResourceIndex } from './editor-actions.js';
 import { isEffectivelyLocked } from './geometry.js';
 

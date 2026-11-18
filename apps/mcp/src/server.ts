@@ -1,4 +1,4 @@
-import { CanvasApiError, CanvasClient, type CanvasClientOptions, CanvasProtocolError, CanvasTransportError } from "@societas/canvas-sdk";
+import { CanvasApiError, CanvasClient, type CanvasClientOptions, CanvasProtocolError, CanvasTransportError } from "@canvas/canvas-sdk";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 
 import type { McpRuntimeConfig } from "./config.js";

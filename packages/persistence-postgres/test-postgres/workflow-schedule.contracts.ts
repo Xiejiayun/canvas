@@ -8,7 +8,7 @@ import {
   PostgresWorkflowScheduleStore,
   WorkflowScheduleStoreError,
 } from "../src/index.js";
-import type { WorkflowGraphDocument } from "@societas/workflow-graph";
+import type { WorkflowGraphDocument } from "@canvas/workflow-graph";
 
 import type { PostgresContractHarness } from "./harness.js";
 

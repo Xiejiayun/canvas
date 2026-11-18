@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { inspectGlb } from '@societas/scene-core';
+import { inspectGlb } from '@canvas/scene-core';
 import { cloneAssetMesh, projectObjectAnchor, framingDistance, releaseSceneResources } from '../src/viewport.js';
 import { makeGlb, triangleFixture } from './glb-fixtures.js';
 

@@ -5,8 +5,8 @@ import type {
   CreateWorkflowScheduleInput,
   WorkflowSchedule,
   WorkflowScheduleTrigger,
-} from "@societas/persistence-postgres";
-import type { WorkflowGraphDocument } from "@societas/workflow-graph";
+} from "@canvas/persistence-postgres";
+import type { WorkflowGraphDocument } from "@canvas/workflow-graph";
 
 import {
   createWorkflowScheduleHandler,

@@ -1,4 +1,4 @@
-import type { SceneDocument } from '@societas/scene-core';
+import type { SceneDocument } from '@canvas/scene-core';
 import { exportSceneContent } from './export-content.js';
 import type { ReadSceneResource } from './host.js';
 

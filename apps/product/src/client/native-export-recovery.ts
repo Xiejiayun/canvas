@@ -1,4 +1,4 @@
-import { parseNativeExportRequest, parseNativeExportSelection, type NativeExportJob, type NativeExportRequest, type NativeExportResult } from "@societas/editable-artifact-contracts";
+import { parseNativeExportRequest, parseNativeExportSelection, type NativeExportJob, type NativeExportRequest, type NativeExportResult } from "@canvas/editable-artifact-contracts";
 import { readNativeExportJob, type NativeExportSource } from "./native-export-api";
 
 const prefix = "canvas.native-export-recovery.v1:";

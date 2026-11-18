@@ -6,7 +6,7 @@ import {
   type AgentRun,
   type RecipeBudgets,
   type ToolCapability,
-} from "@societas/agent-lifecycle-contracts";
+} from "@canvas/agent-lifecycle-contracts";
 
 export interface CreateAgentRunPlanInput {
   runId: string;

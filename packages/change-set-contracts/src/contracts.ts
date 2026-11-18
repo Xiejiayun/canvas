@@ -1,6 +1,6 @@
-import type { SourceBlobScope, TrustedBlobAccessContext } from "@societas/blob-store-contracts";
-import type { CodeProjectRevision } from "@societas/code-project-contracts";
-import type { SolutionBranchHead } from "@societas/solution-branch-contracts";
+import type { SourceBlobScope, TrustedBlobAccessContext } from "@canvas/blob-store-contracts";
+import type { CodeProjectRevision } from "@canvas/code-project-contracts";
+import type { SolutionBranchHead } from "@canvas/solution-branch-contracts";
 
 export type ChangeSetCapability = "draft:create" | "draft:read" | "draft:edit" | "draft:seal" | "changeset:apply";
 
@@ -183,4 +183,4 @@ export interface ChangeSetApplyPort {
   apply(input: unknown): Promise<ApplySealedChangeSetResult>;
 }
 
-export type { SolutionBranchHead } from "@societas/solution-branch-contracts";
+export type { SolutionBranchHead } from "@canvas/solution-branch-contracts";

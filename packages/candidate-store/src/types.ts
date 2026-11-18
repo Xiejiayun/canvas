@@ -1,8 +1,8 @@
 import type {
   CandidateRevision,
   CandidateSet,
-} from "@societas/agent-contracts";
-import type { ID } from "@societas/board-schema";
+} from "@canvas/agent-contracts";
+import type { ID } from "@canvas/board-schema";
 
 export interface CreateCandidateSetInput {
   id: ID;

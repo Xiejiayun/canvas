@@ -7,7 +7,7 @@ import type {
   BlobReadResult,
   BlobRetentionUpdateRequest,
   BlobStorePort,
-} from "@societas/blob-store-contracts";
+} from "@canvas/blob-store-contracts";
 import {
   assertBlobReadResult,
   assertBlobRetentionTransition,
@@ -17,7 +17,7 @@ import {
   validateBlobPutRequest,
   validateBlobReadRequest,
   validateBlobRetentionUpdateRequest,
-} from "@societas/blob-store-contracts";
+} from "@canvas/blob-store-contracts";
 import type { SqlClient, SqlExecutor, SqlRow } from "./sql-client.js";
 
 export type A26BlobStoreErrorCode = "capability_missing" | "blob_conflict" | "blob_corrupt";

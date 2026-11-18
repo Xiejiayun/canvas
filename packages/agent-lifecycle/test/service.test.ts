@@ -15,8 +15,8 @@ import type {
   ProviderSupervisor,
 } from "../src/index.js";
 import { AgentLifecycleService } from "../src/index.js";
-import type { AgentAttempt, AgentTask } from "@societas/agent-contracts";
-import type { ID } from "@societas/board-schema";
+import type { AgentAttempt, AgentTask } from "@canvas/agent-contracts";
+import type { ID } from "@canvas/board-schema";
 
 const CLAIM_NOW = "2026-07-17T00:00:00.000Z" as const;
 const FINALIZE_NOW = "2026-07-17T00:03:00.000Z" as const;

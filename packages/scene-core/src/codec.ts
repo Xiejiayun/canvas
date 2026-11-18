@@ -3,7 +3,7 @@ import { decode, encode, rfc8949EncodeOptions, Tokenizer, Type, type DecodeOptio
 /** Limits bound the plain-data codec independently of the Scene domain schema. */
 const MAX_DEPTH = 100;
 const MAX_VALUES = 1_000_000;
-export const SCENE_SNAPSHOT_MEDIA_TYPE = "application/vnd.societas.scene+cbor;version=1";
+export const SCENE_SNAPSHOT_MEDIA_TYPE = "application/vnd.canvas.scene+cbor;version=1";
 export const SCENE_SNAPSHOT_FORMAT = "canvas-scene-snapshot";
 
 function wellFormed(value: string): boolean {

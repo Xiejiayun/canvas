@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { applyCandidateSetVertical } from "@societas/candidate-apply-vertical";
+import { applyCandidateSetVertical } from "@canvas/candidate-apply-vertical";
 
 import { decodeCandidateApplyRequest } from "./decode.js";
 import {

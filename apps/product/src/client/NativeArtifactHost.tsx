@@ -1,8 +1,8 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { recoverableLazy } from "./recoverable-lazy";
-import type { NativeArtifactDocument, ArtifactPlacementMutationResult, NewPlacement, PlacementMutationTarget } from "@societas/editable-artifact-contracts";
-import type { PosterEditorDraft, PosterEditorHandle } from "@societas/poster-editor";
-import type { SceneEditorDraft, SceneEditorHandle } from "@societas/scene-editor";
+import type { NativeArtifactDocument, ArtifactPlacementMutationResult, NewPlacement, PlacementMutationTarget } from "@canvas/editable-artifact-contracts";
+import type { PosterEditorDraft, PosterEditorHandle } from "@canvas/poster-editor";
+import type { SceneEditorDraft, SceneEditorHandle } from "@canvas/scene-editor";
 import type { NativeArtifactPort } from "./native-artifact-api";
 import type { NativeDraftScope, NativeDraftStore } from "./native-artifact-drafts";
 import { NativeArtifactSession, StaleNativeSessionError, type NativeCheckpointContext } from "./native-artifact-session";
@@ -12,8 +12,8 @@ import { NativeArtifactExportPanel } from "./NativeArtifactExportPanel";
 import { NativeUserReviewPanel } from "./NativeUserReviewPanel";
 import "./native-artifact-host.css";
 
-const PosterEditor = recoverableLazy(async () => ({ default: (await import("@societas/poster-editor")).PosterEditor }), { title: "海报编辑器" });
-const SceneEditor = recoverableLazy(async () => ({ default: (await import("@societas/scene-editor")).SceneEditor }), { title: "场景编辑器" });
+const PosterEditor = recoverableLazy(async () => ({ default: (await import("@canvas/poster-editor")).PosterEditor }), { title: "海报编辑器" });
+const SceneEditor = recoverableLazy(async () => ({ default: (await import("@canvas/scene-editor")).SceneEditor }), { title: "场景编辑器" });
 export interface NativeArtifactHostProps {
   sessionKey: string;
   scope: NativeDraftScope;

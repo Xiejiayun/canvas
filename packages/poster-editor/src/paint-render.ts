@@ -1,5 +1,5 @@
 import Konva from 'konva';
-import { resolvePaintGeometry, type Paint, type BlendMode } from '@societas/poster-core';
+import { resolvePaintGeometry, type Paint, type BlendMode } from '@canvas/poster-core';
 
 export const compositeOperation = (mode: BlendMode): GlobalCompositeOperation => mode === 'normal' ? 'source-over' : mode;
 export function canvasPaint(context: CanvasRenderingContext2D, paint: Paint, frame: { width: number; height: number }, origin = { x: 0, y: 0 }): string | CanvasGradient {

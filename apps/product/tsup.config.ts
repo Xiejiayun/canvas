@@ -7,5 +7,5 @@ export default defineConfig({
   banner: {
     js: 'import { createRequire as createServerRequire } from "node:module";\nconst require = createServerRequire(import.meta.url);',
   },
-  noExternal: [/^@societas\//u],
+  noExternal: [/^@canvas\//u],
 });

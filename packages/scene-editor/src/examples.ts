@@ -1,4 +1,4 @@
-import { SCENE_LIMITS, type NativeArchiveSource } from '@societas/scene-core';
+import { SCENE_LIMITS, type NativeArchiveSource } from '@canvas/scene-core';
 
 export const LIVING_ROOM_PALETTES = { linen: '亚麻与胡桃木', sage: '鼠尾草绿', clay: '温暖赤陶' } as const;
 export type LivingRoomPalette = keyof typeof LIVING_ROOM_PALETTES;

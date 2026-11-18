@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { GitHubCopilotOAuthError, type GitHubCopilotIntegration } from "@societas/product-runtime";
+import { GitHubCopilotOAuthError, type GitHubCopilotIntegration } from "@canvas/product-runtime";
 import type { ProductAuthService } from "./google-auth.js";
 
 function body(value: unknown, keys: string[]): Record<string, unknown> {

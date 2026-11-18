@@ -1,5 +1,5 @@
 {
-  "name": "@societas/candidate-apply",
+  "name": "@canvas/candidate-apply",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,10 +13,10 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/agent-contracts": "workspace:*",
-    "@societas/board-schema": "workspace:*",
-    "@societas/board-service": "workspace:*",
-    "@societas/candidate-conflict": "workspace:*",
-    "@societas/candidate-store": "workspace:*"
+    "@canvas/agent-contracts": "workspace:*",
+    "@canvas/board-schema": "workspace:*",
+    "@canvas/board-service": "workspace:*",
+    "@canvas/candidate-conflict": "workspace:*",
+    "@canvas/candidate-store": "workspace:*"
   }
 }

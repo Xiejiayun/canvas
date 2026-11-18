@@ -20,7 +20,7 @@ corepack pnpm --version
 corepack pnpm exec pnpm --version
 python --version
 corepack pnpm install --frozen-lockfile
-corepack pnpm --filter @societas/browser-runner exec playwright install chromium firefox
+corepack pnpm --filter @canvas/browser-runner exec playwright install chromium firefox
 ```
 
 Add an installed Python directory to this shell's PATH if needed. Linux browser

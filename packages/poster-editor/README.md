@@ -116,12 +116,12 @@ baseline with `noUncheckedIndexedAccess: false`; Canvas-owned public ports remai
 strictly typed.
 
 Run the workspace `artifacts:prepare` first, then
-`pnpm --filter @societas/poster-editor typecheck`, `test`, and `verify:source`.
+`pnpm --filter @canvas/poster-editor typecheck`, `test`, and `verify:source`.
 The editor build emits JavaScript, declarations and CSS; the package entry imports
 its CSS automatically. Product consumes the declarations without inheriting the
 upstream source compilation unit. Browser smoke exercises this compiled entry.
 Regenerate verified static catalogs with
-`node scripts/build-asset-catalog.mjs`. `pnpm --filter @societas/poster-editor test:browser`
+`node scripts/build-asset-catalog.mjs`. `pnpm --filter @canvas/poster-editor test:browser`
 uses Canvas's exact Playwright 1.61.1 and an installed Chromium; an optional repository path selects an existing
 Playwright runner without changing that repository. The test host is explicitly
 isolated from production authorization and writes outputs to

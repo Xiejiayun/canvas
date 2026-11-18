@@ -4,7 +4,7 @@ import {
   initialWorkflowRunSnapshot,
   type WorkflowGraphDocument,
   type WorkflowRun,
-} from "@societas/workflow-graph";
+} from "@canvas/workflow-graph";
 
 import { createWorkflowApi, WorkflowApiError } from "./workflow-api";
 

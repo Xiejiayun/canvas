@@ -7,7 +7,7 @@ import {
   type WorkflowGraphDocument,
   type WorkflowPortOutput,
   type WorkflowRun,
-} from "@societas/workflow-graph";
+} from "@canvas/workflow-graph";
 
 import {
   createPgSqlClient,

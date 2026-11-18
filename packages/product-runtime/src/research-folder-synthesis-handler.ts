@@ -5,14 +5,14 @@ import {
   type ResearchFolderRecord,
   type ResearchFolderSynthesisMemberAnalysis,
   type ResearchSourceRecord,
-} from "@societas/research-sources";
+} from "@canvas/research-sources";
 import {
   ResearchSourceStoreError,
   researchNoteExcerpt,
   type FindResearchFolderSynthesisReplayInput,
   type IngestResearchFolderSynthesisInput,
   type ResearchSourceContent,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 
 import type { ResearchFolderSynthesisProvider } from "./research-folder-synthesis-provider.js";
 

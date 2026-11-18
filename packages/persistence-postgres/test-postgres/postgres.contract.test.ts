@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import type { CandidateSet } from "@societas/agent-contracts";
-import { CandidateStoreRejected } from "@societas/candidate-store";
+import type { CandidateSet } from "@canvas/agent-contracts";
+import { CandidateStoreRejected } from "@canvas/candidate-store";
 import { Pool } from "pg";
-import { PersistenceRejected } from "@societas/persistence-ports";
+import { PersistenceRejected } from "@canvas/persistence-ports";
 
 import {
   createPgSqlClient,

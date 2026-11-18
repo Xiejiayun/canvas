@@ -1,5 +1,5 @@
-import type { NativeArtifactDocument } from "@societas/editable-artifact-contracts";
-import { parseGlb, SCENE_LIMITS, verifyAssetBytes, type SceneAsset } from "@societas/scene-core";
+import type { NativeArtifactDocument } from "@canvas/editable-artifact-contracts";
+import { parseGlb, SCENE_LIMITS, verifyAssetBytes, type SceneAsset } from "@canvas/scene-core";
 import { GenerationFailure } from "./generation-failure.js";
 import type { SceneModelOperationInput } from "./scene-quality-generation.js";
 

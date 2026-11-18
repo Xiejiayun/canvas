@@ -3,7 +3,7 @@ import { access, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createUiReferencePrototype, renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import { createUiReferencePrototype, renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 import { prepareToolWorkspace, readWorkspaceArtifact } from "../src/copilot-tool-workspace.js";
 import { HTML_DESIGN_MEDIA_CATALOG, HTML_DESIGN_MEDIA_GUIDANCE } from "../src/html-design-media.js";
 import { HTML_DESIGN_MEDIA_ASSETS, HTML_DESIGN_MEDIA_LICENSES } from "../src/html-design-media-data.js";

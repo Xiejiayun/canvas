@@ -1,4 +1,4 @@
-# Societas Canvas — Product and Technical Design
+# Canvas — Product and Technical Design
 
 > Status: Historical architecture design; cited domain contracts retained
 > Date: 2026-07-16
@@ -11,7 +11,7 @@
 
 ## 1. Decision summary
 
-Societas Canvas is an AI-native, multi-user creative workspace for product and
+Canvas is an AI-native, multi-user creative workspace for product and
 design teams. It is not a larger version of the existing diagram Skill and it is
 not a collection of unrelated media editors. The product is a persistent board
 whose human and Agent edits pass through one typed operation system.

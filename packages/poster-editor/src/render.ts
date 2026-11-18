@@ -1,6 +1,6 @@
 import Konva from 'konva';
 import { stringToArray } from 'konva/lib/shapes/Text.js';
-import { effectivePageSize, fontFamilyFor, type PosterDraftScene, type LocalAssetBytes, type TextElement, type TextLayout, type ShapeStyle, type ImageElement, type ElementBase } from '@societas/poster-core';
+import { effectivePageSize, fontFamilyFor, type PosterDraftScene, type LocalAssetBytes, type TextElement, type TextLayout, type ShapeStyle, type ImageElement, type ElementBase } from '@canvas/poster-core';
 import type { LegacyText } from './legacy-types.js';
 import { makeV4Text, makeV4Path, paintV4Shape } from './render-v4.js';
 import { compositeOperation, setShapePaint } from './paint-render.js';

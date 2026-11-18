@@ -1,4 +1,4 @@
-import {assertPosterContent, clonePoster, collectResourceEntries, sha256Hex, type LocalAssetBytes, type PosterContent, type PosterDraftScene, type PosterResourceRef, type ReadPosterResource} from '@societas/poster-core';
+import {assertPosterContent, clonePoster, collectResourceEntries, sha256Hex, type LocalAssetBytes, type PosterContent, type PosterDraftScene, type PosterResourceRef, type ReadPosterResource} from '@canvas/poster-core';
 import {decodeDraft} from './draft-codec.js';
 
 export function resourceKey(reference: PosterResourceRef): string {

@@ -1,9 +1,9 @@
-import { parseGenerationInteractionResponse, type GenerationInteraction, type GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
-import { createGenerationFetch } from "@societas/product-runtime/generation-fetch";
-import type { ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
-import type { PrototypeGenerationImage } from "@societas/product-runtime/generation-images";
+import { parseGenerationInteractionResponse, type GenerationInteraction, type GenerationInteractionResponse } from "@canvas/product-runtime/generation-interaction";
+import { createGenerationFetch } from "@canvas/product-runtime/generation-fetch";
+import type { ArtifactEditInput } from "@canvas/product-runtime/artifact-edit-input";
+import type { PrototypeGenerationImage } from "@canvas/product-runtime/generation-images";
 import type { ModelSettingsDraft, PublicModelSettings } from "./model-settings.js";
-import type { AccountGenerationBinding } from "@societas/product-runtime";
+import type { AccountGenerationBinding } from "@canvas/product-runtime";
 import { parseGenerationProgress, readGenerationResponse, type PrototypeGenerationProgress } from "../../../product/src/client/generation-progress.js";
 import { normalizeCanvasAccountOrigin } from "./desktop-account-config.js";
 export { normalizeCanvasAccountOrigin } from "./desktop-account-config.js";

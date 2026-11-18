@@ -1,7 +1,7 @@
 /** Explicit test host: in-memory authorized resources, draft persistence and CAS. */
 import React, {useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {createDeskDocument, createEmptyDocument, decodeDraft, type SceneDocument} from '@societas/scene-core';
+import {createDeskDocument, createEmptyDocument, decodeDraft, type SceneDocument} from '@canvas/scene-core';
 import {SceneEditor, ScenePreview, type SceneEditorHandle, type SceneEditorDraft, type SceneDownload, type StageSceneResource, type ReadSceneResource} from '../src/index.js';
 import {bytesBase64, readEnvelope} from '../src/draft-envelope.js';
 const resources = new Map<string, Uint8Array>();

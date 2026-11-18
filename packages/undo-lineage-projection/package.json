@@ -1,5 +1,5 @@
 {
-  "name": "@societas/undo-lineage-projection",
+  "name": "@canvas/undo-lineage-projection",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,8 +13,8 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/board-schema": "workspace:*",
-    "@societas/persistence-ports": "workspace:*",
-    "@societas/undo-lineage-store": "workspace:*"
+    "@canvas/board-schema": "workspace:*",
+    "@canvas/persistence-ports": "workspace:*",
+    "@canvas/undo-lineage-store": "workspace:*"
   }
 }

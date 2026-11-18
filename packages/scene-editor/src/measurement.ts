@@ -1,4 +1,4 @@
-import { nodeBounds, type SceneDocument, type Vec3 } from '@societas/scene-core';
+import { nodeBounds, type SceneDocument, type Vec3 } from '@canvas/scene-core';
 
 /** Local measurement references follow edits without becoming document state. */
 export type MeasurementPoint = { kind: 'world'; position: Vec3 } | { kind: 'bounds'; nodeId: string; fraction: Vec3 };

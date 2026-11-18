@@ -1,4 +1,4 @@
-import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import type { HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 
 type HtmlSource = Pick<HtmlPrototypeDocument, "purpose" | "entrypoint" | "files">;
 

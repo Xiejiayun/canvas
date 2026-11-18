@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { AgentAttempt, CandidateSet } from "@societas/agent-contracts";
-import { AgentLifecycleRejected } from "@societas/agent-lifecycle";
-import type { DurableTaskAttempt } from "@societas/agent-lifecycle";
-import type { OutboxEvent, OutboxEventDraft } from "@societas/persistence-ports";
+import type { AgentAttempt, CandidateSet } from "@canvas/agent-contracts";
+import { AgentLifecycleRejected } from "@canvas/agent-lifecycle";
+import type { DurableTaskAttempt } from "@canvas/agent-lifecycle";
+import type { OutboxEvent, OutboxEventDraft } from "@canvas/persistence-ports";
 
 import {
   decodeAgentLifecycleRequest,

@@ -4,11 +4,11 @@ import test from "node:test";
 import type {
   ClaimedWorkflowSchedule,
   CompleteWorkflowScheduleTriggerInput,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 import {
   InMemoryWorkflowRunStore,
   type WorkflowGraphDocument,
-} from "@societas/workflow-graph";
+} from "@canvas/workflow-graph";
 
 import { WorkflowScheduleWorker } from "../src/index.js";
 

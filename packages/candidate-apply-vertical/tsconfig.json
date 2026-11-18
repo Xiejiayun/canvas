@@ -14,7 +14,7 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@societas/candidate-apply": ["../candidate-apply/src/index.ts"]
+      "@canvas/candidate-apply": ["../candidate-apply/src/index.ts"]
     }
   },
   "include": ["src", "test"]

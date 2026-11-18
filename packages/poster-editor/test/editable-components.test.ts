@@ -1,10 +1,10 @@
-import type { LegacyImageElement as ImageElement, LegacyShapeElement as ShapeElement, LegacyTextElement as TextElement } from '@societas/poster-core';
+import type { LegacyImageElement as ImageElement, LegacyShapeElement as ShapeElement, LegacyTextElement as TextElement } from '@canvas/poster-core';
 import { describe, expect, it } from 'vitest';
 import {
   applyOperations, assertPosterScene, BUILTIN_FONTS, clonePoster, elementBase, exportNativePoster, fullCrop, importNativePoster,
   initialPosterScene, pageElementIds, posterLimitsForVersion, worldTransform, type LocalAssetBytes, type PosterDraftScene,
-} from '@societas/poster-core';
-import { createTextComposition } from '@societas/poster-core';
+} from '@canvas/poster-core';
+import { createTextComposition } from '@canvas/poster-core';
 import {
   canvasSelectionTarget, componentColors, componentElementIds, extractComponent, insertComponent, recolorComponent,
 } from '../src/editable-components.js';

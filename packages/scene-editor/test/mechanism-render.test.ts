@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Box3, Vector3 } from 'three';
-import { applyOperations, migrateToSpace, type SceneDocument } from '@societas/scene-core';
+import { applyOperations, migrateToSpace, type SceneDocument } from '@canvas/scene-core';
 import { SceneViewport, releaseSceneResources } from '../src/viewport.js';
 import { collectSnapTargets } from '../src/snapping.js';
 import { boundsMeasurement, measurePoints, resolveMeasurementPoint } from '../src/measurement.js';

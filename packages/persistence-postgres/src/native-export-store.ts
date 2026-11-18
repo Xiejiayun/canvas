@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { DerivedBlobScope } from "@societas/blob-store-contracts";
+import type { DerivedBlobScope } from "@canvas/blob-store-contracts";
 import {
   canonicalNativeExportJson, collectArtifactResourceRefs, NATIVE_EXPORT_MAX_OUTPUT_BYTES, parseNativeExportRequest, parseNativeExportSelection, selectNativeExportDiagnostics, parseMeshExportReport,
   type NativeArtifactDocument, type NativeExportJob, type NativeExportResult, type NativeExportSelection,
-} from "@societas/editable-artifact-contracts";
+} from "@canvas/editable-artifact-contracts";
 import { PostgresA26BlobStore } from "./a26-blob-store.js";
 import { PostgresEditableArtifactStore } from "./prototype-artifact-store.js";
 import { PostgresArtifactResourceStore, type ArtifactResourceActorScope, type ArtifactResourceStoreOptions, type AuthorizedArtifactResource } from "./artifact-resource-store.js";

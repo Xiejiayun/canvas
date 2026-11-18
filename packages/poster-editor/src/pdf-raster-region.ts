@@ -1,5 +1,5 @@
 import Konva from 'konva';
-import { sha256Hex, type PosterDraftScene } from '@societas/poster-core';
+import { sha256Hex, type PosterDraftScene } from '@canvas/poster-core';
 import { PDF_WORK_BYTES, PdfCapacityError, type PdfWorkBudget } from './pdf-budget.js';
 import type { Matrix, PdfPageGeometry, Rect } from './print-settings.js';
 import type { PdfControl } from './pdf-render.js';

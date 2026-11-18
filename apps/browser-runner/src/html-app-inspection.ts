@@ -1,1 +1,1 @@
-export * from "@societas/browser-protocol/html-app-inspection";
+export * from "@canvas/browser-protocol/html-app-inspection";

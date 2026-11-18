@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 import type { HtmlAppInspection, HtmlAppInspector } from "./html-app-inspector.js";
 import { HTML_FORM_REVIEW_GUIDANCE } from "./html-app-design.js";
 

@@ -131,7 +131,7 @@ async function defaultRequest(url: URL, address: ResolvedPublicAddress, signal: 
         host: url.host,
         accept: "text/html,application/xhtml+xml,application/json,text/xml,application/xml,text/plain",
         "accept-encoding": "identity",
-        "user-agent": "SocietasResearchImporter/1.0",
+        "user-agent": "CanvasResearchImporter/1.0",
       },
     };
     const onResponse = (response: import("node:http").IncomingMessage) => {

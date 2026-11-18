@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createEmptyDocument, identityTransform, prepareSceneGlb } from '@societas/scene-core';
+import { createEmptyDocument, identityTransform, prepareSceneGlb } from '@canvas/scene-core';
 import { SceneViewport } from '../src/viewport.js';
 import { exportSceneContent, SceneExportError } from '../src/export-content.js';
 

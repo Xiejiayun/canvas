@@ -1,4 +1,4 @@
-import { analyzeInterference, isNodeVisible, type InterferenceControl, type InterferencePair, type SpaceDocument } from '@societas/scene-core';
+import { analyzeInterference, isNodeVisible, type InterferenceControl, type InterferencePair, type SpaceDocument } from '@canvas/scene-core';
 
 export interface ClearanceCandidates { nodeIds: string[]; constructionIds: string[]; hiddenIds: string[] }
 export interface ClearanceResult extends ClearanceCandidates {

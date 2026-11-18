@@ -6,14 +6,14 @@ import type {
   AgentTask,
   AgentTaskStatus,
   AgentAttemptStatus,
-} from "@societas/agent-contracts";
+} from "@canvas/agent-contracts";
 import {
   InMemoryPersistenceAdapter,
   PersistenceRejected,
   type OutboxEvent,
   type OutboxEventDraft,
-} from "@societas/persistence-ports";
-import { projectPresenceFromOutbox } from "@societas/presence-projection";
+} from "@canvas/persistence-ports";
+import { projectPresenceFromOutbox } from "@canvas/presence-projection";
 
 import {
   emitJobPresenceEvent,

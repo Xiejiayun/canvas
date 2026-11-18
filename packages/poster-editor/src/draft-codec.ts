@@ -2,7 +2,7 @@ import { Inflate, strToU8, zipSync } from 'fflate';
 import {
   assertPosterScene, clonePoster, collectResourceEntries, measurePosterSnapshotBudget, posterLimitsForVersion, sameResourceMetadata, validateAssetBytes,
   type DraftResourceEntry, type LocalAssetBytes, type PosterDraftScene, type PosterSchemaVersion, type PosterSnapshotBudget,
-} from '@societas/poster-core';
+} from '@canvas/poster-core';
 import { validateImageHeader } from './image-header.js';
 
 export const MAX_DRAFT_BYTES = 8 * 1024 * 1024;

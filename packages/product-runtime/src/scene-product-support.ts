@@ -3,7 +3,7 @@ import {
   descendantsOf, evaluateSceneGeometry, isNodeVisible, parseGlb, resolveComponentParts, resolveNodeGeometry,
   selectedRoots, SceneError, validateDocument, verifyAssetBytes, worldMatrix,
   type GeneratedGeometry, type Geometry, type SceneAsset, type SceneDocument, type Transform,
-} from '@societas/scene-core';
+} from '@canvas/scene-core';
 
 type Matrix = readonly number[];
 function localMatrix(transform: Transform): Matrix {

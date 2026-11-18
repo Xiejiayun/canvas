@@ -1,14 +1,14 @@
-import type { ID } from "@societas/board-schema";
+import type { ID } from "@canvas/board-schema";
 import type {
   ApplyResult,
   CandidateApplyIdempotencyKey,
   CandidateApplyIdempotencyRecord,
-} from "@societas/candidate-apply";
+} from "@canvas/candidate-apply";
 import type {
   Conflict,
   ConflictKind,
   ConflictReport,
-} from "@societas/candidate-conflict";
+} from "@canvas/candidate-conflict";
 
 import {
   assertJsonCompatible,

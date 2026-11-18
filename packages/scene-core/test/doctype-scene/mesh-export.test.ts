@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyOperations, createAssetImport, createEmptyDocument, createEmptySpaceDocument, encodeSnapshot, exportSceneStl, identityTransform, prepareSceneGlb, SceneError, MESH_EXPORT_LIMITS, type Geometry, type SceneDocument, type SceneNode, type Vec3 } from '@societas/scene-core';
+import { applyOperations, createAssetImport, createEmptyDocument, createEmptySpaceDocument, encodeSnapshot, exportSceneStl, identityTransform, prepareSceneGlb, SceneError, MESH_EXPORT_LIMITS, type Geometry, type SceneDocument, type SceneNode, type Vec3 } from '@canvas/scene-core';
 import { auditExportMesh } from '../../src/mesh-export-audit.js';
 import { MeshExportBudget } from '../../src/mesh-export-budget.js';
 import { enclosureFixture } from './boolean-fixtures.js';

@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {applyOperations, initialPosterScene, elementBase, exportNativePoster, migratePosterElementToV4, sha256Hex, type PosterContent, type PosterResourceRef} from '@societas/poster-core';
+import {applyOperations, initialPosterScene, elementBase, exportNativePoster, migratePosterElementToV4, sha256Hex, type PosterContent, type PosterResourceRef} from '@canvas/poster-core';
 import {PosterSession} from '../src/session.js';
 import {decodeDraft} from '../src/draft-codec.js';
 import type {PosterEditorHost, StoredDraft} from '../src/host.js';

@@ -1,5 +1,5 @@
 {
-  "name": "@societas/board-read-model",
+  "name": "@canvas/board-read-model",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/board-schema": "workspace:*",
-    "@societas/operations": "workspace:*"
+    "@canvas/board-schema": "workspace:*",
+    "@canvas/operations": "workspace:*"
   }
 }

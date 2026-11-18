@@ -1,5 +1,5 @@
-import { selectNativeExportDiagnostics } from "@societas/editable-artifact-contracts";
-import { NativeExportStoreError, type NativeExportClaim, type PostgresNativeExportStore } from "@societas/persistence-postgres";
+import { selectNativeExportDiagnostics } from "@canvas/editable-artifact-contracts";
+import { NativeExportStoreError, type NativeExportClaim, type PostgresNativeExportStore } from "@canvas/persistence-postgres";
 import { NativeExportRenderError, type NativeExportRenderer } from "./native-export-renderer.js";
 import type { RuntimeWorker } from "./runtime.js";
 

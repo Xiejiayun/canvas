@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDesktopResourceLibraryApi, createResourceLibraryApi, parseResourceDrag, type ResourceAction } from "./resource-library";
 import { prototypeFromRevisionResponse } from "./product-adapter";
-import { createEmptyDocument } from "@societas/scene-core";
-import type { ArtifactLibraryRevisionRead } from "@societas/editable-artifact-contracts";
+import { createEmptyDocument } from "@canvas/scene-core";
+import type { ArtifactLibraryRevisionRead } from "@canvas/editable-artifact-contracts";
 import type { LocalArtifactStorageApi } from "../../../desktop/src/shared/artifact-storage";
 
 const createdAt = "2026-10-30T00:00:00.000Z";

@@ -1,7 +1,7 @@
 import { useId, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Box, Layers, Plus, Move, Rotate3D, Scaling, Undo2, Redo2, Copy, Trash2, Focus, Save, Download, Upload, MessageSquare, ChevronDown, PanelLeftClose, PanelRightClose } from 'lucide-react';
 import { Euler, Quaternion } from 'three';
-import { previewSelectionTranslation, resolveComponentParts, resolveNodeTransform, identityTransform, newId, type Geometry, type SceneNode, type Vec3, type MaterialPatch } from '@societas/scene-core';
+import { previewSelectionTranslation, resolveComponentParts, resolveNodeTransform, identityTransform, newId, type Geometry, type SceneNode, type Vec3, type MaterialPatch } from '@canvas/scene-core';
 import type { SceneMarker } from './host.js';
 import { SceneSession } from './session.js';
 import { SceneViewport, type CameraMode } from './viewport.js';
@@ -23,7 +23,7 @@ import { ComponentPanel, ComponentProperties, ComponentSourceImpact } from './co
 import { AssemblyPanel, AssemblyInstanceProperties } from './assembly-panel.js';
 import { assemblyTransformError } from './assembly-transform.js';
 import { InterferencePanel } from './interference-panel.js';
-import type { MeshExportReport } from '@societas/scene-core';
+import type { MeshExportReport } from '@canvas/scene-core';
 import { ExportReport } from './export-report.js';
 
 const cameraLabels: Record<CameraMode, string> = { perspective: '透视', top: '顶视', front: '前视', right: '右视' };

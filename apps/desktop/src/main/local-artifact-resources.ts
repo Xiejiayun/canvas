@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { validateArtifactResourceRef, type ArtifactResourceRef } from "@societas/blob-store-contracts";
+import { validateArtifactResourceRef, type ArtifactResourceRef } from "@canvas/blob-store-contracts";
 import type { LocalDraftRecord, LocalDraftTarget, LocalDraftWrite, LocalResourceBinding, LocalResourceContext } from "../shared/artifact-storage.js";
 
 const MAX_RESOURCE_BYTES = 8 * 1024 * 1024;

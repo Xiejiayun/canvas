@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validateArtifactResourceRef } from '@societas/blob-store-contracts';
+import { validateArtifactResourceRef } from '@canvas/blob-store-contracts';
 import { resourceFixture } from './resource-fixture.js';
 import { applyOperations, cloneDocument, createDeskDocument, createEmptyDocument, decodeSnapshot, encodeSnapshot, identityTransform, newId, sceneLocationSchema, sceneSnapshotSchema, SceneHistory, validateDocument, validateOperations, validateSchema, valuesEqual, worldMatrix, nodeBounds, resolveSceneLocation, SCENE_NODE_LOCATION, type SceneDocument, type SceneNode } from '../src/index.js';
 import sample from '../resources/examples/desk.scene.json' with { type: 'json' };

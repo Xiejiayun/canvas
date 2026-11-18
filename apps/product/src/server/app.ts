@@ -4,11 +4,11 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PassThrough } from "node:stream";
-import { isDiagramType, parseHtmlAppPurpose } from "@societas/prototype-artifacts";
-import { generateRequestedArtifact } from "@societas/product-runtime";
-import { parseArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
-import { ARTIFACT_CAPABILITIES_HEADER, ArtifactCompatibilityError, parseArtifactCapabilitiesHeader } from "@societas/product-runtime/artifact-compatibility";
-import { parsePrototypeGenerationImages } from "@societas/product-runtime/generation-images";
+import { isDiagramType, parseHtmlAppPurpose } from "@canvas/prototype-artifacts";
+import { generateRequestedArtifact } from "@canvas/product-runtime";
+import { parseArtifactEditInput } from "@canvas/product-runtime/artifact-edit-input";
+import { ARTIFACT_CAPABILITIES_HEADER, ArtifactCompatibilityError, parseArtifactCapabilitiesHeader } from "@canvas/product-runtime/artifact-compatibility";
+import { parsePrototypeGenerationImages } from "@canvas/product-runtime/generation-images";
 import { GENERATION_REQUEST_BODY_LIMIT } from "../generation-request-limits.js";
 import {
   assertPublicModelEndpoint,
@@ -16,11 +16,11 @@ import {
   probeModelConnection,
   type GitHubCopilotIntegration,
   type HtmlAppInspector,
-} from "@societas/product-runtime";
-import { OpenAiPrototypeGenerationProvider, type GenerationInteractionHandler, type PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
+} from "@canvas/product-runtime";
+import { OpenAiPrototypeGenerationProvider, type GenerationInteractionHandler, type PrototypeGenerationProgress } from "@canvas/product-runtime/prototype-generation-provider";
 import { GenerationInteractionBroker } from "./generation-interactions.js";
 import { registerGitHubCopilotRoutes } from "./github-copilot.js";
-import { GenerationFailure, generationFailureDetails } from "@societas/product-runtime/generation-failure";
+import { GenerationFailure, generationFailureDetails } from "@canvas/product-runtime/generation-failure";
 import { createGenerationLog } from "./generation-logging.js";
 import { GenerationDeploymentGate } from "./generation-deployment.js";
 

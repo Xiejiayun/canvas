@@ -8,7 +8,7 @@ import {
   type WorkflowModelRoute,
   type WorkflowRunEvent,
   type WorkflowRunSnapshot,
-} from "@societas/workflow-graph/client";
+} from "@canvas/workflow-graph/client";
 
 export class WorkflowApiError extends Error {
   constructor(readonly code: string, message: string, readonly status: number) {

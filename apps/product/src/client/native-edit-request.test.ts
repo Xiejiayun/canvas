@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { createDeskDocument } from "@societas/scene-core";
-import { initialPosterScene } from "@societas/poster-core";
+import { createDeskDocument } from "@canvas/scene-core";
+import { initialPosterScene } from "@canvas/poster-core";
 import { prototypeFromRevisionResponse } from "./product-adapter";
 import { nativeEditSubmission, nativeEditTaskInput, type NativeEditRequest } from "./native-edit-request";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import { SubmissionRecoveryPanel } from "./SubmissionRecoveryPanel";
-import type { NativeArtifactDocument } from "@societas/editable-artifact-contracts";
+import type { NativeArtifactDocument } from "@canvas/editable-artifact-contracts";
 
 const timestamp = "2026-10-30T00:00:00.000Z";
 const scene: NativeArtifactDocument = { schemaVersion: 1, kind: "scene", prototypeId: "scene", name: "Scene", createdAt: timestamp, updatedAt: timestamp, content: createDeskDocument() };

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Pool } from "pg";
-import type { BoardDocument, BoardElement } from "@societas/board-schema";
-import { createEmptyDocument, createEmptySpaceDocument } from "@societas/scene-core";
-import { ARTIFACT_CLIENT_CAPABILITIES, type ArtifactDraftRead, type ArtifactPlacementMutationResult, type SceneArtifactDocument } from "@societas/editable-artifact-contracts";
-import type { BoardHistoryMutationResult } from "@societas/persistence-postgres";
+import type { BoardDocument, BoardElement } from "@canvas/board-schema";
+import { createEmptyDocument, createEmptySpaceDocument } from "@canvas/scene-core";
+import { ARTIFACT_CLIENT_CAPABILITIES, type ArtifactDraftRead, type ArtifactPlacementMutationResult, type SceneArtifactDocument } from "@canvas/editable-artifact-contracts";
+import type { BoardHistoryMutationResult } from "@canvas/persistence-postgres";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";
 

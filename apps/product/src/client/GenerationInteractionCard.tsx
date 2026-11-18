@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
+import type { GenerationInteraction, GenerationInteractionResponse } from "@canvas/product-runtime/generation-interaction";
 
 export type PendingGenerationInteraction = { interaction: GenerationInteraction } & (
   | { placeholderId: string; taskId?: never }

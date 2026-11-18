@@ -7,7 +7,7 @@ import type {
   BrowserSessionSnapshot,
   UiRenderRequest,
   UiRenderResponse,
-} from "@societas/browser-protocol";
+} from "@canvas/browser-protocol";
 
 import { createBrowserRunnerServer } from "../src/server.js";
 import type { BrowserSessionManager } from "../src/session-manager.js";

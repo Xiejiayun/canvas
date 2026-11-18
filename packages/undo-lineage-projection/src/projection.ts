@@ -1,6 +1,6 @@
-import type { BoardTransaction } from "@societas/board-schema";
-import type { OutboxEvent } from "@societas/persistence-ports";
-import { InMemoryUndoLineageStore } from "@societas/undo-lineage-store";
+import type { BoardTransaction } from "@canvas/board-schema";
+import type { OutboxEvent } from "@canvas/persistence-ports";
+import { InMemoryUndoLineageStore } from "@canvas/undo-lineage-store";
 
 import { rejectUndoLineageProjection } from "./errors.js";
 import {

@@ -1,4 +1,4 @@
-import type { MeshExportReport } from '@societas/scene-core';
+import type { MeshExportReport } from '@canvas/scene-core';
 
 const number = (value: number): string => Number(value.toPrecision(7)).toString();
 export function ExportReport({ report, close }: { report: MeshExportReport; close(): void }) {

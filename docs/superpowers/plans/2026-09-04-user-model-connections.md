@@ -33,7 +33,7 @@
 - Produces: `normalizeModelConnectionDraft(value, requireModel)`, `ModelCredentialCipher`, `PublicModelConnection`.
 
 - [ ] Write tests for closed fields, URL policy, timeout/model bounds, AES-256-GCM round trip, wrong actor AAD, and tamper rejection.
-- [ ] Run `pnpm --filter @societas/product-runtime test` and confirm the focused tests fail.
+- [ ] Run `pnpm --filter @canvas/product-runtime test` and confirm the focused tests fail.
 - [ ] Implement validation and a cipher that reads a 32-byte base64url key file and emits a versioned envelope.
 - [ ] Add `MODEL_CONNECTION_ENCRYPTION_KEY_FILE` parsing without putting key bytes in environment or logs.
 - [ ] Run Product Runtime tests and typecheck.

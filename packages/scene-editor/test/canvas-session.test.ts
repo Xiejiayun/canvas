@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {unzipSync} from 'fflate';
-import {applyOperations, cloneDocument, createAssetImport, createDeskDocument, createEmptyDocument, decodeDraft, exportNative, importNative, ownBuffer, SCENE_LIMITS, type SceneDocument} from '@societas/scene-core';
+import {applyOperations, cloneDocument, createAssetImport, createDeskDocument, createEmptyDocument, decodeDraft, exportNative, importNative, ownBuffer, SCENE_LIMITS, type SceneDocument} from '@canvas/scene-core';
 import {SceneSession} from '../src/session.js';
 import {bytesBase64, readEnvelope} from '../src/draft-envelope.js';
 import type {SceneContext, SceneEditorDraft, SceneEditorHost, SceneResourceRef} from '../src/host.js';

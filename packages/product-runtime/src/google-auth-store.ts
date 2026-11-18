@@ -1,4 +1,4 @@
-import type { SqlClient } from "@societas/persistence-postgres";
+import type { SqlClient } from "@canvas/persistence-postgres";
 
 export interface GoogleAuthLoginAttempt {
   stateHash: string;

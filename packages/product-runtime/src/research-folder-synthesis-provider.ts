@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 
-import type { ResearchFolderSynthesisMemberAnalysis } from "@societas/research-sources";
+import type { ResearchFolderSynthesisMemberAnalysis } from "@canvas/research-sources";
 
 export interface ResearchFolderMemberSummaryInput {
   fileName: string;

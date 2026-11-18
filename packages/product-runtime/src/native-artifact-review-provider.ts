@@ -1,4 +1,4 @@
-import type { NativeArtifactDocument } from "@societas/editable-artifact-contracts";
+import type { NativeArtifactDocument } from "@canvas/editable-artifact-contracts";
 import { NATIVE_FACTUAL_FIDELITY_INSTRUCTIONS } from "./native-factual-fidelity.js";
 
 /** Includes encoded image data, not only the decoded PNG size. */

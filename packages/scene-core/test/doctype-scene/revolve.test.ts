@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { resourceFixture, isResourceFixture } from '../resource-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
-import { applyOperations, cloneDocument, compileArray, createAssetImport, createEmptyDocument, createEmptyPrototypeDocument, decodeSnapshot, encodeSnapshot, evaluateSceneGeometry, migrateToRevolve, migrateToSketch, nodeBounds, parameterDependents, prototypeSnapshotSchema, resolveNodeGeometry, revolveSnapshotSchema, SCENE_REVOLVE_LIMITS, sceneSnapshotSchema, SceneError, SceneHistory, sketchDependents, sketchSnapshotSchema, validateDocument, validateRevolveOperations, validateSketchOperations, verifyDocumentAssets, type MeshGeometry, type RevolveDocument, type RevolveNode, type SceneOperation, type SketchPrimitive } from '@societas/scene-core';
+import { applyOperations, cloneDocument, compileArray, createAssetImport, createEmptyDocument, createEmptyPrototypeDocument, decodeSnapshot, encodeSnapshot, evaluateSceneGeometry, migrateToRevolve, migrateToSketch, nodeBounds, parameterDependents, prototypeSnapshotSchema, resolveNodeGeometry, revolveSnapshotSchema, SCENE_REVOLVE_LIMITS, sceneSnapshotSchema, SceneError, SceneHistory, sketchDependents, sketchSnapshotSchema, validateDocument, validateRevolveOperations, validateSketchOperations, verifyDocumentAssets, type MeshGeometry, type RevolveDocument, type RevolveNode, type SceneOperation, type SketchPrimitive } from '@canvas/scene-core';
 import { triangleFixture } from '../glb-fixtures.js';
 import { extrusion, length, line, point, sid, sketchFixture } from './sketch-fixtures.js';
 import { revolve, revolveFixture, ringProfile, torusProfile } from './revolve-fixtures.js';

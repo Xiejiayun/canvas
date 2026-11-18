@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { ArtifactResourceRef, SourceBlobScope } from "@societas/blob-store-contracts";
+import type { ArtifactResourceRef, SourceBlobScope } from "@canvas/blob-store-contracts";
 import {
   ARTIFACT_RESOURCE_MAX_BYTES, collectArtifactResourceRefs, parseArtifactResourceBindings,
   parseArtifactResourceContext, parseArtifactResourceUpload, validateEditableArtifactDocument,
   validatePosterResourceOriginSources,
   type ArtifactResourceBinding, type ArtifactResourceContext, type ArtifactResourceUploadResult,
   type NativeArtifactDocument,
-} from "@societas/editable-artifact-contracts";
+} from "@canvas/editable-artifact-contracts";
 import { PostgresA26BlobStore } from "./a26-blob-store.js";
 import { PostgresEditableArtifactStore } from "./prototype-artifact-store.js";
 import { placementContentHash } from "./placement-mutation-facade.js";

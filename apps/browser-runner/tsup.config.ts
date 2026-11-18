@@ -8,5 +8,5 @@ export default defineConfig({
   outDir: "dist",
   clean: true,
   banner: { js: 'import { createRequire as createBundledRequire } from "node:module"; const require = createBundledRequire(import.meta.url);' },
-  noExternal: [/^@societas\//],
+  noExternal: [/^@canvas\//],
 });

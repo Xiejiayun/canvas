@@ -1,5 +1,5 @@
-import { ArtifactCompatibilityError } from "@societas/editable-artifact-contracts";
-import { BoardHistoryError, PlacementMutationError, parseBoardHistoryMutation, type BoardHistoryAction, type BoardHistoryMutation, type BoardHistoryMutationResult, type BoardHistoryPage, type PlacementMutationContext } from "@societas/persistence-postgres";
+import { ArtifactCompatibilityError } from "@canvas/editable-artifact-contracts";
+import { BoardHistoryError, PlacementMutationError, parseBoardHistoryMutation, type BoardHistoryAction, type BoardHistoryMutation, type BoardHistoryMutationResult, type BoardHistoryPage, type PlacementMutationContext } from "@canvas/persistence-postgres";
 import { canvasBoardScope } from "./canvas-handler.js";
 
 export interface BoardHistoryPort {

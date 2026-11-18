@@ -18,8 +18,8 @@ import {
   type DiagramNode,
   type DiagramPrototypeDocument,
   type PrototypeArtifactDocument,
-} from "@societas/prototype-artifacts";
-import type { PromptContextProjection } from "@societas/project-context";
+} from "@canvas/prototype-artifacts";
+import type { PromptContextProjection } from "@canvas/project-context";
 import { UI_DESIGN_RECIPE } from "./ui-design-recipe.js";
 import type { GenerationInteractionHandler } from "./generation-interaction.js";
 import { artifactEditRequest, HTML_ARTIFACT_EDIT_SCHEMA, PERSISTED_ARTIFACT_EDIT_SCHEMA, validateScopedArtifactEdit } from "./scoped-artifact-edit.js";
@@ -93,7 +93,7 @@ export interface PrototypeGenerationCheckpoint {
   completedDocument?: PrototypeArtifactDocument;
   /** Native creation uses its own document protocol and resource-adopting commit. */
   nativeInput?: Omit<import("./native-artifact-generation.js").NativeGenerationInput, "signal" | "onProgress" | "onInteraction" | "resumeCheckpoint" | "onCheckpoint" | "reviewer" | "readResource" | "stageResource" | "readResourceBinding">;
-  nativeDocument?: import("@societas/editable-artifact-contracts").NativeArtifactDocument;
+  nativeDocument?: import("@canvas/editable-artifact-contracts").NativeArtifactDocument;
   nativeRenderCheck?: { policy: string; sourceContentHash: string };
   nativeQualityCheck?: { policy: string; sourceContentHash: string; briefHash: string };
   /** Private repair feedback, bound to the exact candidate and brief; never a public diagnostic. */

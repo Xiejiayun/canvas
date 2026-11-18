@@ -1,10 +1,10 @@
-import type { ID, ISODateTime } from "@societas/board-schema";
-import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
+import type { ID, ISODateTime } from "@canvas/board-schema";
+import type { ArtifactResourceRef } from "@canvas/blob-store-contracts";
 import type {
   PrototypeArtifactDocument, PrototypeArtifactRecord, PrototypeArtifactRevisionRecord,
-} from "@societas/prototype-artifacts";
-import type { PosterContent } from "@societas/poster-core";
-import type { SceneDocument } from "@societas/scene-core";
+} from "@canvas/prototype-artifacts";
+import type { PosterContent } from "@canvas/poster-core";
+import type { SceneDocument } from "@canvas/scene-core";
 import type { PosterResourceOrigins } from "./resource-origins.js";
 
 interface NativeArtifactDocument<K extends "poster" | "scene", Content> {

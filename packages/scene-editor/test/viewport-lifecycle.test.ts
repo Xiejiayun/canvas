@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {createEmptyDocument} from '@societas/scene-core';
+import {createEmptyDocument} from '@canvas/scene-core';
 import {SceneViewport} from '../src/viewport.js';
 
 function deferred<T>() {let resolve!: (value: T) => void; const promise = new Promise<T>(done => {resolve = done;}); return {promise, resolve};}

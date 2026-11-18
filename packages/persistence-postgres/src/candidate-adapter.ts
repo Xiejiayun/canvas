@@ -1,12 +1,12 @@
-import type { CandidateRevision, CandidateSet } from "@societas/agent-contracts";
-import type { ID } from "@societas/board-schema";
+import type { CandidateRevision, CandidateSet } from "@canvas/agent-contracts";
+import type { ID } from "@canvas/board-schema";
 import {
   parseAppendCandidateRevisionInput,
   parseCreateCandidateSetInput,
   parseShareCandidateSetInput,
   parseTransitionCandidateSetInput,
   type CandidateStore,
-} from "@societas/candidate-store";
+} from "@canvas/candidate-store";
 
 import * as candidateOps from "./candidate-operations.js";
 import type { SqlClient } from "./sql-client.js";

@@ -1,4 +1,4 @@
-import type { ID } from "@societas/board-schema";
+import type { ID } from "@canvas/board-schema";
 import {
   reject,
   parseRecordRedoInput,
@@ -7,7 +7,7 @@ import {
   parseTransactionId,
   type UndoLineageRecord,
   type UndoLineageState,
-} from "@societas/undo-lineage-store";
+} from "@canvas/undo-lineage-store";
 
 import { PostgresCodecError, requireStringColumn } from "./codec.js";
 import type { SqlExecutor } from "./sql-client.js";

@@ -1,4 +1,4 @@
-import type { OutboxEvent } from "@societas/persistence-ports";
+import type { OutboxEvent } from "@canvas/persistence-ports";
 
 import { rejectPresenceProjection } from "./errors.js";
 import {

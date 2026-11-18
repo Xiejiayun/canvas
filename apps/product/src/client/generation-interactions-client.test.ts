@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadTaskInteractions, replaceTaskInteractions } from "./generation-interactions-client";
-import type { GenerationInteraction } from "@societas/product-runtime/generation-interaction";
+import type { GenerationInteraction } from "@canvas/product-runtime/generation-interaction";
 import type { PendingGenerationInteraction } from "./GenerationInteractionCard";
 
 const question: GenerationInteraction = { id: "question-1", expiresAt: "2099-01-01T00:00:00Z", kind: "question", question: "Which direction?", choices: ["Left", "Right"], allowFreeform: false };

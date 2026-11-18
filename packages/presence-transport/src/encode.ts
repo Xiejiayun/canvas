@@ -1,4 +1,4 @@
-import type { JobPresence } from "@societas/presence-projection";
+import type { JobPresence } from "@canvas/presence-projection";
 
 import { PresenceTransportRejected } from "./errors.js";
 import type {

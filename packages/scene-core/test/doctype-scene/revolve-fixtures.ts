@@ -1,4 +1,4 @@
-import { createEmptyRevolveDocument, identityTransform, type RevolveDocument, type RevolveNode, type Sketch } from '@societas/scene-core';
+import { createEmptyRevolveDocument, identityTransform, type RevolveDocument, type RevolveNode, type Sketch } from '@canvas/scene-core';
 import { line, point, length, sid } from './sketch-fixtures.js';
 
 export function ringProfile(inner = 5, outer = 15, height = 10): Sketch {

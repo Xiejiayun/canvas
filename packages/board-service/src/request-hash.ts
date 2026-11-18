@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import type { BoardCommand } from "@societas/board-schema";
+import type { BoardCommand } from "@canvas/board-schema";
 
 const BOARD_COMMAND_HASH_VERSION = "board-command:v2";
 

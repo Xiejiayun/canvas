@@ -1,4 +1,4 @@
-import { isNativeGenerationKind, type NativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
+import { isNativeGenerationKind, type NativeGenerationKind } from "@canvas/editable-artifact-contracts/metadata";
 import type { PrototypeGenerationInput, PrototypeGenerationProvider } from "./prototype-generation-provider.js";
 import type { NativeGenerationInput } from "./native-artifact-generation.js";
 

@@ -1,4 +1,4 @@
-import { renderHtmlPrototypeHtml, renderUiPrototypeHtml } from "@societas/prototype-artifacts";
+import { renderHtmlPrototypeHtml, renderUiPrototypeHtml } from "@canvas/prototype-artifacts";
 import { prototypeDocumentForContext } from "./product-adapter";
 import { diagramToSvg } from "./diagram-export";
 import type { Prototype, UiNode } from "./model";

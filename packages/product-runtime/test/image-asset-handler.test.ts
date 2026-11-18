@@ -6,7 +6,7 @@ import type {
   PostgresImageArtifactStore,
   StoredImageArtifactRevision,
   WriteImageArtifactRevisionInput,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 
 import { createImageAssetHandler } from "../src/index.js";
 

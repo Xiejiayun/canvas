@@ -7,8 +7,8 @@ import {
   type ConnectGitHubCopilotInput,
   type SaveGitHubCopilotSettingsInput,
   type StoredGitHubCopilotConnection,
-} from "@societas/persistence-postgres";
-import { generateDemoPrototype } from "@societas/prototype-artifacts";
+} from "@canvas/persistence-postgres";
+import { generateDemoPrototype } from "@canvas/prototype-artifacts";
 
 import {
   GitHubCopilotConnectionService,

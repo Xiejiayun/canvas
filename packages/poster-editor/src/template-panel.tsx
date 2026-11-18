@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { effectivePageSize, instantiateTemplate, POSTER_TEMPLATES, type PosterSchemaVersion } from '@societas/poster-core';
+import { effectivePageSize, instantiateTemplate, POSTER_TEMPLATES, type PosterSchemaVersion } from '@canvas/poster-core';
 import { PagePreview } from './page-preview.js';
 import { TemplateCover } from './template-cover.js';
 import type { TemplateApplication } from './template-loader.js';

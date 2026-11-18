@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { AnySavedView, SavedView } from '@societas/scene-core';
+import type { AnySavedView, SavedView } from '@canvas/scene-core';
 
 export type CameraMode = 'perspective' | 'top' | 'front' | 'right';
 export type SceneCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;

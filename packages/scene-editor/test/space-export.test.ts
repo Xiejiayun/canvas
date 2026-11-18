@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Box3, Mesh, PerspectiveCamera, Raycaster, Vector2, Vector3, type Object3D } from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { applyOperations, compileClearanceZone, createEmptySpaceDocument, identityTransform, newId, validateDocument, type SceneDocument, type SpaceDocument } from '@societas/scene-core';
+import { applyOperations, compileClearanceZone, createEmptySpaceDocument, identityTransform, newId, validateDocument, type SceneDocument, type SpaceDocument } from '@canvas/scene-core';
 import { SceneViewport, releaseSceneResources, projectObjectAnchor } from '../src/viewport.js';
 import { snapTargetVisible } from '../src/snapping.js';
 

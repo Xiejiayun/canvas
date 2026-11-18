@@ -1,5 +1,5 @@
-import { TEXT_COMPOSITIONS, BADGE_COMPONENTS, createTextComposition, createBadgeComponent, type PosterSchemaVersion } from '@societas/poster-core';
-import { VECTOR_ICONS, createVectorIcon } from '@societas/poster-core';
+import { TEXT_COMPOSITIONS, BADGE_COMPONENTS, createTextComposition, createBadgeComponent, type PosterSchemaVersion } from '@canvas/poster-core';
+import { VECTOR_ICONS, createVectorIcon } from '@canvas/poster-core';
 
 export type ComponentKind = 'text' | 'icon' | 'badge';
 export const EDITABLE_COMPONENTS = [

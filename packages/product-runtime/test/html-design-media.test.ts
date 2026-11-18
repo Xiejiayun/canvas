@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { MAX_HTML_APP_BYTES, MAX_HTML_APP_FILES, type GeneratedSourceFile, type HtmlPrototypeDocument, validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
+import { MAX_HTML_APP_BYTES, MAX_HTML_APP_FILES, type GeneratedSourceFile, type HtmlPrototypeDocument, validatePrototypeArtifactDocument } from "@canvas/prototype-artifacts";
 import { materializeHtmlDesignAssets } from "../src/html-design-assets.js";
 import { HTML_DESIGN_MEDIA_CATALOG, HTML_DESIGN_MEDIA_GUIDANCE } from "../src/html-design-media.js";
 import { HTML_DESIGN_MEDIA_ASSETS, HTML_DESIGN_MEDIA_LICENSES } from "../src/html-design-media-data.js";

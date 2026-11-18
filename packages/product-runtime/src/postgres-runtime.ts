@@ -1,29 +1,29 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import type { AgentAttempt, AgentTask, CandidateRevision, CandidateSet } from "@societas/agent-contracts";
-import { AgentLifecycleService, type AgentProviderPort, type DurableTaskAttempt } from "@societas/agent-lifecycle";
-import type { AgentModelPolicy, CuratedModel, RecipeBudgets } from "@societas/agent-lifecycle-contracts";
+import type { AgentAttempt, AgentTask, CandidateRevision, CandidateSet } from "@canvas/agent-contracts";
+import { AgentLifecycleService, type AgentProviderPort, type DurableTaskAttempt } from "@canvas/agent-lifecycle";
+import type { AgentModelPolicy, CuratedModel, RecipeBudgets } from "@canvas/agent-lifecycle-contracts";
 import {
   AgentOrchestrator,
   createDefaultAgentRunPlan,
   createInitialAgentRunObservation,
   DEFAULT_AGENT_RUN_PHASES,
-} from "@societas/agent-runtime";
+} from "@canvas/agent-runtime";
 import {
   decodeAgentLifecycleRequest,
   handleAgentLifecycleRequest,
   type AgentLifecycleTransportFacade,
   type AgentLifecycleTrustedDeps,
   type DecodedAgentLifecycleRequest,
-} from "@societas/agent-lifecycle-transport";
-import { AgentLifecycleWorker, type WorkerClock } from "@societas/agent-lifecycle-worker";
-import { BoardService } from "@societas/board-service";
-import type { BoardDocument, ISODateTime } from "@societas/board-schema";
-import { handleCandidateApplyRequest } from "@societas/candidate-apply-transport";
-import { handleCandidatePreviewRequest } from "@societas/candidate-preview-transport";
-import { OutboxRelayProjectionPump } from "@societas/outbox-relay-pump";
-import type { OutboxEventDraft } from "@societas/persistence-ports";
-import { createPresenceRequestHandler } from "@societas/presence-transport";
+} from "@canvas/agent-lifecycle-transport";
+import { AgentLifecycleWorker, type WorkerClock } from "@canvas/agent-lifecycle-worker";
+import { BoardService } from "@canvas/board-service";
+import type { BoardDocument, ISODateTime } from "@canvas/board-schema";
+import { handleCandidateApplyRequest } from "@canvas/candidate-apply-transport";
+import { handleCandidatePreviewRequest } from "@canvas/candidate-preview-transport";
+import { OutboxRelayProjectionPump } from "@canvas/outbox-relay-pump";
+import type { OutboxEventDraft } from "@canvas/persistence-ports";
+import { createPresenceRequestHandler } from "@canvas/presence-transport";
 import {
   bindSqlClientToTransaction,
   createPgSqlClient,
@@ -71,16 +71,16 @@ import {
   recoverUndoLineageProjection,
   type SqlClient,
   type CanvasSummary,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 import { Pool } from "pg";
-import { parseHtmlAppPurpose, type PrototypeArtifactDocument } from "@societas/prototype-artifacts";
+import { parseHtmlAppPurpose, type PrototypeArtifactDocument } from "@canvas/prototype-artifacts";
 import {
   buildPromptContextProjection,
   validateArtifactReferencePins,
   type ArtifactReferenceSource,
   type PromptContextProjection,
-} from "@societas/project-context";
-import { WorkflowBlockExecutionError, WorkflowRunEngine, WorkflowRunWorker, type WorkflowBlockExecutionInput } from "@societas/workflow-graph";
+} from "@canvas/project-context";
+import { WorkflowBlockExecutionError, WorkflowRunEngine, WorkflowRunWorker, type WorkflowBlockExecutionInput } from "@canvas/workflow-graph";
 
 import type { ProductRuntimeConfig } from "./config.js";
 import { PersonalWorkspaceDirectory, type PersonalWorkspaceScope } from "./personal-workspace.js";
@@ -104,13 +104,13 @@ import { createPlacementMutationHandler, isPlacementMutationRequest } from "./pl
 import { createArtifactMutationHandler, isArtifactMutationRequest } from "./artifact-mutation-handler.js";
 import { artifactLibraryRejection, createArtifactLibraryHandler, isArtifactLibraryRequest } from "./artifact-library-handler.js";
 import { authorizeArtifactLibraryRead } from "./artifact-library-authorization.js";
-import { PostgresAppUserReviewStore, PostgresNativeUserReviewStore } from "@societas/persistence-postgres";
+import { PostgresAppUserReviewStore, PostgresNativeUserReviewStore } from "@canvas/persistence-postgres";
 import { createNativeUserReviewHandler, isNativeUserReviewRequest } from "./native-user-review-handler.js";
 import { createAppUserReviewHandler, isAppUserReviewRequest } from "./app-user-review-handler.js";
-import { admitNativeArtifactResources, ArtifactValidationError, parseNativeArtifactEditScope, validateScopedNativeArtifactEdit, type NativeArtifactCandidatePayload } from "@societas/editable-artifact-contracts";
-import { validatePosterFontSources } from "@societas/poster-core/node";
+import { admitNativeArtifactResources, ArtifactValidationError, parseNativeArtifactEditScope, validateScopedNativeArtifactEdit, type NativeArtifactCandidatePayload } from "@canvas/editable-artifact-contracts";
+import { validatePosterFontSources } from "@canvas/poster-core/node";
 import { createArtifactResourceHandler, isArtifactResourceRequest } from "./artifact-resource-handler.js";
-import { PostgresBoardHistoryFacade } from "@societas/persistence-postgres";
+import { PostgresBoardHistoryFacade } from "@canvas/persistence-postgres";
 import { createBoardHistoryHandler, isBoardHistoryRequest } from "./board-history-handler.js";
 import { authorizePlacementMutation, authorizeProjectWrite } from "./placement-mutation-authorization.js";
 import { canvasBoardScope, canvasView, createCanvasCollectionHandler, isCanvasCollectionRequest, withoutCanvasBoardQuery } from "./canvas-handler.js";
@@ -227,7 +227,7 @@ import {
   UserModelConnectionService,
 } from "./model-connection-handler.js";
 import { loadModelCredentialCipher } from "./model-connection.js";
-import { PostgresGitHubCopilotConnectionStore } from "@societas/persistence-postgres";
+import { PostgresGitHubCopilotConnectionStore } from "@canvas/persistence-postgres";
 import { GitHubCopilotConnectionService } from "./github-copilot-connection.js";
 import { GitHubCopilotOAuthClient, GitHubCopilotOAuthService, type GitHubCopilotIntegration } from "./github-copilot-oauth.js";
 

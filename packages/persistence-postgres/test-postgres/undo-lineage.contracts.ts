@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { UndoLineageRejected } from "@societas/undo-lineage-store";
+import { UndoLineageRejected } from "@canvas/undo-lineage-store";
 
 import {
   PostgresUndoLineageStore,

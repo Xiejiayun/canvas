@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { AgentAttempt, AgentTask } from "@societas/agent-contracts";
-import type { ID } from "@societas/board-schema";
+import type { AgentAttempt, AgentTask } from "@canvas/agent-contracts";
+import type { ID } from "@canvas/board-schema";
 import {
   AgentLifecycleService,
   AgentLifecycleRejected,
@@ -13,7 +13,7 @@ import {
   type CompleteInput,
   type DurableTaskAttempt,
   type HeartbeatInput,
-} from "@societas/agent-lifecycle";
+} from "@canvas/agent-lifecycle";
 
 import {
   AgentLifecycleWorker,

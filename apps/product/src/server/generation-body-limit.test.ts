@@ -1,9 +1,9 @@
 import { deflateSync } from "node:zlib";
 import { afterEach, expect, it, vi } from "vitest";
-import { validatePrototypeArtifactDocument, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
-import { parsePrototypeGenerationImages } from "@societas/product-runtime/generation-images";
-import { OpenAiPrototypeGenerationProvider } from "@societas/product-runtime/prototype-generation-provider";
-import { UserModelConnectionService, createUserModelConnectionHandler } from "@societas/product-runtime";
+import { validatePrototypeArtifactDocument, type HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
+import { parsePrototypeGenerationImages } from "@canvas/product-runtime/generation-images";
+import { OpenAiPrototypeGenerationProvider } from "@canvas/product-runtime/prototype-generation-provider";
+import { UserModelConnectionService, createUserModelConnectionHandler } from "@canvas/product-runtime";
 import { createProductServer, type ApiHandler, type ProductApiHandlers } from "./app";
 import type { ProductAuthService } from "./google-auth";
 import { GENERATION_REQUEST_BODY_LIMIT } from "../generation-request-limits";

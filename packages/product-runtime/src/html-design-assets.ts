@@ -1,4 +1,4 @@
-import { MAX_HTML_APP_BYTES, MAX_HTML_APP_FILES, type GeneratedSourceFile } from "@societas/prototype-artifacts";
+import { MAX_HTML_APP_BYTES, MAX_HTML_APP_FILES, type GeneratedSourceFile } from "@canvas/prototype-artifacts";
 import { HTML_DESIGN_FONTS, HTML_DESIGN_ICON_LICENSE, HTML_DESIGN_ICON_PATHS } from "./html-design-assets-data.js";
 import { HTML_DESIGN_ICON_SHORTLIST } from "./html-design-icon-catalog.js";
 import { HTML_DESIGN_MEDIA_GUIDANCE, materializeHtmlDesignMedia } from "./html-design-media.js";

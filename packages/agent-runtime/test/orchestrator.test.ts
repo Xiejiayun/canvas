@@ -8,7 +8,7 @@ import {
   type AgentRun,
   type AgentRunObservation,
   type CuratedModel,
-} from "@societas/agent-lifecycle-contracts";
+} from "@canvas/agent-lifecycle-contracts";
 
 import {
   AgentOrchestrator,

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { DEVICE_FRAMES, evaluateUiPrototype, getDeviceFrame, renderHtmlPrototypeHtml, validatePrototypeArtifactDocument, type PrototypeArtifactDocument } from "@societas/prototype-artifacts";
+import { DEVICE_FRAMES, evaluateUiPrototype, getDeviceFrame, renderHtmlPrototypeHtml, validatePrototypeArtifactDocument, type PrototypeArtifactDocument } from "@canvas/prototype-artifacts";
 import type { PrototypeGenerationInput } from "./prototype-generation-provider.js";
 import { minimumGeneratedTextHeight } from "./generated-text-fit.js";
 

@@ -1,6 +1,6 @@
-import type { CandidateRevision } from "@societas/agent-contracts";
-import { collectArtifactResourceRefs, validateEditableArtifactDocument, parseNativeArtifactCandidatePayload, validateScopedNativeArtifactEdit, type EditableArtifactDocument } from "@societas/editable-artifact-contracts";
-import { pageElementIds } from "@societas/poster-core";
+import type { CandidateRevision } from "@canvas/agent-contracts";
+import { collectArtifactResourceRefs, validateEditableArtifactDocument, parseNativeArtifactCandidatePayload, validateScopedNativeArtifactEdit, type EditableArtifactDocument } from "@canvas/editable-artifact-contracts";
+import { pageElementIds } from "@canvas/poster-core";
 
 import { PostgresA26BlobStore } from "./a26-blob-store.js";
 import { PostgresEditableArtifactStore } from "./prototype-artifact-store.js";

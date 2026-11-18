@@ -1,4 +1,4 @@
-import { applyOperations, applyTextStyleSpans, captureTextStyleSpans, clonePoster, effectivePageSize, multiplyTransform, pageElementIds, parentIdOf, posterOperationLimitForVersion, type InlineStyle, type PosterDraftScene, type PosterElement, type PosterOperation, type TextStyleSpan } from '@societas/poster-core';
+import { applyOperations, applyTextStyleSpans, captureTextStyleSpans, clonePoster, effectivePageSize, multiplyTransform, pageElementIds, parentIdOf, posterOperationLimitForVersion, type InlineStyle, type PosterDraftScene, type PosterElement, type PosterOperation, type TextStyleSpan } from '@canvas/poster-core';
 import { isEffectivelyLocked } from './geometry.js';
 import { selectionRoots } from './editor-actions.js';
 

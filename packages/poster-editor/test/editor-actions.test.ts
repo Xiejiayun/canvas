@@ -1,9 +1,9 @@
-import type { LegacyImageElement as ImageElement, LegacyShapeElement as ShapeElement } from '@societas/poster-core';
+import type { LegacyImageElement as ImageElement, LegacyShapeElement as ShapeElement } from '@canvas/poster-core';
 import { describe, expect, it } from 'vitest';
 import {
   applyOperations, assertPosterScene, clonePoster, elementBase, fullCrop, initialPosterScene, instantiateTemplate,
   pageElementIds, worldTransform, type PosterDraftScene,
-} from '@societas/poster-core';
+} from '@canvas/poster-core';
 import {
   alignSelection, applyPageTemplate, boundsOf, captureSelection, moveSelection, pasteSelection, selectionRoots,
 } from '../src/editor-actions.js';

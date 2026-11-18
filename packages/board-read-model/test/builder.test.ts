@@ -5,7 +5,7 @@ import {
   ROOT_PARENT,
   type BoardDocument,
   type BoardTransaction,
-} from "@societas/board-schema";
+} from "@canvas/board-schema";
 
 import {
   BoardReadModelRejected,

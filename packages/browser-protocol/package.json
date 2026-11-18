@@ -1,5 +1,5 @@
 {
-  "name": "@societas/browser-protocol",
+  "name": "@canvas/browser-protocol",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "./html-app-inspection": "./src/html-app-inspection.ts"
   },
   "dependencies": {
-    "@societas/editable-artifact-contracts": "workspace:*"
+    "@canvas/editable-artifact-contracts": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

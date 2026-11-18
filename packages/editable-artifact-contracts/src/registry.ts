@@ -1,9 +1,9 @@
-import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
+import type { ArtifactResourceRef } from "@canvas/blob-store-contracts";
 import {
   validatePrototypeArtifactDocument, validateArtifactRecordEnvelope, validateArtifactRevisionEnvelope,
-} from "@societas/prototype-artifacts";
-import { assertPosterContent } from "@societas/poster-core";
-import { validateDocument as validateSceneDocument } from "@societas/scene-core";
+} from "@canvas/prototype-artifacts";
+import { assertPosterContent } from "@canvas/poster-core";
+import { validateDocument as validateSceneDocument } from "@canvas/scene-core";
 import type {
   ArtifactDefinition, ArtifactKind, DocumentByKind, EditableArtifactDocument,
   EditableArtifactRecord, EditableArtifactRevisionRecord,

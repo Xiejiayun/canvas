@@ -10,7 +10,7 @@ import {
   type BrowserPendingAction,
   type BrowserSessionCreateRequest,
   type BrowserSessionSnapshot,
-} from "@societas/browser-protocol";
+} from "@canvas/browser-protocol";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 
 import { BrowserNetworkPolicyError, createControlledBrowserProxy, type ControlledBrowserProxy } from "./network-policy.js";

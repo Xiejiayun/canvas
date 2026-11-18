@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { SqlClient } from "@societas/persistence-postgres";
+import type { SqlClient } from "@canvas/persistence-postgres";
 
 import type { ProductRequestIdentity } from "../src/google-auth-store.js";
 import { PersonalWorkspaceDirectory } from "../src/personal-workspace.js";

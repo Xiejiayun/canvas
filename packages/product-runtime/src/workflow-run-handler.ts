@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import type { ISODateTime } from "@societas/board-schema";
+import type { ISODateTime } from "@canvas/board-schema";
 import {
   assertWorkflowGraphRunnable,
   canonicalWorkflowValue,
@@ -17,8 +17,8 @@ import {
   type WorkflowRunEvent,
   type WorkflowRunSnapshot,
   type WorkflowRunStore,
-} from "@societas/workflow-graph";
-import { WorkflowRunEngine } from "@societas/workflow-graph";
+} from "@canvas/workflow-graph";
+import { WorkflowRunEngine } from "@canvas/workflow-graph";
 
 export interface WorkflowRunHandlerConfig {
   projectId: string;

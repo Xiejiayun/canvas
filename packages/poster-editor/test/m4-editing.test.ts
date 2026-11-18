@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyOperations, assertPosterScene, elementBase, initialPosterScene, migratePosterElementToV4, pathCommands, type TextElementV4 } from '@societas/poster-core';
+import { applyOperations, assertPosterScene, elementBase, initialPosterScene, migratePosterElementToV4, pathCommands, type TextElementV4 } from '@canvas/poster-core';
 import { RichTextEditSession } from '../src/rich-text-edit-session.js';
 import { BezierEditSession, moveBezierPoint } from '../src/bezier-edit-session.js';
 import { parseSvgPath, parseSvgTransform } from '../src/svg-path-import.js';

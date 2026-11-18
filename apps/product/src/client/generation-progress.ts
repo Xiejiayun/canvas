@@ -1,11 +1,11 @@
-import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
-import { isGenerationFailureCode } from "@societas/product-runtime/generation-failure";
-import { generationWarningMessage } from "@societas/product-runtime/generation-warning";
-import { validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
+import type { PrototypeGenerationProgress } from "@canvas/product-runtime/prototype-generation-provider";
+import { isGenerationFailureCode } from "@canvas/product-runtime/generation-failure";
+import { generationWarningMessage } from "@canvas/product-runtime/generation-warning";
+import { validatePrototypeArtifactDocument } from "@canvas/prototype-artifacts";
 
 export type { PrototypeGenerationProgress };
-export type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
-import { parseGenerationInteraction, type GenerationInteraction } from "@societas/product-runtime/generation-interaction";
+export type { GenerationInteraction, GenerationInteractionResponse } from "@canvas/product-runtime/generation-interaction";
+import { parseGenerationInteraction, type GenerationInteraction } from "@canvas/product-runtime/generation-interaction";
 
 export interface GenerationResponse {
   ok: boolean;

@@ -1,4 +1,4 @@
-import { instantiateTemplate, type PosterSchemaVersion } from '@societas/poster-core';
+import { instantiateTemplate, type PosterSchemaVersion } from '@canvas/poster-core';
 import { applyLibraryTemplatePages, type TemplateApplication } from './editor-actions.js';
 import { materializePhotoTemplate } from './photo-library.js';
 import type { PosterSession } from './session.js';

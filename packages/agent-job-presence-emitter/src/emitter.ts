@@ -7,8 +7,8 @@ import {
   validateAgentTask,
   type AgentAttempt,
   type AgentTask,
-} from "@societas/agent-contracts";
-import type { OutboxEvent, OutboxEventDraft } from "@societas/persistence-ports";
+} from "@canvas/agent-contracts";
+import type { OutboxEvent, OutboxEventDraft } from "@canvas/persistence-ports";
 
 import { rejectJobPresenceEmitter } from "./errors.js";
 import {

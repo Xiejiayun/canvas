@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { createDeskDocument } from '@societas/scene-core';
+import { createDeskDocument } from '@canvas/scene-core';
 import { createStudioEnvironment, fitDirectionalShadow, shadowBounds, type ViewLightingMode } from '../src/presentation.js';
 import { SceneViewport, releaseSceneResources } from '../src/viewport.js';
 

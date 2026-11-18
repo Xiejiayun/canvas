@@ -4,8 +4,8 @@ import type {
   BoardTransaction,
   CreateElementOperation,
   NewElementInput,
-} from "@societas/board-schema";
-import { ROOT_PARENT } from "@societas/board-schema";
+} from "@canvas/board-schema";
+import { ROOT_PARENT } from "@canvas/board-schema";
 import type { ReduceContext } from "../src/index.js";
 
 export function emptyBoard(): BoardDocument {

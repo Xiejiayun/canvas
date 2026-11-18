@@ -1,5 +1,5 @@
 {
-  "name": "@societas/change-set-contracts",
+  "name": "@canvas/change-set-contracts",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,8 +13,8 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/blob-store-contracts": "workspace:*",
-    "@societas/code-project-contracts": "workspace:*",
-    "@societas/solution-branch-contracts": "workspace:*"
+    "@canvas/blob-store-contracts": "workspace:*",
+    "@canvas/code-project-contracts": "workspace:*",
+    "@canvas/solution-branch-contracts": "workspace:*"
   }
 }

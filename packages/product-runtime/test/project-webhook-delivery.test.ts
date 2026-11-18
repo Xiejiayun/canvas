@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { ClaimedProjectWebhookDelivery } from "@societas/persistence-postgres";
+import type { ClaimedProjectWebhookDelivery } from "@canvas/persistence-postgres";
 
 import {
   deriveProjectWebhookSecret,

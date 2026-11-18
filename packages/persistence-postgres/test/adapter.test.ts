@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { BoardDocument, BoardTransaction } from "@societas/board-schema";
+import type { BoardDocument, BoardTransaction } from "@canvas/board-schema";
 import {
   PersistenceRejected,
   type BoardSnapshotRecord,
   type CommitBoardTransactionInput,
   type IdempotencyRecord,
   type OutboxEventDraft,
-} from "@societas/persistence-ports";
+} from "@canvas/persistence-ports";
 
 import {
   PostgresPersistenceAdapter,

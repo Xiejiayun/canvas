@@ -1,5 +1,5 @@
 import Konva from 'konva';
-import { pathCommands, type OutlineCommand, type PathElementV4, type ShapeElementV4, type TextElementV4, type TextLayout } from '@societas/poster-core';
+import { pathCommands, type OutlineCommand, type PathElementV4, type ShapeElementV4, type TextElementV4, type TextLayout } from '@canvas/poster-core';
 import { canvasPaint, setShapePaint } from './paint-render.js';
 
 export function traceCommands(context: Konva.Context, commands: readonly OutlineCommand[]): void {

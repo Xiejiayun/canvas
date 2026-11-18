@@ -3,17 +3,17 @@ import test from "node:test";
 import type {
   CandidateRevisionDraft,
   CandidateStore,
-} from "@societas/candidate-store";
-import { InMemoryCandidateStore } from "@societas/candidate-store";
+} from "@canvas/candidate-store";
+import { InMemoryCandidateStore } from "@canvas/candidate-store";
 import type {
   BoardCommand,
   BoardTransaction,
   Precondition,
-} from "@societas/board-schema";
+} from "@canvas/board-schema";
 import type {
   ApplyCommandContext,
   ApplyCommandResult,
-} from "@societas/board-service";
+} from "@canvas/board-service";
 import {
   applyCandidateSet,
   CandidateApplyRejected,

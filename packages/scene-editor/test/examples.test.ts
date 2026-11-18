@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { unzipSync } from 'fflate';
 import { readLivingRoomExample } from '../src/examples.js';
-import { importNative, type SceneDocument } from '@societas/scene-core';
+import { importNative, type SceneDocument } from '@canvas/scene-core';
 
 const hashes = {
   "living-room": "bcf14b265ab582431873c03d53abb159bf4e15affd577c641d61922845e6d2f6",

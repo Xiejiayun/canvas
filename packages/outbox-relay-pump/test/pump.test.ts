@@ -5,16 +5,16 @@ import {
   ROOT_PARENT,
   type BoardDocument,
   type BoardTransaction,
-} from "@societas/board-schema";
-import { OutboxProjectionRejected } from "@societas/outbox-projection";
-import type { OutboxRelayPort } from "@societas/outbox-relay";
+} from "@canvas/board-schema";
+import { OutboxProjectionRejected } from "@canvas/outbox-projection";
+import type { OutboxRelayPort } from "@canvas/outbox-relay";
 import {
   InMemoryPersistenceAdapter,
   type OutboxEvent,
   type OutboxEventDraft,
-} from "@societas/persistence-ports";
-import { UndoLineageProjectionRejected } from "@societas/undo-lineage-projection";
-import { UndoLineageRejected } from "@societas/undo-lineage-store";
+} from "@canvas/persistence-ports";
+import { UndoLineageProjectionRejected } from "@canvas/undo-lineage-projection";
+import { UndoLineageRejected } from "@canvas/undo-lineage-store";
 
 import {
   OutboxRelayProjectionPump,

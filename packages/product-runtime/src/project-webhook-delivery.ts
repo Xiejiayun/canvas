@@ -7,7 +7,7 @@ import { isIP } from "node:net";
 import type {
   ClaimedProjectWebhookDelivery,
   PostgresProjectWebhookStore,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 
 import type { RuntimeWorker } from "./runtime.js";
 import { deriveProjectWebhookSecret, signProjectWebhookPayload } from "./project-webhook.js";
@@ -69,7 +69,7 @@ async function defaultRequest(input: ProjectWebhookDeliveryRequest): Promise<Pro
         "content-type": "application/json; charset=utf-8",
         "content-length": input.body.byteLength,
         "accept-encoding": "identity",
-        "user-agent": "SocietasCanvasWebhooks/1.0",
+        "user-agent": "CanvasWebhooks/1.0",
         ...input.headers,
       },
     };

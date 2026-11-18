@@ -14,7 +14,7 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@societas/persistence-ports": ["../persistence-ports/src/index.ts"]
+      "@canvas/persistence-ports": ["../persistence-ports/src/index.ts"]
     }
   },
   "include": ["src", "test"]

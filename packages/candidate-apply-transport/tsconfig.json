@@ -14,9 +14,9 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@societas/candidate-apply": ["../candidate-apply/src/index.ts"],
-      "@societas/candidate-apply-vertical": ["../candidate-apply-vertical/src/index.ts"],
-      "@societas/candidate-conflict": ["../candidate-conflict/src/index.ts"]
+      "@canvas/candidate-apply": ["../candidate-apply/src/index.ts"],
+      "@canvas/candidate-apply-vertical": ["../candidate-apply-vertical/src/index.ts"],
+      "@canvas/candidate-conflict": ["../candidate-conflict/src/index.ts"]
     }
   },
   "include": ["src", "test"]

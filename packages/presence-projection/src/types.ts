@@ -1,4 +1,4 @@
-import type { OutboxEvent } from "@societas/persistence-ports";
+import type { OutboxEvent } from "@canvas/persistence-ports";
 
 export const AGENT_JOB_PRESENCE_CHANGED = "agent.job.presence.changed";
 

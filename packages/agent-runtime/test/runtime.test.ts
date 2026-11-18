@@ -6,7 +6,7 @@ import {
   validateCandidateRevision,
   type AgentTask,
   type SelectionProjection,
-} from "@societas/agent-contracts";
+} from "@canvas/agent-contracts";
 
 import {
   CapabilityRegistry,

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { ApplyCommandContext } from "@societas/board-service";
-import type { BoardCommand, BoardDocument } from "@societas/board-schema";
-import { generateDemoPrototype, generateDemoHtmlPrototype } from "@societas/prototype-artifacts";
+import type { ApplyCommandContext } from "@canvas/board-service";
+import type { BoardCommand, BoardDocument } from "@canvas/board-schema";
+import { generateDemoPrototype, generateDemoHtmlPrototype } from "@canvas/prototype-artifacts";
 
 import {
   PostgresPrototypeArtifactStore,

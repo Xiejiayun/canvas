@@ -5,10 +5,10 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
-import { createDeskDocument, importNative } from "@societas/scene-core";
-import { importNativePoster, initialPosterScene } from "@societas/poster-core";
-import { collectArtifactResourceRefs, parseArtifactPlacementMutation, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
-import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
+import { createDeskDocument, importNative } from "@canvas/scene-core";
+import { importNativePoster, initialPosterScene } from "@canvas/poster-core";
+import { collectArtifactResourceRefs, parseArtifactPlacementMutation, type NativeArtifactDocument } from "@canvas/editable-artifact-contracts";
+import type { ArtifactResourceRef } from "@canvas/blob-store-contracts";
 import { triangleFixture } from "../../../../packages/scene-core/test/glb-fixtures";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");

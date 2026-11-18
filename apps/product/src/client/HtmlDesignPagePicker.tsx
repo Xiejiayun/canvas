@@ -1,4 +1,4 @@
-import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import type { HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 import { htmlDesignPagePath, htmlDesignPages } from "./html-design-pages";
 
 export function HtmlDesignPagePicker({ html, selected, onChange }: {

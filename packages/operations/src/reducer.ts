@@ -13,7 +13,7 @@ import {
   type ID,
   ROOT_PARENT,
   isContainerType,
-} from "@societas/board-schema";
+} from "@canvas/board-schema";
 import { reject } from "./errors.js";
 import { allowedFieldsFor } from "./field-allowlist.js";
 import { validateFieldValue } from "./field-values.js";

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 
-import type { Artifact, ArtifactRevision } from "@societas/artifacts";
+import type { Artifact, ArtifactRevision } from "@canvas/artifacts";
 
 import {
   createPgSqlClient,

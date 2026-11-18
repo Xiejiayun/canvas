@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it} from 'vitest';
-import {applyOperations, compileClearanceZone, createEmptySpaceDocument, identityTransform, type SpaceDocument} from '@societas/scene-core';
+import {applyOperations, compileClearanceZone, createEmptySpaceDocument, identityTransform, type SpaceDocument} from '@canvas/scene-core';
 import {SceneSession} from '../src/session.js';
 import {analysisIsCurrent, captureAnalysis} from '../src/interference-analysis.js';
 import {analyzeClearanceZone} from '../src/space-analysis.js';

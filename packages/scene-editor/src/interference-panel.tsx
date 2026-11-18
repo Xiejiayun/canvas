@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { analyzeInterference, type InterferenceInterval, type InterferencePair, type InterferenceReport } from '@societas/scene-core';
+import { analyzeInterference, type InterferenceInterval, type InterferencePair, type InterferenceReport } from '@canvas/scene-core';
 import type { SceneSession } from './session.js';
 import type { SceneViewport } from './viewport.js';
 import { captureAnalysis, analysisIsCurrent, type AnalysisBinding } from './interference-analysis.js';

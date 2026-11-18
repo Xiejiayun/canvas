@@ -8,13 +8,13 @@ test("development App generation loads without database, Copilot or native gener
     import assert from "node:assert/strict";
     import { registerHooks } from "node:module";
     registerHooks({ resolve(specifier, context, nextResolve) {
-      if (["pg", "@github/copilot-sdk", "@societas/persistence-postgres"].includes(specifier)
+      if (["pg", "@github/copilot-sdk", "@canvas/persistence-postgres"].includes(specifier)
         || /(?:^|\\/)(?:postgres-runtime|native-artifact-generation)\\.(?:js|ts)$/.test(specifier)) {
         throw new Error("Unexpected server/native dependency: " + specifier);
       }
       return nextResolve(specifier, context);
     } });
-    const api = await import("@societas/product-runtime/development-generation");
+    const api = await import("@canvas/product-runtime/development-generation");
     assert.equal(typeof api.OpenAiPrototypeGenerationProvider, "function");
     assert.equal(typeof api.HttpHtmlAppInspector, "function");
     assert.equal(typeof api.probeModelConnection, "function");

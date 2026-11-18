@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { initialWorkflowRunSnapshot, type WorkflowGraphDocument, type WorkflowRun } from "@societas/workflow-graph";
+import { initialWorkflowRunSnapshot, type WorkflowGraphDocument, type WorkflowRun } from "@canvas/workflow-graph";
 import { WorkflowApiError, type WorkflowApi } from "./workflow-api";
 import { workflowRunStorageKey } from "./workspace-browser-cache";
 import { loadRememberedRun } from "./workflow-run-recovery";

@@ -1,4 +1,4 @@
-import { assertAssemblyTransformEditable, type SceneDocument } from '@societas/scene-core';
+import { assertAssemblyTransformEditable, type SceneDocument } from '@canvas/scene-core';
 
 /** Use the core's restriction for both numeric fields and viewport gestures. */
 export function assemblyTransformError(document: SceneDocument, id: string): string | null {

@@ -2,9 +2,9 @@ import { readBuiltinPhoto } from './builtin-assets.js';
 import {
   assertPosterScene, bindTemplatePhoto, clonePoster, TEMPLATE_PHOTOS, verifyBuiltinPhoto,
   type DraftAsset, type LoadedPhotoResource, type PhotoResource, type LocalAssetBytes, type PosterDraftScene,
-} from '@societas/poster-core';
-import manifest from '@societas/poster-core/assets/photos/manifest.json' with { type: 'json' };
-export { TEMPLATE_PHOTOS, type LoadedPhotoResource, type PhotoResource } from '@societas/poster-core';
+} from '@canvas/poster-core';
+import manifest from '@canvas/poster-core/assets/photos/manifest.json' with { type: 'json' };
+export { TEMPLATE_PHOTOS, type LoadedPhotoResource, type PhotoResource } from '@canvas/poster-core';
 
 export const PHOTO_RESOURCES: readonly PhotoResource[] = Object.freeze(manifest.map(resource => Object.freeze({
   ...resource, mediaType: resource.mediaType as DraftAsset['mediaType'], tags: Object.freeze([...resource.tags]),

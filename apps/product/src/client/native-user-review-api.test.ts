@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { NativeUserReviewRequest } from "@societas/editable-artifact-contracts";
+import type { NativeUserReviewRequest } from "@canvas/editable-artifact-contracts";
 import type { LocalArtifactStorageApi } from "../../../desktop/src/shared/artifact-storage";
 import { createDesktopNativeUserReviewPort, createNativeUserReviewHttpPort } from "./native-user-review-api";
 

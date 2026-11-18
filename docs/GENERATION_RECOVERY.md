@@ -50,7 +50,7 @@ Desktop 主进程提供 `models.retainedGeneration` 的准备、列出、读取�
 
 桌面自动保存通过 `sessions.saveChanges` 提交相对上次本页快照的修改，在 SQLite 写锁内与当前已保存画布合并。其他窗口新增的作品、恢复结果和无冲突修改保留；同一内容冲突时停止保存并显示错误，当前输入仍保留。调整冲突内容后可以 **重试保存当前修改**。`sessions.save` 的可选 `expectedLocalRevision` 仍用于明确版本的内部调用；省略版本的旧调用保持兼容。
 
-事务和客户端专项测试不等于最终界面验收。`pnpm --filter @societas/desktop test:submission-recovery` 使用构建后的真实 Electron／preload／主进程／SQLite 与受控 HTTP 模型检查重启后的发现、找回、继续和窄屏键盘操作；需要先构建桌面应用。完整干净源码门禁和合并版本门禁仍待完成。首页同内容去重也尚未完成。这不代表跨设备恢复或真实模型质量验收。
+事务和客户端专项测试不等于最终界面验收。`pnpm --filter @canvas/desktop test:submission-recovery` 使用构建后的真实 Electron／preload／主进程／SQLite 与受控 HTTP 模型检查重启后的发现、找回、继续和窄屏键盘操作；需要先构建桌面应用。完整干净源码门禁和合并版本门禁仍待完成。首页同内容去重也尚未完成。这不代表跨设备恢复或真实模型质量验收。
 
 ## 原生编辑任务的提交重试
 
@@ -87,12 +87,12 @@ Desktop 主进程提供 `models.retainedGeneration` 的准备、列出、读取�
 
 ```powershell
 pnpm verify
-pnpm --filter @societas/product-runtime exec tsx --test test-postgres/generation-recovery.contract.test.ts
-pnpm --filter @societas/product-runtime exec tsx --test test-postgres/native-generation.contract.test.ts
-pnpm --filter @societas/product-runtime exec tsx --test test-postgres/native-takeover.contract.test.ts
-pnpm --filter @societas/product-runtime exec tsx --test test-postgres/variant-purpose.contract.test.ts
-pnpm --filter @societas/product exec vitest run src/client/variant-generation.test.ts src/client/VariantGeneration.browser.test.ts src/client/NativeVariantAdmission.browser.test.ts
-pnpm --filter @societas/product exec vitest run src/client/HomeSubmissionRecovery.browser.test.ts src/client/GenerationSubmissionRecovery.browser.test.ts src/client/AgentSubmissionRecovery.browser.test.ts src/client/SubmissionRecoveryStore.browser.test.ts
+pnpm --filter @canvas/product-runtime exec tsx --test test-postgres/generation-recovery.contract.test.ts
+pnpm --filter @canvas/product-runtime exec tsx --test test-postgres/native-generation.contract.test.ts
+pnpm --filter @canvas/product-runtime exec tsx --test test-postgres/native-takeover.contract.test.ts
+pnpm --filter @canvas/product-runtime exec tsx --test test-postgres/variant-purpose.contract.test.ts
+pnpm --filter @canvas/product exec vitest run src/client/variant-generation.test.ts src/client/VariantGeneration.browser.test.ts src/client/NativeVariantAdmission.browser.test.ts
+pnpm --filter @canvas/product exec vitest run src/client/HomeSubmissionRecovery.browser.test.ts src/client/GenerationSubmissionRecovery.browser.test.ts src/client/AgentSubmissionRecovery.browser.test.ts src/client/SubmissionRecoveryStore.browser.test.ts
 pnpm exec tsx scripts/verify_generation_recovery.ts
 ```
 
@@ -107,7 +107,7 @@ pnpm exec tsx scripts/verify_generation_recovery.ts
 | 检查 | 结果 |
 | --- | --- |
 | 全仓库 lint、typecheck | 通过；事务收尾修改另行通过运行时 typecheck 与 ESLint |
-| 产品测试，`pnpm --filter @societas/product test --maxWorkers=1` | 674/674 通过 |
+| 产品测试，`pnpm --filter @canvas/product test --maxWorkers=1` | 674/674 通过 |
 | 桌面测试 | 83/83 通过 |
 | 提供方恢复与工具边界专项 | 93/93 通过 |
 | PostgreSQL 恢复、图片引用、提交窗口与冲突回滚 | 通过，使用独立真实数据库 |

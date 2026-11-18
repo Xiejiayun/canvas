@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createDeskDocument, childrenOf } from '@societas/scene-core';
+import { createDeskDocument, childrenOf } from '@canvas/scene-core';
 import { indexChildren, ObjectTree } from '../src/object-tree.js';
 import type { SceneSession } from '../src/session.js';
 

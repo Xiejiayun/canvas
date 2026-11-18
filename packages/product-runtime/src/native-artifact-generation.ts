@@ -1,12 +1,12 @@
-import { builtinFontsForVersion, initialPosterScene } from "@societas/poster-core";
-import { createEmptyDocument, createEmptySpaceDocument, evaluateSceneGeometry, resolveNodeGeometry, resolveComponentParts } from "@societas/scene-core";
+import { builtinFontsForVersion, initialPosterScene } from "@canvas/poster-core";
+import { createEmptyDocument, createEmptySpaceDocument, evaluateSceneGeometry, resolveNodeGeometry, resolveComponentParts } from "@canvas/scene-core";
 import { requestsSceneSourceModeling } from "./scene-modeling.js";
-import { collectArtifactResourceRefs, readArtifactDocument, type ArtifactResourceBinding, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
-import type { PrototypeVariantLineage } from "@societas/prototype-artifacts";
-import type { NativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
+import { collectArtifactResourceRefs, readArtifactDocument, type ArtifactResourceBinding, type NativeArtifactDocument } from "@canvas/editable-artifact-contracts";
+import type { PrototypeVariantLineage } from "@canvas/prototype-artifacts";
+import type { NativeGenerationKind } from "@canvas/editable-artifact-contracts/metadata";
 import type { PrototypeGenerationInput, PrototypeGenerationProvider, PrototypeGenerationProgress } from "./prototype-generation-provider.js";
 import { GenerationFailure } from "./generation-failure.js";
-import { nativeExportHash } from "@societas/persistence-postgres";
+import { nativeExportHash } from "@canvas/persistence-postgres";
 import { addGenerationWarning } from "./generation-warning.js";
 import { NATIVE_GENERATION_RENDER_POLICY, NATIVE_GENERATION_QUALITY_POLICY, type NativeGenerationReviewer, type NativeGenerationResourceReader } from "./native-generation-review.js";
 import type { SceneGeneratedResource, SceneModelOperationInput } from "./scene-quality-generation.js";

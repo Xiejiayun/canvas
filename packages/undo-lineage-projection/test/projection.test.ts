@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { BoardTransaction } from "@societas/board-schema";
-import type { OutboxEvent } from "@societas/persistence-ports";
+import type { BoardTransaction } from "@canvas/board-schema";
+import type { OutboxEvent } from "@canvas/persistence-ports";
 import {
   InMemoryUndoLineageStore,
   UndoLineageRejected,
-} from "@societas/undo-lineage-store";
+} from "@canvas/undo-lineage-store";
 
 import {
   projectUndoLineageFromOutbox,

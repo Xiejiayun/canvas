@@ -1,5 +1,5 @@
-import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
-import { HTML_APP_INSPECTION_KEYS, parseHtmlAppInspectionExpectation, type HtmlAppInspectionExpectation } from "@societas/browser-protocol";
+import type { HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
+import { HTML_APP_INSPECTION_KEYS, parseHtmlAppInspectionExpectation, type HtmlAppInspectionExpectation } from "@canvas/browser-protocol";
 import { HtmlAppQualityReview, HtmlAppReviewUnavailableError, htmlAppPages, HTML_REVIEW_WIDTHS } from "./html-app-quality.js";
 import type { HtmlAppInspection, HtmlAppInspector, HtmlAppInspectionProbe } from "./html-app-inspector.js";
 import { GenerationFailure } from "./generation-failure.js";

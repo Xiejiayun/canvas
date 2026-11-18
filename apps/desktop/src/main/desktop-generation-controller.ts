@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import type { GenerationInteraction } from "@societas/product-runtime/generation-interaction";
-import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
+import type { GenerationInteraction } from "@canvas/product-runtime/generation-interaction";
+import type { PrototypeGenerationProgress } from "@canvas/product-runtime/prototype-generation-provider";
 import type { LocalSessionStore } from "./local-session-store.js";
 import { DesktopModelService, parseDesktopGenerationInput, type DesktopGenerationBinding } from "./desktop-model-service.js";
 import { createDesktopGenerationRecovery, desktopGenerationActorId, type DesktopGenerationRecord, type DesktopGenerationScope } from "./desktop-generation-journal.js";

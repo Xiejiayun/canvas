@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyOperations, cloneDocument, createAssetImport, createEmptyDocument, decodeSnapshot, encodeSnapshot, encodeSceneValue, SCENE_SNAPSHOT_FORMAT, inspectGlb, measureScene, nodeBounds, parseGlb, sceneSnapshotSchema, sha256, snapshotFromValue, snapshotToValue, transformMatrix, validateDocument, validateSchema, verifyAssetBytes, verifyDocumentAssets, SceneHistory, SCENE_LIMITS, type SceneAsset } from '../src/index.js';
-import { validateArtifactResourceRef } from '@societas/blob-store-contracts';
+import { validateArtifactResourceRef } from '@canvas/blob-store-contracts';
 import { resourceFixture } from './resource-fixture.js';
 import { makeGlb, triangleFixture } from './glb-fixtures.js';
 

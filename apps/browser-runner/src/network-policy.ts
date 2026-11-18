@@ -3,7 +3,7 @@ import { createServer as createHttpServer, type IncomingMessage, type Server as 
 import { isIP } from "node:net";
 import { connect } from "node:net";
 
-import { browserHostnameAllowed } from "@societas/browser-protocol";
+import { browserHostnameAllowed } from "@canvas/browser-protocol";
 
 export class BrowserNetworkPolicyError extends Error {
   constructor(message: string) {

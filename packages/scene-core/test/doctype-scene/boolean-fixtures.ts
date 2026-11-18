@@ -1,4 +1,4 @@
-import { createEmptyBooleanDocument, identityTransform, type BooleanDocument, type BooleanNode, type BooleanOperation, type ParametricBoxNode, type ParameterExpression, type Vec3 } from '@societas/scene-core';
+import { createEmptyBooleanDocument, identityTransform, type BooleanDocument, type BooleanNode, type BooleanOperation, type ParametricBoxNode, type ParameterExpression, type Vec3 } from '@canvas/scene-core';
 
 export const bid = (value: number): string => `a8000000-0000-4000-8000-${String(value).padStart(12, '0')}`;
 export const booleanIds = { width: bid(1), outer: bid(10), inner: bid(11), hole: bid(12), hollow: bid(20), result: bid(21), material: bid(100) };

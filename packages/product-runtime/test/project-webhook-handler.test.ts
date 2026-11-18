@@ -5,7 +5,7 @@ import type {
   CreateProjectWebhookSubscriptionInput,
   ProjectWebhookDelivery,
   ProjectWebhookSubscription,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 
 import {
   createProjectWebhookHandler,

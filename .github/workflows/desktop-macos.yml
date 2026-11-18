@@ -39,7 +39,7 @@ jobs:
           fi
       - run: pnpm install --frozen-lockfile
       - name: Install Playwright Chromium for repository tests
-        run: pnpm --filter @societas/browser-runner exec playwright install chromium
+        run: pnpm --filter @canvas/browser-runner exec playwright install chromium
       - name: Verify source belongs to main
         shell: bash
         run: |
@@ -92,7 +92,7 @@ jobs:
 
           bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${plist}")"
           bundle_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${plist}")"
-          test "${bundle_id}" = "com.societas.canvas"
+          test "${bundle_id}" = "com.canvas.app"
           test "${bundle_version}" = "${version}"
 
           hdiutil verify "${dmg}"
@@ -107,7 +107,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          pnpm --filter @societas/desktop run smoke:macos -- \
+          pnpm --filter @canvas/desktop run smoke:macos -- \
             "${PWD}/apps/desktop/release/mac-universal/Canvas.app/Contents/MacOS/Canvas"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:

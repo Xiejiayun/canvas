@@ -1,5 +1,5 @@
-import type { BoardElement } from "@societas/board-schema";
-import type { PrototypeArtifactDocument, PrototypeArtifactRecord, PrototypeArtifactRevisionRecord } from "@societas/prototype-artifacts";
+import type { BoardElement } from "@canvas/board-schema";
+import type { PrototypeArtifactDocument, PrototypeArtifactRecord, PrototypeArtifactRevisionRecord } from "@canvas/prototype-artifacts";
 import { readArtifactDocument } from "./compatibility.js";
 import { ArtifactValidationError, plainRecord } from "./registry.js";
 import { collectArtifactResourceRefs } from "./registry.js";

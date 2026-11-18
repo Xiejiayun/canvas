@@ -20,7 +20,7 @@ import type {
   ISODateTime,
   BoardOperation,
   Precondition,
-} from "@societas/board-schema";
+} from "@canvas/board-schema";
 
 // Where a proposed change came from. MVP-0 keeps this minimal but always records
 // whether the origin was an agent apply vs. a human, plus the task/attempt lineage.

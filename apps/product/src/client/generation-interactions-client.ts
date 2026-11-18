@@ -1,4 +1,4 @@
-import { parseGenerationInteraction, type GenerationInteraction } from "@societas/product-runtime/generation-interaction";
+import { parseGenerationInteraction, type GenerationInteraction } from "@canvas/product-runtime/generation-interaction";
 import type { PendingGenerationInteraction } from "./GenerationInteractionCard";
 
 export async function loadTaskInteractions(taskId: string, signal?: AbortSignal, fetcher: typeof fetch = fetch): Promise<GenerationInteraction[]> {

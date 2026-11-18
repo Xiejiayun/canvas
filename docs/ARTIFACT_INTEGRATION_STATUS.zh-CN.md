@@ -38,7 +38,7 @@
 
 ## 当前基础决策
 
-`@societas/editable-artifact-contracts` 组合既有四种文档和 Poster / Scene，
+`@canvas/editable-artifact-contracts` 组合既有四种文档和 Poster / Scene，
 不放宽旧 `validatePrototypeArtifactDocument` 的写入契约。两种新文档仍使用
 `prototypeId` 作为存储边界字段，以保留版本链身份；宿主区分 placement、artifact
 和 revision。未知 kind / 未来 schema 保存原始 JSON 并只读，不进入可写文档联合。

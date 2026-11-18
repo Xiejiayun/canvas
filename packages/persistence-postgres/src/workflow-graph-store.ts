@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import {
   validateWorkflowGraphDocument,
   type WorkflowGraphDocument,
-} from "@societas/workflow-graph";
+} from "@canvas/workflow-graph";
 
 import { int8ToSafeNumber, PostgresCodecError } from "./codec.js";
 import type { SqlClient, SqlExecutor, SqlRow } from "./sql-client.js";

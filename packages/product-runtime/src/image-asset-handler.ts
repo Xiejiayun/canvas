@@ -1,13 +1,13 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 
-import type { Artifact, ArtifactRevision, ImageRecipe, Provenance } from "@societas/artifacts";
+import type { Artifact, ArtifactRevision, ImageRecipe, Provenance } from "@canvas/artifacts";
 import {
   ImageArtifactStoreError,
   type PostgresImageArtifactStore,
   type StoredImageArtifactRevision,
   type WriteImageArtifactRevisionInput,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 
 import { inspectImageBytes } from "./workflow-image-provider.js";
 

@@ -1,4 +1,4 @@
-import type { WorkflowScheduleCadence } from "@societas/persistence-postgres";
+import type { WorkflowScheduleCadence } from "@canvas/persistence-postgres";
 
 interface LocalMinute {
   year: number;

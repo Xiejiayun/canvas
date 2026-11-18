@@ -1,5 +1,5 @@
-import { ArtifactValidationError, NativeExportValidationError } from "@societas/editable-artifact-contracts";
-import { A26BlobStoreError, ArtifactLibraryReadError, ArtifactResourceStoreError, NativeExportStoreError, PlacementMutationError, PrototypeArtifactStoreError, type NativeExportActor, type PostgresNativeExportStore } from "@societas/persistence-postgres";
+import { ArtifactValidationError, NativeExportValidationError } from "@canvas/editable-artifact-contracts";
+import { A26BlobStoreError, ArtifactLibraryReadError, ArtifactResourceStoreError, NativeExportStoreError, PlacementMutationError, PrototypeArtifactStoreError, type NativeExportActor, type PostgresNativeExportStore } from "@canvas/persistence-postgres";
 
 export function isNativeExportRequest(raw: unknown): boolean {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;

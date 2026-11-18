@@ -5,7 +5,7 @@ import type {
   BoardTransaction,
   ID,
   ISODateTime,
-} from "@societas/board-schema";
+} from "@canvas/board-schema";
 import { CommandRejected, reject } from "./errors.js";
 import { evaluateBoardPreconditions } from "./preconditions.js";
 import { reduce } from "./reducer.js";

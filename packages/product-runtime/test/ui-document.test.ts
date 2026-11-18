@@ -5,7 +5,7 @@ import test from "node:test";
 import {
   generateDemoPrototype,
   type PrototypeArtifactRevisionRecord,
-} from "@societas/prototype-artifacts";
+} from "@canvas/prototype-artifacts";
 
 import {
   buildUiDocument,

@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 
-import type { AgentTask } from "@societas/agent-contracts";
-import type { BlobDescriptor, BlobPutRequest } from "@societas/blob-store-contracts";
-import type { PromptContextProjection } from "@societas/project-context";
+import type { AgentTask } from "@canvas/agent-contracts";
+import type { BlobDescriptor, BlobPutRequest } from "@canvas/blob-store-contracts";
+import type { PromptContextProjection } from "@canvas/project-context";
 import {
   createDefaultAgentRunPlan,
   type AgentNodeExecutionContext,
-} from "@societas/agent-runtime";
+} from "@canvas/agent-runtime";
 
 import { ProductAgentNodeExecutor } from "../src/index.js";
 

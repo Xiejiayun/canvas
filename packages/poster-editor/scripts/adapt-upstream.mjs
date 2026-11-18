@@ -104,7 +104,7 @@ edit('editor.tsx', text => {
 });
 edit('use-viewport-camera.ts', text => text.replace("if (blocked || event.isComposing", "if (!viewport.current?.closest('.canvas-poster-editor')?.contains(event.target as Node) || blocked || event.isComposing"));
 edit('photo-library.ts', text => {
-  text = text.replace("import manifest from '../assets/photos/manifest.json'", "import manifest from '@societas/poster-core/assets/photos/manifest.json'");
+  text = text.replace("import manifest from '../assets/photos/manifest.json'", "import manifest from '@canvas/poster-core/assets/photos/manifest.json'");
   text = "import { readBuiltinPhoto } from './builtin-assets.js';\n" + text;
   const a = text.indexOf('      // Failed module evaluations');
   const b = text.indexOf('      return verifyBuiltinPhoto', a);
@@ -112,7 +112,7 @@ edit('photo-library.ts', text => {
 });
 edit('v4-text-resources.ts', text => {
   text = "import { readBuiltinRuntime } from './builtin-assets.js';\n" + text;
-  text = text.replace("from '../../doctype-poster/assets/text-runtime/manifest.json'", "from '@societas/poster-core/assets/text-runtime/manifest.json'")
+  text = text.replace("from '../../doctype-poster/assets/text-runtime/manifest.json'", "from '@canvas/poster-core/assets/text-runtime/manifest.json'")
     .replace(',retry=0,readyVersion=0', ',readyVersion=0')
     .replace(/ {4}const path=`[^\n]+\n/, '')
     .replace(/ {6}const transported=await import[^\n]+\n/, '')
@@ -139,7 +139,7 @@ edit('font-resources.ts', text => {
   return text;
 });
 edit('template-cover.tsx', () => `import React, { useMemo } from 'react';
-import { instantiateTemplate, type POSTER_TEMPLATES } from '@societas/poster-core';
+import { instantiateTemplate, type POSTER_TEMPLATES } from '@canvas/poster-core';
 import { PagePreview } from './page-preview.js';
 /** Covers use the same scene, photographs and deterministic text renderer as export. */
 export function TemplateCover({template, width, retryKey}: {template: typeof POSTER_TEMPLATES[number]; width: number; retryKey?: boolean}) {

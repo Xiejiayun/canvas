@@ -1,7 +1,7 @@
 import {
   applyOperations, effectivePageSize, elementBase, fullCrop, newPosterId, migratePosterElementToV4,
   type PosterDraftScene, type LegacyPosterElement as PosterElement, type PosterOperation, type LegacyTextElement as TextElement,
-} from '@societas/poster-core';
+} from '@canvas/poster-core';
 
 export interface WidgetResult { scene: PosterDraftScene; ids: string[] }
 export interface ChartRow { label: string; value: number }

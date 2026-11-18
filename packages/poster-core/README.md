@@ -69,7 +69,7 @@ patch when adding a Worker bundler rather than copying the old deployment setup.
 
 Use `PosterContent` (`format: "canvas-poster/1"`) for Canvas storage. It contains
 the original draft scene and an exact resource manifest using the shared
-`ArtifactResourceRef` contract from `@societas/blob-store-contracts`. Resources have
+`ArtifactResourceRef` contract from `@canvas/blob-store-contracts`. Resources have
 content hashes, media types and sizes; no SBlob, URL, credentials or binary bytes
 are persisted in this document envelope. The format is not binary-compatible with
 a UniDocs snapshot. `.poster` import/export remains the original self-contained
@@ -124,10 +124,10 @@ current base, resource retention and permissions before accepting its result.
 From the Canvas workspace, after the root-managed dependency installation:
 
 ```powershell
-pnpm --filter @societas/poster-core verify:source
-pnpm --filter @societas/poster-core typecheck
-pnpm --filter @societas/poster-core test
-pnpm --filter @societas/poster-core build
+pnpm --filter @canvas/poster-core verify:source
+pnpm --filter @canvas/poster-core typecheck
+pnpm --filter @canvas/poster-core test
+pnpm --filter @canvas/poster-core build
 ```
 
 The migrated suites cover original operations, resource rules, rich text, paths,

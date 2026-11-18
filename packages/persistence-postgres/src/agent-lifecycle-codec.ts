@@ -4,20 +4,20 @@ import {
   validateAgentTask,
   validateCandidateRevision,
   validateCandidateSet,
-} from "@societas/agent-contracts";
+} from "@canvas/agent-contracts";
 import type {
   AgentAttempt,
   AgentTask,
   CandidateRevision,
   CandidateSet,
-} from "@societas/agent-contracts";
-import { reject } from "@societas/agent-lifecycle";
+} from "@canvas/agent-contracts";
+import { reject } from "@canvas/agent-lifecycle";
 import type {
   AttemptTerminalOutcome,
   DurableAgentAttempt,
   DurableAgentTask,
   DurableTaskAttempt,
-} from "@societas/agent-lifecycle";
+} from "@canvas/agent-lifecycle";
 
 import { int8ToSafeNumber, PostgresCodecError, validateStoredJson } from "./codec.js";
 import type { SqlRow } from "./sql-client.js";

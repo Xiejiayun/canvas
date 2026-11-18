@@ -18,7 +18,7 @@ import {
   UI_PROTOTYPE_RUNTIME_SOURCE,
   type PrototypeArtifactRevisionRecord,
   type HtmlPrototypeDocument,
-} from "@societas/prototype-artifacts";
+} from "@canvas/prototype-artifacts";
 
 import { buildUiDeliverable, buildUiRenderDocument, UI_DELIVERABLE_BUILDER_VERSION } from "../src/index.js";
 

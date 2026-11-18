@@ -2,7 +2,7 @@ import {
   applyOperations, assertPosterPageSize, assertPosterScene, centerCrop, effectivePageSize,
   minimumTextFontSize, multiplyTransform, pageElementIds, parentIdOf, pathBounds, worldTransform,
   type Crop, type ImageElement, type PosterDraftScene, type PosterElement, type Transform,
-} from '@societas/poster-core';
+} from '@canvas/poster-core';
 
 export type ResizeMode = 'none' | 'contain' | 'adaptive';
 export type ResizeAnchor = 'start' | 'center' | 'end' | 'stretch';

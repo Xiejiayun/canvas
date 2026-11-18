@@ -1,4 +1,4 @@
-import { getHtmlContentTargets, renderHtmlPrototypeHtml, updateHtmlContent, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import { getHtmlContentTargets, renderHtmlPrototypeHtml, updateHtmlContent, type HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, prototypeDocumentForContext, prototypeFromRevisionResponse } from "./product-adapter";

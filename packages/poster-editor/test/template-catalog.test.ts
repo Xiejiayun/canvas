@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { instantiateTemplate, POSTER_TEMPLATES } from '@societas/poster-core';
+import { instantiateTemplate, POSTER_TEMPLATES } from '@canvas/poster-core';
 import { filterTemplates, TEMPLATE_CATEGORIES } from '../src/template-catalog.js';
 
 const ids = (query: string, category: string) => filterTemplates(query, category).map(template => template.id);

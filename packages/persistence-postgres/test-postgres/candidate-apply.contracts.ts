@@ -4,10 +4,10 @@ import { test } from "node:test";
 import type {
   ApplyResult,
   CandidateApplyAtomicDeps,
-} from "@societas/candidate-apply";
-import { CandidateApplyRejected } from "@societas/candidate-apply";
-import type { BoardDocument, Precondition } from "@societas/board-schema";
-import type { CurrentPreconditionState } from "@societas/candidate-conflict";
+} from "@canvas/candidate-apply";
+import { CandidateApplyRejected } from "@canvas/candidate-apply";
+import type { BoardDocument, Precondition } from "@canvas/board-schema";
+import type { CurrentPreconditionState } from "@canvas/candidate-conflict";
 import type { Pool } from "pg";
 
 import {

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { resourceFixture, isResourceFixture } from '../resource-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
-import { applyOperations, cloneDocument, compileArray, createAssetImport, createEmptyDocument, createEmptyPrototypeDocument, decodeSnapshot, encodeSnapshot, evaluateSceneGeometry, evaluateSketch, migrateToSketch, nodeBounds, parameterDependents, prototypeSnapshotSchema, resolveNodeGeometry, SCENE_SKETCH_LIMITS, sceneSnapshotSchema, SceneError, SceneHistory, validateDocument, validatePrototypeOperations, validateSketchOperations, verifyDocumentAssets, type ExtrusionNode, type MeshGeometry, type SceneOperation, type SketchDocument, type SketchPrimitive } from '@societas/scene-core';
+import { applyOperations, cloneDocument, compileArray, createAssetImport, createEmptyDocument, createEmptyPrototypeDocument, decodeSnapshot, encodeSnapshot, evaluateSceneGeometry, evaluateSketch, migrateToSketch, nodeBounds, parameterDependents, prototypeSnapshotSchema, resolveNodeGeometry, SCENE_SKETCH_LIMITS, sceneSnapshotSchema, SceneError, SceneHistory, validateDocument, validatePrototypeOperations, validateSketchOperations, verifyDocumentAssets, type ExtrusionNode, type MeshGeometry, type SceneOperation, type SketchDocument, type SketchPrimitive } from '@canvas/scene-core';
 import { triangleFixture } from '../glb-fixtures.js';
 import { extrusion, length, line, point, rectangle, semicircle, sid, sketchFixture } from './sketch-fixtures.js';
 

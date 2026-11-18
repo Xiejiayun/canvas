@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import Konva from 'konva';
-import { centerCrop, effectivePageSize, invertTransform, multiplyTransform, type PosterDraftScene, type PosterOperation, type LocalAssetBytes, type Transform } from '@societas/poster-core';
+import { centerCrop, effectivePageSize, invertTransform, multiplyTransform, type PosterDraftScene, type PosterOperation, type LocalAssetBytes, type Transform } from '@canvas/poster-core';
 import { setShapePaint } from './paint-render.js';
 import { resizedElementStyle } from './geometry.js';
 import { screenToPage, type Camera, type ViewportPoint, type ViewportSize } from './viewport-camera.js';

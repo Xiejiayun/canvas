@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   savedUserReviewId, parseSavedUserReview, parseSavedUserReviewRequest,
   type SavedUserReview, type SavedUserReviewRequest, type SavedUserReviewResult, type SavedUserReviewState,
-} from "@societas/editable-artifact-contracts";
+} from "@canvas/editable-artifact-contracts";
 import { PostgresEditableArtifactStore } from "./prototype-artifact-store.js";
 import { placementContentHash } from "./placement-mutation-facade.js";
 import { bindSqlClientToTransaction, type SqlClient, type SqlExecutor, type SqlRow } from "./sql-client.js";

@@ -1,4 +1,4 @@
-import { createEmptyMechanismDocument, identityTransform, type ComponentInstanceNode, type MechanismDocument, type ParameterExpression, type RevoluteJoint } from '@societas/scene-core';
+import { createEmptyMechanismDocument, identityTransform, type ComponentInstanceNode, type MechanismDocument, type ParameterExpression, type RevoluteJoint } from '@canvas/scene-core';
 
 export const mid = (value: number): string => `ab000000-0000-4000-8000-${String(value).padStart(12, '0')}`;
 export const mechanismIds = { width: mid(1), material: mid(2), baseSource: mid(10), lidSource: mid(11), baseDefinition: mid(20), lidDefinition: mid(21), base: mid(30), lid: mid(31), extra: mid(32), baseFrame: mid(40), lidFrame: mid(41), joint: mid(50) };

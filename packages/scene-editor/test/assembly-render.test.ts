@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Box3, Matrix4, Quaternion, Vector3 } from 'three';
-import { applyOperations, identityTransform, type AssemblyDocument, type SceneDocument } from '@societas/scene-core';
+import { applyOperations, identityTransform, type AssemblyDocument, type SceneDocument } from '@canvas/scene-core';
 import { SceneViewport, releaseSceneResources } from '../src/viewport.js';
 import { collectSnapTargets } from '../src/snapping.js';
 import { assemblyTransformError } from '../src/assembly-transform.js';

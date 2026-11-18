@@ -8,7 +8,7 @@ import {
   type RestoreElementsOperation,
   type RootKey,
   ROOT_PARENT,
-} from "@societas/board-schema";
+} from "@canvas/board-schema";
 
 import { reject } from "./errors.js";
 import { reduce, type ReduceContext } from "./reducer.js";

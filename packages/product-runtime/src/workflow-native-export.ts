@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseNativeExportRequest, type NativeArtifactDocument, type NativeExportJob } from "@societas/editable-artifact-contracts";
-import { WorkflowBlockExecutionError, type WorkflowBlockExecutionInput, type WorkflowPortOutput } from "@societas/workflow-graph";
+import { parseNativeExportRequest, type NativeArtifactDocument, type NativeExportJob } from "@canvas/editable-artifact-contracts";
+import { WorkflowBlockExecutionError, type WorkflowBlockExecutionInput, type WorkflowPortOutput } from "@canvas/workflow-graph";
 
 export interface NativeWorkflowExportPorts {
   create(artifactId: string, revisionId: string, request: unknown): Promise<NativeExportJob>;

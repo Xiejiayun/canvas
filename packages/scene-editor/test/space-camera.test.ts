@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, OrthographicCamera, Vector3 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { applyOperations, createEmptyDocument, createEmptyMechanismDocument, createEmptySpaceDocument, type AnySavedView, type OrthographicSavedView, type SavedView, type SceneDocument } from '@societas/scene-core';
+import { applyOperations, createEmptyDocument, createEmptyMechanismDocument, createEmptySpaceDocument, type AnySavedView, type OrthographicSavedView, type SavedView, type SceneDocument } from '@canvas/scene-core';
 import { ViewportCamera } from '../src/camera.js';
 import { SceneViewport } from '../src/viewport.js';
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeInterference, createEmptyDocument, identityTransform, type Vec3 } from '@societas/scene-core';
+import { analyzeInterference, createEmptyDocument, identityTransform, type Vec3 } from '@canvas/scene-core';
 import { aid, assemblyFixture, assemblyIds } from './assembly-fixtures.js';
 
 describe('certified material proximity', () => {

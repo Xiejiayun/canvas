@@ -1,5 +1,5 @@
 import { prototypeSize, type Point, type Prototype, type Viewport } from "./model";
-import { getDeviceFrame } from "@societas/prototype-artifacts";
+import { getDeviceFrame } from "@canvas/prototype-artifacts";
 import { deviceFrameSize } from "./device-frame-geometry";
 
 const MIN_ZOOM = 0.1;

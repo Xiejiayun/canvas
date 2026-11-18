@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { createEmptyDocument, identityTransform, type SceneNode } from '@societas/scene-core';
+import { createEmptyDocument, identityTransform, type SceneNode } from '@canvas/scene-core';
 import { DEFAULT_SNAP_SETTINGS, collectSnapTargets, excludedSnapNodes, gridDisplayStep, snapTargetVisible, snapTranslation, type SnapSettings, type SnapTarget } from '../src/snapping.js';
 
 const vector = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);

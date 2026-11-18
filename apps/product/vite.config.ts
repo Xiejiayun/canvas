@@ -45,15 +45,15 @@ function llmPrototypeDevelopmentApi(): Plugin {
         }
         try {
           const [artifactModule, runtimeModule, editModule, imageModule] = await Promise.all([
-            tsImport("@societas/prototype-artifacts", { parentURL: import.meta.url }),
-            tsImport("@societas/product-runtime/development-generation", { parentURL: import.meta.url }),
-            tsImport("@societas/product-runtime/artifact-edit-input", { parentURL: import.meta.url }),
-            tsImport("@societas/product-runtime/generation-images", { parentURL: import.meta.url }),
+            tsImport("@canvas/prototype-artifacts", { parentURL: import.meta.url }),
+            tsImport("@canvas/product-runtime/development-generation", { parentURL: import.meta.url }),
+            tsImport("@canvas/product-runtime/artifact-edit-input", { parentURL: import.meta.url }),
+            tsImport("@canvas/product-runtime/generation-images", { parentURL: import.meta.url }),
           ]) as [
-            typeof import("@societas/prototype-artifacts"),
-            typeof import("@societas/product-runtime/development-generation"),
-            typeof import("@societas/product-runtime/artifact-edit-input"),
-            typeof import("@societas/product-runtime/generation-images"),
+            typeof import("@canvas/prototype-artifacts"),
+            typeof import("@canvas/product-runtime/development-generation"),
+            typeof import("@canvas/product-runtime/artifact-edit-input"),
+            typeof import("@canvas/product-runtime/generation-images"),
           ];
           const body = await readDevelopmentJson(request, pathname === "/api/dev/prototype-generation" ? GENERATION_REQUEST_BODY_LIMIT : 8.5 * 1_024 * 1_024);
           const connection = runtimeModule.normalizeModelConnectionDraft(body["connection"], {

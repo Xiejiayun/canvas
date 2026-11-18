@@ -1,5 +1,5 @@
 import React from 'react';
-import type { TextElement } from '@societas/poster-core';
+import type { TextElement } from '@canvas/poster-core';
 
 export function TextEffects({ element: e, onStyle }: { element: TextElement; onStyle(patch: Record<string, unknown>): void }) {
   const fill = 'defaultStyle' in e ? e.defaultStyle.fill : e.fill;

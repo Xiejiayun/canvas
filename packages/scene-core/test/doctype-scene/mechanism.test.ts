@@ -8,7 +8,7 @@ import {
   evaluateSceneGeometry, identityTransform, migrateToAssembly, migrateToMechanism, nodeBounds, resolveNodeTransform, SceneError,
   SceneHistory, SCENE_ASSEMBLY_LIMITS, SCENE_MECHANISM_LIMITS, validateAssemblyOperations, validateDocument, validateMechanismOperations,
   worldMatrix, type MechanismDocument, type MechanismJoint, type SceneDocument, type SceneOperation, type Transform, type Vec3,
-} from '@societas/scene-core';
+} from '@canvas/scene-core';
 import { aid, assemblyFixture, assemblyIds, assemblyJoint } from './assembly-fixtures.js';
 import { mid, mechanismFixture, mechanismIds as ids, mechanismInstance, mechanismMm as mm, radians, revoluteJoint } from './mechanism-fixtures.js';
 import { triangleFixture } from '../glb-fixtures.js';

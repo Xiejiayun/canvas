@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { compileRoom, compileWorkstations, compileClearanceZone, type SpaceDocument, type Vec3 } from '@societas/scene-core';
+import { compileRoom, compileWorkstations, compileClearanceZone, type SpaceDocument, type Vec3 } from '@canvas/scene-core';
 import type { SceneSession } from './session.js';
 import { analysisIsCurrent, captureAnalysis, type AnalysisBinding } from './interference-analysis.js';
 import { analyzeClearanceZone, clearanceCandidates, type ClearanceResult } from './space-analysis.js';

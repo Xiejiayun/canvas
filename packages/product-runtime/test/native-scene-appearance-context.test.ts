@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateDocument } from "@societas/scene-core";
+import { validateDocument } from "@canvas/scene-core";
 import { GenerationFailure } from "../src/generation-failure.js";
 import { nativeArtifactEditModelPrompt, nativeArtifactEditPrompt } from "../src/native-artifact-edit-provider.js";
 import { MAX_SCENE_APPEARANCE_CONTEXT, nativeSceneAppearanceContext } from "../src/native-scene-appearance-context.js";

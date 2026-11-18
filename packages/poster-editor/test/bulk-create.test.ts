@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyOperations, assertPosterScene, clonePoster, elementBase, fullCrop, initialPosterScene,
   effectivePageSize, pageElementIds, type LegacyPosterDraftScene as PosterDraftScene, type PosterSchemaVersion, type LegacyTextElement as TextElement,
-} from '@societas/poster-core';
+} from '@canvas/poster-core';
 import {
   bulkPageCapacity, bulkTextTargets, createBulkPages, parseBulkData, parseDelimitedData,
   previewBulkRow, suggestBulkBindings, type BulkData,

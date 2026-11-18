@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyOperations, assertPosterScene, clonePoster, elementBase, initialPosterScene, pageElementIds, posterLimitsForVersion, worldTransform, type LegacyPosterDraftScene as PosterDraftScene, type LegacyTextElement as TextElement } from '@societas/poster-core';
+import { applyOperations, assertPosterScene, clonePoster, elementBase, initialPosterScene, pageElementIds, posterLimitsForVersion, worldTransform, type LegacyPosterDraftScene as PosterDraftScene, type LegacyTextElement as TextElement } from '@canvas/poster-core';
 import { CHART_EXAMPLE_ROWS, TABLE_EXAMPLE_CELLS, insertEditableChart, insertEditableTable, insertImageGrid } from '../src/editor-widgets.js';
 
 function twoPages(): PosterDraftScene { return applyOperations(initialPosterScene(3), [{ type: 'addPage', pageId: 'page-2', name: '第二页' }]); }

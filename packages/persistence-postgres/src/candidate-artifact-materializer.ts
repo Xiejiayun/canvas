@@ -1,9 +1,9 @@
 import type {
   CandidateArtifactMaterializationInput,
   CandidateArtifactMaterializerPort,
-} from "@societas/candidate-apply";
-import type { ReplaceArtifactRevisionOperation } from "@societas/board-schema";
-import { validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
+} from "@canvas/candidate-apply";
+import type { ReplaceArtifactRevisionOperation } from "@canvas/board-schema";
+import { validatePrototypeArtifactDocument } from "@canvas/prototype-artifacts";
 
 import { PostgresA26BlobStore } from "./a26-blob-store.js";
 import { PostgresPrototypeArtifactStore } from "./prototype-artifact-store.js";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { generateDemoPrototype } from "@societas/prototype-artifacts";
+import { generateDemoPrototype } from "@canvas/prototype-artifacts";
 import { inspectedHtmlGenerationProvider } from "../src/html-generation-boundary.js";
 import { htmlInspectorFixture } from "./fixtures/html-inspector.js";
 import { completedCheckpointResult, type PrototypeGenerationCheckpoint, type PrototypeGenerationInput } from "../src/prototype-generation-provider.js";

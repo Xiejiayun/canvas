@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { access, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { createEmptyDocument } from "@societas/scene-core";
+import { createEmptyDocument } from "@canvas/scene-core";
 
 import type { CopilotClientOptions, PermissionRequest, SessionConfig, SessionEvent, SessionEventHandler, ToolInvocation } from "@github/copilot-sdk";
 

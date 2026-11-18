@@ -1,6 +1,6 @@
-import type { CandidateArtifactMaterializationInput } from "@societas/candidate-apply";
-import { reject } from "@societas/candidate-apply";
-import { parseNativeArtifactCandidatePayload, validateScopedNativeArtifactEdit } from "@societas/editable-artifact-contracts";
+import type { CandidateArtifactMaterializationInput } from "@canvas/candidate-apply";
+import { reject } from "@canvas/candidate-apply";
+import { parseNativeArtifactCandidatePayload, validateScopedNativeArtifactEdit } from "@canvas/editable-artifact-contracts";
 import { PostgresA26BlobStore } from "./a26-blob-store.js";
 import { PostgresEditableArtifactStore } from "./prototype-artifact-store.js";
 import { PostgresArtifactResourceStore, type ArtifactResourceStoreOptions } from "./artifact-resource-store.js";

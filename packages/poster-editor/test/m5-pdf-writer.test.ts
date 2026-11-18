@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { unzlibSync } from 'fflate';
-import type { OutlineCommand } from '@societas/poster-core';
+import type { OutlineCommand } from '@canvas/poster-core';
 import { createPdfWorkBudget, PdfCapacityError, PDF_WORK_BYTES } from '../src/pdf-budget.js';
 import {
   createPdfWriter, DEFAULT_PDF_WRITER_LIMITS, type PdfPageSpec, type PdfPageWriter,

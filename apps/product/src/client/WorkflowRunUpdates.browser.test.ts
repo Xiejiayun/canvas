@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
-import { createWorkflowRunEvent, reconstructWorkflowRunSnapshot, type WorkflowGraphDocument, type WorkflowRun, type WorkflowRunEventInput } from "@societas/workflow-graph";
+import { createWorkflowRunEvent, reconstructWorkflowRunSnapshot, type WorkflowGraphDocument, type WorkflowRun, type WorkflowRunEventInput } from "@canvas/workflow-graph";
 import type { WorkflowBranchComparison } from "./workflow-api";
 import { workflowRunStorageKey } from "./workspace-browser-cache";
 

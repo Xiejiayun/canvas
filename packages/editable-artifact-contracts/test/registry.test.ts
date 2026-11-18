@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { initialPosterScene } from "@societas/poster-core";
-import { createEmptyDocument, createDeskDocument } from "@societas/scene-core";
-import { generateDemoPrototype, generateDemoHtmlPrototype, validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
+import { initialPosterScene } from "@canvas/poster-core";
+import { createEmptyDocument, createDeskDocument } from "@canvas/scene-core";
+import { generateDemoPrototype, generateDemoHtmlPrototype, validatePrototypeArtifactDocument } from "@canvas/prototype-artifacts";
 import {
   ARTIFACT_CLIENT_CAPABILITIES, ARTIFACT_KINDS, ArtifactUpgradeRequiredError,
   ArtifactValidationError, assertArtifactClientCanWrite, assertArtifactPlacementType,

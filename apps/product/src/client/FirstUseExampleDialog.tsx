@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowRight, Download, X } from "lucide-react";
-import { renderHtmlPrototypeHtml } from "@societas/prototype-artifacts";
+import { renderHtmlPrototypeHtml } from "@canvas/prototype-artifacts";
 import { HtmlAppFrame } from "./HtmlAppFrame";
 import { downloadGeneratedSourceFile } from "./GeneratedSourceFiles";
 import { firstUseExample } from "./first-use-example";

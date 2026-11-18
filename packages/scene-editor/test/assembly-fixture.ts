@@ -1,4 +1,4 @@
-import { applyOperations, migrateToAssembly, type AssemblyDocument } from '@societas/scene-core';
+import { applyOperations, migrateToAssembly, type AssemblyDocument } from '@canvas/scene-core';
 import { componentFixture, componentIds, cid } from '../../scene-core/test/doctype-scene/component-fixtures.js';
 
 export const assemblyIds = { ...componentIds, frame: cid(800), joint: cid(801), group: cid(802) };

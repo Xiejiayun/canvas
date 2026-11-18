@@ -4,7 +4,7 @@ import {
   hydratePosterContent, importNativePoster, materializePosterContent,
   migratePosterScene, posterLimitsForVersion, sha256Hex,
   type DraftResourceEntry, type FontSourcesValidator, type LocalAssetBytes, type PosterDraftScene, type PosterOperation, type PosterContent, type ResourceAdmissionOptions,
-} from '@societas/poster-core';
+} from '@canvas/poster-core';
 import {
   canonicalScene, collectRetainedBytes, copyBytes, decodeDraft, decodeRecovery, draftFormat, draftScenes, encodeRecovery, expandedDraftBytes, RetainedDraftCache,
   MAX_DOWNLOAD_BYTES, MAX_DRAFT_BYTES, MAX_HISTORY, MAX_MIGRATION_SOURCES, mergeBytes, sameScene, validateSourceIdentity,

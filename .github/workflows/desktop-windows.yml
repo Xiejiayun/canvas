@@ -37,7 +37,7 @@ jobs:
           }
       - run: pnpm install --frozen-lockfile
       - name: Install Playwright Chromium for repository tests
-        run: pnpm --filter @societas/browser-runner exec playwright install chromium
+        run: pnpm --filter @canvas/browser-runner exec playwright install chromium
       - name: Verify source belongs to main
         shell: pwsh
         run: |
@@ -57,7 +57,7 @@ jobs:
           }
       - run: pnpm verify
       - name: Verify isolated desktop HTML inspection
-        run: pnpm --filter @societas/desktop test:html-inspector
+        run: pnpm --filter @canvas/desktop test:html-inspector
       - name: Upload desktop HTML inspection evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -70,7 +70,7 @@ jobs:
             output/desktop-html-inspection/*.png
       - run: pnpm desktop:package:windows
       - name: Verify packaged Windows app and Copilot connection
-        run: pnpm --filter @societas/desktop smoke:windows
+        run: pnpm --filter @canvas/desktop smoke:windows
       - name: Upload packaged app verification
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

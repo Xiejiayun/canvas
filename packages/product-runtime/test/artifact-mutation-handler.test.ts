@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { initialPosterScene } from "@societas/poster-core";
-import { ARTIFACT_CLIENT_CAPABILITIES } from "@societas/editable-artifact-contracts";
-import { ArtifactResourceStoreError } from "@societas/persistence-postgres";
+import { initialPosterScene } from "@canvas/poster-core";
+import { ARTIFACT_CLIENT_CAPABILITIES } from "@canvas/editable-artifact-contracts";
+import { ArtifactResourceStoreError } from "@canvas/persistence-postgres";
 import { createArtifactMutationHandler } from "../src/artifact-mutation-handler.js";
 const context = { tenantId: "tenant", projectId: "project", boardId: "board", actorId: "editor", actorType: "human" as const };
 const now = "2026-10-30T00:00:00.000Z";

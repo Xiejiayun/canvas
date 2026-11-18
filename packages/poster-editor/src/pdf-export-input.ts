@@ -1,4 +1,4 @@
-import { assertPosterScene, clonePoster, type LocalAssetBytes, type PosterDraftScene } from '@societas/poster-core';
+import { assertPosterScene, clonePoster, type LocalAssetBytes, type PosterDraftScene } from '@canvas/poster-core';
 import { normalizePdfSettings, type PdfPrintSettings } from './print-settings.js';
 import type { PdfWorkBudget } from './pdf-budget.js';
 

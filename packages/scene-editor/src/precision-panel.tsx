@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Vector3 } from 'three';
-import { nodeBounds, type SceneDocument, type Vec3 } from '@societas/scene-core';
+import { nodeBounds, type SceneDocument, type Vec3 } from '@canvas/scene-core';
 import type { SceneViewport } from './viewport.js';
 import { Numeric } from './number-field.js';
 import { boundsMeasurement, measurePoints, measurementNumber, resolveMeasurementPoint, type MeasurementPoint } from './measurement.js';

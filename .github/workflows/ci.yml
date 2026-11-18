@@ -77,8 +77,8 @@ jobs:
       - uses: ./.github/actions/setup-workspace
       - name: Verify personal workspaces and durable Canvas sessions
         run: |
-          pnpm --filter @societas/persistence-postgres exec tsx --test --test-concurrency=1 --test-name-pattern='\[(CV|CC|PM)' test-postgres/postgres.contract.test.ts
-          pnpm --filter @societas/product-runtime exec tsx --test --test-concurrency=1 test-postgres/canvas-session.contract.test.ts test-postgres/personal-workspace.contract.test.ts test-postgres/personal-workspace-runtime.contract.test.ts test-postgres/generation-recovery.contract.test.ts
+          pnpm --filter @canvas/persistence-postgres exec tsx --test --test-concurrency=1 --test-name-pattern='\[(CV|CC|PM)' test-postgres/postgres.contract.test.ts
+          pnpm --filter @canvas/product-runtime exec tsx --test --test-concurrency=1 test-postgres/canvas-session.contract.test.ts test-postgres/personal-workspace.contract.test.ts test-postgres/personal-workspace-runtime.contract.test.ts test-postgres/generation-recovery.contract.test.ts
 
   renderer-performance:
     needs: release-source

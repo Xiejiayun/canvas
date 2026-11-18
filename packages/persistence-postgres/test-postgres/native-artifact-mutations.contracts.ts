@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import type { BoardElement } from "@societas/board-schema";
-import { initialPosterScene } from "@societas/poster-core";
-import { createEmptyDocument } from "@societas/scene-core";
-import { ARTIFACT_CLIENT_CAPABILITIES, admitNativeArtifactResources, type ArtifactPlacementMutation, type PlacementMutationTarget, type PosterArtifactDocument } from "@societas/editable-artifact-contracts";
+import type { BoardElement } from "@canvas/board-schema";
+import { initialPosterScene } from "@canvas/poster-core";
+import { createEmptyDocument } from "@canvas/scene-core";
+import { ARTIFACT_CLIENT_CAPABILITIES, admitNativeArtifactResources, type ArtifactPlacementMutation, type PlacementMutationTarget, type PosterArtifactDocument } from "@canvas/editable-artifact-contracts";
 import { PostgresArtifactMutationFacade, PostgresArtifactResourceStore, PostgresBoardHistoryFacade, PostgresEditableArtifactStore, PostgresPrototypeArtifactStore, PostgresPlacementMutationFacade, placementContentHash, type SqlClient } from "../src/index.js";
 import { boardDocument } from "./fixtures.js";
 import type { PostgresContractHarness, TestDatabase } from "./harness.js";

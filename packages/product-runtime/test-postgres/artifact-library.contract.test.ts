@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Pool } from "pg";
-import type { BoardElement } from "@societas/board-schema";
-import type { ArtifactLibraryPage, ArtifactLibraryRevisionPage, ArtifactLibraryRevisionRead, PlacementMutationResult } from "@societas/editable-artifact-contracts";
-import { createPgSqlClient, PostgresPrototypeArtifactStore, PostgresProjectApiTokenStore, placementContentHash } from "@societas/persistence-postgres";
+import type { BoardElement } from "@canvas/board-schema";
+import type { ArtifactLibraryPage, ArtifactLibraryRevisionPage, ArtifactLibraryRevisionRead, PlacementMutationResult } from "@canvas/editable-artifact-contracts";
+import { createPgSqlClient, PostgresPrototypeArtifactStore, PostgresProjectApiTokenStore, placementContentHash } from "@canvas/persistence-postgres";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";
 

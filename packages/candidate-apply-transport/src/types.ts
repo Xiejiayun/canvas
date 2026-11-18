@@ -1,13 +1,13 @@
-import type { ApplyResult } from "@societas/candidate-apply";
+import type { ApplyResult } from "@canvas/candidate-apply";
 import type {
   CandidateApplyVerticalDeps,
   CandidateApplyVerticalPorts,
-} from "@societas/candidate-apply-vertical";
-import type { ConflictReport } from "@societas/candidate-conflict";
+} from "@canvas/candidate-apply-vertical";
+import type { ConflictReport } from "@canvas/candidate-conflict";
 
 export type {
   CandidateApplyVerticalDeps,
-} from "@societas/candidate-apply-vertical";
+} from "@canvas/candidate-apply-vertical";
 
 export interface CandidateApplyTransportRequest {
   method: string;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { nativeKindForIntent } from "@societas/editable-artifact-contracts/metadata";
-import { generateDemoPrototype } from "@societas/prototype-artifacts";
+import { nativeKindForIntent } from "@canvas/editable-artifact-contracts/metadata";
+import { generateDemoPrototype } from "@canvas/prototype-artifacts";
 import { emptyNativeGenerationDocument, generateNativeArtifact, generateRequestedArtifact, validateNativeGeneration } from "../src/native-artifact-generation.js";
 import { nativeGenerationFixture } from "../../../scripts/test-support/native-generation.js";
 import type { PrototypeGenerationCheckpoint, PrototypeGenerationProvider } from "../src/prototype-generation-provider.js";

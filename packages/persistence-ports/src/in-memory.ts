@@ -2,7 +2,7 @@ import type {
   BoardTransaction,
   ID,
   ISODateTime,
-} from "@societas/board-schema";
+} from "@canvas/board-schema";
 
 import { rejectPersistence } from "./errors.js";
 import type {

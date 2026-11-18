@@ -5,7 +5,7 @@ import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { PDFDocument } from 'pdf-lib';
-import { parseNativeExportSelection } from '@societas/editable-artifact-contracts/native-exports';
+import { parseNativeExportSelection } from '@canvas/editable-artifact-contracts/native-exports';
 import { createNativeRenderer, FirefoxNativeRenderer, NativeRendererError, nativeEngine, nativeRendererVersion, verifyNativeRenderInput, type NativeRendererOptions } from '../src/native-renderer.js';
 import { digest, digestJson, nativeRequest, sceneDocument, sceneWithGlb, posterWithFont } from '../scripts/native-smoke-fixtures.js';
 

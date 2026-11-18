@@ -1,11 +1,11 @@
-import type { ApplyCommandContext, ApplyCommandResult } from "@societas/board-service";
-import { BoardService } from "@societas/board-service";
-import type { BoardCommand, ID } from "@societas/board-schema";
-import { assertLegacyPlacementCompatibility, assertWorkspaceArtifactCompatibility } from "@societas/editable-artifact-contracts";
+import type { ApplyCommandContext, ApplyCommandResult } from "@canvas/board-service";
+import { BoardService } from "@canvas/board-service";
+import type { BoardCommand, ID } from "@canvas/board-schema";
+import { assertLegacyPlacementCompatibility, assertWorkspaceArtifactCompatibility } from "@canvas/editable-artifact-contracts";
 import type {
   PrototypeArtifactRecord,
   PrototypeArtifactRevisionRecord,
-} from "@societas/prototype-artifacts";
+} from "@canvas/prototype-artifacts";
 
 import { PostgresPersistenceAdapter } from "./adapter.js";
 import { PostgresPrototypeArtifactStore, PostgresEditableArtifactStore } from "./prototype-artifact-store.js";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createEmptyDocument, compileQualityAsset, identityTransform, type SceneOperation } from "@societas/scene-core";
+import { createEmptyDocument, compileQualityAsset, identityTransform, type SceneOperation } from "@canvas/scene-core";
 import { NativeArtifactEditValidationError, nativeArtifactEditPrompt, parseNativeArtifactEditResult, prepareNativeArtifactEditResult, rejectedNativeArtifactEdit, type NativeArtifactEditInput } from "../src/native-artifact-edit-provider.js";
 import { OpenAiPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
 

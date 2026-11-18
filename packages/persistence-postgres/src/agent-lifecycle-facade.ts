@@ -2,9 +2,9 @@ import {
   ContractRejected,
   validateAgentAttempt,
   validateAgentTask,
-} from "@societas/agent-contracts";
-import type { AgentAttempt, AgentTask, CandidateSet } from "@societas/agent-contracts";
-import { reject, toQueued } from "@societas/agent-lifecycle";
+} from "@canvas/agent-contracts";
+import type { AgentAttempt, AgentTask, CandidateSet } from "@canvas/agent-contracts";
+import { reject, toQueued } from "@canvas/agent-lifecycle";
 import type {
   AgentLifecyclePort,
   CancelInput,
@@ -16,8 +16,8 @@ import type {
   DurableTaskAttempt,
   FailInput,
   HeartbeatInput,
-} from "@societas/agent-lifecycle";
-import type { IdempotencyScope, OutboxEvent, OutboxEventDraft } from "@societas/persistence-ports";
+} from "@canvas/agent-lifecycle";
+import type { IdempotencyScope, OutboxEvent, OutboxEventDraft } from "@canvas/persistence-ports";
 
 import {
   assertLifecycleCoherent,

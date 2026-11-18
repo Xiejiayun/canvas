@@ -8,11 +8,11 @@ import type {
   CreateElementOperation,
   ID,
   ISODateTime,
-} from "@societas/board-schema";
-import type { ApplyCommandContext, ApplyCommandResult } from "@societas/board-service";
-import type { BoardSnapshotRecord } from "@societas/persistence-ports";
-import type { ArtifactLibraryRevisionRecord } from "@societas/editable-artifact-contracts";
-import { ArtifactLibraryReadError, nativeExportHash, type AuthorizedArtifactResource } from "@societas/persistence-postgres";
+} from "@canvas/board-schema";
+import type { ApplyCommandContext, ApplyCommandResult } from "@canvas/board-service";
+import type { BoardSnapshotRecord } from "@canvas/persistence-ports";
+import type { ArtifactLibraryRevisionRecord } from "@canvas/editable-artifact-contracts";
+import { ArtifactLibraryReadError, nativeExportHash, type AuthorizedArtifactResource } from "@canvas/persistence-postgres";
 import {
   DIAGRAM_TYPES,
   HTML_APP_CSP,
@@ -24,7 +24,7 @@ import {
   type PrototypeArtifactRecord,
   type PrototypeArtifactRevisionRecord,
   type PrototypeVariantLineage,
-} from "@societas/prototype-artifacts";
+} from "@canvas/prototype-artifacts";
 import {
   buildPromptContextProjection,
   validateArtifactReferencePins,
@@ -32,7 +32,7 @@ import {
   type ArtifactReferenceSource,
   type ProjectContextRevision,
   type ResolvedDesignSystemProjection,
-} from "@societas/project-context";
+} from "@canvas/project-context";
 
 import { diagramToPng, diagramToSvg } from "./diagram-export.js";
 import { buildUiDeliverable, buildUiRenderDocument } from "./ui-deliverable.js";
@@ -52,8 +52,8 @@ import {
 
 import { parseGenerationImageReferences, resolveGenerationImages, type GenerationImageReader, type GenerationImageReference } from "./generation-image-references.js";
 import { executeDurableGeneration, generationRunView, type GenerationRunRecord, type GenerationRunStore, type SavedGenerationProviderInput } from "./generation-run-store.js";
-import { isNativeGenerationKind, nativeKindForIntent, nativeGenerationSize, type NativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
-import { readArtifactDocument, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceBinding } from "@societas/editable-artifact-contracts";
+import { isNativeGenerationKind, nativeKindForIntent, nativeGenerationSize, type NativeGenerationKind } from "@canvas/editable-artifact-contracts/metadata";
+import { readArtifactDocument, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceBinding } from "@canvas/editable-artifact-contracts";
 import type { GenerationCommitFence } from "./generation-run-store.js";
 import { emptyNativeGenerationDocument, generateNativeArtifact, validateNativeGeneration, nativeGenerationResources, nativeGenerationVariant, type NativeGenerationInput } from "./native-artifact-generation.js";
 import type { NativeGenerationReviewer } from "./native-generation-review.js";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyOperations, encodeSnapshot, evaluateSceneGeometry, evaluateSketch, SceneError, validateDocument, type RevolveNode, type Sketch, type SketchPrimitive, type Vec3 } from '@societas/scene-core';
+import { applyOperations, encodeSnapshot, evaluateSceneGeometry, evaluateSketch, SceneError, validateDocument, type RevolveNode, type Sketch, type SketchPrimitive, type Vec3 } from '@canvas/scene-core';
 import { length, sid } from './sketch-fixtures.js';
 import { revolveFixture, ringProfile } from './revolve-fixtures.js';
 

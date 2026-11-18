@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Precondition } from "@societas/board-schema";
+import type { Precondition } from "@canvas/board-schema";
 
 import {
   RebasePreviewRejected,

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { ResearchSourceRecord, ResearchSourceSearchResult } from "@societas/research-sources";
-import type { IngestResearchFileInput, IngestResearchNoteInput, IngestResearchWebPageInput, IngestResearchYouTubeTranscriptInput } from "@societas/persistence-postgres";
+import type { ResearchSourceRecord, ResearchSourceSearchResult } from "@canvas/research-sources";
+import type { IngestResearchFileInput, IngestResearchNoteInput, IngestResearchWebPageInput, IngestResearchYouTubeTranscriptInput } from "@canvas/persistence-postgres";
 
 import { createResearchSourceHandler, type ResearchSourcePort } from "../src/research-source-handler.js";
 import type { ResearchUrlImporter } from "../src/research-url-importer.js";

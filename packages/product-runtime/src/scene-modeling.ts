@@ -2,7 +2,7 @@ import {
   sceneOperationsSchema, prototypeOperationsSchema, sketchOperationsSchema, revolveOperationsSchema,
   constraintOperationsSchema, booleanOperationsSchema, componentOperationsSchema, assemblyOperationsSchema,
   mechanismOperationsSchema, SCENE_LIMITS, type SceneDocument,
-} from "@societas/scene-core";
+} from "@canvas/scene-core";
 
 export const SCENE_LIGHT_BUDGET_GUIDANCE = `The complete scene permits at most ${SCENE_LIMITS.lights} visible lights and ${SCENE_LIMITS.shadowLights} shadow-casting light, including existing lights. Keep the key light's shadow when suitable; set castShadow:false on fill/rim lights. Correct lighting without removing furnishings or reducing material detail. setLight replaces the complete light record, so retain its type, color, intensityCandela, distance and applicable angle when changing castShadow.`;
 

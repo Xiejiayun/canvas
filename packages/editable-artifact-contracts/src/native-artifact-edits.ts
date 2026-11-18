@@ -1,10 +1,10 @@
-import { applyOperations as applyPosterOperations, collectResourceEntries, pageElementIds, type PosterOperation } from "@societas/poster-core";
-import { applyOperations as applySceneOperations, assertEditable, descendantsOf, evaluateSceneGeometry, resolveComponentParts, resolveNodeGeometry, worldMatrix, type SceneOperation } from "@societas/scene-core";
+import { applyOperations as applyPosterOperations, collectResourceEntries, pageElementIds, type PosterOperation } from "@canvas/poster-core";
+import { applyOperations as applySceneOperations, assertEditable, descendantsOf, evaluateSceneGeometry, resolveComponentParts, resolveNodeGeometry, worldMatrix, type SceneOperation } from "@canvas/scene-core";
 import { createSourcePolicy, sourceConsumers, sourceRecords } from "./scene-source-policy.js";
 import { ArtifactValidationError, collectArtifactResourceRefs, plainRecord, validateEditableArtifactDocument } from "./registry.js";
 import { parseArtifactResourceBindings, type ArtifactResourceBinding, type NativeArtifactDocument } from "./artifact-resources.js";
 import type { PlacementMutationTarget } from "./placement-mutations.js";
-import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
+import type { ArtifactResourceRef } from "@canvas/blob-store-contracts";
 
 export interface NativeArtifactEditScope { scope: "document" | "page" | "selection"; pageId: string; objectIds: string[] }
 export interface NativeArtifactCandidatePayload {

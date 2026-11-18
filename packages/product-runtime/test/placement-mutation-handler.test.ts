@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PlacementMutationError } from "@societas/persistence-postgres";
+import { PlacementMutationError } from "@canvas/persistence-postgres";
 import { createPlacementMutationHandler } from "../src/placement-mutation-handler.js";
 import { authorizePlacementMutation } from "../src/placement-mutation-authorization.js";
 const context = { tenantId: "tenant", projectId: "project", boardId: "board", actorId: "editor", actorType: "human" as const };

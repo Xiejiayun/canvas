@@ -2,7 +2,7 @@ import {
   validatePrototypeArtifactDocument,
   type PrototypeArtifactDocument,
   type UiNode,
-} from "@societas/prototype-artifacts";
+} from "@canvas/prototype-artifacts";
 
 import type { ProjectContextRevision } from "./types.js";
 

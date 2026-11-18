@@ -1,4 +1,4 @@
-import { parseAppUserReviewResult, parseAppUserReviewState } from "@societas/editable-artifact-contracts";
+import { parseAppUserReviewResult, parseAppUserReviewState } from "@canvas/editable-artifact-contracts";
 import { PostgresSavedUserReviewStore, type SavedUserReviewActor, type SavedUserReviewStoreOptions } from "./saved-user-review-store.js";
 import type { SqlClient } from "./sql-client.js";
 

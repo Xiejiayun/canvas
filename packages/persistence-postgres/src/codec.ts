@@ -3,8 +3,8 @@ import type {
   BoardTransaction,
   ID,
   ISODateTime,
-} from "@societas/board-schema";
-import { rejectPersistence } from "@societas/persistence-ports";
+} from "@canvas/board-schema";
+import { rejectPersistence } from "@canvas/persistence-ports";
 import type {
   BoardSnapshotRecord,
   IdempotencyRecord,
@@ -12,7 +12,7 @@ import type {
   JsonValue,
   OutboxEvent,
   OutboxEventDraft,
-} from "@societas/persistence-ports";
+} from "@canvas/persistence-ports";
 
 export const EMPTY_BOARD_SCOPE = "";
 

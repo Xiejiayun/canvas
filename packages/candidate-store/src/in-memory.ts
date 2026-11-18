@@ -3,8 +3,8 @@ import {
   validateCandidateSet,
   type CandidateRevision,
   type CandidateSet,
-} from "@societas/agent-contracts";
-import type { ID } from "@societas/board-schema";
+} from "@canvas/agent-contracts";
+import type { ID } from "@canvas/board-schema";
 import { reject } from "./errors.js";
 import type {
   CandidateStore,

@@ -11,9 +11,9 @@ import {
   createPgSqlClient,
   PostgresPersistenceAdapter,
   PostgresProjectContextStore,
-} from "@societas/persistence-postgres";
-import type { ISODateTime } from "@societas/board-schema";
-import { validatePrototypeArtifactDocument, type UiPrototypeDocument } from "@societas/prototype-artifacts";
+} from "@canvas/persistence-postgres";
+import type { ISODateTime } from "@canvas/board-schema";
+import { validatePrototypeArtifactDocument, type UiPrototypeDocument } from "@canvas/prototype-artifacts";
 import {
   createPostgresRuntimeComposition,
   parseProductRuntimeConfig,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { selectNativeExportDiagnostics } from '@societas/editable-artifact-contracts';
+import { selectNativeExportDiagnostics } from '@canvas/editable-artifact-contracts';
 import { PlaywrightNativeRenderer } from '../src/native-renderer.js';
 import { createBrowserRunnerServer } from '../src/server.js';
 import { nativeRequest, sceneDocument } from '../scripts/native-smoke-fixtures.js';

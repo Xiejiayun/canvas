@@ -1,4 +1,4 @@
-import { PlacementMutationError, type PlacementMutationScope, type SqlExecutor } from "@societas/persistence-postgres";
+import { PlacementMutationError, type PlacementMutationScope, type SqlExecutor } from "@canvas/persistence-postgres";
 import type { ProductRequestIdentity } from "./google-auth-store.js";
 
 /** Recheck revocable credentials and memberships under SQL row locks for the complete mutation. */

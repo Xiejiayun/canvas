@@ -1,4 +1,4 @@
-import type { ArtifactPlacementMutationResult, NativeArtifactDocument } from "@societas/editable-artifact-contracts";
+import type { ArtifactPlacementMutationResult, NativeArtifactDocument } from "@canvas/editable-artifact-contracts";
 import type { LocalArtifactStorageApi } from "../../../desktop/src/shared/artifact-storage";
 import type { NativeArtifactPort } from "./native-artifact-api";
 import type { NativeDraftScope, NativeDraftStore } from "./native-artifact-drafts";

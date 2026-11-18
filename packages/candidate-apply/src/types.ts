@@ -1,22 +1,22 @@
 import type {
   CandidateRevision,
   CandidateSet,
-} from "@societas/agent-contracts";
+} from "@canvas/agent-contracts";
 import type {
   BoardCommand,
   ID,
   ISODateTime,
-} from "@societas/board-schema";
+} from "@canvas/board-schema";
 import type {
   ApplyCommandContext,
   ApplyCommandResult,
-} from "@societas/board-service";
+} from "@canvas/board-service";
 import type {
   BoardStateView,
   ConflictReport,
   CurrentPreconditionState,
-} from "@societas/candidate-conflict";
-import type { CandidateStore } from "@societas/candidate-store";
+} from "@canvas/candidate-conflict";
+import type { CandidateStore } from "@canvas/candidate-store";
 
 export interface ApplyCandidateSetInput {
   candidateSetId: ID;

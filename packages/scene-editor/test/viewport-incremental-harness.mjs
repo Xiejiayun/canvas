@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { SceneViewport } from '../src/viewport.ts';
-import { createEmptyDocument, createAssetImport, applyOperations, cloneDocument, identityTransform, validateDocument, valuesEqual } from '@societas/scene-core';
+import { createEmptyDocument, createAssetImport, applyOperations, cloneDocument, identityTransform, validateDocument, valuesEqual } from '@canvas/scene-core';
 import { assemblyFixture, assemblyIds } from './assembly-fixture.ts';
 globalThis.sceneViewportProbe = async rawBytes => {
   const checks = [], errors = [], commits = [], id = n => '10000000-0000-4000-8000-' + String(n).padStart(12, '0');

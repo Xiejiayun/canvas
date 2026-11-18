@@ -91,7 +91,7 @@ async function checkEndpoint(check, fetchImpl, requestTimeoutMs) {
   const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
   try {
     const response = await fetchImpl(check.url, {
-      headers: { accept: "application/json", "user-agent": "societas-canvas-azure-verifier" },
+      headers: { accept: "application/json", "user-agent": "canvas-azure-verifier" },
       redirect: "error",
       signal: controller.signal,
     });

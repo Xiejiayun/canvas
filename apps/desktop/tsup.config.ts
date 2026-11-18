@@ -21,14 +21,14 @@ export default defineConfig([
     format: ["esm"],
     // Bundled CommonJS parsers still load Node builtins (for example postcss/path).
     banner: { js: 'import { createRequire as createBundledRequire } from "node:module"; const require = createBundledRequire(import.meta.url);' },
-    noExternal: [/^@societas\//],
+    noExternal: [/^@canvas\//],
     outDir: "dist",
     platform: "node",
     sourcemap: true,
     target: "node24",
     onSuccess: async () => {
       // Electron bundles workspace modules, so retain their fixed admission WASM explicitly.
-      const source = dirname(createRequire(import.meta.url).resolve("@societas/poster-core/assets/text-runtime/manifest.json"));
+      const source = dirname(createRequire(import.meta.url).resolve("@canvas/poster-core/assets/text-runtime/manifest.json"));
       cpSync(source, resolve("dist/main/poster-text-runtime"), { recursive: true });
     },
   },

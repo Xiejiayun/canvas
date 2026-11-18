@@ -1,6 +1,6 @@
-import { ArtifactCompatibilityError, ArtifactValidationError, parsePlacementMutation, type PlacementMutation, type PlacementMutationResult } from "@societas/editable-artifact-contracts";
-import { PlacementMutationError, PrototypeArtifactStoreError, type PlacementMutationContext } from "@societas/persistence-postgres";
-import { PrototypeArtifactValidationError } from "@societas/prototype-artifacts";
+import { ArtifactCompatibilityError, ArtifactValidationError, parsePlacementMutation, type PlacementMutation, type PlacementMutationResult } from "@canvas/editable-artifact-contracts";
+import { PlacementMutationError, PrototypeArtifactStoreError, type PlacementMutationContext } from "@canvas/persistence-postgres";
+import { PrototypeArtifactValidationError } from "@canvas/prototype-artifacts";
 import { canvasBoardScope } from "./canvas-handler.js";
 
 export interface PlacementMutationPort {

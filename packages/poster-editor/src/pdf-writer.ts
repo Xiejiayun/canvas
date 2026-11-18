@@ -1,5 +1,5 @@
 import { Zlib, zlibSync } from 'fflate';
-import type { BlendMode, OutlineCommand } from '@societas/poster-core';
+import type { BlendMode, OutlineCommand } from '@canvas/poster-core';
 import { PdfCapacityError, type PdfWorkBudget } from './pdf-budget.js';
 import type { Matrix, Rect } from './print-settings.js';
 

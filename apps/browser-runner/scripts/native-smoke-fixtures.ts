@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
-import { instantiateTemplate, type PosterContent } from '@societas/poster-core';
-import { createTextEngine } from '@societas/poster-core/text-layout';
-import { createDeskDocument, createAssetImport, applyOperations } from '@societas/scene-core';
-import { collectArtifactResourceRefs, type NativeArtifactDocument } from '@societas/editable-artifact-contracts';
-import { canonicalNativeExportJson, type NativeExportSelection } from '@societas/editable-artifact-contracts/native-exports';
-import { parseNativeRenderRequest, type NativeRenderRequest, type NativeRenderResource } from '@societas/browser-protocol';
+import { instantiateTemplate, type PosterContent } from '@canvas/poster-core';
+import { createTextEngine } from '@canvas/poster-core/text-layout';
+import { createDeskDocument, createAssetImport, applyOperations } from '@canvas/scene-core';
+import { collectArtifactResourceRefs, type NativeArtifactDocument } from '@canvas/editable-artifact-contracts';
+import { canonicalNativeExportJson, type NativeExportSelection } from '@canvas/editable-artifact-contracts/native-exports';
+import { parseNativeRenderRequest, type NativeRenderRequest, type NativeRenderResource } from '@canvas/browser-protocol';
 
 export const digest = (value: Uint8Array | string): string => `sha256:${createHash('sha256').update(value).digest('hex')}`;
 export const digestJson = (value: unknown): string => digest(canonicalNativeExportJson(value));
@@ -29,16 +29,16 @@ export function nativeRequest(document: NativeArtifactDocument, selection: Nativ
 /** Use installed, pinned bytes so the packaged test also exercises deployment assets. */
 export async function posterWithFont() {
   const require = createRequire(import.meta.url);
-  const manifest = JSON.parse(await readFile(require.resolve('@societas/poster-core/assets/text-runtime/manifest.json'), 'utf8')) as { identity: string; modules: { id: string; file: string; byteLength: number; sha256: string }[] };
+  const manifest = JSON.parse(await readFile(require.resolve('@canvas/poster-core/assets/text-runtime/manifest.json'), 'utf8')) as { identity: string; modules: { id: string; file: string; byteLength: number; sha256: string }[] };
   const modules: Record<string, WebAssembly.Module> = {};
   for (const item of manifest.modules) {
-    const bytes = await readFile(require.resolve(`@societas/poster-core/assets/text-runtime/${item.file}`));
+    const bytes = await readFile(require.resolve(`@canvas/poster-core/assets/text-runtime/${item.file}`));
     if (bytes.length !== item.byteLength || digest(bytes) !== `sha256:${item.sha256}`) throw new Error('Smoke runtime byte identity mismatch.');
     modules[item.id] = await WebAssembly.compile(bytes);
   }
   const engine = await createTextEngine({ hb: modules['harfbuzz']!, codec: modules['codec']!, callbacks: modules, identity: manifest.identity });
   try {
-    const bytes = new Uint8Array(await readFile(require.resolve('@societas/poster-core/assets/fonts/DMSans-Regular.ttf')));
+    const bytes = new Uint8Array(await readFile(require.resolve('@canvas/poster-core/assets/fonts/DMSans-Regular.ttf')));
     const prepared = await engine.prepareFontSource(bytes), document = posterDocument(), scene = document.content.scene;
     if (scene.schemaVersion !== 4) throw new Error('Smoke fixture requires v4.');
     scene.fontSources['smoke-font'] = prepared.metadata;

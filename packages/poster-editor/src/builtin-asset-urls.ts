@@ -1,21 +1,21 @@
 // Generated from verified poster-core assets by build-asset-catalog.mjs.
-import asset0 from '@societas/poster-core/assets/fonts/NotoSansSC-Regular.subset.otf?url';
-import asset1 from '@societas/poster-core/assets/fonts/NotoSansSC-Bold.subset.otf?url';
-import asset2 from '@societas/poster-core/assets/fonts/BodoniModa-Regular.ttf?url';
-import asset3 from '@societas/poster-core/assets/fonts/BodoniModa-Bold.ttf?url';
-import asset4 from '@societas/poster-core/assets/fonts/DMSans-Regular.ttf?url';
-import asset5 from '@societas/poster-core/assets/fonts/DMSans-Bold.ttf?url';
-import asset6 from '@societas/poster-core/assets/fonts/NotoSerifSC-Variable.subset.woff2?url';
-import asset7 from '@societas/poster-core/assets/photos/october-still-life.jpg?url';
-import asset8 from '@societas/poster-core/assets/photos/atelier-still-life.jpg?url';
-import asset9 from '@societas/poster-core/assets/photos/coffee-still-life.jpg?url';
-import asset10 from '@societas/poster-core/assets/photos/anna-atkins-ferns.jpg?url';
-import asset11 from '@societas/poster-core/assets/text-runtime/harfbuzz.wasm?url';
-import asset12 from '@societas/poster-core/assets/text-runtime/codec.wasm?url';
-import asset13 from '@societas/poster-core/assets/text-runtime/viiiffi.wasm?url';
-import asset14 from '@societas/poster-core/assets/text-runtime/viiiffffi.wasm?url';
-import asset15 from '@societas/poster-core/assets/text-runtime/viiiffffffi.wasm?url';
-import asset16 from '@societas/poster-core/assets/text-runtime/viiii.wasm?url';
+import asset0 from '@canvas/poster-core/assets/fonts/NotoSansSC-Regular.subset.otf?url';
+import asset1 from '@canvas/poster-core/assets/fonts/NotoSansSC-Bold.subset.otf?url';
+import asset2 from '@canvas/poster-core/assets/fonts/BodoniModa-Regular.ttf?url';
+import asset3 from '@canvas/poster-core/assets/fonts/BodoniModa-Bold.ttf?url';
+import asset4 from '@canvas/poster-core/assets/fonts/DMSans-Regular.ttf?url';
+import asset5 from '@canvas/poster-core/assets/fonts/DMSans-Bold.ttf?url';
+import asset6 from '@canvas/poster-core/assets/fonts/NotoSerifSC-Variable.subset.woff2?url';
+import asset7 from '@canvas/poster-core/assets/photos/october-still-life.jpg?url';
+import asset8 from '@canvas/poster-core/assets/photos/atelier-still-life.jpg?url';
+import asset9 from '@canvas/poster-core/assets/photos/coffee-still-life.jpg?url';
+import asset10 from '@canvas/poster-core/assets/photos/anna-atkins-ferns.jpg?url';
+import asset11 from '@canvas/poster-core/assets/text-runtime/harfbuzz.wasm?url';
+import asset12 from '@canvas/poster-core/assets/text-runtime/codec.wasm?url';
+import asset13 from '@canvas/poster-core/assets/text-runtime/viiiffi.wasm?url';
+import asset14 from '@canvas/poster-core/assets/text-runtime/viiiffffi.wasm?url';
+import asset15 from '@canvas/poster-core/assets/text-runtime/viiiffffffi.wasm?url';
+import asset16 from '@canvas/poster-core/assets/text-runtime/viiii.wasm?url';
 export const fontAssets = {"noto-regular": {url: asset0, byteLength: 2002388, sha256: 'bf470d7c4e60bfa7a68116576d0800261a58a4593e7f2dee7160cf7d85f7fca8'},
 "noto-bold": {url: asset1, byteLength: 1989020, sha256: '70731de88d98b144f15cafdd379164fa230f1b8cb6a02da643943d2f6107ee6a'},
 "bodoni-regular": {url: asset2, byteLength: 58732, sha256: '0a02b2f64428a8e690dcf27b34aa01b2b675fb0a5ea6edd2ee89e378174b49d9'},

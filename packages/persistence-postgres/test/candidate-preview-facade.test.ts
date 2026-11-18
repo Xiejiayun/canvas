@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { CandidateRevision } from "@societas/agent-contracts";
-import type { BoardDocument } from "@societas/board-schema";
+import type { CandidateRevision } from "@canvas/agent-contracts";
+import type { BoardDocument } from "@canvas/board-schema";
 
 import {
   CandidatePreviewFacadeRejected,

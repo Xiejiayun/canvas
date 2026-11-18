@@ -6,8 +6,8 @@ import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { Pool } from "pg";
 
-import { createPgSqlClient, PostgresPersistenceAdapter } from "@societas/persistence-postgres";
-import type { DiagramPrototypeDocument } from "@societas/prototype-artifacts";
+import { createPgSqlClient, PostgresPersistenceAdapter } from "@canvas/persistence-postgres";
+import type { DiagramPrototypeDocument } from "@canvas/prototype-artifacts";
 
 import { parseProductRuntimeConfig } from "../src/config.js";
 import type { ProductRequestIdentity } from "../src/google-auth-store.js";

@@ -1,16 +1,16 @@
 import type {
   CandidateRevision,
   CandidateSet,
-} from "@societas/agent-contracts";
+} from "@canvas/agent-contracts";
 import type {
   BoardCommand,
   Precondition,
-} from "@societas/board-schema";
+} from "@canvas/board-schema";
 import {
   classifyConflicts,
   type ConflictReport,
   type CurrentPreconditionState,
-} from "@societas/candidate-conflict";
+} from "@canvas/candidate-conflict";
 import { reject } from "./errors.js";
 import type {
   ApplyCandidateSetContext,

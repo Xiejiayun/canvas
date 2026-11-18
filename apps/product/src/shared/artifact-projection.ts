@@ -1,10 +1,10 @@
 import { diagramSvgNodeShape as diagramNodeShape, diagramSvgNodeStyle as canvasLightDiagramNodeStyle, resolveUiPresentation, validatePrototypeArtifactDocument,
-  type PrototypeArtifactDocument, type HtmlPrototypeDocument, type UiExperience, type UiPage as ArtifactUiPage } from "@societas/prototype-artifacts";
-import type { NativeArtifactDocument, ArtifactDocumentRead } from "@societas/editable-artifact-contracts";
+  type PrototypeArtifactDocument, type HtmlPrototypeDocument, type UiExperience, type UiPage as ArtifactUiPage } from "@canvas/prototype-artifacts";
+import type { NativeArtifactDocument, ArtifactDocumentRead } from "@canvas/editable-artifact-contracts";
 import { isLegacyPrototype } from "../client/model";
 import type { Prototype, UiNode, DiagramNode, DiagramEdge, DiagramType } from "../client/model";
 
-export type ArtifactDocument = { sourceFiles?: import("@societas/prototype-artifacts").GeneratedSourceFile[] } & (
+export type ArtifactDocument = { sourceFiles?: import("@canvas/prototype-artifacts").GeneratedSourceFile[] } & (
   | NativeArtifactDocument
   | { kind: "unsupported"; prototypeId: string; name: string; createdAt?: string; updatedAt?: string; envelope: Extract<ArtifactDocumentRead, { status: "unsupported" }> }
   | HtmlPrototypeDocument

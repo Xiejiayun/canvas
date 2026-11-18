@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-import type { AgentTask } from "@societas/agent-contracts";
-import type { BlobStorePort } from "@societas/blob-store-contracts";
+import type { AgentTask } from "@canvas/agent-contracts";
+import type { BlobStorePort } from "@canvas/blob-store-contracts";
 import type {
   AgentNodeExecutionContext,
   AgentNodeExecutionResult,
-} from "@societas/agent-runtime";
-import type { ReviewerFindingSeverity } from "@societas/agent-lifecycle-contracts";
-import type { PromptContextProjection } from "@societas/project-context";
+} from "@canvas/agent-runtime";
+import type { ReviewerFindingSeverity } from "@canvas/agent-lifecycle-contracts";
+import type { PromptContextProjection } from "@canvas/project-context";
 
 export interface AerialAgentNodeOptions {
   baseUrl: string;

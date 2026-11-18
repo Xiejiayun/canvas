@@ -2,7 +2,7 @@ import { nextClientId } from "./client-id";
 import { isNativePrototype, prototypeSize, type Point, type Prototype } from "./model";
 import { ProductApiError, prototypeFromRevisionResponse } from "./product-adapter";
 import { NATIVE_ARTIFACT_HEADERS } from "./native-artifact-capabilities";
-import { parseArtifactPlacementMutation, validateEditableArtifactRevisionRecord, type EditableArtifactRevisionRecord } from "@societas/editable-artifact-contracts";
+import { parseArtifactPlacementMutation, validateEditableArtifactRevisionRecord, type EditableArtifactRevisionRecord } from "@canvas/editable-artifact-contracts";
 import type { LocalArtifactStorageApi } from "../../../desktop/src/shared/artifact-storage";
 
 export const RESOURCE_DRAG_TYPE = "application/x-canvas-artifact-revision";

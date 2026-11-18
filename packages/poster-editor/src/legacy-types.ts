@@ -1,4 +1,4 @@
-import type { PosterDraftScene, TextElement } from '@societas/poster-core';
+import type { PosterDraftScene, TextElement } from '@canvas/poster-core';
 
 /** Frozen flat text exists only in documents 1–3. Never synthesize it for v4. */
 export type LegacyScene = Exclude<PosterDraftScene, { schemaVersion: 4 }>;

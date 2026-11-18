@@ -1,5 +1,5 @@
 import { zipSync } from 'fflate';
-import { assertPosterScene, clonePoster, POSTER_LIMITS, sha256Hex, type LocalAssetBytes, type PosterDraftScene } from '@societas/poster-core';
+import { assertPosterScene, clonePoster, POSTER_LIMITS, sha256Hex, type LocalAssetBytes, type PosterDraftScene } from '@canvas/poster-core';
 import { exportRaster } from './render.js';
 import { exportPdf, exportSvg } from './vector-export.js';
 import { visiblePageElements } from './font-resources.js';

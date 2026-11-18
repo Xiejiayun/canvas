@@ -5,9 +5,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
-import { parseAppUserReviewRequest, type AppUserReview, type AppUserReviewResult } from "@societas/editable-artifact-contracts";
+import { parseAppUserReviewRequest, type AppUserReview, type AppUserReviewResult } from "@canvas/editable-artifact-contracts";
 import { placementContentHash } from "../../../../packages/persistence-postgres/src/placement-mutation-facade.js";
-import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import type { HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 type BrowserResponse = { url(): string; request(): { method(): string } };

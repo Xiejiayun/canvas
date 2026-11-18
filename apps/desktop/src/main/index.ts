@@ -9,7 +9,7 @@ import { DesktopGenerationController } from "./desktop-generation-controller.js"
 import { artifactIpcInput, assertArtifactIpcSender } from "./artifact-ipc.js";
 import type { LocalArtifactResources } from "./local-artifact-resources.js";
 import type { LocalNativeArtifacts } from "./local-native-artifacts.js";
-import { createNodePosterFontValidator } from "@societas/poster-core/node";
+import { createNodePosterFontValidator } from "@canvas/poster-core/node";
 import { DesktopAccountStore } from "./desktop-account-store.js";
 import { DesktopGoogleOAuthService } from "./desktop-google-oauth.js";
 import { DesktopModelService } from "./desktop-model-service.js";
@@ -369,7 +369,7 @@ if (!ownsInstance) {
     app.setAboutPanelOptions({
       applicationName: "Canvas",
       applicationVersion: app.getVersion(),
-      copyright: "Copyright © 2026 Societas",
+      copyright: "Copyright © 2026 Canvas",
     });
     if (process.platform === "darwin" && !app.isPackaged && app.dock !== undefined) {
       app.dock.setIcon(applicationIcon);

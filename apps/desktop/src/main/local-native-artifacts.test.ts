@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyOperations, createAssetImport, createEmptyDocument, createEmptySpaceDocument, encodeDraft, decodeDraft } from "@societas/scene-core";
-import { initialPosterScene, elementBase, materializePosterContent, applyOperations as applyPosterOperations } from "@societas/poster-core";
-import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, SceneArtifactDocument, PosterArtifactDocument } from "@societas/editable-artifact-contracts";
+import { applyOperations, createAssetImport, createEmptyDocument, createEmptySpaceDocument, encodeDraft, decodeDraft } from "@canvas/scene-core";
+import { initialPosterScene, elementBase, materializePosterContent, applyOperations as applyPosterOperations } from "@canvas/poster-core";
+import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, SceneArtifactDocument, PosterArtifactDocument } from "@canvas/editable-artifact-contracts";
 import { LocalSessionStore } from "./local-session-store.js";
 
 type WithoutClock<T> = T extends unknown ? Omit<T, "mutationId" | "clientTimestamp"> : never;

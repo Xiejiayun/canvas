@@ -32,7 +32,7 @@ Copilot 工作区在 `app/` 外提供 `design-catalog.txt` 和 `ui-ux-pro-max-LI
 
 ```powershell
 node scripts/generate_ui_ux_pro_max_catalog.mjs --check
-pnpm --filter @societas/product-runtime exec tsx --test test/ui-ux-pro-max.test.ts test/ui-ux-pro-max-integration.test.ts
+pnpm --filter @canvas/product-runtime exec tsx --test test/ui-ux-pro-max.test.ts test/ui-ux-pro-max-integration.test.ts
 ```
 
 集成测试覆盖两种模型协议的规划和实现输入、Copilot 工作区实物、无素材 App 的版权及 HTML/ZIP 交付、编辑中的版权保留和无效编辑拒绝、diagram 与旧节点 UI 的范围隔离。测试使用模型协议夹具；实际风格多样性和成品质量仍需真实模型生成及桌面/手机渲染检查。

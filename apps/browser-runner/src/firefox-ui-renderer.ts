@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { parseUiRenderRequest, type HtmlAppInspection, type HtmlAppInspectionProbe, type HtmlAppInspectionRequest, type UiRenderRequest, type UiRenderResponse } from "@societas/browser-protocol";
+import { parseUiRenderRequest, type HtmlAppInspection, type HtmlAppInspectionProbe, type HtmlAppInspectionRequest, type UiRenderRequest, type UiRenderResponse } from "@canvas/browser-protocol";
 import { PDFDocument } from "pdf-lib";
 import { firefox } from "playwright";
 

@@ -25,11 +25,11 @@ Window close uses one request-id handshake. The preload awaits every registered 
 Run the workspace's normal preparation first (`pnpm artifacts:prepare`), then:
 
 ```text
-pnpm --filter @societas/desktop typecheck
-pnpm --filter @societas/desktop lint
-pnpm --filter @societas/desktop test
-pnpm --filter @societas/desktop build
-pnpm --filter @societas/desktop test:native-artifacts
+pnpm --filter @canvas/desktop typecheck
+pnpm --filter @canvas/desktop lint
+pnpm --filter @canvas/desktop test
+pnpm --filter @canvas/desktop build
+pnpm --filter @canvas/desktop test:native-artifacts
 ```
 
 The Electron smoke uses an isolated directory under `output/desktop-native-artifacts`, real preload/main IPC, copied WASM, actual font/GLB bytes, the native editor UI, offline mode, window-close flushing and full process restarts. It also converts a saved GLB Scene through the real UI into a 1600×1200 Poster PNG, then checks that its bytes and source metadata survive restart and removal of the Scene placement. It writes screenshots and a JSON report. It does not configure an account, send a message, or access production data. An installer or signed release is a separate validation step.

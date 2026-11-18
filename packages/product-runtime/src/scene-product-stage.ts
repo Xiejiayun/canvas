@@ -3,7 +3,7 @@ import {
   descendantsOf, evaluateSceneGeometry, identityTransform, isNodeVisible, newId, nodeBounds, objectSchema, selectedRoots, SceneError,
   validateDocument, validateOperations, validateSchema,
   type Quaternion, type SceneAsset, type SceneDocument, type SceneOperation, type Schema, type Vec3,
-} from '@societas/scene-core';
+} from '@canvas/scene-core';
 import { productSupportY } from './scene-product-support.js';
 
 export const productStageSchema: Schema = objectSchema({

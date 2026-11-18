@@ -6,8 +6,8 @@ import {
   type DiagramNode,
   type PrototypeArtifactDocument,
   type UiNode,
-} from "@societas/prototype-artifacts";
-import type { PromptContextProjection } from "@societas/project-context";
+} from "@canvas/prototype-artifacts";
+import type { PromptContextProjection } from "@canvas/project-context";
 import type { GenerationInteractionHandler } from "./generation-interaction.js";
 import type { PrototypeGenerationProgress } from "./prototype-generation-provider.js";
 import { AerialPrototypeGenerationProvider } from "./prototype-generation-provider.js";

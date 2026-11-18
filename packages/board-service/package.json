@@ -1,5 +1,5 @@
 {
-  "name": "@societas/board-service",
+  "name": "@canvas/board-service",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,8 +13,8 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/board-schema": "workspace:*",
-    "@societas/operations": "workspace:*",
-    "@societas/persistence-ports": "workspace:*"
+    "@canvas/board-schema": "workspace:*",
+    "@canvas/operations": "workspace:*",
+    "@canvas/persistence-ports": "workspace:*"
   }
 }

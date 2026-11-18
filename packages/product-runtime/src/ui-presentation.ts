@@ -6,7 +6,7 @@ import {
   type UiNode,
   type UiPage,
   type UiPrototypeDocument,
-} from "@societas/prototype-artifacts";
+} from "@canvas/prototype-artifacts";
 
 import { deterministicZip } from "./deterministic-zip.js";
 

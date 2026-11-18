@@ -10,10 +10,10 @@ const names = ['geometry', 'editor-actions', 'design-actions', 'bulk-create', 'e
 mkdirSync(resolve(root, 'test'), {recursive: true});
 for (const name of names) {
   const sourcePath = `tests/view/${name}.test.ts`, raw = execFileSync('git', ['-C', source, 'show', `${manifest.revision}:${sourcePath}`]);
-  let text = raw.toString('utf8').replace(/import type \{([^}]+)\} from '..\/..\/packages\/doctype-poster\/src\/model-v3.js';/g, (_, names) => `import type {${names.split(',').map(name => {const trimmed = name.trim(); return ` Legacy${trimmed} as ${trimmed}`;}).join(',')} } from '@societas/poster-core';`)
-    .replaceAll('../../packages/doctype-poster/src/index.js', '@societas/poster-core')
-    .replaceAll('../../packages/doctype-poster/src/text-compositions.js', '@societas/poster-core')
-    .replaceAll('@unidocs/doctype-poster', '@societas/poster-core')
+  let text = raw.toString('utf8').replace(/import type \{([^}]+)\} from '..\/..\/packages\/doctype-poster\/src\/model-v3.js';/g, (_, names) => `import type {${names.split(',').map(name => {const trimmed = name.trim(); return ` Legacy${trimmed} as ${trimmed}`;}).join(',')} } from '@canvas/poster-core';`)
+    .replaceAll('../../packages/doctype-poster/src/index.js', '@canvas/poster-core')
+    .replaceAll('../../packages/doctype-poster/src/text-compositions.js', '@canvas/poster-core')
+    .replaceAll('@unidocs/doctype-poster', '@canvas/poster-core')
     .replaceAll('../../packages/view-poster/src/', '../src/')
     .replace(/baseVersionIdx: (\d+)/g, (_, value) => `baseRevisionId: 'revision-${value}'`);
   writeFileSync(resolve(root, `test/${name}.test.ts`), text);

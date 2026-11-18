@@ -1,4 +1,4 @@
-import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 import { memo, useMemo } from "react";
 import { generationInterruptionLabel, generationPageSize, prototypeSize, type Prototype } from "./model";
 import { GenerationActivity } from "./GenerationActivity";

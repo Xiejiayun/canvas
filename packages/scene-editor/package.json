@@ -1,5 +1,5 @@
 {
-  "name": "@societas/scene-editor",
+  "name": "@canvas/scene-editor",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -15,7 +15,7 @@
     "verify:source": "node scripts/verify-source.mjs"
   },
   "dependencies": {
-    "@societas/scene-core": "workspace:*",
+    "@canvas/scene-core": "workspace:*",
     "fflate": "0.8.2",
     "lucide-react": "^1.24.0",
     "three": "0.180.0"

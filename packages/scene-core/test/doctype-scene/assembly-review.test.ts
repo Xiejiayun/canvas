@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyOperations, encodeSnapshot, identityTransform, evaluateAssembly, validateDocument, worldMatrix } from '@societas/scene-core';
+import { applyOperations, encodeSnapshot, identityTransform, evaluateAssembly, validateDocument, worldMatrix } from '@canvas/scene-core';
 import { ASSEMBLY_IDS as ids, assemblyAgentFixture } from './agent-assembly-fixture.js';
 import { cid } from './agent-component-fixture.js';
 

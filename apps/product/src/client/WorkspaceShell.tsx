@@ -1,4 +1,4 @@
-import { getDeviceFrame, renderUiPrototypeHtml } from "@societas/prototype-artifacts";
+import { getDeviceFrame, renderUiPrototypeHtml } from "@canvas/prototype-artifacts";
 import { DeviceFramePicker, DevicePreviewStage } from "./DeviceFrame";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
@@ -9,7 +9,7 @@ import {
   validateArtifactReferencePins,
   type ArtifactReferencePin,
   type ProjectContextRevision,
-} from "@societas/project-context";
+} from "@canvas/project-context";
 
 import "@xyflow/react/dist/style.css";
 import "konsta/react/theme.css";
@@ -26,7 +26,7 @@ import {
   type CanvasCommentThread,
 } from "./canvas-comments";
 import type { AuthUser } from "./auth-client";
-import type { GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
+import type { GenerationInteractionResponse } from "@canvas/product-runtime/generation-interaction";
 import { GeneratedSourceFiles } from "./GeneratedSourceFiles";
 import { GenerationImageAttachments, type GenerationImageAttachmentsProps } from "./GenerationImageAttachments";
 import { GenerationOutputControl, GenerationPurposeControl, type GenerationOutputChoice } from "./GenerationPurposeControl";

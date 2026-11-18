@@ -65,7 +65,7 @@ assert.deepEqual(validatePrototypeArtifactDocument(reference), reference);
 
 - [x] Implement optional semantic extension with bounded strings/maps, finite values, safe colors/font families, action/flow destination checks and no arbitrary script/HTML fields.
 - [x] Build two complete responsive reference experiences. Booking covers discover/detail/date+slot/contact/success and recovery. Work items covers search/filter/detail/action/result and empty/error/loading states. Use original content, semantic tokens, reachable routes and no external image dependency.
-- [x] Run `pnpm --filter @societas/prototype-artifacts test` and typecheck.
+- [x] Run `pnpm --filter @canvas/prototype-artifacts test` and typecheck.
 
 ## Task 2: Shared browser runtime and exports
 

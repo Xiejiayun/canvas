@@ -1,4 +1,4 @@
-import { projectPresenceFromOutbox, type PresenceProjectionResult } from "@societas/presence-projection";
+import { projectPresenceFromOutbox, type PresenceProjectionResult } from "@canvas/presence-projection";
 
 import { decodePresenceRequest } from "./decode.js";
 import {

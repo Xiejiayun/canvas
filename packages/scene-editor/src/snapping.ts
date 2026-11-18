@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { descendantsOf, evaluateSceneGeometry, resolveNodeGeometry, nodeBounds, isNodeVisible, worldMatrix, type SceneDocument } from '@societas/scene-core';
+import { descendantsOf, evaluateSceneGeometry, resolveNodeGeometry, nodeBounds, isNodeVisible, worldMatrix, type SceneDocument } from '@canvas/scene-core';
 
 export interface SnapSettings { grid: boolean; step: number; bounds: boolean; plane: 'xz' | 'xy' | 'yz'; axis: 'all' | 'x' | 'y' | 'z' }
 export const DEFAULT_SNAP_SETTINGS: SnapSettings = Object.freeze({ grid: false, step: 0.01, bounds: false, plane: 'xz', axis: 'all' });

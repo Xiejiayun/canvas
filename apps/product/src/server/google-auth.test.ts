@@ -1,13 +1,13 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { hashProjectApiTokenSecret, mintProjectApiTokenSecret } from "@societas/product-runtime";
+import { hashProjectApiTokenSecret, mintProjectApiTokenSecret } from "@canvas/product-runtime";
 import type {
   GoogleAuthIdentity,
   GoogleAuthLoginAttempt,
   GoogleAuthSession,
   GoogleAuthStore,
-} from "@societas/product-runtime";
+} from "@canvas/product-runtime";
 
 import { createProductServer, type ProductApiHandlers } from "./app";
 import { createGoogleAuthService } from "./google-auth";

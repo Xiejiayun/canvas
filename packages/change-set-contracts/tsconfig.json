@@ -14,9 +14,9 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@societas/blob-store-contracts": ["../blob-store-contracts/src/index.ts"],
-      "@societas/code-project-contracts": ["../code-project-contracts/src/index.ts"],
-      "@societas/solution-branch-contracts": ["../solution-branch-contracts/src/index.ts"]
+      "@canvas/blob-store-contracts": ["../blob-store-contracts/src/index.ts"],
+      "@canvas/code-project-contracts": ["../code-project-contracts/src/index.ts"],
+      "@canvas/solution-branch-contracts": ["../solution-branch-contracts/src/index.ts"]
     }
   },
   "include": ["src", "test"]

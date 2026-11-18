@@ -1,4 +1,4 @@
-import type { ID, Precondition } from "@societas/board-schema";
+import type { ID, Precondition } from "@canvas/board-schema";
 
 import { rejectConflictClassifier } from "./errors.js";
 import type {

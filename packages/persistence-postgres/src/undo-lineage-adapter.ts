@@ -1,9 +1,9 @@
-import type { ID } from "@societas/board-schema";
+import type { ID } from "@canvas/board-schema";
 import type {
   UndoLineageRecord,
   UndoLineageStore,
-} from "@societas/undo-lineage-store";
-import { projectUndoLineageFromOutbox } from "@societas/undo-lineage-projection";
+} from "@canvas/undo-lineage-store";
+import { projectUndoLineageFromOutbox } from "@canvas/undo-lineage-projection";
 
 import * as undoLineageOps from "./undo-lineage-operations.js";
 import { int8ToSafeNumber, rowToOutbox } from "./codec.js";

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
-import { parseDiagramRenderRequest } from "@societas/browser-protocol";
+import { parseDiagramRenderRequest } from "@canvas/browser-protocol";
 
 import { LibrsvgDiagramRenderer, validateDiagramSvg } from "../src/diagram-renderer.js";
 

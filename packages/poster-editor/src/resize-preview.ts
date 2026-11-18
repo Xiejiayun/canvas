@@ -1,5 +1,5 @@
 import Konva from 'konva';
-import { assertPosterScene, effectivePageSize, parentIdOf, type PosterDraftScene } from '@societas/poster-core';
+import { assertPosterScene, effectivePageSize, parentIdOf, type PosterDraftScene } from '@canvas/poster-core';
 import type { ScenePreviewInput } from './preview-transaction.js';
 import { acquirePageResources, reserveScratchPixels, throwIfAborted, type PageResourceLease } from './page-resources.js';
 import { missingTextGlyphs, visiblePageElements } from './font-resources.js';

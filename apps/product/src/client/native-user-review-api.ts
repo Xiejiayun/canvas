@@ -1,7 +1,7 @@
 import {
   parseNativeUserReviewRequest, parseNativeUserReviewResult, parseNativeUserReviewState,
   type NativeUserReviewPort, type NativeUserReviewRequest, type NativeUserReviewResult,
-} from "@societas/editable-artifact-contracts";
+} from "@canvas/editable-artifact-contracts";
 import type { LocalArtifactStorageApi } from "../../../desktop/src/shared/artifact-storage";
 import { ProductApiError } from "./product-adapter";
 

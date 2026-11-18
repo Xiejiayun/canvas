@@ -1,4 +1,4 @@
-import type { BoardOperation, ID, Precondition } from "@societas/board-schema";
+import type { BoardOperation, ID, Precondition } from "@canvas/board-schema";
 
 export type ConflictKind =
   | "base_sequence_drift"

@@ -5,13 +5,13 @@ import type {
   ID,
   ISODateTime,
   TransactionSource,
-} from "@societas/board-schema";
+} from "@canvas/board-schema";
 import {
   CommandRejected,
   evaluateBoardPreconditions,
   reduce,
   type Rejection,
-} from "@societas/operations";
+} from "@canvas/operations";
 import type {
   BoardSnapshotRecord,
   IdempotencyRecord,
@@ -19,7 +19,7 @@ import type {
   JsonValue,
   OutboxEventDraft,
   PersistencePort,
-} from "@societas/persistence-ports";
+} from "@canvas/persistence-ports";
 import {
   type BoardServiceRejection,
   BoardServiceRejected,

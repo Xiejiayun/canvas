@@ -1,4 +1,4 @@
-import { validateScopedNativeArtifactEdit } from "@societas/editable-artifact-contracts";
+import { validateScopedNativeArtifactEdit } from "@canvas/editable-artifact-contracts";
 import { isNativePrototype, type Prototype } from "./model";
 import type { CreateTaskInput } from "./lifecycle-api";
 import type { SubmissionRecoveryDraft } from "./submission-recovery-store";

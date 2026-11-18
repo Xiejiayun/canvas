@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyOperations, elementBase, initialPosterScene, type LegacyImageElement } from '@societas/poster-core';
+import { applyOperations, elementBase, initialPosterScene, type LegacyImageElement } from '@canvas/poster-core';
 import { effectiveSourceDpi, imagePlacement, normalizePdfSettings, pagePrintGeometry, PDF_CROP_MARK_WIDTH_PT, type Matrix } from '../src/print-settings.js';
 
 const mm = 72 / 25.4;

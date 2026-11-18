@@ -10,7 +10,7 @@
 
 ## 1. Executive decision
 
-Societas Canvas will evolve from a self-contained diagram Skill into an AI-native,
+Canvas will evolve from a self-contained diagram Skill into an AI-native,
 multi-user creative canvas for product and design teams.
 
 The target product combines four capabilities:

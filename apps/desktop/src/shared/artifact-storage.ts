@@ -1,6 +1,6 @@
-import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
-import type { ArtifactResourceBinding, ArtifactPlacementMutation, ArtifactPlacementMutationResult, ArtifactLibraryPage, ArtifactLibraryPageRequest, ArtifactLibraryRevisionPage, ArtifactLibraryRevisionRead } from "@societas/editable-artifact-contracts";
-import type { NativeUserReviewRequest, NativeUserReviewResult, NativeUserReviewState } from "@societas/editable-artifact-contracts";
+import type { ArtifactResourceRef } from "@canvas/blob-store-contracts";
+import type { ArtifactResourceBinding, ArtifactPlacementMutation, ArtifactPlacementMutationResult, ArtifactLibraryPage, ArtifactLibraryPageRequest, ArtifactLibraryRevisionPage, ArtifactLibraryRevisionRead } from "@canvas/editable-artifact-contracts";
+import type { NativeUserReviewRequest, NativeUserReviewResult, NativeUserReviewState } from "@canvas/editable-artifact-contracts";
 
 /** Issued by native generation in the main process; SQLite rechecks every receipt on save. */
 export interface LocalGeneratedArtifactResources {

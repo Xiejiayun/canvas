@@ -1,5 +1,5 @@
-import type { CandidateRevision, CandidateSet } from "@societas/agent-contracts";
-import type { ID } from "@societas/board-schema";
+import type { CandidateRevision, CandidateSet } from "@canvas/agent-contracts";
+import type { ID } from "@canvas/board-schema";
 import {
   reject,
   type CandidateStoreRejectionCode,
@@ -7,7 +7,7 @@ import {
   type CreateCandidateSetInput,
   type ShareCandidateSetInput,
   type TransitionCandidateSetInput,
-} from "@societas/candidate-store";
+} from "@canvas/candidate-store";
 
 import {
   candidateRevisionToRow,

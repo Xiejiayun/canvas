@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./saved-user-review.css";
-import type { SavedUserReviewDecision, SavedUserReviewPort, SavedUserReviewRequest, SavedUserReviewState } from "@societas/editable-artifact-contracts";
+import type { SavedUserReviewDecision, SavedUserReviewPort, SavedUserReviewRequest, SavedUserReviewState } from "@canvas/editable-artifact-contracts";
 
 interface Props {
   sourceDescription?: string;

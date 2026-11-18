@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { GenerationInteractionBroker } from "./generation-interactions";
-import type { GenerationInteraction } from "@societas/product-runtime/generation-interaction";
+import type { GenerationInteraction } from "@canvas/product-runtime/generation-interaction";
 
 describe("generation interaction ownership and lifetime", () => {
   it("keeps a generation and late questions active beyond five minutes until answered or cancelled", async () => {

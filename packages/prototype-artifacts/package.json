@@ -1,5 +1,5 @@
 {
-  "name": "@societas/prototype-artifacts",
+  "name": "@canvas/prototype-artifacts",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -16,7 +16,7 @@
     "playwright": "1.61.1"
   },
   "dependencies": {
-    "@societas/board-schema": "workspace:*",
+    "@canvas/board-schema": "workspace:*",
     "acorn": "8.17.0",
     "parse5": "8.0.0",
     "postcss": "8.5.16",

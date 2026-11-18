@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { newPosterId, setRichTextWholeStyle } from '@societas/poster-core';
+import { newPosterId, setRichTextWholeStyle } from '@canvas/poster-core';
 import type { PosterSession } from './session.js';
 import type { ScenePreviewInput } from './preview-transaction.js';
 import { prepareFontSource } from './v4-text-resources.js';

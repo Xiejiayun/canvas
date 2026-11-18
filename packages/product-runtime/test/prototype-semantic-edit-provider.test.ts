@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { generateDemoPrototype, createUiReferencePrototype } from "@societas/prototype-artifacts";
-import type { PromptContextProjection } from "@societas/project-context";
+import { generateDemoPrototype, createUiReferencePrototype } from "@canvas/prototype-artifacts";
+import type { PromptContextProjection } from "@canvas/project-context";
 
 import {
   AerialPrototypeSemanticEditProvider,

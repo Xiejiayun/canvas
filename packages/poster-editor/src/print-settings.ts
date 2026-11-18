@@ -1,4 +1,4 @@
-import { effectivePageSize, type ImageElement, type PosterDraftScene } from '@societas/poster-core';
+import { effectivePageSize, type ImageElement, type PosterDraftScene } from '@canvas/poster-core';
 
 export type Matrix = readonly [number, number, number, number, number, number];
 export interface Rect { x: number; y: number; width: number; height: number }

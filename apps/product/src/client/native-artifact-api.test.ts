@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
+import type { ArtifactResourceRef } from "@canvas/blob-store-contracts";
 import { createNativeArtifactHttpPort } from "./native-artifact-api";
 
 const bytes = new Uint8Array([0x67, 0x6c, 0x54, 0x46]);

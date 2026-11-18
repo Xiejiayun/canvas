@@ -1,4 +1,4 @@
-import type { ID, ISODateTime } from "@societas/board-schema";
+import type { ID, ISODateTime } from "@canvas/board-schema";
 
 export type BlobHash = string;
 
@@ -129,4 +129,4 @@ export interface BlobStorePort {
   deleteIfUnreferenced(request: BlobGcRequest): Promise<boolean>;
 }
 
-export type { ID, ISODateTime } from "@societas/board-schema";
+export type { ID, ISODateTime } from "@canvas/board-schema";

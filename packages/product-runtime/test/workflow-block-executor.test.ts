@@ -9,7 +9,7 @@ import {
   type WorkflowBlockExecutionInput,
   type WorkflowGraphDocument,
   type WorkflowPortInput,
-} from "@societas/workflow-graph";
+} from "@canvas/workflow-graph";
 
 import {
   AerialWorkflowResearchProvider,
@@ -23,7 +23,7 @@ import {
   type WorkflowBrowserInput,
   type WorkflowDeepResearchInput,
 } from "../src/index.js";
-import type { StoredImageArtifactRevision, WriteImageArtifactRevisionInput } from "@societas/persistence-postgres";
+import type { StoredImageArtifactRevision, WriteImageArtifactRevisionInput } from "@canvas/persistence-postgres";
 import { createStructuredWorkflowProviders } from "../src/workflow-structured-provider.js";
 
 const NOW = "2026-07-31T13:00:00.000Z";

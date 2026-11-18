@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Konva from 'konva';
-import { effectivePageSize, type LocalAssetBytes, type PosterDraftScene } from '@societas/poster-core';
+import { effectivePageSize, type LocalAssetBytes, type PosterDraftScene } from '@canvas/poster-core';
 import { renderScene } from './render.js';
 import { acquirePageResources, pageResourceKey, reserveScratchPixels, throwIfAborted } from './page-resources.js';
 import { fontReadyVersion, visiblePageElements } from './font-resources.js';

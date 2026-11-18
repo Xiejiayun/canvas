@@ -14,22 +14,22 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@societas/agent-contracts": ["../agent-contracts/src/index.ts"],
-      "@societas/agent-job-presence-emitter": ["../agent-job-presence-emitter/src/index.ts"],
-      "@societas/agent-lifecycle": ["../agent-lifecycle/src/index.ts"],
-      "@societas/agent-lifecycle-contracts": ["../agent-lifecycle-contracts/src/index.ts"],
-      "@societas/board-read-model": ["../board-read-model/src/index.ts"],
-      "@societas/board-schema": ["../board-schema/src/index.ts"],
-      "@societas/blob-store-contracts": ["../blob-store-contracts/src/index.ts"],
-      "@societas/candidate-rebase-preview": ["../candidate-rebase-preview/src/index.ts"],
-      "@societas/change-set-contracts": ["../change-set-contracts/src/index.ts"],
-      "@societas/code-project-contracts": ["../code-project-contracts/src/index.ts"],
-      "@societas/operations": ["../operations/src/index.ts"],
-      "@societas/persistence-ports": ["../persistence-ports/src/index.ts"],
-      "@societas/project-context": ["../project-context/src/index.ts"],
-      "@societas/prototype-artifacts": ["../prototype-artifacts/src/index.ts"]
-      ,"@societas/solution-branch-contracts": ["../solution-branch-contracts/src/index.ts"]
-      ,"@societas/workflow-graph": ["../workflow-graph/src/index.ts"]
+      "@canvas/agent-contracts": ["../agent-contracts/src/index.ts"],
+      "@canvas/agent-job-presence-emitter": ["../agent-job-presence-emitter/src/index.ts"],
+      "@canvas/agent-lifecycle": ["../agent-lifecycle/src/index.ts"],
+      "@canvas/agent-lifecycle-contracts": ["../agent-lifecycle-contracts/src/index.ts"],
+      "@canvas/board-read-model": ["../board-read-model/src/index.ts"],
+      "@canvas/board-schema": ["../board-schema/src/index.ts"],
+      "@canvas/blob-store-contracts": ["../blob-store-contracts/src/index.ts"],
+      "@canvas/candidate-rebase-preview": ["../candidate-rebase-preview/src/index.ts"],
+      "@canvas/change-set-contracts": ["../change-set-contracts/src/index.ts"],
+      "@canvas/code-project-contracts": ["../code-project-contracts/src/index.ts"],
+      "@canvas/operations": ["../operations/src/index.ts"],
+      "@canvas/persistence-ports": ["../persistence-ports/src/index.ts"],
+      "@canvas/project-context": ["../project-context/src/index.ts"],
+      "@canvas/prototype-artifacts": ["../prototype-artifacts/src/index.ts"]
+      ,"@canvas/solution-branch-contracts": ["../solution-branch-contracts/src/index.ts"]
+      ,"@canvas/workflow-graph": ["../workflow-graph/src/index.ts"]
     }
   },
   "include": ["src", "test", "test-postgres"]

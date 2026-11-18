@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { pathCommands, type PathElementV4, type PathGeometry, type Point } from '@societas/poster-core';
+import { pathCommands, type PathElementV4, type PathGeometry, type Point } from '@canvas/poster-core';
 import { commandsData } from './render-v4.js';
 import { BezierEditSession } from './bezier-edit-session.js';
 

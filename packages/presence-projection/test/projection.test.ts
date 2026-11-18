@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { OutboxEvent } from "@societas/persistence-ports";
+import type { OutboxEvent } from "@canvas/persistence-ports";
 
 import {
   PresenceProjectionRejected,

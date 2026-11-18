@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { AgentTask } from "@societas/agent-contracts";
-import type { BlobReadRequest } from "@societas/blob-store-contracts";
-import { createDefaultAgentRunPlan, createInitialAgentRunObservation } from "@societas/agent-runtime";
-import type { StoredAgentOrchestrationRun } from "@societas/persistence-postgres";
+import type { AgentTask } from "@canvas/agent-contracts";
+import type { BlobReadRequest } from "@canvas/blob-store-contracts";
+import { createDefaultAgentRunPlan, createInitialAgentRunObservation } from "@canvas/agent-runtime";
+import type { StoredAgentOrchestrationRun } from "@canvas/persistence-postgres";
 
 import { createAgentOrchestrationHandler } from "../src/index.js";
 

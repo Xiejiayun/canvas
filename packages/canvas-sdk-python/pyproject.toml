@@ -3,16 +3,16 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "societas-canvas-sdk"
+name = "canvas-sdk"
 version = "0.1.0"
-description = "Python client for the versioned Societas Canvas API"
+description = "Python client for the versioned Canvas API"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-authors = [{ name = "Societas" }]
+authors = [{ name = "Canvas" }]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-societas_canvas = ["py.typed"]
+canvas = ["py.typed"]

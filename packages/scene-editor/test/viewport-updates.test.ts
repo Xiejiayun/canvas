@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { cloneDocument, createEmptyDocument, identityTransform, type SceneDocument, type Transform } from '@societas/scene-core';
+import { cloneDocument, createEmptyDocument, identityTransform, type SceneDocument, type Transform } from '@canvas/scene-core';
 import { SceneViewport, releaseSceneResources } from '../src/viewport.js';
 import { assemblyFixture, assemblyIds } from './assembly-fixture.js';
 

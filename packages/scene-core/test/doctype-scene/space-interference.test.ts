@@ -3,7 +3,7 @@ import {
   analyzeInterference, applyOperations, compileClearanceZone, compileRoom, compileWorkstations, createEmptySpaceDocument,
   encodeSnapshot, evaluateSceneGeometry, identityTransform, INTERFERENCE_LIMITS, migrateToSpace,
   type SceneOperation, type SpaceCompilation, type SpaceDocument, type Vec3,
-} from '@societas/scene-core';
+} from '@canvas/scene-core';
 import { InterferenceBudget } from '../../src/interference-budget.js';
 import { certifyOrthogonalMesh } from '../../src/interference-boxes.js';
 import { boxMesh, createMesh, type Bounds } from '../../src/interference-mesh.js';

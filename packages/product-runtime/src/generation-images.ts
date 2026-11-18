@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { GeneratedSourceFile } from "@societas/prototype-artifacts";
+import type { GeneratedSourceFile } from "@canvas/prototype-artifacts";
 import { inspectImageBytes } from "./workflow-image-provider.js";
 
 export interface PrototypeGenerationImageReference {

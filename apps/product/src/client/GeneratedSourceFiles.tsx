@@ -1,5 +1,5 @@
 import { Download } from "lucide-react";
-import type { GeneratedSourceFile } from "@societas/prototype-artifacts";
+import type { GeneratedSourceFile } from "@canvas/prototype-artifacts";
 import { sourceArchiveFiles, sourceFilesZip } from "./html-source-export";
 
 function downloadBlob(blob: Blob, filename: string): void {

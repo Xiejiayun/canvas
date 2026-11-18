@@ -1,8 +1,8 @@
 import { Buffer } from "node:buffer";
 import { readFile } from "node:fs/promises";
 
-import type { ImageRecipeStep } from "@societas/artifacts";
-import type { ImageWorkflowBlock, WorkflowImageFormat, WorkflowImageQuality, WorkflowImageSize } from "@societas/workflow-graph";
+import type { ImageRecipeStep } from "@canvas/artifacts";
+import type { ImageWorkflowBlock, WorkflowImageFormat, WorkflowImageQuality, WorkflowImageSize } from "@canvas/workflow-graph";
 
 export type WorkflowImageMediaType = "image/png" | "image/jpeg" | "image/webp" | "image/svg+xml";
 

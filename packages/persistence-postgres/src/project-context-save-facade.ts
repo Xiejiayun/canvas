@@ -1,5 +1,5 @@
-import type { ApplyCommandContext, ApplyCommandResult } from "@societas/board-service";
-import { BoardService } from "@societas/board-service";
+import type { ApplyCommandContext, ApplyCommandResult } from "@canvas/board-service";
+import { BoardService } from "@canvas/board-service";
 
 import { PostgresPersistenceAdapter } from "./adapter.js";
 import {

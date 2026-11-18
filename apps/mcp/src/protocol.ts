@@ -82,7 +82,7 @@ function initialize(params: unknown) {
   return {
     protocolVersion: MCP_SUPPORTED_PROTOCOL_VERSIONS.has(requested) ? requested : MCP_LATEST_PROTOCOL_VERSION,
     capabilities: { tools: { listChanged: false } },
-    serverInfo: { name: "societas-canvas", version: "0.1.0", title: "Societas Canvas MCP" },
+    serverInfo: { name: "canvas", version: "0.1.0", title: "Canvas MCP" },
     instructions: "Use read tools to inspect durable Project state. Supply explicit idempotency keys and expected versions for mutations; API token scope and current Project role are enforced by Canvas.",
   };
 }

@@ -16,7 +16,7 @@ for (const path of paths) {
   const name = path.slice(prefix.length);
   if (excluded.has(name)) continue;
   const raw = execFileSync('git', ['-C', source, 'show', `${revision}:${path}`], { maxBuffer: 8 * 1024 * 1024 });
-  let text = raw.toString('utf8').replaceAll('@unidocs/doctype-poster', '@societas/poster-core').replaceAll("from '@unidocs/view-client'", "from './host.js'").replaceAll('baseVersionIdx', 'baseRevisionId');
+  let text = raw.toString('utf8').replaceAll('@unidocs/doctype-poster', '@canvas/poster-core').replaceAll("from '@unidocs/view-client'", "from './host.js'").replaceAll('baseVersionIdx', 'baseRevisionId');
   if (name.endsWith('.css')) {
     const imports = text.match(/^@import[^;]+;/gm) ?? [];
     text = text.replace(/^@import[^;]+;/gm, '').replaceAll(':root', ':scope').replace(/(?<![\w-])(?:html|body)(?![\w-])/g, ':scope');

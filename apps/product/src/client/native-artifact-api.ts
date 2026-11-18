@@ -1,8 +1,8 @@
-import { validateArtifactResourceRef, type ArtifactResourceRef } from "@societas/blob-store-contracts";
-import { ARTIFACT_RESOURCE_MAX_BYTES, ARTIFACT_RESOURCE_MEDIA_TYPES, parseArtifactPlacementMutation, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceContext } from "@societas/editable-artifact-contracts";
+import { validateArtifactResourceRef, type ArtifactResourceRef } from "@canvas/blob-store-contracts";
+import { ARTIFACT_RESOURCE_MAX_BYTES, ARTIFACT_RESOURCE_MEDIA_TYPES, parseArtifactPlacementMutation, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceContext } from "@canvas/editable-artifact-contracts";
 import { ProductApiError } from "./product-adapter";
 import { NATIVE_ARTIFACT_HEADERS } from "./native-artifact-capabilities";
-import type { NativeUserReviewPort } from "@societas/editable-artifact-contracts";
+import type { NativeUserReviewPort } from "@canvas/editable-artifact-contracts";
 import { createNativeUserReviewHttpPort } from "./native-user-review-api";
 export interface NativeArtifactPort {
   reviews?: NativeUserReviewPort;

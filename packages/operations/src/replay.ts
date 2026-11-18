@@ -3,7 +3,7 @@
 // timestamps never participate (batch-7 R89). Replaying the same transaction log
 // on any machine yields an identical board.
 
-import type { BoardDocument, BoardTransaction } from "@societas/board-schema";
+import type { BoardDocument, BoardTransaction } from "@canvas/board-schema";
 import { reject } from "./errors.js";
 import { evaluateBoardPreconditions } from "./preconditions.js";
 import { reduce } from "./reducer.js";

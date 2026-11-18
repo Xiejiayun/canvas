@@ -8,7 +8,7 @@ import {
   type CreateCanvasCommentThreadInput,
   type MarkOrphanedCanvasCommentsInput,
   type ReplyCanvasCommentInput,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 
 import {
   createCanvasCommentHandler,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { generateDemoPrototype, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import { generateDemoPrototype, type HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 import { HTML_ARTIFACT_EDIT_SCHEMA, PERSISTED_ARTIFACT_EDIT_SCHEMA, validateScopedArtifactEdit } from "../src/scoped-artifact-edit.js";
 
 const now = "2026-09-15T00:00:00Z";

@@ -1,4 +1,4 @@
-import { generateDemoPrototype, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import { generateDemoPrototype, type HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 import { describe, expect, it } from "vitest";
 import { type Prototype, type UiPrototype, type WorkspaceSnapshot } from "./model";
 import { createLlmProductAdapter, prototypeDocumentForContext, prototypeFromRevisionResponse } from "./product-adapter";

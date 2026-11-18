@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AppUserReviewRequest } from "@societas/editable-artifact-contracts";
+import type { AppUserReviewRequest } from "@canvas/editable-artifact-contracts";
 import { createAppUserReviewHttpPort } from "./app-user-review-api";
 
 const target = { projectId: "project", actorId: "owner", artifactId: "app", revisionId: "r1", contentHash: `sha256:${"a".repeat(64)}` };

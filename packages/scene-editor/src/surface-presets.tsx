@@ -1,4 +1,4 @@
-import { APPEARANCE_PRESETS, resolveAppearanceMaterial, type MaterialPatch } from '@societas/scene-core';
+import { APPEARANCE_PRESETS, resolveAppearanceMaterial, type MaterialPatch } from '@canvas/scene-core';
 
 export const SURFACE_PRESET_IDS = ['ceramic', 'plastic', 'rubber', 'powder-coat', 'steel', 'brass'] as const;
 type SurfacePresetId = typeof SURFACE_PRESET_IDS[number];

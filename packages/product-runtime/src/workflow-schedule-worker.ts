@@ -3,13 +3,13 @@ import { createHash, randomUUID } from "node:crypto";
 import type {
   ClaimedWorkflowSchedule,
   CompleteWorkflowScheduleTriggerInput,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 import {
   assertWorkflowGraphRunnable,
   type CreateWorkflowRunInput,
   type WorkflowGraphDocument,
   type WorkflowRunSnapshot,
-} from "@societas/workflow-graph";
+} from "@canvas/workflow-graph";
 
 import type { RuntimeWorker } from "./runtime.js";
 import { nextWorkflowScheduleOccurrence } from "./workflow-schedule-recurrence.js";

@@ -21,8 +21,8 @@ import {
   type WorkflowRunExecutionLease,
   type WorkflowRunExecutionStore,
   type WorkflowRunSnapshot,
-} from "@societas/workflow-graph";
-import type { OutboxEventDraft } from "@societas/persistence-ports";
+} from "@canvas/workflow-graph";
+import type { OutboxEventDraft } from "@canvas/persistence-ports";
 
 import { int8ToSafeNumber, PostgresCodecError } from "./codec.js";
 import { appendOutboxEvent } from "./outbox-operations.js";

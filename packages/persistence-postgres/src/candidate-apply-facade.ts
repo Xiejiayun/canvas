@@ -5,14 +5,14 @@ import type {
   CandidateApplyIdempotencyKey,
   CandidateApplyIdempotencyRecord,
   CandidateApplyIdempotencyStore,
-} from "@societas/candidate-apply";
+} from "@canvas/candidate-apply";
 import {
   applyCandidateSet,
   parseApplyCandidateSetInput,
   reject,
-} from "@societas/candidate-apply";
-import { BoardService } from "@societas/board-service";
-import { assertWorkspaceArtifactCompatibility } from "@societas/editable-artifact-contracts";
+} from "@canvas/candidate-apply";
+import { BoardService } from "@canvas/board-service";
+import { assertWorkspaceArtifactCompatibility } from "@canvas/editable-artifact-contracts";
 
 import { PostgresPersistenceAdapter } from "./adapter.js";
 import { PostgresCandidateArtifactMaterializer } from "./candidate-artifact-materializer.js";

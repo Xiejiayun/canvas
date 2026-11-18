@@ -4,8 +4,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
-import { createDeskDocument } from "@societas/scene-core";
-import { initialPosterScene } from "@societas/poster-core";
+import { createDeskDocument } from "@canvas/scene-core";
+import { initialPosterScene } from "@canvas/poster-core";
 
 const { chromium, firefox } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 const now = "2026-10-30T00:00:00.000Z";

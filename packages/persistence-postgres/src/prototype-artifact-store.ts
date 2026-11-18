@@ -1,16 +1,16 @@
 import type {
   PrototypeArtifactRecord,
   PrototypeArtifactRevisionRecord,
-} from "@societas/prototype-artifacts";
+} from "@canvas/prototype-artifacts";
 import {
   validatePrototypeArtifactRecord,
   validatePrototypeArtifactRevisionRecord,
-} from "@societas/prototype-artifacts";
+} from "@canvas/prototype-artifacts";
 
 import {
   validateEditableArtifactRecord, validateEditableArtifactRevisionRecord,
   type EditableArtifactRecord, type EditableArtifactRevisionRecord,
-} from "@societas/editable-artifact-contracts";
+} from "@canvas/editable-artifact-contracts";
 import type { SqlClient, SqlExecutor } from "./sql-client.js";
 
 interface ArtifactStoreCodec<A, R> {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createEmptyDocument, identityTransform, type SceneDocument } from '@societas/scene-core';
+import { createEmptyDocument, identityTransform, type SceneDocument } from '@canvas/scene-core';
 import { boundsMeasurement, measurePoints, resolveMeasurementPoint, type MeasurementPoint } from '../src/measurement.js';
 
 function fixture(): SceneDocument {

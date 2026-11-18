@@ -1,4 +1,4 @@
-import { createUiReferencePrototype } from "@societas/prototype-artifacts";
+import { createUiReferencePrototype } from "@canvas/prototype-artifacts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 

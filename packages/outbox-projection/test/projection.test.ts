@@ -5,8 +5,8 @@ import {
   ROOT_PARENT,
   type BoardDocument,
   type BoardTransaction,
-} from "@societas/board-schema";
-import type { OutboxEvent } from "@societas/persistence-ports";
+} from "@canvas/board-schema";
+import type { OutboxEvent } from "@canvas/persistence-ports";
 
 import {
   OutboxProjectionRejected,

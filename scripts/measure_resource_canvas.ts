@@ -29,7 +29,7 @@ import{createInitialWorkspaceState,workspaceReducer}from'/src/client/workspace-s
 import{prototypeFromRevisionResponse}from'/src/client/product-adapter.ts';
 import{createNativeThumbnailStore,nativeThumbnailKey,NativeThumbnailQueue}from'/src/client/native-thumbnail-cache.ts';
 import{ThumbnailContext}from'/src/client/native-thumbnail-context.ts';
-import{createDeskDocument}from'@societas/scene-core';import{initialPosterScene}from'@societas/poster-core';
+import{createDeskDocument}from'@canvas/scene-core';import{initialPosterScene}from'@canvas/poster-core';
 import'/src/client/styles.css';import'/src/client/workspace.css';import'/src/client/workspace-theme.css';import'/src/client/native-artifact-host.css';import'@xyflow/react/dist/style.css';
 const now='2026-10-30T00:00:00.000Z',scope={actorId:'benchmark',projectId:'benchmark'},prototypes=[];
 for(let i=0;i<100;i++){
@@ -89,8 +89,8 @@ async function main() {
     { find: "react", replacement: dirname(productRequire.resolve("react/package.json")) },
     { find: "react-dom", replacement: dirname(productRequire.resolve("react-dom/package.json")) },
     { find: "@xyflow/react", replacement: dirname(productRequire.resolve("@xyflow/react/package.json")) },
-    { find: /^@societas\/scene-core$/, replacement: resolve(root, "packages/scene-core/src/index.ts") },
-    { find: /^@societas\/poster-core$/, replacement: resolve(root, "packages/poster-core/src/index.ts") },
+    { find: /^@canvas\/scene-core$/, replacement: resolve(root, "packages/scene-core/src/index.ts") },
+    { find: /^@canvas\/poster-core$/, replacement: resolve(root, "packages/poster-core/src/index.ts") },
   ] }, logLevel: "warn", build: { outDir: dist, emptyOutDir: false, target: "esnext", rollupOptions: { input: html } } });
   const server = createServer(async (request, response) => {
     try {

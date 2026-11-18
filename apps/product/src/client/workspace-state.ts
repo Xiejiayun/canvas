@@ -1,4 +1,4 @@
-import { getDeviceFrame } from "@societas/prototype-artifacts";
+import { getDeviceFrame } from "@canvas/prototype-artifacts";
 import {
   canvasLightDiagramNodeStyle,
   countSelectableObjects,

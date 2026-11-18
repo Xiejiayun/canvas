@@ -1,4 +1,4 @@
-import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
+import type { ArtifactResourceRef } from "@canvas/blob-store-contracts";
 
 /** Offline storage descriptor fixture; it does not grant any real resource access. */
 export function resourceFixture(rawHash: string, sizeBytes: number): ArtifactResourceRef {

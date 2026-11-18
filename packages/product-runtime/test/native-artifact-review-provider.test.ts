@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createEmptyDocument } from "@societas/scene-core";
+import { createEmptyDocument } from "@canvas/scene-core";
 import { OpenAiPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
 import { inspectedHtmlGenerationProvider } from "../src/html-generation-boundary.js";
 import { nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, NATIVE_REVIEW_IMAGE_BUDGET_BYTES, readNativeReviewResponse, type NativeArtifactReviewInput } from "../src/native-artifact-review-provider.js";

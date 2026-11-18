@@ -12,7 +12,7 @@ import type {
   ShapeElement,
   FrameElement,
   UnknownElement,
-} from "@societas/board-schema";
+} from "@canvas/board-schema";
 
 type Expect<T extends true> = T;
 type Equal<A, B> =
