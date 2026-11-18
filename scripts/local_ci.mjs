@@ -176,7 +176,12 @@ export async function runLocalCi({ root, output = "output/local-ci/receipt.json"
       await writeReceipt(destination, receipt, report);
       report(`\n[local-ci] ${stage.id}: ${result.command.join(" ")}\n`);
       const outcome = await runStage({ root, stage, logPath: result.logPath, env });
-      Object.assign(result, outcome, { completedAt: new Date().toISOString(), status: outcome.exitCode === 0 && !outcome.signal && !outcome.error ? "passed" : "failed" });
+      const completedAt = new Date().toISOString();
+      Object.assign(result, outcome, {
+        completedAt,
+        durationMs: Math.max(0, Date.parse(completedAt) - Date.parse(result.startedAt)),
+        status: outcome.exitCode === 0 && !outcome.signal && !outcome.error ? "passed" : "failed",
+      });
       if (existsSync(result.logPath)) result.logSha256 = sha256(readFileSync(result.logPath));
       await writeReceipt(destination, receipt, report);
       if (result.status !== "passed") throw new Error(`Required stage ${stage.id} failed; see ${result.logPath}.`);
@@ -190,6 +195,7 @@ export async function runLocalCi({ root, output = "output/local-ci/receipt.json"
     receipt.error = error instanceof Error ? error.message : String(error);
   }
   receipt.completedAt = new Date().toISOString();
+  receipt.totalDurationMs = Math.max(0, Date.parse(receipt.completedAt) - Date.parse(receipt.startedAt));
   await writeReceipt(destination, receipt, report);
   return receipt;
 }
