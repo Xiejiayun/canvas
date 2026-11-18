@@ -107,3 +107,46 @@ The incident was queried read-only. This PR does not itself deploy the change or
 replay the user's production generation. Regression tests exercise real local
 HTTP streams and the deployment protocol with controlled generation handlers.
 See [the log query guide](../infra/azure/DIAGNOSTICS.md) for independent queries.
+
+## Production entry and 404 diagnosis
+
+Run the read-only entry diagnostic against the production Product origin to
+distinguish unrouted HTTP `404` responses, `5xx`/timeout revision failures,
+version or auth policy drift, and partial route failures before touching
+Azure configuration:
+
+```sh
+node scripts/diagnose_production_entry.mjs \
+  --product-url https://<product-origin> \
+  --expected-version <semver> \
+  --google-access-restricted <true|false> \
+  --output output/diagnostics/production-entry.json
+```
+
+The command sends only read-only `GET` requests with `redirect: "manual"`
+(`productionWrites: false`), verifies `/`, `/health`, `/ready`,
+`/api/auth/config`, `/api/account/github-copilot`, and
+`/api/auth/github-copilot/callback`, and writes optional JSON output only outside
+the repository or inside a Git-ignored directory such as
+`output/diagnostics/production-entry.json`. It exits non-zero whenever
+`classification` is not `"healthy"`. `scripts/verify_azure_deployment.mjs` also
+appends a routing hint when both Product `/health` and `/ready` fail with HTTP
+`404`.
+
+When `/`, `/health`, and `/ready` all return HTTP `404`
+(`classification: "ingress_or_domain_unrouted_404"`), investigate read-only in
+this order:
+
+1. **DNS resolution and CNAME (`dns-resolution-and-cname`)**: verify the custom
+   hostname resolves and points to the expected Azure Container Apps ingress
+   endpoint rather than a stale or unattached target.
+2. **Container App custom domain and certificate (`containerapp-custom-domain-and-certificate`)**:
+   inspect custom domain bindings and certificate attachment on the target
+   Container App (`az containerapp hostname list` or read-only ARM inspection).
+3. **Container App ingress and traffic weights (`containerapp-ingress-and-traffic-weights`)**:
+   confirm external ingress is enabled on the expected target port and revision
+   traffic weights sum to `100` on the intended active revision.
+4. **Active revision and replica logs (`active-revision-and-replica-logs`)**:
+   inspect the ready revision state, replica count, and console/system logs
+   using [the log query guide](../infra/azure/DIAGNOSTICS.md) to verify the
+   Product container is listening and healthy.

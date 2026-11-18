@@ -132,3 +132,52 @@ test("rejects disabled Google login, development auth, and malformed access poli
   }
   await assert.rejects(verifyAzureDeployment({ productUrl: "https://product.example", mcpUrl: "https://mcp.example", googleAccessRestricted: "false" }), /must be a boolean/u);
 });
+
+test("appends the 404 routing hint only when both Product /health and /ready return HTTP 404", async () => {
+  const hint = "(hint: both /health and /ready returned HTTP 404; check custom domain binding, DNS/ingress routing, and active revision traffic weights)";
+  await assert.rejects(
+    verifyAzureDeployment({
+      productUrl: "https://product.example",
+      mcpUrl: "https://mcp.example",
+      timeoutMs: 1,
+      requestTimeoutMs: 100,
+    }, {
+      log() {},
+      fetchImpl: async (url) => url.startsWith("https://product.example")
+        ? Response.json({ error: "not_found" }, { status: 404 })
+        : Response.json({ status: url.endsWith("/health") ? "ok" : "ready" }),
+    }),
+    (error) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /^Azure deployment smoke checks failed after 1 attempt\(s\): /u);
+      assert.ok(error.message.includes(hint));
+      return true;
+    },
+  );
+
+  // When only one Product endpoint returns 404, or only MCP returns 404, omit the Product 404 routing hint.
+  await assert.rejects(
+    verifyAzureDeployment({
+      productUrl: "https://product.example",
+      mcpUrl: "https://mcp.example",
+      timeoutMs: 1,
+      requestTimeoutMs: 100,
+    }, {
+      log() {},
+      fetchImpl: async (url) => {
+        if (url === "https://product.example/health") return Response.json({ error: "not_found" }, { status: 404 });
+        if (url === "https://product.example/ready") return Response.json({ status: "ready" });
+        if (url === "https://product.example/api/auth/config") {
+          return Response.json({ googleEnabled: true, developmentAuth: false, accessRestricted: false });
+        }
+        return Response.json({ error: "not_found" }, { status: 404 });
+      },
+    }),
+    (error) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /^Azure deployment smoke checks failed after 1 attempt\(s\): /u);
+      assert.ok(!error.message.includes(hint));
+      return true;
+    },
+  );
+});
