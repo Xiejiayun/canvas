@@ -76,10 +76,34 @@ stage stops the run. There is no skip-stage or accept-failure publication mode.
 
 The default `output/local-ci/receipt.json` records HEAD, branch, version, dirty
 state, source and lockfile SHA-256, tool versions, stage commands, timestamps,
-exit codes, and log hashes. Logs are retained under `output/local-ci/runs/`.
+per-stage `durationMs`, top-level `totalDurationMs`, exit codes, and log hashes.
+Logs are retained under `output/local-ci/runs/`.
 Changed source during a run fails it. Publication verification also requires
 the same clean commit, source bytes, lockfile, toolchain, and unmodified logs.
 `--output` / `--receipt` may select another ignored output location.
+
+To inspect per-stage timings, slowest stages, and repeated `artifacts:prepare`
+invocations from a receipt:
+
+```sh
+node scripts/prepare_artifacts.mjs --analyze-receipt output/local-ci/receipt.json
+```
+
+You can also prebuild or verify the compiled `@societas/poster-core`,
+`@societas/poster-editor`, and `@societas/scene-editor` outputs against an
+input/output SHA-256 cache stamp at `output/artifact-build-cache/stamp.json`:
+
+```sh
+node scripts/prepare_artifacts.mjs --prepare
+```
+
+Do **not** execute `postgres` (`test:postgres`) and `e2e` (`test:e2e`)
+concurrently in the same working directory. Both scripts begin by running
+`pnpm artifacts:prepare`, which writes compiled files into the same
+`packages/*/dist/` directories and triggers pnpm's `syncInjectedDepsAfterScripts`
+sync into shared injected workspace copies under `node_modules/.pnpm`; running
+them in parallel in one checkout races on those shared outputs and injected
+copies.
 
 On Windows, a reader holding the existing receipt can temporarily prevent its
 atomic replacement. The runner reports this and retries that rename up to 20

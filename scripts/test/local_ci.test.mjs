@@ -132,6 +132,10 @@ test("Windows receipt replacement rejects persistent locking and retains the uns
   } finally { release(); }
 });
 
+function assertNonNegativeInteger(value, label) {
+  assert.ok(Number.isFinite(value) && Number.isInteger(value) && value >= 0, `${label} must be a non-negative finite integer, received ${value}`);
+}
+
 test("runs every fixed stage and verifies a receipt from the unchanged clean commit", async (t) => {
   const repo = fixture(t);
   const receipt = await runLocalCi({ ...repo, toolchain });
@@ -139,6 +143,12 @@ test("runs every fixed stage and verifies a receipt from the unchanged clean com
   assert.deepEqual(repo.calls, ["install", "version", "lint", "types", "tests", "build", "postgres", "renderer", "e2e"]);
   assert.equal(receipt.scope.rendererBudgetGate, false);
   assert.equal(receipt.scope.liveModelAndOAuthVerified, false);
+  assertNonNegativeInteger(receipt.totalDurationMs, "receipt.totalDurationMs");
+  assert.equal(receipt.totalDurationMs, Math.max(0, Date.parse(receipt.completedAt) - Date.parse(receipt.startedAt)));
+  for (const stage of receipt.stages) {
+    assertNonNegativeInteger(stage.durationMs, `stage ${stage.id}.durationMs`);
+    assert.equal(stage.durationMs, Math.max(0, Date.parse(stage.completedAt) - Date.parse(stage.startedAt)));
+  }
   assert.equal(verifyLocalCiReceipt({ root: repo.root, requireClean: true, toolchain }).runId, receipt.runId);
 });
 
@@ -150,6 +160,11 @@ test("a failed database check stops the pipeline and cannot produce release appr
   } });
   assert.equal(receipt.status, "failed");
   assert.equal(receipt.stages.at(-1).id, "postgres");
+  assertNonNegativeInteger(receipt.totalDurationMs, "failed receipt.totalDurationMs");
+  for (const stage of receipt.stages) {
+    assertNonNegativeInteger(stage.durationMs, `stage ${stage.id}.durationMs`);
+    assert.equal(stage.durationMs, Math.max(0, Date.parse(stage.completedAt) - Date.parse(stage.startedAt)));
+  }
   assert.ok(!repo.calls.includes("renderer"));
   assert.ok(!repo.calls.includes("e2e"));
   assert.throws(() => verifyLocalCiReceipt({ root: repo.root, toolchain }), /passed local CI/u);
@@ -159,8 +174,18 @@ test("toolchain preflight errors are persisted as failed receipts without runnin
   const repo = fixture(t);
   const receipt = await runLocalCi({ ...repo, toolchain: () => { throw new Error("Wrong pnpm version"); } });
   assert.equal(receipt.status, "failed");
+  assertNonNegativeInteger(receipt.totalDurationMs, "preflight failed receipt.totalDurationMs");
   assert.equal(repo.readReceipt().error, "Wrong pnpm version");
   assert.deepEqual(repo.calls, []);
+});
+
+test("receipt verification remains backwards-compatible with legacy receipts omitting duration fields", async (t) => {
+  const repo = fixture(t);
+  const receipt = await runLocalCi({ ...repo, toolchain });
+  delete receipt.totalDurationMs;
+  for (const stage of receipt.stages) delete stage.durationMs;
+  writeFileSync(join(repo.root, "output/local-ci/receipt.json"), JSON.stringify(receipt, null, 2));
+  assert.equal(verifyLocalCiReceipt({ root: repo.root, requireClean: true, toolchain }).runId, receipt.runId);
 });
 
 test("preflight rejects a different nested pnpm even when the top-level pin is correct", (t) => {
