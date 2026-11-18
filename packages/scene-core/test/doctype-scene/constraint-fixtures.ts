@@ -1,4 +1,4 @@
-import { createEmptyConstraintDocument, type ConstraintDocument, type SketchConstraintSystem, type SketchPointRef } from '@societas/scene-core';
+import { createEmptyConstraintDocument, type ConstraintDocument, type SketchConstraintSystem, type SketchPointRef } from '@canvas/scene-core';
 import { extrusion, length, point, rectangle, sid } from './sketch-fixtures.js';
 
 export const constraintIds = { sketch: sid(100), node: sid(200), material: sid(900), width: sid(1000), widthDimension: sid(1020), midpoint: sid(1022), radius: sid(1023), anchor: sid(1024) };

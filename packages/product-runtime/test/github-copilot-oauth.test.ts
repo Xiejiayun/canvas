@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import type { CreateGitHubCopilotOAuthAttemptInput, GitHubCopilotOAuthAttempt, GitHubCopilotOAuthAttemptStorePort } from "@societas/persistence-postgres";
+import type { CreateGitHubCopilotOAuthAttemptInput, GitHubCopilotOAuthAttempt, GitHubCopilotOAuthAttemptStorePort } from "@canvas/persistence-postgres";
 import { GitHubCopilotOAuthClient, GitHubCopilotOAuthService } from "../src/github-copilot-oauth.js";
 import type { GitHubCopilotConnectionService } from "../src/github-copilot-connection.js";
 

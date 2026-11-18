@@ -1,4 +1,4 @@
-import { effectivePageSize, hydratePosterContent, type PosterContent, type ReadPosterResource } from '@societas/poster-core';
+import { effectivePageSize, hydratePosterContent, type PosterContent, type ReadPosterResource } from '@canvas/poster-core';
 import { exportRaster } from './render.js';
 import { exportPdf, exportSvg } from './vector-export.js';
 import { PdfBatchesRequiredError, PdfConfirmationRequiredError } from './pdf-export-job.js';

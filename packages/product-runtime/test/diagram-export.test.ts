@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { generateDemoPrototype } from "@societas/prototype-artifacts";
+import { generateDemoPrototype } from "@canvas/prototype-artifacts";
 
 import { buildDiagramRenderDocument, diagramToPng, diagramToSvg } from "../src/index.js";
 

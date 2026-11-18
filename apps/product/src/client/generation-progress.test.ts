@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { parseGenerationProgress, readGenerationResponse } from "./generation-progress";
-import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import type { HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 
 const progress = { steps: [{ id: "search", label: "查找官方架构文档", status: "active" }], sources: [{ title: "GitHub Docs", url: "https://docs.github.com/" }] };
 const searchWarning = { code: "generation_web_search_incomplete", message: "Web search did not complete. Online information could not be verified.", stepId: "search" };

@@ -1,4 +1,4 @@
-import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import type { HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 import { htmlAppSourceHash } from "./html-app-quality.js";
 import { UI_UX_PRO_MAX_LICENSE_PATH } from "./ui-ux-pro-max.js";
 

@@ -13,9 +13,9 @@ import {
   type GoogleAuthStore,
   type ProductRequestIdentity,
   type ProjectApiTokenAuthenticationPort,
-} from "@societas/product-runtime";
+} from "@canvas/product-runtime";
 
-export type { ProductRequestIdentity } from "@societas/product-runtime";
+export type { ProductRequestIdentity } from "@canvas/product-runtime";
 
 const GOOGLE_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";

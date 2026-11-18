@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
-import { collectArtifactResourceRefs, type NativeArtifactDocument, type NativeExportJob, type NativeExportSelection } from "@societas/editable-artifact-contracts";
-import { nativeExportHash, type AuthorizedArtifactResource } from "@societas/persistence-postgres";
+import type { ArtifactResourceRef } from "@canvas/blob-store-contracts";
+import { collectArtifactResourceRefs, type NativeArtifactDocument, type NativeExportJob, type NativeExportSelection } from "@canvas/editable-artifact-contracts";
+import { nativeExportHash, type AuthorizedArtifactResource } from "@canvas/persistence-postgres";
 import { GenerationFailure } from "./generation-failure.js";
 import { NativeExportRenderError, type NativeExportRenderedFile, type NativeExportRenderer } from "./native-export-renderer.js";
 import { nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, type NativeArtifactReviewInput, type NativeArtifactReviewResult } from "./native-artifact-review-provider.js";

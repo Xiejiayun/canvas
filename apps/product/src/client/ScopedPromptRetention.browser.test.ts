@@ -6,8 +6,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { createServer } from "vite";
-import { initialPosterScene } from "@societas/poster-core";
-import { createDeskDocument } from "@societas/scene-core";
+import { initialPosterScene } from "@canvas/poster-core";
+import { createDeskDocument } from "@canvas/scene-core";
 import type { PromptSubmission } from "./WorkspaceShell";
 
 interface ScopeFixtureWindow { setScenario(name: string): void; submissions: PromptSubmission[] }

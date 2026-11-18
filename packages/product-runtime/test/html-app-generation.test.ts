@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { renderHtmlPrototypeHtml, validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
+import { renderHtmlPrototypeHtml, validatePrototypeArtifactDocument } from "@canvas/prototype-artifacts";
 import { HTML_APP_SCHEMA, buildDocument, prototypeGenerationInstructions, type PrototypeGenerationInput } from "../src/prototype-generation-provider.js";
 import { prepareToolWorkspace, readWorkspaceArtifact, buildWorkspaceArtifact } from "../src/copilot-tool-workspace.js";
 import { parseArtifactEditInput } from "../src/artifact-edit-input.js";

@@ -1,7 +1,7 @@
 import {
   assertPosterScene, base64ToBytes, bytesToBase64, collectResourceEntries, collectResourceReferences, effectivePageSize, pageElementIds, pageIdOf, POSTER_LIMITS, posterLimitsForVersion,
   validateAssetBytes, type LocalAssetBytes, type PosterDraftScene,
-} from '@societas/poster-core';
+} from '@canvas/poster-core';
 import { captureResourceSelection, selectionRoots, type EditorClipboard } from './editor-actions.js';
 
 export const POSTER_CLIPBOARD_PREFIX = 'unidocs-poster-clipboard/v4\n';

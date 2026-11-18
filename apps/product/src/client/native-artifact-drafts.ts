@@ -1,5 +1,5 @@
-import type { PosterEditorDraft } from "@societas/poster-editor";
-import type { SceneEditorDraft } from "@societas/scene-editor";
+import type { PosterEditorDraft } from "@canvas/poster-editor";
+import type { SceneEditorDraft } from "@canvas/scene-editor";
 import type { LocalArtifactStorageApi, LocalDraftRecord } from "../../../desktop/src/shared/artifact-storage";
 
 export type NativeEditorDraft = PosterEditorDraft | SceneEditorDraft;

@@ -7,7 +7,7 @@ import {
   type DiagramRenderRequest,
   type UiRenderFormat,
   type UiRenderRequest,
-} from "@societas/browser-protocol";
+} from "@canvas/browser-protocol";
 
 import type { UiRenderDocument } from "./ui-deliverable.js";
 

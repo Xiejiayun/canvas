@@ -3,7 +3,7 @@ import {
   type ConnectGitHubCopilotInput,
   type SaveGitHubCopilotSettingsInput,
   type StoredGitHubCopilotConnection,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 
 import {
   CopilotPrototypeGenerationProvider,

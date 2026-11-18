@@ -1,5 +1,5 @@
 import Konva from 'konva';
-import {effectivePageSize, hydratePosterContent, type PosterContent, type ReadPosterResource} from '@societas/poster-core';
+import {effectivePageSize, hydratePosterContent, type PosterContent, type ReadPosterResource} from '@canvas/poster-core';
 import {renderScene} from './render.js';
 import {acquirePageResources, reserveScratchPixels, throwIfAborted} from './page-resources.js';
 import {validateFontSources} from './v4-text-resources.js';

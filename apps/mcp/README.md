@@ -1,4 +1,4 @@
-# Societas Canvas MCP
+# Canvas MCP
 
 Authenticated stateless Streamable HTTP MCP surface for the versioned Canvas
 Project API. Run it behind the same TLS front door as the Product service.

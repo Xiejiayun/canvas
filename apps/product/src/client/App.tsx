@@ -1,12 +1,12 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
 import { recoverableLazy } from "./recoverable-lazy";
-import { diagramTypeForIntent } from "@societas/prototype-artifacts";
-import { nativeKindForIntent, nativeGenerationSize, isNativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
+import { diagramTypeForIntent } from "@canvas/prototype-artifacts";
+import { nativeKindForIntent, nativeGenerationSize, isNativeGenerationKind } from "@canvas/editable-artifact-contracts/metadata";
 import { persistDesktopNativeGeneration } from "./desktop-native-generation";
 import { desktopSessionSnapshot } from "./desktop-session-snapshot";
-import type { ArtifactReferencePin, ProjectContextRevision } from "@societas/project-context";
+import type { ArtifactReferencePin, ProjectContextRevision } from "@canvas/project-context";
 
-import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
+import type { GenerationInteraction, GenerationInteractionResponse } from "@canvas/product-runtime/generation-interaction";
 import type { PendingGenerationInteraction } from "./GenerationInteractionCard";
 import { loadTaskInteractions, replaceTaskInteractions } from "./generation-interactions-client";
 import { nextClientId } from "./client-id";
@@ -34,7 +34,7 @@ import { createNativeArtifactHttpPort } from "./native-artifact-api";
 import { createHomeNativeThumbnailResolver } from "./native-home-preview";
 import { createBrowserNativeDraftStore, createDesktopNativeDraftStore } from "./native-artifact-drafts";
 import { createDesktopNativeArtifactPort, type NativeArtifactWorkspace } from "./native-artifact-workspace";
-import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, NativeArtifactDocument } from "@societas/editable-artifact-contracts";
+import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, NativeArtifactDocument } from "@canvas/editable-artifact-contracts";
 import type { SceneToPosterAttempt } from "./scene-to-poster";
 import { nativeEditSubmission, type NativeEditRequest } from "./native-edit-request";
 import { createCandidateApplyAttempt } from "./candidate-apply-attempt";
@@ -1825,7 +1825,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         let attempt = nativeCreateAttempts.current.get(key);
         if (attempt === undefined) {
           const timestamp = new Date().toISOString(), artifactId = nextClientId(kind), base = { schemaVersion: 1 as const, prototypeId: artifactId, name: kind === "poster" ? "Untitled Poster" : "Untitled Scene", createdAt: timestamp, updatedAt: timestamp };
-          const document: NativeArtifactDocument = kind === "poster" ? { ...base, kind, content: { format: "canvas-poster/1", scene: (await import("@societas/poster-core")).initialPosterScene(), resources: {} } } : { ...base, kind, content: (await import("@societas/scene-core")).createEmptyDocument() };
+          const document: NativeArtifactDocument = kind === "poster" ? { ...base, kind, content: { format: "canvas-poster/1", scene: (await import("@canvas/poster-core")).initialPosterScene(), resources: {} } } : { ...base, kind, content: (await import("@canvas/scene-core")).createEmptyDocument() };
           const anchor = { x: 120, y: 80 + Math.max(40, ...state.prototypes.map(prototype => prototype.y + (state.frames.find(frame => frame.id === prototype.frameId)?.y ?? 0) + prototypeSize(prototype).height + 42), ...state.frames.map(frame => frame.y + frame.height)) };
           attempt = { mutation: { operation: "create", mutationId: nextClientId("native-create"), clientTimestamp: timestamp, document, resources: [], placement: { placementId: nextClientId("placement"), ...anchor, width: 720, height: 480 } } };
           nativeCreateAttempts.current.set(key, attempt);

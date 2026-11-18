@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createEmptySpaceDocument, identityTransform, type SceneOperation } from "@societas/scene-core";
+import { createEmptySpaceDocument, identityTransform, type SceneOperation } from "@canvas/scene-core";
 import { emptyNativeGenerationDocument, generateNativeArtifact, validateNativeGeneration } from "../src/native-artifact-generation.js";
 import { nativeArtifactEditPrompt, parseNativeArtifactEditResult } from "../src/native-artifact-edit-provider.js";
 import { requestsSceneSourceModeling } from "../src/scene-modeling.js";
-import { nativeKindForIntent } from "@societas/editable-artifact-contracts/metadata";
+import { nativeKindForIntent } from "@canvas/editable-artifact-contracts/metadata";
 
 const now = "2026-11-04T00:00:00.000Z";
 const id = (value: number) => `00000000-0000-4000-8000-${value.toString().padStart(12, "0")}`;

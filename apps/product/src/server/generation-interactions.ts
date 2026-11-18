@@ -1,1 +1,1 @@
-export { GenerationInteractionBroker } from "@societas/product-runtime/generation-interaction-broker";
+export { GenerationInteractionBroker } from "@canvas/product-runtime/generation-interaction-broker";

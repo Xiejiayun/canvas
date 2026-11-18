@@ -1,5 +1,5 @@
-import type { ArtifactLibraryReadPort } from "@societas/editable-artifact-contracts";
-import { ArtifactLibraryReadError } from "@societas/persistence-postgres";
+import type { ArtifactLibraryReadPort } from "@canvas/editable-artifact-contracts";
+import { ArtifactLibraryReadError } from "@canvas/persistence-postgres";
 
 export function artifactLibraryRejection(statusCode: number, code: string, message: string) {
   return { statusCode, body: { rejection: { code, message } }, headers: { "cache-control": "no-store" } };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { NativeExportJob, NativeExportRequest } from "@societas/editable-artifact-contracts";
+import type { NativeExportJob, NativeExportRequest } from "@canvas/editable-artifact-contracts";
 import { createNativeExportRecovery, nativeExportRecoveryKey, NATIVE_EXPORT_RECOVERY_MAX_AGE_MS, NATIVE_EXPORT_RECOVERY_MAX_CHARS, NATIVE_EXPORT_RECOVERY_MAX_ENTRIES } from "./native-export-recovery";
 
 const source = { projectId: "project", artifactId: "scene", revisionId: "r1", kind: "scene" as const };

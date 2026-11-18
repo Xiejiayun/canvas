@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { booleanDependents, evaluateSceneGeometry, identityTransform, isBooleanOperand, newId, valuesEqual, type BooleanDocument, type ComponentDocument, type AssemblyDocument, type MechanismDocument, type SpaceDocument, type BooleanNode } from '@societas/scene-core';
+import { booleanDependents, evaluateSceneGeometry, identityTransform, isBooleanOperand, newId, valuesEqual, type BooleanDocument, type ComponentDocument, type AssemblyDocument, type MechanismDocument, type SpaceDocument, type BooleanNode } from '@canvas/scene-core';
 import type { SceneSession } from './session.js';
 import { usePendingForm } from './pending-form.js';
 

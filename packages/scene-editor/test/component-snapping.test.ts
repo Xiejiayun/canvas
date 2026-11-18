@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Box3, Matrix4, Quaternion, Vector3 } from 'three';
-import { identityTransform } from '@societas/scene-core';
+import { identityTransform } from '@canvas/scene-core';
 import { collectSnapTargets, excludedSnapNodes } from '../src/snapping.js';
 import { componentFixture, componentIds as ids, cid } from '../../scene-core/test/doctype-scene/component-fixtures.js';
 import { enclosureFixture, booleanIds } from '../../scene-core/test/doctype-scene/boolean-fixtures.js';

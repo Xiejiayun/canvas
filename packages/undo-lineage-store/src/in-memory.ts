@@ -1,4 +1,4 @@
-import type { ID } from "@societas/board-schema";
+import type { ID } from "@canvas/board-schema";
 
 import { reject } from "./errors.js";
 import type { UndoLineageRecord, UndoLineageStore } from "./types.js";

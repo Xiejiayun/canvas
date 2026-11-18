@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   assertPosterContent, hydratePosterContent, initialPosterScene,
   materializePosterContent,
-} from "@societas/poster-core";
-import { createTextEngine, graphemeBoundaries } from "@societas/poster-core/text-layout";
+} from "@canvas/poster-core";
+import { createTextEngine, graphemeBoundaries } from "@canvas/poster-core/text-layout";
 
 describe("built package exports", () => {
   it("loads both public entry points and persists an editable document through the compiled facade", async () => {

@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 
-import type { ISODateTime } from "@societas/board-schema";
+import type { ISODateTime } from "@canvas/board-schema";
 import {
   canonicalWorkflowValue,
   validateWorkflowGraphDocument,
   type WorkflowEdge,
   type WorkflowGraphDocument,
   type WorkflowBlock,
-} from "@societas/workflow-graph";
+} from "@canvas/workflow-graph";
 
 export interface WorkflowGraphSaveRequest {
   document: WorkflowGraphDocument;

@@ -1,5 +1,5 @@
-import { parseGenerationInteraction, type GenerationInteraction } from "@societas/product-runtime/generation-interaction";
-import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
+import { parseGenerationInteraction, type GenerationInteraction } from "@canvas/product-runtime/generation-interaction";
+import type { PrototypeGenerationProgress } from "@canvas/product-runtime/prototype-generation-provider";
 
 interface GenerationIpc {
   invoke(channel: string, ...args: unknown[]): Promise<unknown>;

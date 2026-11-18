@@ -15,7 +15,7 @@ import {
   type AgentSourceReference,
   type CuratedModel,
   type ReviewerFinding,
-} from "@societas/agent-lifecycle-contracts";
+} from "@canvas/agent-lifecycle-contracts";
 
 export interface AgentOrchestrationRecord {
   projectId: string;

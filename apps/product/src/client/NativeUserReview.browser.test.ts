@@ -5,9 +5,9 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { createServer } from "vite";
 import { expect, it } from "vitest";
-import { createDeskDocument, isComponentSource, migrateToSpace } from "@societas/scene-core";
-import { initialPosterScene } from "@societas/poster-core";
-import { parseNativeUserReviewRequest, validateEditableArtifactDocument, type NativeArtifactDocument, type NativeUserReview, type NativeUserReviewResult } from "@societas/editable-artifact-contracts";
+import { createDeskDocument, isComponentSource, migrateToSpace } from "@canvas/scene-core";
+import { initialPosterScene } from "@canvas/poster-core";
+import { parseNativeUserReviewRequest, validateEditableArtifactDocument, type NativeArtifactDocument, type NativeUserReview, type NativeUserReviewResult } from "@canvas/editable-artifact-contracts";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 it("reviews saved native revisions, fences editor input, retries lost replies and leaves new versions unreviewed", async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ImageOff, LayoutDashboard, LoaderCircle, PenLine } from "lucide-react";
-import { renderHtmlPrototypeHtml, renderUiPrototypeHtml } from "@societas/prototype-artifacts";
+import { renderHtmlPrototypeHtml, renderUiPrototypeHtml } from "@canvas/prototype-artifacts";
 import { diagramToSvg } from "./diagram-export";
 import { htmlDesignPages } from "./html-design-pages";
 import { htmlAppFrameState } from "./html-app-frame-state";

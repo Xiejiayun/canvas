@@ -1,4 +1,4 @@
-import type {SceneAsset, SceneDocument} from '@societas/scene-core';
+import type {SceneAsset, SceneDocument} from '@canvas/scene-core';
 export type SceneResourceRef = NonNullable<SceneAsset['blob']>;
 export type ReadSceneResource = (reference: SceneResourceRef) => Promise<Uint8Array>;
 export type StageSceneResource = (request: {asset: SceneAsset; bytes: Uint8Array; sha256: string}) => Promise<SceneResourceRef>;

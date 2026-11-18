@@ -1,4 +1,4 @@
-import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import type { HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 
 export function htmlAppResponse(preset: "web" | "mobile" = "web") {
   return {

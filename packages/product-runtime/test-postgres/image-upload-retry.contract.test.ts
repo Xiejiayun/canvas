@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import { test } from "node:test";
 import { Pool } from "pg";
 
-import { createPgSqlClient, migratePostgresPersistence, PostgresImageArtifactStore } from "@societas/persistence-postgres";
+import { createPgSqlClient, migratePostgresPersistence, PostgresImageArtifactStore } from "@canvas/persistence-postgres";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { createImageAssetHandler, type ImageAssetHandlerResponse } from "../src/image-asset-handler.js";
 

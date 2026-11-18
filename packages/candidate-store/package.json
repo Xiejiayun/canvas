@@ -1,5 +1,5 @@
 {
-  "name": "@societas/candidate-store",
+  "name": "@canvas/candidate-store",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/agent-contracts": "workspace:*",
-    "@societas/board-schema": "workspace:*"
+    "@canvas/agent-contracts": "workspace:*",
+    "@canvas/board-schema": "workspace:*"
   }
 }

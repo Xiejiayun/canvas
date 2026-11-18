@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { GenerationInteraction } from "@societas/product-runtime/generation-interaction";
+import type { GenerationInteraction } from "@canvas/product-runtime/generation-interaction";
 import type { GenerationProgressUpdate } from "./model";
 import { createHttpProductAdapter } from "./product-adapter";
 import { createGenerationSubmissionRecovery, prepareGenerationSubmission, readGenerationSubmissionRequest, type GenerationSubmissionOutcome, type RetainedGenerationRequest } from "./generation-submission-recovery";

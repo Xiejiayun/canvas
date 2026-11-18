@@ -1,4 +1,4 @@
-import type { ArtifactResourceRef } from '@societas/blob-store-contracts';
+import type { ArtifactResourceRef } from '@canvas/blob-store-contracts';
 import { matrixTransform } from './math.js';
 import { identityTransform, newId, SCENE_LIMITS, SceneError, type GlbMetadata, type GlbNodeMetadata, type SceneAsset, type SceneDocument, type SceneNode, type SceneOperation, type Transform, type Vec3 } from './types.js';
 import { validateDocument, validateTransform, valuesEqual } from './document.js';

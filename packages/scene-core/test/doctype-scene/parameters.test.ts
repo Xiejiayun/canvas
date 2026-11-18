@@ -9,7 +9,7 @@ import {
   SCENE_PARAMETER_LIMITS, sceneLocationSchema, sceneSnapshotSchema, SceneError, SceneHistory, snapshotFromValue,
   validateDocument, validateOperations, validatePrototypeOperations, validateSchema, verifyDocumentAssets,
   type LengthParameter, type ParameterExpression, type ParametricBoxNode, type PrototypeDocument, type SceneDocument, type SceneOperation,
-} from '@societas/scene-core';
+} from '@canvas/scene-core';
 import { triangleFixture } from '../glb-fixtures.js';
 
 const id = (number: number): string => `60000000-0000-4000-8000-${String(number).padStart(12, '0')}`;

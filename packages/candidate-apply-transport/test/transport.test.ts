@@ -5,7 +5,7 @@ import {
   type ApplyResult,
   type CandidateApplyAtomicDeps,
   type CandidateApplyAtomicPort,
-} from "@societas/candidate-apply";
+} from "@canvas/candidate-apply";
 import {
   CandidateApplyTrustedActorError,
   canonicalCandidateApplyRequestHash,

@@ -22,7 +22,7 @@ writeFileSync(resolve(root, 'src/builtin-font-coverage.json'), JSON.stringify(co
 writeFileSync(resolve(root, 'provenance/font-coverage.json'), JSON.stringify({ generator: 'fontkit@2.0.4', fonts: identities }, null, 2) + '\n');
 const urls = new Map(), declarations = [];
 const assetUrl = file => {
-  if (!urls.has(file)) { const variable = `asset${urls.size}`; urls.set(file, variable); declarations.push(`import ${variable} from '@societas/poster-core/assets/${file}?url';`); }
+  if (!urls.has(file)) { const variable = `asset${urls.size}`; urls.set(file, variable); declarations.push(`import ${variable} from '@canvas/poster-core/assets/${file}?url';`); }
   return urls.get(file);
 };
 const fontRows = identities.map(record => `${JSON.stringify(record.id)}: {url: ${assetUrl(`fonts/${record.file}`)}, byteLength: ${record.byteLength}, sha256: '${record.sha256}'}`);

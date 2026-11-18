@@ -1,5 +1,5 @@
-import type { ID, Precondition } from "@societas/board-schema";
-import { reject } from "@societas/operations";
+import type { ID, Precondition } from "@canvas/board-schema";
+import { reject } from "@canvas/operations";
 
 export interface TrustedPreconditionState {
   entityType: "artifact" | "context" | "designSystem";

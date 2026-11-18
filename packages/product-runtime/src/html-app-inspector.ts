@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-import { parseHtmlAppInspection, parseHtmlAppInspectionRequest, type HtmlAppInspection, type HtmlAppInspectionProbe } from "@societas/browser-protocol";
+import { parseHtmlAppInspection, parseHtmlAppInspectionRequest, type HtmlAppInspection, type HtmlAppInspectionProbe } from "@canvas/browser-protocol";
 
-export type { HtmlAppInspection, HtmlAppInspectionProbe } from "@societas/browser-protocol";
+export type { HtmlAppInspection, HtmlAppInspectionProbe } from "@canvas/browser-protocol";
 
 export interface HtmlAppInspector {
   inspect(input: {

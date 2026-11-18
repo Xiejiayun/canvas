@@ -14,8 +14,8 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@societas/agent-contracts": ["../agent-contracts/src/index.ts"],
-      "@societas/board-schema": ["../board-schema/src/index.ts"]
+      "@canvas/agent-contracts": ["../agent-contracts/src/index.ts"],
+      "@canvas/board-schema": ["../board-schema/src/index.ts"]
     }
   },
   "include": ["src", "test"]

@@ -1,4 +1,4 @@
-import { exportSceneStl, validateDocument, verifyAssetBytes, type MeshExportReport, type SceneDocument } from '@societas/scene-core';
+import { exportSceneStl, validateDocument, verifyAssetBytes, type MeshExportReport, type SceneDocument } from '@canvas/scene-core';
 import { SceneViewport } from './viewport.js';
 import type { ReadSceneResource } from './host.js';
 

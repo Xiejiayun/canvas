@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { createEmptyDocument } from "@societas/scene-core";
+import { createEmptyDocument } from "@canvas/scene-core";
 import { parseArtifactDraftCheckpoint, parseArtifactResourceBindings, parseArtifactResourceContext, parseArtifactResourceUpload } from "../src/index.js";
 const bytes = Buffer.from([1, 2, 3]);
 const resource = { kind: "canvas-resource", hash: `sha256:${createHash("sha256").update(bytes).digest("hex")}`, mediaType: "image/png", sizeBytes: bytes.length };

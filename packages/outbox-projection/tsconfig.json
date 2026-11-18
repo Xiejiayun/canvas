@@ -14,10 +14,10 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@societas/board-read-model": ["../board-read-model/src/index.ts"],
-      "@societas/board-schema": ["../board-schema/src/index.ts"],
-      "@societas/operations": ["../operations/src/index.ts"],
-      "@societas/persistence-ports": ["../persistence-ports/src/index.ts"]
+      "@canvas/board-read-model": ["../board-read-model/src/index.ts"],
+      "@canvas/board-schema": ["../board-schema/src/index.ts"],
+      "@canvas/operations": ["../operations/src/index.ts"],
+      "@canvas/persistence-ports": ["../persistence-ports/src/index.ts"]
     }
   },
   "include": ["src", "test"]

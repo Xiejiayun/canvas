@@ -6,7 +6,7 @@ import type {
   BoardOperation,
   BoardTransaction,
   NewElementInput,
-} from "@societas/board-schema";
+} from "@canvas/board-schema";
 import {
   CommandRejected,
   assertInverseEligible,

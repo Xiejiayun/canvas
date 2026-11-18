@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 
-import type { WorkflowJsonValue } from "@societas/workflow-graph";
+import type { WorkflowJsonValue } from "@canvas/workflow-graph";
 
 export interface WorkflowResearchInput {
   query: string;

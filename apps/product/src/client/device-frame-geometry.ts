@@ -1,4 +1,4 @@
-import { getDeviceFrame } from "@societas/prototype-artifacts";
+import { getDeviceFrame } from "@canvas/prototype-artifacts";
 import type { Size } from "./model";
 
 export function deviceFrameInsets(id: string | undefined): { top: number; right: number; bottom: number; left: number } {

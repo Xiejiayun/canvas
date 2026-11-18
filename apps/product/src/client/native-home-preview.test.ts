@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
+import type { ArtifactResourceRef } from "@canvas/blob-store-contracts";
 import type { LocalArtifactStorageApi } from "../../../desktop/src/shared/artifact-storage";
 import { createHomeNativeThumbnailResolver } from "./native-home-preview";
 import { nativeThumbnailKey } from "./native-thumbnail-cache";

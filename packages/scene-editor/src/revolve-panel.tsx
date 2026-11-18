@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { evaluateLengthExpression, evaluateSceneGeometry, identityTransform, newId, parseParameterExpression, valuesEqual, type RevolveDocument, type ConstraintDocument, type BooleanDocument, type ComponentDocument, type AssemblyDocument, type MechanismDocument, type SpaceDocument, type RevolveNode, type SketchPoint, type SketchPrimitive } from '@societas/scene-core';
+import { evaluateLengthExpression, evaluateSceneGeometry, identityTransform, newId, parseParameterExpression, valuesEqual, type RevolveDocument, type ConstraintDocument, type BooleanDocument, type ComponentDocument, type AssemblyDocument, type MechanismDocument, type SpaceDocument, type RevolveNode, type SketchPoint, type SketchPrimitive } from '@canvas/scene-core';
 import type { SceneSession } from './session.js';
 import { usePendingForm } from './pending-form.js';
 

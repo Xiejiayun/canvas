@@ -1,14 +1,14 @@
-import type { ID } from "@societas/board-schema";
+import type { ID } from "@canvas/board-schema";
 import type {
   BoardReadModel,
   ProjectBoardReadModelOptions,
-} from "@societas/outbox-projection";
+} from "@canvas/outbox-projection";
 import type {
   OutboxRelayPort,
   RetryContext,
-} from "@societas/outbox-relay";
-import type { OutboxEvent } from "@societas/persistence-ports";
-import type { UndoLineageStore } from "@societas/undo-lineage-store";
+} from "@canvas/outbox-relay";
+import type { OutboxEvent } from "@canvas/persistence-ports";
+import type { UndoLineageStore } from "@canvas/undo-lineage-store";
 
 export interface OutboxRelayProjectionPumpOptions {
   port: OutboxRelayPort;

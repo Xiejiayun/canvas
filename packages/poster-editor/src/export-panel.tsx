@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import type { PosterDraftScene } from '@societas/poster-core';
+import type { PosterDraftScene } from '@canvas/poster-core';
 import { resolvePageSelection } from './export-options.js';
 import { PdfPrintSettingsFields } from './pdf-print-settings-fields.js';
 import { normalizePdfSettings, pagePrintGeometry, type PdfPrintSettings } from './print-settings.js';

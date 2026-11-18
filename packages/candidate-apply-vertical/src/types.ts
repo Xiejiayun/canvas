@@ -2,7 +2,7 @@ import type {
   ApplyResult,
   CandidateApplyAtomicDeps,
   CandidateApplyAtomicPort,
-} from "@societas/candidate-apply";
+} from "@canvas/candidate-apply";
 
 export interface CandidateApplyVerticalPorts {
   atomicApply: CandidateApplyAtomicPort;

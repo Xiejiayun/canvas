@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { ProjectContextRevision } from "@societas/project-context";
+import type { ProjectContextRevision } from "@canvas/project-context";
 
 import {
   createPgSqlClient,

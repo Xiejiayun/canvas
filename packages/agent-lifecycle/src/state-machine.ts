@@ -23,8 +23,8 @@
 //   failed | timed_out → queued  (retry; ONLY to exactly next attempt number)
 // Every other edge is rejected as `invalid_transition`.
 
-import type { ISODateTime } from "@societas/board-schema";
-import type { AgentAttempt } from "@societas/agent-contracts";
+import type { ISODateTime } from "@canvas/board-schema";
+import type { AgentAttempt } from "@canvas/agent-contracts";
 import type {
   AgentTaskStatus,
   AttemptLease,

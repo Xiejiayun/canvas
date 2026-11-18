@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   assertArtifactClientCanWrite, collectArtifactResourceRefs, parseArtifactDraftCheckpoint, validateEditableArtifactDocument,
   type ArtifactDraftCheckpointResult, type ArtifactDraftRead, type NativeArtifactDocument,
-} from "@societas/editable-artifact-contracts";
+} from "@canvas/editable-artifact-contracts";
 import {
   ARTIFACT_DRAFT_LIFETIME_MS, ArtifactResourceStoreError, PostgresArtifactResourceStore,
   artifactResourceConflict, artifactResourceFromRow, artifactResourceTimestamp,

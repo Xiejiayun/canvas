@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { Model3DElement, PosterElement } from "@societas/board-schema";
+import type { Model3DElement, PosterElement } from "@canvas/board-schema";
 import {
   admitNativeArtifactResources, collectArtifactResourceRefs, parseArtifactPlacementMutation, validatePosterResourceOriginSources,
   type ArtifactLibraryItem, type ArtifactLibraryPage, type ArtifactLibraryPageRequest,
@@ -8,8 +8,8 @@ import {
   type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceBinding,
   type EditableArtifactDocument, type EditableArtifactRecord, type EditableArtifactRevisionRecord,
   type NativeArtifactDocument, type NewPlacement,
-} from "@societas/editable-artifact-contracts";
-import type { PosterContentAdmission } from "@societas/poster-core";
+} from "@canvas/editable-artifact-contracts";
+import type { PosterContentAdmission } from "@canvas/poster-core";
 import type { LocalResourceBinding } from "../shared/artifact-storage.js";
 import type { WorkspaceSnapshotRecord } from "./local-session-store.js";
 import { LocalArtifactResources } from "./local-artifact-resources.js";

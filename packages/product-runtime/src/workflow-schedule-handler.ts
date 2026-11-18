@@ -8,11 +8,11 @@ import {
   type WorkflowScheduleCadence,
   type WorkflowSchedulePolicy,
   type WorkflowScheduleTrigger,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 import {
   assertWorkflowGraphRunnable,
   type WorkflowGraphDocument,
-} from "@societas/workflow-graph";
+} from "@canvas/workflow-graph";
 
 import type { ProductRequestIdentity } from "./google-auth-store.js";
 import type { ProjectAccess } from "./project-access.js";

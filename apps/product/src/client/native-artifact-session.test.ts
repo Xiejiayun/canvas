@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { applyOperations, createAssetImport, createEmptyDocument } from "@societas/scene-core";
+import { applyOperations, createAssetImport, createEmptyDocument } from "@canvas/scene-core";
 import { triangleFixture } from "../../../../packages/scene-core/test/glb-fixtures";
-import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, SceneArtifactDocument } from "@societas/editable-artifact-contracts";
+import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, SceneArtifactDocument } from "@canvas/editable-artifact-contracts";
 import { NativeArtifactSession, StaleNativeSessionError } from "./native-artifact-session";
 import type { NativeArtifactPort } from "./native-artifact-api";
 import { nativeDraftKey, type NativeDraftRecord, type NativeDraftScope, type NativeDraftStore } from "./native-artifact-drafts";

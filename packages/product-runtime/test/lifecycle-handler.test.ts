@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { AgentLifecycleRejected, type DurableTaskAttempt } from "@societas/agent-lifecycle";
+import { AgentLifecycleRejected, type DurableTaskAttempt } from "@canvas/agent-lifecycle";
 import type {
   AgentLifecycleTransportFacade,
   CancelTaskCommand,
   CreateQueuedTaskCommand,
   RetryTaskCommand,
-} from "@societas/agent-lifecycle-transport";
+} from "@canvas/agent-lifecycle-transport";
 
 import {
   createPostgresLifecycleHandler,

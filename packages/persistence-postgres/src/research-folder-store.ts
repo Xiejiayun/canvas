@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { validateResearchFolderRecord, type ResearchFolder, type ResearchFolderRecord, type ResearchFolderRevision } from "@societas/research-sources";
+import { validateResearchFolderRecord, type ResearchFolder, type ResearchFolderRecord, type ResearchFolderRevision } from "@canvas/research-sources";
 import { int8ToSafeNumber } from "./codec.js";
 import type { SqlClient, SqlExecutor, SqlRow } from "./sql-client.js";
 

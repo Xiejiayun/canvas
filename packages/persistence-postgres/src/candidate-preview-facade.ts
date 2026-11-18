@@ -1,9 +1,9 @@
-import type { CandidateRevision, CandidateSet } from "@societas/agent-contracts";
-import { buildBoardReadModel } from "@societas/board-read-model";
+import type { CandidateRevision, CandidateSet } from "@canvas/agent-contracts";
+import { buildBoardReadModel } from "@canvas/board-read-model";
 import {
   buildRebasePreview,
   type RebasePreview,
-} from "@societas/candidate-rebase-preview";
+} from "@canvas/candidate-rebase-preview";
 
 import { PostgresPersistenceAdapter } from "./adapter.js";
 import {

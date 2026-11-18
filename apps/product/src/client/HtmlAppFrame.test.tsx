@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import type { HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 import { HtmlAppFrame } from "./HtmlAppFrame";
 import { htmlAppFrameState } from "./html-app-frame-state";
 

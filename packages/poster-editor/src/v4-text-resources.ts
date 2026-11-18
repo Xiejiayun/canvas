@@ -1,7 +1,7 @@
 import { readBuiltinRuntime } from './builtin-assets.js';
-import { assertPosterScene, clonePoster, type DraftFontSource, type LocalAssetBytes, type PosterDraftScene, type PosterSnapshot, type TextLayout } from '@societas/poster-core';
-import { createTextEngine } from '@societas/poster-core/text-layout';
-import manifest from '@societas/poster-core/assets/text-runtime/manifest.json' with { type: 'json' };
+import { assertPosterScene, clonePoster, type DraftFontSource, type LocalAssetBytes, type PosterDraftScene, type PosterSnapshot, type TextLayout } from '@canvas/poster-core';
+import { createTextEngine } from '@canvas/poster-core/text-layout';
+import manifest from '@canvas/poster-core/assets/text-runtime/manifest.json' with { type: 'json' };
 import { readBuiltinFontBytes, visiblePageElements } from './font-resources.js';
 
 type Engine=Awaited<ReturnType<typeof createTextEngine>>;

@@ -1,5 +1,5 @@
 {
-  "name": "@societas/presence-projection",
+  "name": "@canvas/presence-projection",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,6 +13,6 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/persistence-ports": "workspace:*"
+    "@canvas/persistence-ports": "workspace:*"
   }
 }

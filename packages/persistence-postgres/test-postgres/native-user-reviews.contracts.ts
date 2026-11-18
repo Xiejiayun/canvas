@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { createEmptyDocument } from "@societas/scene-core";
-import { generateDemoHtmlPrototype } from "@societas/prototype-artifacts";
-import { ARTIFACT_CLIENT_CAPABILITIES, admitNativeArtifactResources, type NativeUserReviewRequest } from "@societas/editable-artifact-contracts";
+import { createEmptyDocument } from "@canvas/scene-core";
+import { generateDemoHtmlPrototype } from "@canvas/prototype-artifacts";
+import { ARTIFACT_CLIENT_CAPABILITIES, admitNativeArtifactResources, type NativeUserReviewRequest } from "@canvas/editable-artifact-contracts";
 import { createPgSqlClient, migratePostgresPersistence, PostgresArtifactMutationFacade, PostgresAppUserReviewStore, PostgresNativeUserReviewStore, PostgresPrototypeArtifactStore, placementContentHash } from "../src/index.js";
 import { boardDocument } from "./fixtures.js";
 import type { PostgresContractHarness, TestDatabase } from "./harness.js";

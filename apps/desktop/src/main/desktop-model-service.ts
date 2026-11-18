@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { isDiagramType, parseHtmlAppPurpose, type DemoGenerationKind } from "@societas/prototype-artifacts";
-import { parseArtifactEditInput, type ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
-import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
-import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
-import { generateRequestedArtifact, parseAccountGenerationBinding, type AccountGenerationBinding, type HtmlAppInspector, type NativeGenerationInput } from "@societas/product-runtime";
-import { parsePrototypeGenerationImages, parsePrototypeGenerationImageReferences, type PrototypeGenerationImage, type PrototypeGenerationImageReference } from "@societas/product-runtime/generation-images";
-import { collectArtifactResourceRefs, readArtifactDocument } from "@societas/editable-artifact-contracts";
-import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
+import { isDiagramType, parseHtmlAppPurpose, type DemoGenerationKind } from "@canvas/prototype-artifacts";
+import { parseArtifactEditInput, type ArtifactEditInput } from "@canvas/product-runtime/artifact-edit-input";
+import type { GenerationInteraction, GenerationInteractionResponse } from "@canvas/product-runtime/generation-interaction";
+import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProgress } from "@canvas/product-runtime/prototype-generation-provider";
+import { generateRequestedArtifact, parseAccountGenerationBinding, type AccountGenerationBinding, type HtmlAppInspector, type NativeGenerationInput } from "@canvas/product-runtime";
+import { parsePrototypeGenerationImages, parsePrototypeGenerationImageReferences, type PrototypeGenerationImage, type PrototypeGenerationImageReference } from "@canvas/product-runtime/generation-images";
+import { collectArtifactResourceRefs, readArtifactDocument } from "@canvas/editable-artifact-contracts";
+import type { ArtifactResourceRef } from "@canvas/blob-store-contracts";
 import type { LocalGeneratedArtifactResources } from "../shared/artifact-storage.js";
 import type { LocalSessionStore } from "./local-session-store.js";
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { BlobStoreValidationError } from "@societas/blob-store-contracts";
+import { BlobStoreValidationError } from "@canvas/blob-store-contracts";
 import { PostgresA26BlobStore, type SqlClient, type SqlExecutor, type SqlResult } from "../src/index.js";
 
 function result(rows: Record<string, unknown>[] = [], rowCount = rows.length): SqlResult {

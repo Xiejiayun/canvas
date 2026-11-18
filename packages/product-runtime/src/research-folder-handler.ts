@@ -1,5 +1,5 @@
-import type { ResearchFolderRecord, ResearchSourceRecord } from "@societas/research-sources";
-import { ResearchFolderStoreError, type CreateResearchFolderInput } from "@societas/persistence-postgres";
+import type { ResearchFolderRecord, ResearchSourceRecord } from "@canvas/research-sources";
+import { ResearchFolderStoreError, type CreateResearchFolderInput } from "@canvas/persistence-postgres";
 
 type Response = { statusCode: number; body: unknown };
 

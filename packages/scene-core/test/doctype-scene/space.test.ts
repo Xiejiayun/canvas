@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { resourceFixture, isResourceFixture } from '../resource-fixture.js';
-import * as core from '@societas/scene-core';
+import * as core from '@canvas/scene-core';
 import {
   analyzeInterference, applyOperations, cloneDocument, compileClearanceZone, compileRoom, compileWorkstations,
   createAssetImport, createEmptyAssemblyDocument, createEmptyBooleanDocument, createEmptyComponentDocument,
@@ -12,7 +12,7 @@ import {
   readSceneLocation, SCENE_NODE_LOCATION, SceneError, SceneHistory, validateDocument, validateSpaceOperations, worldMatrix,
   type OrthographicSavedView, type ParameterExpression, type SceneNode, type SceneDocument, type SceneOperation,
   type SpaceCompilation, type SpaceDocument, type Vec3,
-} from '@societas/scene-core';
+} from '@canvas/scene-core';
 import { assemblyFixture, assemblyIds } from './assembly-fixtures.js';
 import { mechanismFixture, mechanismIds, radians } from './mechanism-fixtures.js';
 import { triangleFixture } from '../glb-fixtures.js';

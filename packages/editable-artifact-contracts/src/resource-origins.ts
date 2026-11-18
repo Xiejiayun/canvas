@@ -1,5 +1,5 @@
-import type { PosterContent } from "@societas/poster-core";
-import { createEmptySpaceDocument, validateDocument, type Environment, type AnySavedView } from "@societas/scene-core";
+import type { PosterContent } from "@canvas/poster-core";
+import { createEmptySpaceDocument, validateDocument, type Environment, type AnySavedView } from "@canvas/scene-core";
 import type { EditableArtifactRevisionRecord, PosterArtifactDocument } from "./contracts.js";
 import { ArtifactValidationError, plainRecord } from "./registry.js";
 

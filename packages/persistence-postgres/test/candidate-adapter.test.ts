@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CandidateStoreRejected, type CandidateRevisionDraft } from "@societas/candidate-store";
+import { CandidateStoreRejected, type CandidateRevisionDraft } from "@canvas/candidate-store";
 
 import {
   PostgresCandidateStore,

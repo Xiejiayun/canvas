@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createEmptyDocument } from "@societas/scene-core";
-import { initialPosterScene } from "@societas/poster-core";
-import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, EditableArtifactRevisionRecord, PosterArtifactDocument } from "@societas/editable-artifact-contracts";
+import { createEmptyDocument } from "@canvas/scene-core";
+import { initialPosterScene } from "@canvas/poster-core";
+import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, EditableArtifactRevisionRecord, PosterArtifactDocument } from "@canvas/editable-artifact-contracts";
 import type { NativeArtifactPort } from "./native-artifact-api";
 import { createSceneToPosterAttempt } from "./scene-to-poster";
 import { NativeArtifactSession } from "./native-artifact-session";
 
 const render = vi.hoisted(() => vi.fn());
-vi.mock("@societas/scene-editor", () => ({ renderSceneSnapshot: render }));
+vi.mock("@canvas/scene-editor", () => ({ renderSceneSnapshot: render }));
 const now = "2026-10-30T00:00:00.000Z";
 const png = new Uint8Array(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAmElEQVR4nO3QMREAIBDAsDeEIZTgHmRkoEP2Xmftc382OkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAO0Bok3h0p/m5GwAAAAASUVORK5CYII=", "base64"));
 function source(): EditableArtifactRevisionRecord { return { artifactId: "scene", revisionId: "scene-r1", projectId: "project", revisionNumber: 1, status: "kept", contentHash: "hash", createdBy: "actor", createdAt: now,

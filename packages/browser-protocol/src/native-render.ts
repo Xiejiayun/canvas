@@ -1,7 +1,7 @@
 import {
   NATIVE_EXPORT_MAX_OUTPUT_BYTES, canonicalNativeExportJson, parseNativeExportSelection, parseMeshExportReport,
   type NativeExportSelection, type MeshExportReport,
-} from "@societas/editable-artifact-contracts/native-exports";
+} from "@canvas/editable-artifact-contracts/native-exports";
 
 export const NATIVE_RENDER_MAX_BODY_BYTES = 20 * 1024 * 1024;
 export const NATIVE_RENDER_MAX_DOCUMENT_BYTES = 1024 * 1024;

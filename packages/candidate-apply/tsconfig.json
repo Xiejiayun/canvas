@@ -14,11 +14,11 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@societas/agent-contracts": ["../agent-contracts/src/index.ts"],
-      "@societas/board-schema": ["../board-schema/src/index.ts"],
-      "@societas/board-service": ["../board-service/src/index.ts"],
-      "@societas/candidate-conflict": ["../candidate-conflict/src/index.ts"],
-      "@societas/candidate-store": ["../candidate-store/src/index.ts"]
+      "@canvas/agent-contracts": ["../agent-contracts/src/index.ts"],
+      "@canvas/board-schema": ["../board-schema/src/index.ts"],
+      "@canvas/board-service": ["../board-service/src/index.ts"],
+      "@canvas/candidate-conflict": ["../candidate-conflict/src/index.ts"],
+      "@canvas/candidate-store": ["../candidate-store/src/index.ts"]
     }
   },
   "include": ["src", "test"]

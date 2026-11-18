@@ -1,4 +1,4 @@
-import { validateArtifactResourceRef } from '@societas/blob-store-contracts';
+import { validateArtifactResourceRef } from '@canvas/blob-store-contracts';
 import { decodeSceneValue, encodeSceneValue, SCENE_SNAPSHOT_FORMAT } from './codec.js';
 import { sceneDocumentSchema, sceneSnapshotSchema, prototypeSnapshotSchema, sketchSnapshotSchema, revolveSnapshotSchema, constraintSnapshotSchema, booleanSnapshotSchema, componentSnapshotSchema, assemblySnapshotSchema, mechanismSnapshotSchema, spaceSnapshotSchema, validateSchema, type Schema } from './schema.js';
 import { componentTriangleCount } from './components.js';

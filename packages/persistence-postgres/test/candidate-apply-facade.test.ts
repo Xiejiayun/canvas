@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { CandidateRevisionDraft } from "@societas/candidate-store";
+import type { CandidateRevisionDraft } from "@canvas/candidate-store";
 import type {
   ApplyResult,
   CandidateApplyAtomicDeps,
-} from "@societas/candidate-apply";
-import { CandidateApplyRejected } from "@societas/candidate-apply";
+} from "@canvas/candidate-apply";
+import { CandidateApplyRejected } from "@canvas/candidate-apply";
 
 import {
   PostgresCandidateApplyFacade,

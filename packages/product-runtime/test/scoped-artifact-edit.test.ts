@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createUiReferencePrototype, evaluateUiPrototype, renderUiPrototypeHtml, validatePrototypeArtifactDocument, type DiagramPrototypeDocument, type UiPrototypeDocument } from "@societas/prototype-artifacts";
+import { createUiReferencePrototype, evaluateUiPrototype, renderUiPrototypeHtml, validatePrototypeArtifactDocument, type DiagramPrototypeDocument, type UiPrototypeDocument } from "@canvas/prototype-artifacts";
 import { PERSISTED_ARTIFACT_EDIT_SCHEMA, validateScopedArtifactEdit } from "../src/scoped-artifact-edit.js";
 import { AccountPrototypeSemanticEditProvider } from "../src/account-prototype-semantic-edit-provider.js";
 

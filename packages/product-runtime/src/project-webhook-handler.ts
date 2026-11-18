@@ -5,7 +5,7 @@ import {
   type ProjectWebhookDelivery,
   type ProjectWebhookEventType,
   type ProjectWebhookSubscription,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 

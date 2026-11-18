@@ -17,7 +17,7 @@ operations, history, import verification, native archives and replay proof while
 introducing explicit Canvas draft recovery. React/CSS/keyboard/resize lifecycle
 belongs to the embedded container. Asynchronous viewport exports retain source
 resources until completion. The canonical document/GLB/archive core is reused
-from `@societas/scene-core`, not copied again. No source-repository runtime path,
+from `@canvas/scene-core`, not copied again. No source-repository runtime path,
 UniDocs View host, Operator runtime or second version service is introduced.
 
 Canvas accepts the versioned domain in one Scene resource type. Explicit v10

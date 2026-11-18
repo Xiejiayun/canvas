@@ -144,7 +144,7 @@ after restart. Only recognized fields for the matching Scene export are stored:
 no document content, stack traces, driver strings, or arbitrary renderer details.
 Existing failure status and explicit retry behavior are unchanged.
 
-The Product gate `pnpm --filter @societas/product test:native-lifecycle` exercises
+The Product gate `pnpm --filter @canvas/product test:native-lifecycle` exercises
 twenty real compiled Scene editor open/draw/close cycles, checks that every GPU
 context is lost on disposal, and verifies a 540px compact save/reopen/read-only
 flow. It writes hosted-runner frame intervals and screenshots to

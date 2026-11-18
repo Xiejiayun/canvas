@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GitHubCopilotConnectionService, GitHubCopilotOAuthError, type GitHubCopilotConnectionStorePort, type GitHubCopilotIntegration, type PublicGitHubCopilotConnection } from "@societas/product-runtime";
+import { GitHubCopilotConnectionService, GitHubCopilotOAuthError, type GitHubCopilotConnectionStorePort, type GitHubCopilotIntegration, type PublicGitHubCopilotConnection } from "@canvas/product-runtime";
 
 import { createProductServer, type ProductHttpBoundaryOptions, type ProductServerOptions } from "./app";
 import type { ProductAuthService, ProductRequestIdentity } from "./google-auth";

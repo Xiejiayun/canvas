@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { checkPosterDocument, type LocalAssetBytes, type PosterDraftScene } from '@societas/poster-core';
+import { checkPosterDocument, type LocalAssetBytes, type PosterDraftScene } from '@canvas/poster-core';
 import { acquirePageResources, browserTextDiagnostics } from './render.js';
 import { preparePageFonts } from './font-resources.js';
 import './design-check.css';

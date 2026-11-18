@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { expect, it } from "vitest";
-import { applyNativeArtifactEditOperations } from "@societas/editable-artifact-contracts";
+import { applyNativeArtifactEditOperations } from "@canvas/editable-artifact-contracts";
 import { nativeVariantSource } from "../../../../scripts/test-support/native-variant-source";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createEmptyDocument, createEmptySpaceDocument } from "@societas/scene-core";
-import { initialPosterScene } from "@societas/poster-core";
-import { NativeExportValidationError, type NativeArtifactDocument, type NativeExportJob } from "@societas/editable-artifact-contracts";
-import { WorkflowBlockExecutionError, type WorkflowBlockExecutionInput } from "@societas/workflow-graph";
+import { createEmptyDocument, createEmptySpaceDocument } from "@canvas/scene-core";
+import { initialPosterScene } from "@canvas/poster-core";
+import { NativeExportValidationError, type NativeArtifactDocument, type NativeExportJob } from "@canvas/editable-artifact-contracts";
+import { WorkflowBlockExecutionError, type WorkflowBlockExecutionInput } from "@canvas/workflow-graph";
 import { executeNativeWorkflowExport, type NativeWorkflowExportPorts } from "../src/workflow-native-export.js";
 import {
   ProductWorkflowBlockExecutor, deterministicWorkflowResearchProvider, deterministicWorkflowListProvider,

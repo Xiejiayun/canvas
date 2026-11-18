@@ -1,5 +1,5 @@
-import type { BoardTransaction, ID, ISODateTime } from "@societas/board-schema";
-import { rejectPersistence } from "@societas/persistence-ports";
+import type { BoardTransaction, ID, ISODateTime } from "@canvas/board-schema";
+import { rejectPersistence } from "@canvas/persistence-ports";
 import type {
   BoardSnapshotRecord,
   CommitBoardTransactionInput,
@@ -8,7 +8,7 @@ import type {
   OutboxEvent,
   OutboxEventDraft,
   PersistencePort,
-} from "@societas/persistence-ports";
+} from "@canvas/persistence-ports";
 
 import {
   assertJsonCompatible,

@@ -1,7 +1,7 @@
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { resourceFixture } from '../resource-fixture.js';
-import { applyOperations, createAssetImport, createEmptyDocument, decodeSnapshot, encodeSnapshot, inspectGlb, parseGlb, verifyAssetBytes } from '@societas/scene-core';
+import { applyOperations, createAssetImport, createEmptyDocument, decodeSnapshot, encodeSnapshot, inspectGlb, parseGlb, verifyAssetBytes } from '@canvas/scene-core';
 import { compileQualityAsset, QUALITY_ASSET_LIMITS, QUALITY_OBJECT_SCHEMA, type QualityGeometry, type QualityObjectRecipe } from '../../src/quality-assets.js';
 import { validateSchema } from '../../src/schema.js';
 

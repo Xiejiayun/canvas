@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Matrix4, Quaternion, Vector3 } from 'three';
-import { createEmptyDocument, encodeSnapshot, exportSceneStl, identityTransform, prepareSceneGlb, SceneError, type Geometry, type SceneDocument, type SceneNode, type Transform, type Vec3 } from '@societas/scene-core';
+import { createEmptyDocument, encodeSnapshot, exportSceneStl, identityTransform, prepareSceneGlb, SceneError, type Geometry, type SceneDocument, type SceneNode, type Transform, type Vec3 } from '@canvas/scene-core';
 import * as documents from '../../src/document.js';
 import { auditGlbPlacement } from '../../src/mesh-export-audit.js';
 import { MeshExportBudget } from '../../src/mesh-export-budget.js';

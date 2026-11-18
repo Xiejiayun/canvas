@@ -1,4 +1,4 @@
-import type { ID, ISODateTime } from "@societas/board-schema";
+import type { ID, ISODateTime } from "@canvas/board-schema";
 
 // ---------------------------------------------------------------------------
 // Generation -> AgentRun[] -> Attempt[] -> CandidateSet[]  (Product Contract §5)

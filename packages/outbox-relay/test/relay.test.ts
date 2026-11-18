@@ -4,7 +4,7 @@ import { test } from "node:test";
 import {
   InMemoryPersistenceAdapter,
   type OutboxEventDraft,
-} from "@societas/persistence-ports";
+} from "@canvas/persistence-ports";
 
 import { OutboxRelay, OutboxRelayRejected } from "../src/index.js";
 

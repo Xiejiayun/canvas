@@ -79,7 +79,7 @@ Runtime dependencies keep their respective licenses:
 | `gl-matrix` | 3.4.4 | MIT |
 | `earcut` | 3.0.2 | ISC |
 | `@jscad/modeling` | 2.13.0, patched | MIT |
-| `@societas/blob-store-contracts` | workspace | Canvas repository terms |
+| `@canvas/blob-store-contracts` | workspace | Canvas repository terms |
 
 `LICENSE.earcut` is an unchanged copy of Earcut 3.0.2's package `LICENSE`
 (ISC, Copyright 2024 Mapbox). The complete notice is also a retained

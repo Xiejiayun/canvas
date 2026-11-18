@@ -6,7 +6,7 @@ import {
   type CreateProjectShareLinkInput,
   type ProjectShareLink,
   type RevokeProjectShareLinkInput,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 
 import type { ProductRequestIdentity } from "../src/google-auth-store.js";
 import type { ProjectAccess } from "../src/project-access.js";

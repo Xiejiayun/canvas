@@ -1,5 +1,5 @@
-import type { BoardDocument } from "@societas/board-schema";
-import { PrototypeArtifactValidationError } from "@societas/prototype-artifacts";
+import type { BoardDocument } from "@canvas/board-schema";
+import { PrototypeArtifactValidationError } from "@canvas/prototype-artifacts";
 import { ARTIFACT_METADATA } from "./metadata.js";
 import { ArtifactUpgradeRequiredError, assertArtifactClientCanWrite, validateArtifactClientCapabilities } from "./compatibility.js";
 import type { ArtifactClientCapabilities, EditableArtifactDocument } from "./contracts.js";

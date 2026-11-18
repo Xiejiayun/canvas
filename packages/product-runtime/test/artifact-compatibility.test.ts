@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { BoardDocument, BoardElement } from "@societas/board-schema";
-import { ARTIFACT_CLIENT_CAPABILITIES, type EditableArtifactDocument } from "@societas/editable-artifact-contracts";
-import { initialPosterScene } from "@societas/poster-core";
-import { createEmptyDocument } from "@societas/scene-core";
-import { generateDemoPrototype, generateDemoHtmlPrototype, PrototypeArtifactValidationError } from "@societas/prototype-artifacts";
+import type { BoardDocument, BoardElement } from "@canvas/board-schema";
+import { ARTIFACT_CLIENT_CAPABILITIES, type EditableArtifactDocument } from "@canvas/editable-artifact-contracts";
+import { initialPosterScene } from "@canvas/poster-core";
+import { createEmptyDocument } from "@canvas/scene-core";
+import { generateDemoPrototype, generateDemoHtmlPrototype, PrototypeArtifactValidationError } from "@canvas/prototype-artifacts";
 import {
   ARTIFACT_CAPABILITIES_MAX_BYTES, ArtifactCompatibilityError,
   assertWorkspaceArtifactCompatibility, parseArtifactCapabilitiesHeader,

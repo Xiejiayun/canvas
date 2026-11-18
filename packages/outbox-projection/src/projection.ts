@@ -1,6 +1,6 @@
-import type { BoardTransaction } from "@societas/board-schema";
-import { buildBoardReadModel } from "@societas/board-read-model";
-import type { OutboxEvent } from "@societas/persistence-ports";
+import type { BoardTransaction } from "@canvas/board-schema";
+import { buildBoardReadModel } from "@canvas/board-read-model";
+import type { OutboxEvent } from "@canvas/persistence-ports";
 
 import { rejectOutboxProjection } from "./errors.js";
 import {

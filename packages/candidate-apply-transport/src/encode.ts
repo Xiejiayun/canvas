@@ -1,4 +1,4 @@
-import type { ApplyResult } from "@societas/candidate-apply";
+import type { ApplyResult } from "@canvas/candidate-apply";
 
 import { CandidateApplyTransportRejected } from "./errors.js";
 import type {

@@ -35,6 +35,6 @@ await build({
   outDir: fileURLToPath(new URL("../dist/", import.meta.url)),
   tsconfig: fileURLToPath(new URL("../tsconfig.json", import.meta.url)),
   format: ["esm"], target: "es2023", platform: "neutral", dts: true,
-  external: ["#poster-domain", "@societas/blob-store-contracts", "@societas/poster-core/text-layout"],
+  external: ["#poster-domain", "@canvas/blob-store-contracts", "@canvas/poster-core/text-layout"],
   sourcemap: true, clean: false,
 });

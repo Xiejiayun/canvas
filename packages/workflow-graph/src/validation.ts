@@ -10,8 +10,8 @@ import {
   type WorkflowEdge,
   type WorkflowGraphDocument,
 } from "./contracts.js";
-import { BROWSER_ACTION_TYPES, browserHostnameAllowed } from "@societas/browser-protocol";
-import { parseNativeExportSelection } from "@societas/editable-artifact-contracts/native-exports";
+import { BROWSER_ACTION_TYPES, browserHostnameAllowed } from "@canvas/browser-protocol";
+import { parseNativeExportSelection } from "@canvas/editable-artifact-contracts/native-exports";
 
 export type WorkflowGraphValidationCode =
   | "invalid_type"

@@ -1,10 +1,10 @@
-# `@societas/canvas-sdk`
+# `@canvas/canvas-sdk`
 
-TypeScript client for the authenticated Societas Canvas `/api/v1` surface. It
+TypeScript client for the authenticated Canvas `/api/v1` surface. It
 supports Node.js 18+ and modern browsers with native `fetch`.
 
 ```ts
-import { CanvasClient } from "@societas/canvas-sdk";
+import { CanvasClient } from "@canvas/canvas-sdk";
 
 const canvas = new CanvasClient({
   baseUrl: process.env.CANVAS_BASE_URL!,

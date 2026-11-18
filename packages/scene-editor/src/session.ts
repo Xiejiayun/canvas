@@ -5,7 +5,7 @@ import {
   migrateLegacyToPrototype, migrateToSketch, migrateToRevolve, migrateToConstraint, migrateToBoolean,
   migrateToComponent, migrateToAssembly, migrateToMechanism, migrateToSpace,
   type SceneDocument, type SceneOperation, type NativeArchiveSource,
-} from '@societas/scene-core';
+} from '@canvas/scene-core';
 import type {SceneContext, SceneEditorDraft, SceneEditorHost, SceneResourceRef} from './host.js';
 import {bytesBase64, readEnvelope} from './draft-envelope.js';
 

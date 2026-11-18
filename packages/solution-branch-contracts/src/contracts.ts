@@ -1,4 +1,4 @@
-import type { ID, ISODateTime } from "@societas/board-schema";
+import type { ID, ISODateTime } from "@canvas/board-schema";
 
 export type SolutionBranchStatus = "active" | "discarded";
 
@@ -27,4 +27,4 @@ export interface SolutionBranchHead {
   advancedAt: ISODateTime;
 }
 
-export type { ID, ISODateTime } from "@societas/board-schema";
+export type { ID, ISODateTime } from "@canvas/board-schema";

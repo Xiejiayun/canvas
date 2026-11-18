@@ -1,5 +1,5 @@
-import { applyNativeArtifactEditOperations, parseNativeArtifactEditScope, type NativeArtifactDocument, type NativeArtifactEditScope } from "@societas/editable-artifact-contracts";
-import { SceneBudgetError, SceneError } from "@societas/scene-core";
+import { applyNativeArtifactEditOperations, parseNativeArtifactEditScope, type NativeArtifactDocument, type NativeArtifactEditScope } from "@canvas/editable-artifact-contracts";
+import { SceneBudgetError, SceneError } from "@canvas/scene-core";
 import type { GenerationInteractionHandler } from "./generation-interaction.js";
 import { GenerationFailure, type NativeValidationCode } from "./generation-failure.js";
 import { NATIVE_FACTUAL_FIDELITY_INSTRUCTIONS } from "./native-factual-fidelity.js";

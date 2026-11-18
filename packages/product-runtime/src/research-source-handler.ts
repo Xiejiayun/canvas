@@ -5,7 +5,7 @@ import {
   type ResearchFileMediaType,
   type ResearchSourceRecord,
   type ResearchSourceSearchResult,
-} from "@societas/research-sources";
+} from "@canvas/research-sources";
 import {
   ResearchSourceStoreError,
   researchNoteExcerpt,
@@ -14,7 +14,7 @@ import {
   type IngestResearchWebPageInput,
   type IngestResearchYouTubeTranscriptInput,
   type ResearchSourceContent,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 import { ResearchUrlImportError, SafeHttpResearchUrlImporter, type ResearchUrlImporter } from "./research-url-importer.js";
 import { DirectYouTubeTranscriptImporter, YouTubeTranscriptImportError, type YouTubeTranscriptImporter } from "./youtube-transcript-importer.js";
 

@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { DevicePreviewStage } from "./DeviceFrame";
-import { getHtmlContentTargets, renderHtmlContentEditorHtml, updateHtmlContent, type HtmlContentTarget } from "@societas/prototype-artifacts";
+import { getHtmlContentTargets, renderHtmlContentEditorHtml, updateHtmlContent, type HtmlContentTarget } from "@canvas/prototype-artifacts";
 import type { UiPrototype } from "./model";
 import { prototypeDocumentForContext } from "./product-adapter";
 import { htmlDesignPagePath } from "./html-design-pages";

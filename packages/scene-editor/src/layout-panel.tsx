@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { previewAlignment, previewArray, previewDistribution, selectedRoots } from '@societas/scene-core';
+import { previewAlignment, previewArray, previewDistribution, selectedRoots } from '@canvas/scene-core';
 import type { SceneSession } from './session.js';
 import { gridDisplayStep, type SnapSettings } from './snapping.js';
 import { Numeric } from './number-field.js';

@@ -9,7 +9,7 @@
 // runs; the reducer must NOT silently pass them here, because a caller that hands
 // them to this function would wrongly believe they were validated.
 
-import type { BoardDocument, Precondition } from "@societas/board-schema";
+import type { BoardDocument, Precondition } from "@canvas/board-schema";
 import { reject } from "./errors.js";
 
 // element/board optimistic checks are keyed strictly on the monotonic revision

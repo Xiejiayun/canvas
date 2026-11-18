@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyRequest } from "fastify";
-import { generationFailureDiagnostic, isGenerationFailureCode } from "@societas/product-runtime/generation-failure";
-import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
+import { generationFailureDiagnostic, isGenerationFailureCode } from "@canvas/product-runtime/generation-failure";
+import type { PrototypeGenerationProgress } from "@canvas/product-runtime/prototype-generation-provider";
 import type { ApiHandlerResponse } from "./app.js";
 
 function record(value: unknown): Record<string, unknown> {

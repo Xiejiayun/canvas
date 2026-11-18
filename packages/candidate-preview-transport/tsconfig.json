@@ -14,8 +14,8 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@societas/agent-contracts": ["../agent-contracts/src/index.ts"],
-      "@societas/candidate-rebase-preview": ["../candidate-rebase-preview/src/index.ts"]
+      "@canvas/agent-contracts": ["../agent-contracts/src/index.ts"],
+      "@canvas/candidate-rebase-preview": ["../candidate-rebase-preview/src/index.ts"]
     }
   },
   "include": ["src", "test"]

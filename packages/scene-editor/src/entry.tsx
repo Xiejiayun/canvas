@@ -1,5 +1,5 @@
 import React, {forwardRef, useEffect, useImperativeHandle, useRef, useState} from 'react';
-import {exportNative, exportSceneStl, ownBuffer, SCENE_LIMITS, type MeshExportReport, type SceneDocument} from '@societas/scene-core';
+import {exportNative, exportSceneStl, ownBuffer, SCENE_LIMITS, type MeshExportReport, type SceneDocument} from '@canvas/scene-core';
 import {SceneEditor as Editor} from './editor.js';
 import {SceneSession} from './session.js';
 import {SceneViewport} from './viewport.js';

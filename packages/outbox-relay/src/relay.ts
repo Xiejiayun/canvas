@@ -1,4 +1,4 @@
-import type { OutboxEvent, PersistencePort } from "@societas/persistence-ports";
+import type { OutboxEvent, PersistencePort } from "@canvas/persistence-ports";
 
 import { OutboxRelayRejected } from "./errors.js";
 

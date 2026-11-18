@@ -8,7 +8,7 @@ import {
   UI_PROTOTYPE_RUNTIME_SOURCE,
   type PrototypeArtifactRevisionRecord,
   type UiPrototypeDocument,
-} from "@societas/prototype-artifacts";
+} from "@canvas/prototype-artifacts";
 
 import { UI_DELIVERABLE_PNPM_LOCK } from "./ui-deliverable-lock.js";
 import { deterministicZip } from "./deterministic-zip.js";

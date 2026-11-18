@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { NATIVE_RENDER_MAX_BODY_BYTES, parseNativeRenderRequest, parseNativeRenderResponse, type NativeContentInspection } from "@societas/browser-protocol";
-import { NATIVE_EXPORT_MAX_OUTPUT_BYTES, type NativeExportJob, type NativeExportResult } from "@societas/editable-artifact-contracts";
-import { effectivePageSize, exportNativePoster, hydratePosterContent } from "@societas/poster-core";
-import { validatePosterFontSources } from "@societas/poster-core/node";
-import { exportNative, exportSceneStl } from "@societas/scene-core";
-import { nativeExportHash, type NativeExportSource } from "@societas/persistence-postgres";
+import { NATIVE_RENDER_MAX_BODY_BYTES, parseNativeRenderRequest, parseNativeRenderResponse, type NativeContentInspection } from "@canvas/browser-protocol";
+import { NATIVE_EXPORT_MAX_OUTPUT_BYTES, type NativeExportJob, type NativeExportResult } from "@canvas/editable-artifact-contracts";
+import { effectivePageSize, exportNativePoster, hydratePosterContent } from "@canvas/poster-core";
+import { validatePosterFontSources } from "@canvas/poster-core/node";
+import { exportNative, exportSceneStl } from "@canvas/scene-core";
+import { nativeExportHash, type NativeExportSource } from "@canvas/persistence-postgres";
 
 export interface NativeExportRenderedFile { result: NativeExportResult; bytes: Uint8Array; contentInspection?: NativeContentInspection }
 export interface NativeExportRenderer {

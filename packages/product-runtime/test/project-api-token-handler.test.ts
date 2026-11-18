@@ -5,7 +5,7 @@ import type {
   CreateProjectApiTokenInput,
   ProjectApiToken,
   RevokeProjectApiTokenInput,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 
 import {
   createProjectApiTokenHandler,

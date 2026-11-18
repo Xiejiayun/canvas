@@ -1,5 +1,5 @@
 {
-  "name": "@societas/solution-branch-contracts",
+  "name": "@canvas/solution-branch-contracts",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,6 +13,6 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/board-schema": "workspace:*"
+    "@canvas/board-schema": "workspace:*"
   }
 }

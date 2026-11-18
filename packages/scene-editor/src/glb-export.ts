@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { prepareSceneGlb, type SceneDocument, type MeshExportReport } from '@societas/scene-core';
+import { prepareSceneGlb, type SceneDocument, type MeshExportReport } from '@canvas/scene-core';
 
 /** Work on a private hierarchy; live geometries and materials remain owned by the viewport. */
 export async function exportGlb(document: SceneDocument, root: THREE.Group): Promise<{ bytes: Uint8Array; report: MeshExportReport }> {

@@ -4,7 +4,7 @@ import {
   applyOperations, compileSelectionTransform, compileSelectionTranslation, createEmptyDocument, encodeSnapshot,
   identityTransform, previewSelectionTransform, previewSelectionTranslation, SceneError, SceneHistory, selectedRoots, validateDocument, worldMatrix,
   type SceneDocument, type SceneNode, type Transform, type Vec3,
-} from '@societas/scene-core';
+} from '@canvas/scene-core';
 
 const id = (number: number): string => `10000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
 const parentA = id(1), childA = id(2), grandchild = id(3), parentB = id(4), childB = id(5), missing = id(6);

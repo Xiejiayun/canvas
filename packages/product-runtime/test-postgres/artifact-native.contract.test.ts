@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import { Pool } from "pg";
-import type { BoardDocument, BoardElement } from "@societas/board-schema";
-import { initialPosterScene } from "@societas/poster-core";
-import { createEmptyDocument } from "@societas/scene-core";
-import { ARTIFACT_CLIENT_CAPABILITIES, type ArtifactPlacementMutationResult, type ArtifactLibraryPage, type PosterArtifactDocument } from "@societas/editable-artifact-contracts";
+import type { BoardDocument, BoardElement } from "@canvas/board-schema";
+import { initialPosterScene } from "@canvas/poster-core";
+import { createEmptyDocument } from "@canvas/scene-core";
+import { ARTIFACT_CLIENT_CAPABILITIES, type ArtifactPlacementMutationResult, type ArtifactLibraryPage, type PosterArtifactDocument } from "@canvas/editable-artifact-contracts";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";
 

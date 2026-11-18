@@ -8,7 +8,7 @@ import {
   heartbeat as heartbeatLifecycle,
   reject,
   retry as retryLifecycle,
-} from "@societas/agent-lifecycle";
+} from "@canvas/agent-lifecycle";
 import type {
   CancelInput,
   ClaimInput,
@@ -20,11 +20,11 @@ import type {
   FailInput,
   HeartbeatInput,
   RetryInput,
-} from "@societas/agent-lifecycle";
-import type { AgentAttempt } from "@societas/agent-contracts";
-import { buildJobPresenceEvent } from "@societas/agent-job-presence-emitter";
-import type { IdempotencyRecord, IdempotencyScope, OutboxEventDraft } from "@societas/persistence-ports";
-import type { CandidateRevisionDraft } from "@societas/candidate-store";
+} from "@canvas/agent-lifecycle";
+import type { AgentAttempt } from "@canvas/agent-contracts";
+import { buildJobPresenceEvent } from "@canvas/agent-job-presence-emitter";
+import type { IdempotencyRecord, IdempotencyScope, OutboxEventDraft } from "@canvas/persistence-ports";
+import type { CandidateRevisionDraft } from "@canvas/candidate-store";
 
 import {
   agentAttemptToRow,

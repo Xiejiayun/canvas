@@ -11,7 +11,7 @@ import {
   PostgresPersistenceAdapter,
   PostgresProjectMembershipStore,
   type SqlClient,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 
 import { parseProductRuntimeConfig } from "../src/config.js";
 import type { ProductRequestIdentity } from "../src/google-auth-store.js";

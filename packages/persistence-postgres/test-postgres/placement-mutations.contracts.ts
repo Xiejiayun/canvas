@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { BoardDocument, BoardElement } from "@societas/board-schema";
-import type { PlacementMutation, PlacementMutationTarget } from "@societas/editable-artifact-contracts";
-import type { PrototypeArtifactRecord, PrototypeArtifactRevisionRecord } from "@societas/prototype-artifacts";
+import type { BoardDocument, BoardElement } from "@canvas/board-schema";
+import type { PlacementMutation, PlacementMutationTarget } from "@canvas/editable-artifact-contracts";
+import type { PrototypeArtifactRecord, PrototypeArtifactRevisionRecord } from "@canvas/prototype-artifacts";
 import { PostgresPlacementMutationFacade, PostgresPrototypeArtifactStore, PostgresPrototypeDraftSaveFacade, PlacementMutationError, placementContentHash, type SqlClient } from "../src/index.js";
 import { boardDocument } from "./fixtures.js";
 import type { PostgresContractHarness, TestDatabase } from "./harness.js";

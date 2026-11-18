@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { BlobStoreValidationError, type BlobRetentionUpdateRequest } from "@societas/blob-store-contracts";
-import type { ApplySealedChangeSetInput, ChangeSetDelta, SolutionBranchHead, TrustedChangeSetAccessContext } from "@societas/change-set-contracts";
+import { BlobStoreValidationError, type BlobRetentionUpdateRequest } from "@canvas/blob-store-contracts";
+import type { ApplySealedChangeSetInput, ChangeSetDelta, SolutionBranchHead, TrustedChangeSetAccessContext } from "@canvas/change-set-contracts";
 import {
   A26ChangeSetStoreError,
   PostgresA26BlobStore,

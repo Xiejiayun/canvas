@@ -1,4 +1,4 @@
-import type { ID, ISODateTime } from "@societas/board-schema";
+import type { ID, ISODateTime } from "@canvas/board-schema";
 
 export interface ContextEntry {
   id: ID;

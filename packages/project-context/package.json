@@ -1,5 +1,5 @@
 {
-  "name": "@societas/project-context",
+  "name": "@canvas/project-context",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/board-schema": "workspace:*",
-    "@societas/prototype-artifacts": "workspace:*"
+    "@canvas/board-schema": "workspace:*",
+    "@canvas/prototype-artifacts": "workspace:*"
   }
 }

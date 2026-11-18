@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type {
   BoardDocument,
   BoardTransaction,
-} from "@societas/board-schema";
+} from "@canvas/board-schema";
 
 import {
   InMemoryPersistenceAdapter,

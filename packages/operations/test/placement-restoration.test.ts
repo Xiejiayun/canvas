@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { BoardDocument, BoardOperation, BoardTransaction, NewElementInput } from "@societas/board-schema";
+import type { BoardDocument, BoardOperation, BoardTransaction, NewElementInput } from "@canvas/board-schema";
 import { CommandRejected, assertInverseEligible, evaluateBoardPreconditions, reduce, replay } from "../src/index.js";
 import { createOp, ctx, emptyBoard, frameInput, shapeInput } from "./fixtures.js";
 

@@ -1,4 +1,4 @@
-import type { ID, ISODateTime } from "@societas/board-schema";
+import type { ID, ISODateTime } from "@canvas/board-schema";
 import type { DiagramNodeType, DiagramType } from "./diagram-types.js";
 
 export type UiPrototypePreset = "mobile" | "web";
@@ -248,5 +248,5 @@ export interface PrototypeArtifactRecord {
   deletedAt?: ISODateTime;
 }
 
-export type { ID, ISODateTime } from "@societas/board-schema";
+export type { ID, ISODateTime } from "@canvas/board-schema";
 export type { DiagramNodeType, DiagramType } from "./diagram-types.js";

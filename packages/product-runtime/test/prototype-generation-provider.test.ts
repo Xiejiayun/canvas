@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createUiReferencePrototype } from "@societas/prototype-artifacts";
+import { createUiReferencePrototype } from "@canvas/prototype-artifacts";
 import { AerialPrototypeGenerationProvider, OpenAiPrototypeGenerationProvider, HTML_APP_SCHEMA, buildDocument, prototypeGenerationRequest, prototypeGenerationSchema, deterministicPrototypeGenerationProvider, type PrototypeGenerationCheckpoint } from "../src/prototype-generation-provider.js";
 import { AccountPrototypeSemanticEditProvider } from "../src/account-prototype-semantic-edit-provider.js";
 import { HTML_ARTIFACT_EDIT_SCHEMA } from "../src/scoped-artifact-edit.js";

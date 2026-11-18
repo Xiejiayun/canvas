@@ -1,4 +1,4 @@
-import type { ImageElement, OutlineCommand } from '@societas/poster-core';
+import type { ImageElement, OutlineCommand } from '@canvas/poster-core';
 import { imagePlacement, type Rect } from './print-settings.js';
 import type { PdfGraphics, PdfPageWriter, PdfResource, OwnedPdfImageRows } from './pdf-writer.js';
 import { DEFAULT_PDF_WRITER_LIMITS } from './pdf-writer.js';

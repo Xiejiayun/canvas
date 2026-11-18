@@ -13,7 +13,7 @@
 // candidate-conflict package): preview answers staleness at the precondition
 // grain, which is what a UI needs to decide whether to prompt a rebase.
 
-import type { Precondition } from "@societas/board-schema";
+import type { Precondition } from "@canvas/board-schema";
 
 import { reject } from "./errors.js";
 

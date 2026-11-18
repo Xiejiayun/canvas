@@ -6,11 +6,11 @@ import {
   parseHtmlAppPurpose,
   validatePrototypeArtifactDocument,
   type PrototypeArtifactDocument,
-} from "@societas/prototype-artifacts";
+} from "@canvas/prototype-artifacts";
 import {
   validateProjectContextRevision,
   type ProjectContextRevision,
-} from "@societas/project-context";
+} from "@canvas/project-context";
 
 import {
   createBlankPrototype,
@@ -33,17 +33,17 @@ import {
   type UiPrototype,
   type WorkspaceSnapshot,
 } from "./model";
-import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
-import { parseArtifactEditInput, type ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
+import type { GenerationInteraction, GenerationInteractionResponse } from "@canvas/product-runtime/generation-interaction";
+import { parseArtifactEditInput, type ArtifactEditInput } from "@canvas/product-runtime/artifact-edit-input";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import type { LocalGeneratedArtifactResources } from "../../../desktop/src/shared/artifact-storage";
-import { validateArtifactResourceRef } from "@societas/blob-store-contracts";
+import { validateArtifactResourceRef } from "@canvas/blob-store-contracts";
 import { parseGenerationProgress, readGenerationResponse, type GenerationResponse, type PrototypeGenerationProgress } from "./generation-progress";
 import { withBoardScope } from "./canvas-sessions";
 import { nextClientId } from "./client-id";
-import { parseArtifactResourceBindings, readArtifactDocument } from "@societas/editable-artifact-contracts";
+import { parseArtifactResourceBindings, readArtifactDocument } from "@canvas/editable-artifact-contracts";
 import { NATIVE_ARTIFACT_HEADERS } from "./native-artifact-capabilities";
-import { isNativeGenerationKind, nativeKindForIntent } from "@societas/editable-artifact-contracts/metadata";
+import { isNativeGenerationKind, nativeKindForIntent } from "@canvas/editable-artifact-contracts/metadata";
 import { isLegacyPrototype } from "./model";
 export { prototypeDocumentForContext } from "../shared/artifact-projection";
 

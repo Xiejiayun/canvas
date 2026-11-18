@@ -8,7 +8,7 @@ import { DesktopModelService } from "./desktop-model-service.js";
 import { ModelSettingsStore } from "./model-settings.js";
 import { LocalSessionStore } from "./local-session-store.js";
 import { DatabaseSync } from "node:sqlite";
-import { createEmptyDocument } from "@societas/scene-core";
+import { createEmptyDocument } from "@canvas/scene-core";
 import { prototypeDocumentForContext } from "../../../product/src/shared/artifact-projection";
 import type { Prototype } from "../../../product/src/client/model";
 

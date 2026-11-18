@@ -1,4 +1,4 @@
-import { ArtifactLibraryReadError, type SqlExecutor } from "@societas/persistence-postgres";
+import { ArtifactLibraryReadError, type SqlExecutor } from "@canvas/persistence-postgres";
 import type { ProductRequestIdentity } from "./google-auth-store.js";
 
 /** Revalidate credentials in the same read snapshot; capability flags are advisory, never write authorization. */

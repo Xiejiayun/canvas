@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { fontFamilyFor, type ShapeStyle, type PosterSchemaVersion } from '@societas/poster-core';
+import { fontFamilyFor, type ShapeStyle, type PosterSchemaVersion } from '@canvas/poster-core';
 import { DESIGN_PALETTES, SVG_RESOURCES, TEXT_PRESETS, svgDataUrl } from './library.js';
 import { TemplatePanel } from './template-panel.js';
 import { filterTemplates, TEMPLATE_CATEGORIES } from './template-catalog.js';

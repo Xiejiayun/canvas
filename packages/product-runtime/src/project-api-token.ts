@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { ProjectApiTokenPrincipal } from "@societas/persistence-postgres";
+import type { ProjectApiTokenPrincipal } from "@canvas/persistence-postgres";
 
 const TOKEN_PREFIX = "canvas_pat_";
 const TOKEN_PATTERN = /^canvas_pat_[A-Za-z0-9_-]{43}$/u;

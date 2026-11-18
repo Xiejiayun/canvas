@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BoardHistoryError } from "@societas/persistence-postgres";
+import { BoardHistoryError } from "@canvas/persistence-postgres";
 import { createBoardHistoryHandler } from "../src/board-history-handler.js";
 
 const context = { tenantId: "tenant", projectId: "project", boardId: "board", actorId: "editor", actorType: "human" as const };

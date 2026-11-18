@@ -8,7 +8,7 @@ import {
   PostgresPrototypeArtifactStore,
   type SqlClient,
   type SqlRow,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 
 import type { ProductRuntimeConfig } from "./config.js";
 import type { ProductRequestIdentity } from "./google-auth-store.js";

@@ -6,8 +6,8 @@ import { LocalArtifactResources } from "./local-artifact-resources.js";
 import { LocalNativeArtifacts } from "./local-native-artifacts.js";
 import { LocalNativeUserReviews } from "./local-native-user-reviews.js";
 import { DesktopGenerationJournal, desktopGenerationActorId, type DesktopGenerationRecord, type DesktopGenerationScope } from "./desktop-generation-journal.js";
-import type { PosterContentAdmission } from "@societas/poster-core";
-import type { ArtifactPlacementMutation } from "@societas/editable-artifact-contracts";
+import type { PosterContentAdmission } from "@canvas/poster-core";
+import type { ArtifactPlacementMutation } from "@canvas/editable-artifact-contracts";
 import { mergeLocalSnapshots } from "../shared/local-snapshot-merge.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");

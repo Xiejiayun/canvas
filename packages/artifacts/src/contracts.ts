@@ -1,4 +1,4 @@
-import type { ID, ISODateTime } from "@societas/board-schema";
+import type { ID, ISODateTime } from "@canvas/board-schema";
 
 export type ArtifactKind = "image" | "diagram" | "ui" | "video" | "model3d";
 
@@ -118,4 +118,4 @@ export interface ArtifactRevision<TRecipe extends ArtifactRecipe = ImageRecipe> 
   createdAt: ISODateTime;
 }
 
-export type { ID, ISODateTime } from "@societas/board-schema";
+export type { ID, ISODateTime } from "@canvas/board-schema";

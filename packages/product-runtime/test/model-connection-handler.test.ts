@@ -5,9 +5,9 @@ import { htmlDesignBriefFixture, isHtmlDesignRequest } from "./fixtures/html-des
 import { htmlInspectorFixture } from "./fixtures/html-inspector.js";
 import { emptyNativeGenerationDocument } from "../src/native-artifact-generation.js";
 
-import { generateDemoPrototype } from "@societas/prototype-artifacts";
+import { generateDemoPrototype } from "@canvas/prototype-artifacts";
 
-import type { StoredUserModelConnection } from "@societas/persistence-postgres";
+import type { StoredUserModelConnection } from "@canvas/persistence-postgres";
 
 import {
   createUserModelConnectionHandler,

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { LocalAssetBytes, PosterDraftSceneV4, TextElementV4, TextFlow } from '@societas/poster-core';
+import type { LocalAssetBytes, PosterDraftSceneV4, TextElementV4, TextFlow } from '@canvas/poster-core';
 import { RichTextEditSession, type NativeTextSelection } from './rich-text-edit-session.js';
 import { PaintControls } from './paint-controls.js';
 import { PagePreview } from './page-preview.js';

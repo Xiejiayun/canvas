@@ -3,7 +3,7 @@ import { encodeSceneValue } from '../../src/codec.js';
 import {
   applyOperations, compileSelectionTransform, compileSelectionTranslation, createEmptyDocument, encodeSnapshot, identityTransform, previewSelectionTransform, previewSelectionTranslation, SCENE_LIMITS, validateDocument, worldMatrix,
   type SceneDocument, type SceneNode, type SceneOperation, type Vec3,
-} from '@societas/scene-core';
+} from '@canvas/scene-core';
 
 const id = (number: number): string => `10000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
 const parent = id(1), child = id(2);

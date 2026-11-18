@@ -14,9 +14,9 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@societas/board-schema": ["../board-schema/src/index.ts"],
-      "@societas/persistence-ports": ["../persistence-ports/src/index.ts"],
-      "@societas/undo-lineage-store": ["../undo-lineage-store/src/index.ts"]
+      "@canvas/board-schema": ["../board-schema/src/index.ts"],
+      "@canvas/persistence-ports": ["../persistence-ports/src/index.ts"],
+      "@canvas/undo-lineage-store": ["../undo-lineage-store/src/index.ts"]
     }
   },
   "include": ["src", "test"]

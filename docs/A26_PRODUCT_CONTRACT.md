@@ -78,7 +78,7 @@ Kind bodies remain closed and validator-owned by their package.
 
 P0 kinds:
 
-- `PrototypeArtifact`: the existing `@societas/prototype-artifacts` authority for
+- `PrototypeArtifact`: the existing `@canvas/prototype-artifacts` authority for
   `ui`, `diagram`, and `blank` documents. `DiagramPrototypeDocument` remains the
   sole P0 durable Diagram document and store; Diagram is a product/selection
   domain, not a second artifact database authority;

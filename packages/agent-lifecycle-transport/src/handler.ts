@@ -2,14 +2,14 @@ import {
   ContractRejected,
   validateAgentAttempt,
   validateAgentTask,
-} from "@societas/agent-contracts";
-import { AgentLifecycleRejected } from "@societas/agent-lifecycle";
+} from "@canvas/agent-contracts";
+import { AgentLifecycleRejected } from "@canvas/agent-lifecycle";
 import type {
   AgentAttempt,
   AgentTask,
-} from "@societas/agent-contracts";
-import type { DurableTaskAttempt } from "@societas/agent-lifecycle";
-import type { OutboxEventDraft } from "@societas/persistence-ports";
+} from "@canvas/agent-contracts";
+import type { DurableTaskAttempt } from "@canvas/agent-lifecycle";
+import type { OutboxEventDraft } from "@canvas/persistence-ports";
 
 import { decodeAgentLifecycleRequest } from "./decode.js";
 import {

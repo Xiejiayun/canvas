@@ -22,7 +22,7 @@ test("negotiates initialize and advertises only the tools capability", async () 
   const body = response.body as { result: { protocolVersion: string; capabilities: unknown; serverInfo: { name: string } } };
   assert.equal(body.result.protocolVersion, MCP_LATEST_PROTOCOL_VERSION);
   assert.deepEqual(body.result.capabilities, { tools: { listChanged: false } });
-  assert.equal(body.result.serverInfo.name, "societas-canvas");
+  assert.equal(body.result.serverInfo.name, "canvas");
 });
 
 test("lists tools, calls tools, and acknowledges notifications without a body", async () => {

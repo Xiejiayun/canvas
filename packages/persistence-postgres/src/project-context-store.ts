@@ -4,7 +4,7 @@ import {
   validateProjectContextRevision,
   type ProjectContextRevision,
   type ResolvedDesignSystemProjection,
-} from "@societas/project-context";
+} from "@canvas/project-context";
 
 import { int8ToSafeNumber, PostgresCodecError } from "./codec.js";
 import type { SqlClient, SqlExecutor, SqlRow } from "./sql-client.js";

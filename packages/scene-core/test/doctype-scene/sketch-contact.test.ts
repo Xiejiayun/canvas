@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateSceneGeometry, evaluateSketch, validateDocument, type Sketch, type SketchPoint, type SketchPrimitive } from '@societas/scene-core';
+import { evaluateSceneGeometry, evaluateSketch, validateDocument, type Sketch, type SketchPoint, type SketchPrimitive } from '@canvas/scene-core';
 import { circlePoint, polygonCurves, TAU, validateContours, type Curve, type Point2 } from '../../src/sketch-curves.js';
 import { length, rectangle, sid, sketchFixture } from './sketch-fixtures.js';
 

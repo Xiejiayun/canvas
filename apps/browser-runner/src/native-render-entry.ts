@@ -1,14 +1,14 @@
-import type { NativeContentInspection, NativeRenderRequest } from '@societas/browser-protocol';
-import { canonicalNativeExportJson } from '@societas/editable-artifact-contracts/native-exports';
-import type { NativeArtifactDocument } from '@societas/editable-artifact-contracts';
-import type { ArtifactResourceRef } from '@societas/blob-store-contracts';
-import { BUILTIN_FONTS } from '@societas/poster-core';
-import textRuntime from '@societas/poster-core/assets/text-runtime/manifest.json' with { type: 'json' };
-import { exportPosterContent, PosterExportReviewRequiredError, PosterTextExportError, type PosterExportOptions } from '@societas/poster-editor';
-import { exportSceneContent, SceneExportError } from '@societas/scene-editor';
+import type { NativeContentInspection, NativeRenderRequest } from '@canvas/browser-protocol';
+import { canonicalNativeExportJson } from '@canvas/editable-artifact-contracts/native-exports';
+import type { NativeArtifactDocument } from '@canvas/editable-artifact-contracts';
+import type { ArtifactResourceRef } from '@canvas/blob-store-contracts';
+import { BUILTIN_FONTS } from '@canvas/poster-core';
+import textRuntime from '@canvas/poster-core/assets/text-runtime/manifest.json' with { type: 'json' };
+import { exportPosterContent, PosterExportReviewRequiredError, PosterTextExportError, type PosterExportOptions } from '@canvas/poster-editor';
+import { exportSceneContent, SceneExportError } from '@canvas/scene-editor';
 import { inspectNativeContent } from './native-content-inspection.js';
 
-export type NativeBrowserResult = { ok: true; base64: string; mediaType: string; fontSetHash?: string; pageCount?: number; widthPx?: number; heightPx?: number; contentInspection?: NativeContentInspection; report?: import('@societas/editable-artifact-contracts').MeshExportReport }
+export type NativeBrowserResult = { ok: true; base64: string; mediaType: string; fontSetHash?: string; pageCount?: number; widthPx?: number; heightPx?: number; contentInspection?: NativeContentInspection; report?: import('@canvas/editable-artifact-contracts').MeshExportReport }
   | { ok: false; code: string; message: string; details?: unknown };
 const base64 = (bytes: Uint8Array) => { let value = ''; for (let at = 0; at < bytes.length; at += 32768) value += String.fromCharCode(...bytes.subarray(at, at + 32768)); return btoa(value); };
 async function digest(value: unknown): Promise<string> {

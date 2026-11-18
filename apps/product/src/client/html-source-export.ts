@@ -1,4 +1,4 @@
-import { validatePrototypeArtifactDocument, type GeneratedSourceFile, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import { validatePrototypeArtifactDocument, type GeneratedSourceFile, type HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 
 export function htmlSourceZip(document: HtmlPrototypeDocument): Uint8Array<ArrayBuffer> {
   validatePrototypeArtifactDocument(document);

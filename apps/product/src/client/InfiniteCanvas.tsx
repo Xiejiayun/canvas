@@ -1,10 +1,10 @@
 import { NativeArtifactCard } from "./NativeArtifactPreview";
-import { diagramEdgeAnchors as diagramAnchors } from "@societas/prototype-artifacts";
+import { diagramEdgeAnchors as diagramAnchors } from "@canvas/prototype-artifacts";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type PointerEvent as ReactPointerEvent } from "react";
 import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesState, useReactFlow, useStore, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
 import { BlockTitle as MobileTitle, Button as MobileButton, Card as MobileCard, Chip as MobileChip, KonstaProvider } from "konsta/react";
 import { Bot, Bookmark, ChevronDown, ChevronRight, CircleAlert, ImageIcon, MessageSquareText, MousePointer2 } from "lucide-react";
-import { resolveUiPresentation, type UiExperience } from "@societas/prototype-artifacts";
+import { resolveUiPresentation, type UiExperience } from "@canvas/prototype-artifacts";
 
 import type { CanvasCommentAnchor, CanvasCommentThread } from "./canvas-comments";
 import { prototypeFocusBounds } from "./canvas-viewport";

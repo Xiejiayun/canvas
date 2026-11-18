@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CanvasApiError } from "@societas/canvas-sdk";
+import { CanvasApiError } from "@canvas/canvas-sdk";
 
 import {
   CANVAS_MCP_TOOLS,

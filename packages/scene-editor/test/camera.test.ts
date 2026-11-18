@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { SavedView } from '@societas/scene-core';
+import type { SavedView } from '@canvas/scene-core';
 import { ViewportCamera, cameraVerticalSpan, type CameraMode } from '../src/camera.js';
 
 const saved: SavedView = { name: '原视角', projection: 'perspective', position: [8, 6, 9], target: [1, 2, -3], fovDegrees: 60 };

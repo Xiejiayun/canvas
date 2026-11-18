@@ -1,5 +1,5 @@
 {
-  "name": "@societas/agent-job-presence-emitter",
+  "name": "@canvas/agent-job-presence-emitter",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,10 +13,10 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/agent-contracts": "workspace:*",
-    "@societas/persistence-ports": "workspace:*"
+    "@canvas/agent-contracts": "workspace:*",
+    "@canvas/persistence-ports": "workspace:*"
   },
   "devDependencies": {
-    "@societas/presence-projection": "workspace:*"
+    "@canvas/presence-projection": "workspace:*"
   }
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { ProjectMembership } from "@societas/persistence-postgres";
+import type { ProjectMembership } from "@canvas/persistence-postgres";
 
 import {
   ProjectAccessAuthorizer,

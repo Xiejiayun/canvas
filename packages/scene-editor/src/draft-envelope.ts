@@ -1,4 +1,4 @@
-import {SCENE_LIMITS} from '@societas/scene-core';
+import {SCENE_LIMITS} from '@canvas/scene-core';
 import type {SceneEditorDraft} from './host.js';
 export function bytesBase64(bytes: Uint8Array): string {
   let value = ''; for (let offset = 0; offset < bytes.length; offset += 32768) value += String.fromCharCode(...bytes.subarray(offset, offset + 32768));

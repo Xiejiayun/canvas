@@ -21,7 +21,7 @@ Files: `packages/product-runtime/src/prototype-generation-provider.ts`, `copilot
 - [x] Add optional `onProgress(progress: PrototypeGenerationProgress)` and `signal` to generation input, and optional `progress` to output. Snapshots contain `steps: {id,label,status}[]` and `sources: {title,url}[]`.
 - [x] Add terminal plan/task tools and enforce ordered task completion before accepting `submit_canvas_artifact`; validate plan size, text, and final artifact task.
 - [x] Enable `mcp:web_search` with `githubMcpToolConfig.additionalTools: ["web_search"]`; correlate start/completion events and require search evidence before completing search tasks.
-- [x] Cover premature submissions, malformed plans, failed research, source validation, artifact repair, cancellation, and cleanup with `pnpm --filter @societas/product-runtime exec tsx --test test/copilot-prototype-generation-provider.test.ts`.
+- [x] Cover premature submissions, malformed plans, failed research, source validation, artifact repair, cancellation, and cleanup with `pnpm --filter @canvas/product-runtime exec tsx --test test/copilot-prototype-generation-provider.test.ts`.
 
 ## Task 2: Authenticated live progress transport
 

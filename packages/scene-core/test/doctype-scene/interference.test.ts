@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeInterference, cloneDocument, createEmptyDocument, identityTransform, validateDocument, type SceneNode, type SceneDocument, type Vec3 } from '@societas/scene-core';
+import { analyzeInterference, cloneDocument, createEmptyDocument, identityTransform, validateDocument, type SceneNode, type SceneDocument, type Vec3 } from '@canvas/scene-core';
 import { assemblyFixture, assemblyIds as ids, aid } from './assembly-fixtures.js';
 import { mechanismFixture, mechanismIds } from './mechanism-fixtures.js';
 import { InterferenceBudget } from '../../src/interference-budget.js';

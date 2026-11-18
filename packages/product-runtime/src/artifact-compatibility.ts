@@ -1,5 +1,5 @@
-import { ArtifactCompatibilityError, validateArtifactClientCapabilities, type ArtifactClientCapabilities } from "@societas/editable-artifact-contracts";
-export { ArtifactCompatibilityError, assertWorkspaceArtifactCompatibility, assertLegacyPlacementCompatibility } from "@societas/editable-artifact-contracts";
+import { ArtifactCompatibilityError, validateArtifactClientCapabilities, type ArtifactClientCapabilities } from "@canvas/editable-artifact-contracts";
+export { ArtifactCompatibilityError, assertWorkspaceArtifactCompatibility, assertLegacyPlacementCompatibility } from "@canvas/editable-artifact-contracts";
 export const ARTIFACT_CAPABILITIES_HEADER = "x-canvas-artifact-capabilities";
 export const ARTIFACT_CAPABILITIES_MAX_BYTES = 4096;
 /** Compatibility claims are transport metadata, never fields in a mutation body. */

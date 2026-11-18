@@ -1,4 +1,4 @@
-import type { NativeContentInspection } from '@societas/browser-protocol';
+import type { NativeContentInspection } from '@canvas/browser-protocol';
 
 /** Compare actual exports with the same page/view rendered without authored objects.
  * This detects blank/off-canvas output, not composition, contrast or semantic quality. */

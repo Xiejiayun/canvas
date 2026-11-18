@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Box3, BufferGeometry, Mesh, type Object3D } from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { applyOperations, createEmptyDocument, identityTransform, newId, type Geometry, type SceneDocument } from '@societas/scene-core';
+import { applyOperations, createEmptyDocument, identityTransform, newId, type Geometry, type SceneDocument } from '@canvas/scene-core';
 import { componentFixture, componentIds } from '../../scene-core/test/doctype-scene/component-fixtures.js';
 import { exportGlb } from '../src/glb-export.js';
 import { SceneViewport, releaseSceneResources } from '../src/viewport.js';

@@ -1,4 +1,4 @@
-import { sha256Hex } from '@societas/poster-core';
+import { sha256Hex } from '@canvas/poster-core';
 import { safeDownloadName } from './download-name.js';
 import { PdfCapacityError } from './pdf-budget.js';
 import { readPdfInputInternal, type OwnedPdfInput, type PdfInputSnapshot } from './pdf-export-input.js';

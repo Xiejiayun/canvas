@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import type { CandidateRevision, CandidateSet } from "@societas/agent-contracts";
-import type { DurableTaskAttempt } from "@societas/agent-lifecycle";
-import { ARTIFACT_CLIENT_CAPABILITIES, parseNativeArtifactEditScope } from "@societas/editable-artifact-contracts";
-import { assertActiveWorkflowRunLease, PlacementMutationError, type PostgresPersistenceAdapter, type PostgresEditableArtifactStore, type SqlExecutor } from "@societas/persistence-postgres";
-import { WorkflowBlockExecutionError, type WorkflowBlockExecutionInput, type WorkflowPortOutput } from "@societas/workflow-graph";
+import type { CandidateRevision, CandidateSet } from "@canvas/agent-contracts";
+import type { DurableTaskAttempt } from "@canvas/agent-lifecycle";
+import { ARTIFACT_CLIENT_CAPABILITIES, parseNativeArtifactEditScope } from "@canvas/editable-artifact-contracts";
+import { assertActiveWorkflowRunLease, PlacementMutationError, type PostgresPersistenceAdapter, type PostgresEditableArtifactStore, type SqlExecutor } from "@canvas/persistence-postgres";
+import { WorkflowBlockExecutionError, type WorkflowBlockExecutionInput, type WorkflowPortOutput } from "@canvas/workflow-graph";
 
 interface Response { statusCode: number; body: unknown }
 interface NativeWorkflowPorts {

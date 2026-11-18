@@ -6,13 +6,13 @@ import type {
   CreateElementOperation,
   NewElementInput,
   Precondition,
-} from "@societas/board-schema";
-import { ROOT_PARENT } from "@societas/board-schema";
+} from "@canvas/board-schema";
+import { ROOT_PARENT } from "@canvas/board-schema";
 import {
   InMemoryPersistenceAdapter,
   type BoardSnapshotRecord,
   type IdempotencyScope,
-} from "@societas/persistence-ports";
+} from "@canvas/persistence-ports";
 import {
   BoardService,
   type ApplyCommandContext,

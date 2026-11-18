@@ -1,4 +1,4 @@
-import { createEmptySketchDocument, identityTransform, type ExtrusionNode, type ParameterExpression, type Sketch, type SketchDocument, type SketchPoint, type SketchPrimitive } from '@societas/scene-core';
+import { createEmptySketchDocument, identityTransform, type ExtrusionNode, type ParameterExpression, type Sketch, type SketchDocument, type SketchPoint, type SketchPrimitive } from '@canvas/scene-core';
 
 export const sid = (value: number): string => `70000000-0000-4000-8000-${String(value).padStart(12, '0')}`;
 export const length = (value: number, unit: 'mm' | 'm' = 'mm'): ParameterExpression => [{ type: 'literal', value, unit }];

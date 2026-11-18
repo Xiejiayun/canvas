@@ -1,7 +1,7 @@
 import Konva from 'konva';
 import { stringToArray } from 'konva/lib/shapes/Text.js';
 import { pathBounds, pathCommands, resolvePaintGeometry, sha256Hex,
-  type BlendMode, type ImageElement, type OutlineCommand, type Paint, type PosterDraftScene } from '@societas/poster-core';
+  type BlendMode, type ImageElement, type OutlineCommand, type Paint, type PosterDraftScene } from '@canvas/poster-core';
 import { PdfCapacityError, type PdfWorkBudget } from './pdf-budget.js';
 import { effectiveSourceDpi, imagePlacement, pagePrintGeometry, PDF_CROP_MARK_WIDTH_PT,
   type Matrix, type PdfIssue, type PdfPageGeometry, type PdfPagePreflight, type RasterReplacement, type Rect } from './print-settings.js';

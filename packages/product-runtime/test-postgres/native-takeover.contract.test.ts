@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Pool } from "pg";
-import { ARTIFACT_CLIENT_CAPABILITIES, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
-import { createPgSqlClient } from "@societas/persistence-postgres";
+import { ARTIFACT_CLIENT_CAPABILITIES, type NativeArtifactDocument } from "@canvas/editable-artifact-contracts";
+import { createPgSqlClient } from "@canvas/persistence-postgres";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { nativeGenerationFixture } from "../../../scripts/test-support/native-generation.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";

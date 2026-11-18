@@ -1,8 +1,8 @@
 import {
   reject,
   validateSelectionProjection,
-} from "@societas/agent-contracts";
-import type { BoardOperation } from "@societas/board-schema";
+} from "@canvas/agent-contracts";
+import type { BoardOperation } from "@canvas/board-schema";
 
 export type Mvp0OperationType = BoardOperation["type"];
 

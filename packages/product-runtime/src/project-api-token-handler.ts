@@ -4,7 +4,7 @@ import {
   type ProjectApiToken,
   type ProjectApiTokenScope,
   type RevokeProjectApiTokenInput,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 import { randomUUID } from "node:crypto";
 
 import type { ProductRequestIdentity } from "./google-auth-store.js";

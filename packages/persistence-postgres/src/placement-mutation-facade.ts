@@ -1,15 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
-import { BoardService } from "@societas/board-service";
-import type { BoardDocument, BoardElement, BoardOperation } from "@societas/board-schema";
+import { BoardService } from "@canvas/board-service";
+import type { BoardDocument, BoardElement, BoardOperation } from "@canvas/board-schema";
 import {
   ARTIFACT_METADATA, ArtifactCompatibilityError, assertWorkspaceArtifactCompatibility, collectArtifactResourceRefs,
   parsePlacementMutation, parseArtifactPlacementMutation,
   type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceBinding,
   type EditableArtifactRecord, type EditableArtifactRevisionRecord,
   type PlacementMutation, type PlacementMutationResult, type PlacementSource, type NewPlacement,
-} from "@societas/editable-artifact-contracts";
-import type { JsonValue } from "@societas/persistence-ports";
-import type { PrototypeVariantLineage } from "@societas/prototype-artifacts";
+} from "@canvas/editable-artifact-contracts";
+import type { JsonValue } from "@canvas/persistence-ports";
+import type { PrototypeVariantLineage } from "@canvas/prototype-artifacts";
 import { PostgresPersistenceAdapter } from "./adapter.js";
 import { PostgresEditableArtifactStore } from "./prototype-artifact-store.js";
 import { PostgresArtifactResourceStore, type ArtifactResourceStoreOptions } from "./artifact-resource-store.js";

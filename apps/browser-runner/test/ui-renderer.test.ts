@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
-import type { UiRenderRequest } from "@societas/browser-protocol";
+import type { UiRenderRequest } from "@canvas/browser-protocol";
 import { PDFDocument } from "pdf-lib";
 
 import { PlaywrightUiRenderer, UI_RENDERER_VERSION } from "../src/ui-renderer.js";

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { Pool } from "pg";
-import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import type { HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { parseProductRuntimeConfig } from "../src/config.js";
 import { GenerationFailure } from "../src/generation-failure.js";

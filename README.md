@@ -152,7 +152,7 @@ From the repository root:
 
 ```sh
 pnpm artifacts:prepare
-pnpm --filter @societas/product build
+pnpm --filter @canvas/product build
 node --env-file=.env apps/product/dist/server/index.js
 ```
 
@@ -175,8 +175,8 @@ It is required for new Web/Mobile HTML generation in the Web and Vite runtimes.
 Desktop uses its own Electron HTML inspector.
 
 ```sh
-pnpm --filter @societas/browser-runner exec playwright install chromium firefox
-pnpm --filter @societas/browser-runner build
+pnpm --filter @canvas/browser-runner exec playwright install chromium firefox
+pnpm --filter @canvas/browser-runner build
 ```
 
 On Linux, add `--with-deps` to the browser installation command when system
@@ -191,7 +191,7 @@ of at least 24 characters, and use an absolute path to that file:
 With the runner's environment set, start it in a separate terminal:
 
 ```sh
-pnpm --filter @societas/browser-runner start
+pnpm --filter @canvas/browser-runner start
 ```
 
 Add the Product variables to the root `.env` when using the full-server command
@@ -312,7 +312,7 @@ Linux production images work. See [local CI](docs/LOCAL_CI.md) for reproducible
 setup and evidence retention.
 
 For a focused change, run `pnpm artifacts:prepare` before a consumer package's
-script, for example `pnpm --filter @societas/product typecheck`. Installation only
+script, for example `pnpm --filter @canvas/product typecheck`. Installation only
 links dependencies; it does not compile Poster. Root build, test, typecheck, E2E,
 performance and development commands prepare the compiled boundary explicitly.
 pnpm synchronizes generated files into injected workspace copies after `build`.

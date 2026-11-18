@@ -5,7 +5,7 @@ import {
   validateArtifactRevision,
   type Artifact,
   type ArtifactRevision,
-} from "@societas/artifacts";
+} from "@canvas/artifacts";
 
 import { PostgresA26BlobStore } from "./a26-blob-store.js";
 import { bindSqlClientToTransaction, type SqlClient } from "./sql-client.js";

@@ -6,7 +6,7 @@ import { createCopilotLiveRenderer } from "../../../scripts/copilot-live-workspa
 import { HttpHtmlAppInspector } from "../../../packages/product-runtime/src/html-app-inspector.js";
 import { OpenAiPrototypeGenerationProvider } from "../../../packages/product-runtime/src/prototype-generation-provider.js";
 import { htmlDesignBriefFixture, isHtmlDesignRequest } from "../../../packages/product-runtime/test/fixtures/html-design.js";
-import type { HtmlAppInspection } from "@societas/browser-protocol";
+import type { HtmlAppInspection } from "@canvas/browser-protocol";
 
 test("real browser review completes a missed booking journey on the unchanged source", { timeout: 120_000 }, async () => {
   const renderer = await createCopilotLiveRenderer();

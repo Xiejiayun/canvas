@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import test from "node:test";
 
-import type { HtmlAppInspectionRequest } from "@societas/browser-protocol";
+import type { HtmlAppInspectionRequest } from "@canvas/browser-protocol";
 import { blurSubmissionFixture, inputContrastFixture } from "../../../packages/browser-protocol/test/fixtures/html-form-review.js";
 
 import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "../../../packages/prototype-artifacts/src/index.js";

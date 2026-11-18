@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import type { AssistantMessageEvent, CopilotClient, CopilotClientOptions, CopilotSession, PermissionHandler, SessionConfig, SessionEventHandler, Tool } from "@github/copilot-sdk";
-import { renderHtmlPrototypeHtml, validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
+import { renderHtmlPrototypeHtml, validatePrototypeArtifactDocument } from "@canvas/prototype-artifacts";
 
 import { canvasResearchAgents, canvasToolPolicy, CANVAS_NATIVE_TOOLS, GITHUB_RESEARCH_TOOLS, nativeToolName } from "./copilot-tool-policy.js";
 import { buildWorkspaceArtifact, CANVAS_PAGE_GENERATION_GUIDANCE, CANVAS_WORKSPACE_GUIDANCE, prepareToolWorkspace, readWorkspaceArtifact, readWorkspaceCheckpoint, restoreWorkspaceCheckpoint, withWorkspaceSources } from "./copilot-tool-workspace.js";

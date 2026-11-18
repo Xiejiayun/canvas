@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { request as httpRequest, type Server } from "node:http";
 import test from "node:test";
 
-import { CanvasApiError, type CanvasClientOptions } from "@societas/canvas-sdk";
+import { CanvasApiError, type CanvasClientOptions } from "@canvas/canvas-sdk";
 
 import type { McpRuntimeConfig } from "../src/config.js";
 import { createMcpHttpServer } from "../src/server.js";
@@ -100,7 +100,7 @@ test("authenticates stateless MCP requests against the exact Project", async () 
     assert.equal(response.statusCode, 200);
     assert.equal(response.headers["mcp-protocol-version"], "2025-11-25");
     const body = JSON.parse(response.body) as { result: { serverInfo: { name: string } } };
-    assert.equal(body.result.serverInfo.name, "societas-canvas");
+    assert.equal(body.result.serverInfo.name, "canvas");
     assert.equal(options.length, 1);
     assert.equal(options[0]?.baseUrl, "http://127.0.0.1:3000");
     assert.equal(options[0]?.token, TOKEN);

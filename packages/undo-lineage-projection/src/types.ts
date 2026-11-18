@@ -1,6 +1,6 @@
-import type { ID } from "@societas/board-schema";
-import type { OutboxEvent } from "@societas/persistence-ports";
-import type { UndoLineageStore } from "@societas/undo-lineage-store";
+import type { ID } from "@canvas/board-schema";
+import type { OutboxEvent } from "@canvas/persistence-ports";
+import type { UndoLineageStore } from "@canvas/undo-lineage-store";
 
 export const BOARD_TRANSACTION_ACCEPTED = "board.transaction.accepted";
 

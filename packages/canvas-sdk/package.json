@@ -1,7 +1,7 @@
 {
-  "name": "@societas/canvas-sdk",
+  "name": "@canvas/canvas-sdk",
   "version": "0.1.0",
-  "description": "TypeScript client for the versioned Societas Canvas API",
+  "description": "TypeScript client for the versioned Canvas API",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,

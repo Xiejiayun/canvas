@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createEmptyDocument, identityTransform } from "@societas/scene-core";
-import { initialPosterScene } from "@societas/poster-core";
+import { createEmptyDocument, identityTransform } from "@canvas/scene-core";
+import { initialPosterScene } from "@canvas/poster-core";
 import { applyNativeArtifactEditOperations, parseNativeArtifactCandidatePayload, validateScopedNativeArtifactEdit } from "../src/native-artifact-edits.js";
 import type { SceneArtifactDocument, PosterArtifactDocument } from "../src/contracts.js";
 const now = "2026-10-30T00:00:00.000Z";

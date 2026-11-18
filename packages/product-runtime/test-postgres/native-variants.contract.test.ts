@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { Pool } from "pg";
-import { ARTIFACT_CLIENT_CAPABILITIES, collectArtifactResourceRefs, type ArtifactPlacementMutationResult, type EditableArtifactRevisionRecord } from "@societas/editable-artifact-contracts";
+import { ARTIFACT_CLIENT_CAPABILITIES, collectArtifactResourceRefs, type ArtifactPlacementMutationResult, type EditableArtifactRevisionRecord } from "@canvas/editable-artifact-contracts";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { nativeVariantSource } from "../../../scripts/test-support/native-variant-source.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";

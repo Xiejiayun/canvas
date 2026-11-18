@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyNativeArtifactEditOperations } from "@societas/editable-artifact-contracts";
-import { placementContentHash } from "@societas/persistence-postgres";
+import { applyNativeArtifactEditOperations } from "@canvas/editable-artifact-contracts";
+import { placementContentHash } from "@canvas/persistence-postgres";
 import { nativeGenerationFixture } from "../../../scripts/test-support/native-generation.js";
 import { emptyNativeGenerationDocument, generateNativeArtifact } from "../src/native-artifact-generation.js";
 import { nativeArtifactEditPrompt, parseNativeArtifactEditResult } from "../src/native-artifact-edit-provider.js";

@@ -11,7 +11,7 @@ import {
   type BrowserAuditEvent,
   type BrowserSessionCreateRequest,
   type BrowserSessionSnapshot,
-} from "@societas/browser-protocol";
+} from "@canvas/browser-protocol";
 
 export interface WorkflowBrowserInput {
   sessionId: string;

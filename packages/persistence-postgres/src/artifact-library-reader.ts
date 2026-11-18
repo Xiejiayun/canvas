@@ -5,7 +5,7 @@ import {
   type ArtifactLibraryPage, type ArtifactLibraryPageRequest, type ArtifactLibraryPlacement,
   type ArtifactLibraryReadPort, type ArtifactLibraryRevisionPage, type ArtifactLibraryRevisionRead,
   type ArtifactLibraryRevisionRecord, type ArtifactLibraryRevisionSummary,
-} from "@societas/editable-artifact-contracts";
+} from "@canvas/editable-artifact-contracts";
 import type { SqlExecutor, SqlRow } from "./sql-client.js";
 
 export class ArtifactLibraryReadError extends Error {

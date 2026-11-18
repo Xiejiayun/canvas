@@ -7,9 +7,9 @@ import { DesktopModelService } from "./desktop-model-service";
 import { ModelSettingsStore, type CredentialCipher } from "./model-settings";
 import { AccountModelClient } from "./account-model-client";
 import { DesktopCopilotService } from "./desktop-copilot-service";
-import { generateDemoPrototype } from "@societas/prototype-artifacts";
-import type { HtmlAppInspector } from "@societas/product-runtime";
-import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
+import { generateDemoPrototype } from "@canvas/prototype-artifacts";
+import type { HtmlAppInspector } from "@canvas/product-runtime";
+import type { PrototypeGenerationProgress } from "@canvas/product-runtime/prototype-generation-provider";
 import { htmlDesignBriefFixture, isHtmlDesignRequest } from "../../../../packages/product-runtime/test/fixtures/html-design.js";
 import { UI_UX_PRO_MAX_LICENSE } from "../../../../packages/product-runtime/src/ui-ux-pro-max-data.js";
 

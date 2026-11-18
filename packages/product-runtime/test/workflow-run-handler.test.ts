@@ -9,7 +9,7 @@ import {
   type WorkflowGraphDocument,
   type WorkflowPortOutput,
   type WorkflowRunSnapshot,
-} from "@societas/workflow-graph";
+} from "@canvas/workflow-graph";
 
 import { createWorkflowRunHandler } from "../src/index.js";
 import type { WorkflowRunHandlerConfig } from "../src/workflow-run-handler.js";

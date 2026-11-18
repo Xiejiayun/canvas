@@ -1,5 +1,5 @@
-import type { CandidateRevision, CandidateSet } from "@societas/agent-contracts";
-import type { RebasePreview } from "@societas/candidate-rebase-preview";
+import type { CandidateRevision, CandidateSet } from "@canvas/agent-contracts";
+import type { RebasePreview } from "@canvas/candidate-rebase-preview";
 
 export interface CandidatePreviewTransportRequest {
   method: string;

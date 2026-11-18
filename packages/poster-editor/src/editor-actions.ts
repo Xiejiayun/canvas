@@ -1,7 +1,7 @@
-import { applyPageTemplate, applyLibraryTemplatePages as copyLibraryTemplatePages, importV4Resources, templateForTargetVersion as forTargetVersion, type AppliedLibraryTemplate, type TemplateApplication, type TargetResourceIndex } from '@societas/poster-core';
+import { applyPageTemplate, applyLibraryTemplatePages as copyLibraryTemplatePages, importV4Resources, templateForTargetVersion as forTargetVersion, type AppliedLibraryTemplate, type TemplateApplication, type TargetResourceIndex } from '@canvas/poster-core';
 export { applyPageTemplate };
 export type { AppliedLibraryTemplate, TemplateApplication, TargetResourceIndex };
-import { assertPosterScene, clonePoster, collectResourceReferences, effectivePageSize, invertTransform, newPosterId, pageIdOf, parentIdOf, sameAssetMetadata, validateAssetBytes, worldTransform, type LocalAssetBytes, type PosterDraftScene, type PosterOperation, type Transform } from '@societas/poster-core';
+import { assertPosterScene, clonePoster, collectResourceReferences, effectivePageSize, invertTransform, newPosterId, pageIdOf, parentIdOf, sameAssetMetadata, validateAssetBytes, worldTransform, type LocalAssetBytes, type PosterDraftScene, type PosterOperation, type Transform } from '@canvas/poster-core';
 import { isEffectivelyLocked } from './geometry.js';
 
 /** A selection may contain a group and its children. Act on the highest selected ancestor once. */

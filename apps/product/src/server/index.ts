@@ -5,7 +5,7 @@ import {
   ProductRuntime,
   type PostgresRuntimeHttpFactory,
   type ProductRuntimeConfig,
-} from "@societas/product-runtime";
+} from "@canvas/product-runtime";
 import { readFile } from "node:fs/promises";
 
 import { createProductServer, type ApiHandler } from "./app.js";

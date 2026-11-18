@@ -1,4 +1,4 @@
-import { createEmptyAssemblyDocument, identityTransform, type AssemblyDocument, type ComponentInstanceNode, type ParameterExpression, type ParametricBoxNode, type PrismaticJoint, type Vec3 } from '@societas/scene-core';
+import { createEmptyAssemblyDocument, identityTransform, type AssemblyDocument, type ComponentInstanceNode, type ParameterExpression, type ParametricBoxNode, type PrismaticJoint, type Vec3 } from '@canvas/scene-core';
 
 export const aid = (value: number): string => `aa000000-0000-4000-8000-${String(value).padStart(12, '0')}`;
 export const assemblyIds = { width: aid(1), railSource: aid(10), sleeveOuter: aid(11), sleeveHole: aid(12), sleeveSource: aid(13), railDefinition: aid(20), sleeveDefinition: aid(21), rail: aid(30), sleeve: aid(31), railFrame: aid(40), sleeveFrame: aid(41), joint: aid(50), material: aid(100) };

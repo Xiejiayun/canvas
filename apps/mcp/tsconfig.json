@@ -6,7 +6,7 @@
     "lib": ["ES2023", "DOM"],
     "noEmit": true,
     "paths": {
-      "@societas/canvas-sdk": ["../../packages/canvas-sdk/src/index.ts"]
+      "@canvas/canvas-sdk": ["../../packages/canvas-sdk/src/index.ts"]
     },
     "verbatimModuleSyntax": true
   },

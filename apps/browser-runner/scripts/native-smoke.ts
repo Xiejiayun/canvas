@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PDFDocument } from 'pdf-lib';
-import { parseNativeRenderResponse, type NativeRenderRequest } from '@societas/browser-protocol';
-import { parseNativeExportSelection } from '@societas/editable-artifact-contracts/native-exports';
+import { parseNativeRenderResponse, type NativeRenderRequest } from '@canvas/browser-protocol';
+import { parseNativeExportSelection } from '@canvas/editable-artifact-contracts/native-exports';
 import { createNativeRenderer, NativeRendererError, nativeEngine, nativeRendererVersion, type NativeEngine } from '../src/native-renderer.js';
 import { digest, digestJson, nativeRequest, posterWithFont, sceneWithGlb } from './native-smoke-fixtures.js';
 

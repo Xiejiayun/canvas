@@ -1,6 +1,6 @@
-import { validateArtifactResourceRef, type ArtifactResourceRef } from "@societas/blob-store-contracts";
-import { hydratePosterContent, type PosterContentAdmission } from "@societas/poster-core";
-import { verifyDocumentAssets } from "@societas/scene-core";
+import { validateArtifactResourceRef, type ArtifactResourceRef } from "@canvas/blob-store-contracts";
+import { hydratePosterContent, type PosterContentAdmission } from "@canvas/poster-core";
+import { verifyDocumentAssets } from "@canvas/scene-core";
 import type { PosterArtifactDocument, SceneArtifactDocument } from "./contracts.js";
 import { ArtifactValidationError, plainRecord, validateEditableArtifactDocument } from "./registry.js";
 

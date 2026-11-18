@@ -3,13 +3,13 @@ import type {
   AgentTask,
   CandidateSet,
   SelectionProjection,
-} from "@societas/agent-contracts";
-import type { DurableAgentTask, DurableTaskAttempt } from "@societas/agent-lifecycle";
+} from "@canvas/agent-contracts";
+import type { DurableAgentTask, DurableTaskAttempt } from "@canvas/agent-lifecycle";
 import type {
   IdempotencyScope,
   OutboxEvent,
   OutboxEventDraft,
-} from "@societas/persistence-ports";
+} from "@canvas/persistence-ports";
 
 export interface AgentLifecycleTransportRequest {
   method: string;

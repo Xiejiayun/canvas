@@ -1,6 +1,6 @@
-import { ArtifactUpgradeRequiredError, ArtifactValidationError, plainRecord, type ArtifactResourceContext } from "@societas/editable-artifact-contracts";
-import { BlobStoreValidationError } from "@societas/blob-store-contracts";
-import { A26BlobStoreError, ArtifactLibraryReadError, ArtifactResourceStoreError, PlacementMutationError, type ArtifactResourceActorScope, type PostgresArtifactDraftStore, type PostgresArtifactResourceStore } from "@societas/persistence-postgres";
+import { ArtifactUpgradeRequiredError, ArtifactValidationError, plainRecord, type ArtifactResourceContext } from "@canvas/editable-artifact-contracts";
+import { BlobStoreValidationError } from "@canvas/blob-store-contracts";
+import { A26BlobStoreError, ArtifactLibraryReadError, ArtifactResourceStoreError, PlacementMutationError, type ArtifactResourceActorScope, type PostgresArtifactDraftStore, type PostgresArtifactResourceStore } from "@canvas/persistence-postgres";
 
 export function isArtifactResourceRequest(raw: unknown): boolean {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return false;

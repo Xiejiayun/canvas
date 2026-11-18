@@ -1,6 +1,6 @@
-import type { DurableTaskAttempt } from "@societas/agent-lifecycle";
-import type { BlobStorePort } from "@societas/blob-store-contracts";
-import type { StoredAgentOrchestrationRun } from "@societas/persistence-postgres";
+import type { DurableTaskAttempt } from "@canvas/agent-lifecycle";
+import type { BlobStorePort } from "@canvas/blob-store-contracts";
+import type { StoredAgentOrchestrationRun } from "@canvas/persistence-postgres";
 
 export interface AgentOrchestrationReadPort {
   getRun(projectId: string, runId: string): Promise<StoredAgentOrchestrationRun | undefined>;

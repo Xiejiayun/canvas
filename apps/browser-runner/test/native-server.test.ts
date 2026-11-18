@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
 import test from 'node:test';
-import type { NativeRenderResponse } from '@societas/browser-protocol';
+import type { NativeRenderResponse } from '@canvas/browser-protocol';
 import { createBrowserRunnerServer } from '../src/server.js';
 import { NativeRendererError, type NativeRenderer } from '../src/native-renderer.js';
 import { nativeRequest, sceneDocument } from '../scripts/native-smoke-fixtures.js';

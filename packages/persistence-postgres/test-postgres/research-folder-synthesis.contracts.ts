@@ -6,7 +6,7 @@ import type {
   ResearchFolderRecord,
   ResearchFolderSynthesisMemberAnalysis,
   ResearchSourceRecord,
-} from "@societas/research-sources";
+} from "@canvas/research-sources";
 
 import {
   createPgSqlClient,

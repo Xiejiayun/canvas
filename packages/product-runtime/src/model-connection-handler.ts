@@ -2,9 +2,9 @@ import {
   UserModelConnectionStoreError,
   type SaveUserModelConnectionInput,
   type StoredUserModelConnection,
-} from "@societas/persistence-postgres";
-import { isDiagramType, parseHtmlAppPurpose } from "@societas/prototype-artifacts";
-import { isNativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
+} from "@canvas/persistence-postgres";
+import { isDiagramType, parseHtmlAppPurpose } from "@canvas/prototype-artifacts";
+import { isNativeGenerationKind } from "@canvas/editable-artifact-contracts/metadata";
 import { generateRequestedArtifact } from "./native-artifact-generation.js";
 import { parseArtifactEditInput } from "./artifact-edit-input.js";
 

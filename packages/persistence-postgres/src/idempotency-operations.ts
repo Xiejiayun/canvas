@@ -1,5 +1,5 @@
-import { rejectPersistence } from "@societas/persistence-ports";
-import type { IdempotencyRecord, IdempotencyScope } from "@societas/persistence-ports";
+import { rejectPersistence } from "@canvas/persistence-ports";
+import type { IdempotencyRecord, IdempotencyScope } from "@canvas/persistence-ports";
 
 import {
   boardScopeOf,

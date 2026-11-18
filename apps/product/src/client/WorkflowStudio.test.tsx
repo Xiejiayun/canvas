@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { createWorkflowBlock } from "./workflow-editor";
 import { WorkflowBlockInspector, WorkflowSchedulePanel } from "./WorkflowStudio";
-import type { WorkflowGraphDocument, WorkflowRunSnapshot } from "@societas/workflow-graph/client";
+import type { WorkflowGraphDocument, WorkflowRunSnapshot } from "@canvas/workflow-graph/client";
 import type { WorkflowApi } from "./workflow-api";
 
 describe("Workflow schedule panel", () => {

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { applyOperations, booleanDependents, cloneDocument, createEmptyBooleanDocument, createEmptyConstraintDocument, decodeSnapshot, encodeSnapshot, evaluateSceneGeometry, identityTransform, migrateToBoolean, parameterDependents, SceneError, SceneHistory, validateDocument, validateSchema, constraintSnapshotSchema, type BooleanDocument, type BooleanMeshGeometry, type BooleanNode, type SceneDocument, type SceneOperation } from '@societas/scene-core';
+import { applyOperations, booleanDependents, cloneDocument, createEmptyBooleanDocument, createEmptyConstraintDocument, decodeSnapshot, encodeSnapshot, evaluateSceneGeometry, identityTransform, migrateToBoolean, parameterDependents, SceneError, SceneHistory, validateDocument, validateSchema, constraintSnapshotSchema, type BooleanDocument, type BooleanMeshGeometry, type BooleanNode, type SceneDocument, type SceneOperation } from '@canvas/scene-core';
 import { bid, booleanBox, booleanFixture, booleanIds as ids, booleanNode, enclosureFixture, mm } from './boolean-fixtures.js';
 import { rectangle, sid, sketchFixture } from './sketch-fixtures.js';
 import { revolveFixture } from './revolve-fixtures.js';
 import { resourceFixture, isResourceFixture } from '../resource-fixture.js';
-import { createAssetImport, createEmptyDocument, createEmptyPrototypeDocument, createEmptySketchDocument, createEmptyRevolveDocument, compileArray, nodeBounds, SCENE_BOOLEAN_LIMITS, verifyDocumentAssets } from '@societas/scene-core';
+import { createAssetImport, createEmptyDocument, createEmptyPrototypeDocument, createEmptySketchDocument, createEmptyRevolveDocument, compileArray, nodeBounds, SCENE_BOOLEAN_LIMITS, verifyDocumentAssets } from '@canvas/scene-core';
 import { triangleFixture } from '../glb-fixtures.js';
 
 function mesh(document: BooleanDocument, id = ids.result): BooleanMeshGeometry {

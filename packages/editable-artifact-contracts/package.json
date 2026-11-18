@@ -1,5 +1,5 @@
 {
-  "name": "@societas/editable-artifact-contracts",
+  "name": "@canvas/editable-artifact-contracts",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -15,10 +15,10 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/blob-store-contracts": "workspace:*",
-    "@societas/board-schema": "workspace:*",
-    "@societas/prototype-artifacts": "workspace:*",
-    "@societas/poster-core": "workspace:*",
-    "@societas/scene-core": "workspace:*"
+    "@canvas/blob-store-contracts": "workspace:*",
+    "@canvas/board-schema": "workspace:*",
+    "@canvas/prototype-artifacts": "workspace:*",
+    "@canvas/poster-core": "workspace:*",
+    "@canvas/scene-core": "workspace:*"
   }
 }

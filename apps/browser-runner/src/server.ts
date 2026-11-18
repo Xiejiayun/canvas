@@ -8,8 +8,8 @@ import {
   parseUiRenderRequest,
   parseHtmlAppInspectionRequest,
   parseNativeRenderRequest, NativeRenderProtocolError, NATIVE_RENDER_MAX_BODY_BYTES,
-} from "@societas/browser-protocol";
-import { NativeExportValidationError } from "@societas/editable-artifact-contracts/native-exports";
+} from "@canvas/browser-protocol";
+import { NativeExportValidationError } from "@canvas/editable-artifact-contracts/native-exports";
 import Fastify, { type FastifyInstance } from "fastify";
 
 import type { BrowserSessionManager } from "./session-manager.js";

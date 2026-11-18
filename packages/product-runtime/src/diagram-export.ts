@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { diagramSvgBounds, diagramSvgNodeShape, diagramSvgNodeStyle, renderDiagramSvg, type DiagramPrototypeDocument, type DiagramSvgInput } from "@societas/prototype-artifacts";
+import { diagramSvgBounds, diagramSvgNodeShape, diagramSvgNodeStyle, renderDiagramSvg, type DiagramPrototypeDocument, type DiagramSvgInput } from "@canvas/prototype-artifacts";
 import type { DiagramRenderDocument, UiDeliverableRenderer } from "./ui-deliverable-renderer.js";
 
 function diagramSvgInput(document: DiagramPrototypeDocument): DiagramSvgInput {

@@ -5,7 +5,7 @@ import {
   PostgresPrototypeDraftSaveFacade,
   type SqlClient,
   type SqlRow,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 import type { WorkspaceProductPort } from "./workspace-handler.js";
 import type { PrototypeGenerationCheckpoint, PrototypeGenerationInput, PrototypeGenerationProgress } from "./prototype-generation-provider.js";
 

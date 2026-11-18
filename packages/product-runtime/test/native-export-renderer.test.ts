@@ -3,10 +3,10 @@ import test from "node:test";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { deflateSync } from "node:zlib";
-import { createEmptyDocument, createDeskDocument, importNative, exportSceneStl } from "@societas/scene-core";
-import { initialPosterScene, importNativePoster } from "@societas/poster-core";
-import { nativeExportHash, type NativeExportSource } from "@societas/persistence-postgres";
-import type { NativeExportJob } from "@societas/editable-artifact-contracts";
+import { createEmptyDocument, createDeskDocument, importNative, exportSceneStl } from "@canvas/scene-core";
+import { initialPosterScene, importNativePoster } from "@canvas/poster-core";
+import { nativeExportHash, type NativeExportSource } from "@canvas/persistence-postgres";
+import type { NativeExportJob } from "@canvas/editable-artifact-contracts";
 import { CompositeNativeExportRenderer, HttpNativeExportRenderer, NativeExportRenderError } from "../src/native-export-renderer.js";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");

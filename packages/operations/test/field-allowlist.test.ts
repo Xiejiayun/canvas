@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { reduce, CommandRejected } from "../src/index.js";
-import type { UnknownElement, UpdateElementFieldsOperation } from "@societas/board-schema";
+import type { UnknownElement, UpdateElementFieldsOperation } from "@canvas/board-schema";
 import { emptyBoard, frameInput, shapeInput, createOp, ctx } from "./fixtures.js";
 
 test("updateElementFields honors type allowlist", () => {

@@ -6,8 +6,8 @@ import {
   type AgentTask,
   type CandidateRevision,
   type SelectionProjection,
-} from "@societas/agent-contracts";
-import type { BoardOperation, Precondition } from "@societas/board-schema";
+} from "@canvas/agent-contracts";
+import type { BoardOperation, Precondition } from "@canvas/board-schema";
 
 import { CapabilityRegistry } from "./capability-registry.js";
 

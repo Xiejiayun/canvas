@@ -5,8 +5,8 @@ import type {
   BoardDocument,
   BoardElement,
   Precondition,
-} from "@societas/board-schema";
-import { ROOT_PARENT } from "@societas/board-schema";
+} from "@canvas/board-schema";
+import { ROOT_PARENT } from "@canvas/board-schema";
 
 // Board fixtures are constructed directly (no reducer dependency): precondition
 // evaluation is a pure read over an existing document, so these tests own only

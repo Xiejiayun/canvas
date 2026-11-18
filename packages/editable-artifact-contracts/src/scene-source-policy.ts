@@ -3,7 +3,7 @@ import {
   assertEditable, assemblyDependents, assemblyOperationImpact, booleanDependents, componentDependents,
   constraintExpressions, descendantsOf, parameterDependents, sketchDependents, sketchExpressions, SceneError,
   type ParameterExpression, type SceneDocument, type SceneOperation,
-} from '@societas/scene-core';
+} from '@canvas/scene-core';
 
 export type SourceKind = 'parameters' | 'sketches' | 'components' | 'frames' | 'joints';
 type SharedSourceKind = Exclude<SourceKind, 'joints'> | 'materials';

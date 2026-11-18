@@ -1,5 +1,5 @@
-import { createPosterPage, elementBaseV4, fullCrop, initialPosterScene, materializePosterContent } from "@societas/poster-core";
-import { assertSceneRenderRecipe, validateEditableArtifactDocument, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type EditableArtifactRevisionRecord, type NewPlacement, type PosterArtifactDocument, type SceneRenderRecipe } from "@societas/editable-artifact-contracts";
+import { createPosterPage, elementBaseV4, fullCrop, initialPosterScene, materializePosterContent } from "@canvas/poster-core";
+import { assertSceneRenderRecipe, validateEditableArtifactDocument, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type EditableArtifactRevisionRecord, type NewPlacement, type PosterArtifactDocument, type SceneRenderRecipe } from "@canvas/editable-artifact-contracts";
 import { nextClientId } from "./client-id";
 import type { NativeArtifactPort } from "./native-artifact-api";
 
@@ -37,7 +37,7 @@ export function createSceneToPosterAttempt(options: SceneToPosterOptions): Scene
     if (receipt) return receipt;
     options.signal?.throwIfAborted();
     if (!prepared) {
-      const { renderSceneSnapshot } = await import("@societas/scene-editor");
+      const { renderSceneSnapshot } = await import("@canvas/scene-editor");
       const bytes = await renderSceneSnapshot(scene.content, resource => options.port.read(resource, { kind: "revision", artifactId: source.artifactId, revisionId: source.revisionId }), { width: recipe.width, height: recipe.height, viewId, ...(options.signal === undefined ? {} : { signal: options.signal }) });
       options.signal?.throwIfAborted();
       const poster = initialPosterScene();

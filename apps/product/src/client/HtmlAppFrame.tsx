@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 import { AlertCircle, LoaderCircle, RotateCcw } from "lucide-react";
 import { htmlAppFrameState, type HtmlAppFrameState } from "./html-app-frame-state";
 import { HtmlAppEditingContext, htmlAppSourceKey } from "./html-app-editing";

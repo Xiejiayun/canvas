@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import type { BoardOperation, BoardTransaction } from "@societas/board-schema";
-import { BoardService } from "@societas/board-service";
-import { buildBoardReadModel } from "@societas/board-read-model";
+import type { BoardOperation, BoardTransaction } from "@canvas/board-schema";
+import { BoardService } from "@canvas/board-service";
+import { buildBoardReadModel } from "@canvas/board-read-model";
 import { PostgresBoardHistoryFacade, PostgresPrototypeArtifactStore, PostgresUndoLineageStore, placementContentHash, recoverUndoLineageProjection, type SqlClient } from "../src/index.js";
 import { boardDocument } from "./fixtures.js";
 import type { PostgresContractHarness, TestDatabase } from "./harness.js";

@@ -4,8 +4,8 @@ import test from "node:test";
 import {
   InMemoryPersistenceAdapter,
   type OutboxEventDraft,
-} from "@societas/persistence-ports";
-import type { JobPresenceStatus } from "@societas/presence-projection";
+} from "@canvas/persistence-ports";
+import type { JobPresenceStatus } from "@canvas/presence-projection";
 
 import {
   createPresenceRequestHandler,

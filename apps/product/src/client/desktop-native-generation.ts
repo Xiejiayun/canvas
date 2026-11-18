@@ -1,8 +1,8 @@
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import type { Prototype } from "./model";
 import { prototypeFromRevisionResponse } from "./product-adapter";
-import { collectArtifactResourceRefs, parseArtifactResourceBindings } from "@societas/editable-artifact-contracts";
-import { validateArtifactResourceRef } from "@societas/blob-store-contracts";
+import { collectArtifactResourceRefs, parseArtifactResourceBindings } from "@canvas/editable-artifact-contracts";
+import { validateArtifactResourceRef } from "@canvas/blob-store-contracts";
 import type { LocalGeneratedArtifactResources } from "../../../desktop/src/shared/artifact-storage";
 
 /** Generated native content must pass the same SQLite mutation boundary as manual creation. */

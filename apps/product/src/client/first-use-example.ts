@@ -1,4 +1,4 @@
-import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import type { HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 import source from "./first-use-running.html?raw";
 
 /** An authored example, never a generated or saved account artifact. */

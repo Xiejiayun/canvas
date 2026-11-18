@@ -995,9 +995,9 @@ depends on durable revision, graph, and Agent truth established earlier.
   zero console warnings or errors. Azure guidance keeps one Product replica and
   documents the bounded poll setting. Real Google OAuth-client acceptance and
   the final Azure deployment audit remain; Phase 6 is not complete.
-- Phase 6 batch 25 is complete: `@societas/canvas-sdk` provides a dependency-free
+- Phase 6 batch 25 is complete: `@canvas/canvas-sdk` provides a dependency-free
   TypeScript client for Node.js 18+ and modern browsers, and
-  `societas-canvas-sdk` provides a Python 3.11+ standard-library client. Both
+  `canvas-sdk` provides a Python 3.11+ standard-library client. Both
   call the real `/api/v1` Graph, Run, Run event/cancel/retry, Agent Task,
   candidate-set, Artifact revision, and export routes; include complete Run
   examples; and distinguish inline Diagram exports from protected binary

@@ -1,4 +1,4 @@
-import { canonicalNativeExportJson, NATIVE_EXPORT_MAX_OUTPUT_BYTES, parseNativeExportSelection, parseMeshExportReport, type NativeExportJob, type NativeExportRequest, type NativeExportSelection } from "@societas/editable-artifact-contracts";
+import { canonicalNativeExportJson, NATIVE_EXPORT_MAX_OUTPUT_BYTES, parseNativeExportSelection, parseMeshExportReport, type NativeExportJob, type NativeExportRequest, type NativeExportSelection } from "@canvas/editable-artifact-contracts";
 import { ProductApiError } from "./product-adapter";
 
 export interface NativeExportSource { projectId: string; artifactId: string; revisionId: string; kind: "poster" | "scene" }

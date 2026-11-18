@@ -10,9 +10,9 @@ import {
 import type { ProductAuthService } from "./google-auth";
 import { GenerationInteractionBroker } from "./generation-interactions";
 import { GenerationDeploymentGate, startGenerationDeploymentControl } from "./generation-deployment";
-import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
-import { GenerationFailure, generationFailureDetails } from "@societas/product-runtime/generation-failure";
-import { ARTIFACT_CAPABILITIES_HEADER, ARTIFACT_CAPABILITIES_MAX_BYTES } from "@societas/product-runtime/artifact-compatibility";
+import type { PrototypeGenerationProgress } from "@canvas/product-runtime/prototype-generation-provider";
+import { GenerationFailure, generationFailureDetails } from "@canvas/product-runtime/generation-failure";
+import { ARTIFACT_CAPABILITIES_HEADER, ARTIFACT_CAPABILITIES_MAX_BYTES } from "@canvas/product-runtime/artifact-compatibility";
 
 const servers: Awaited<ReturnType<typeof createProductServer>>[] = [];
 

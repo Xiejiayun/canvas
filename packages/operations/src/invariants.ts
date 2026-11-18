@@ -6,7 +6,7 @@ import {
   type ID,
   ROOT_PARENT,
   isContainerType,
-} from "@societas/board-schema";
+} from "@canvas/board-schema";
 import { reject } from "./errors.js";
 
 export function validateInvariants(board: BoardDocument): void {

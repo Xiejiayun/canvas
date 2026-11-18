@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { APPEARANCE_PRESETS, applyOperations, createDeskDocument, validateOperations } from '@societas/scene-core';
+import { APPEARANCE_PRESETS, applyOperations, createDeskDocument, validateOperations } from '@canvas/scene-core';
 import { SURFACE_PRESET_IDS, surfacePresetPatch } from '../src/surface-presets.js';
 import { cloneAssetMesh } from '../src/viewport.js';
 

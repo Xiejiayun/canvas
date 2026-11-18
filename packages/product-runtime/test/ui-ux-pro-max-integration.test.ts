@@ -4,7 +4,7 @@ import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createUiReferencePrototype, MAX_HTML_APP_BYTES, MAX_HTML_APP_FILES, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import { createUiReferencePrototype, MAX_HTML_APP_BYTES, MAX_HTML_APP_FILES, type HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 import { buildDocument, OpenAiPrototypeGenerationProvider, prototypeGenerationInstructions } from "../src/prototype-generation-provider.js";
 import { prepareToolWorkspace, readWorkspaceArtifact } from "../src/copilot-tool-workspace.js";
 import { UI_UX_PRO_MAX_LICENSE } from "../src/ui-ux-pro-max-data.js";

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { BrowserWindow, session, type WebFrameMain } from "electron";
-import type { HtmlAppInspectionProbe } from "@societas/browser-protocol";
-import { inspectionSource, inspectHtmlApp, INSPECTION_FRAME_READY_SCRIPT, inspectionProbePreparation, inspectionFillScript, inspectionSelectScript } from "@societas/browser-protocol/html-app-inspection";
-import type { HtmlAppInspector } from "@societas/product-runtime";
+import type { HtmlAppInspectionProbe } from "@canvas/browser-protocol";
+import { inspectionSource, inspectHtmlApp, INSPECTION_FRAME_READY_SCRIPT, inspectionProbePreparation, inspectionFillScript, inspectionSelectScript } from "@canvas/browser-protocol/html-app-inspection";
+import type { HtmlAppInspector } from "@canvas/product-runtime";
 
 const RENDERER_VERSION = "canvas-electron-inspector@1";
 const KEYS = {

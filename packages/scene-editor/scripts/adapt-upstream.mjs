@@ -6,7 +6,7 @@ if (JSON.parse(readFileSync(resolve(root, 'provenance/source-manifest.json'), 'u
 const write = (path, text) => writeFileSync(resolve(root, path), text);
 for (const path of ['src/viewport.ts', 'src/object-tree.tsx', 'src/editor.tsx', 'src/comment-layer.tsx', 'test/object-tree.test.ts', 'test/viewport.test.ts', 'test/glb-fixtures.ts']) {
   let text = readFileSync(resolve(root, `provenance/upstream/${path}.source`), 'utf8');
-  text = text.replaceAll('@unidocs/doctype-scene', '@societas/scene-core').replaceAll("from './archive.js'", "from '@societas/scene-core'")
+  text = text.replaceAll('@unidocs/doctype-scene', '@canvas/scene-core').replaceAll("from './archive.js'", "from '@canvas/scene-core'")
     .replaceAll('../../packages/view-scene/src/', '../src/').replaceAll("'../glb-fixtures.js'", "'./glb-fixtures.js'").replaceAll("'../fixtures/", "'./fixtures/");
   if (path === 'src/editor.tsx') {
     text = text.replace('useEffect, useLayoutEffect', 'useId, useEffect, useLayoutEffect')

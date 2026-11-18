@@ -1,5 +1,5 @@
 {
-  "name": "@societas/candidate-preview-transport",
+  "name": "@canvas/candidate-preview-transport",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/agent-contracts": "workspace:*",
-    "@societas/candidate-rebase-preview": "workspace:*"
+    "@canvas/agent-contracts": "workspace:*",
+    "@canvas/candidate-rebase-preview": "workspace:*"
   }
 }

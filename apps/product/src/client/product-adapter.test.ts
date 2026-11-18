@@ -1,4 +1,4 @@
-import { generateDemoPrototype } from "@societas/prototype-artifacts";
+import { generateDemoPrototype } from "@canvas/prototype-artifacts";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, prototypeDocumentForContext, prototypeFromRevisionResponse, workspaceSnapshotFromBody } from "./product-adapter";

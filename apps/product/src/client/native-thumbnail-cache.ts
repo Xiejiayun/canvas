@@ -61,8 +61,8 @@ export const renderNativeSnapshot: NativeSnapshotRenderer = async (prototype, po
   if (revisionId === undefined) throw new Error("缩略图需要固定的已保存版本。");
   const read: NativeArtifactPort["read"] = (resource) => port.read(resource, { kind: "revision", artifactId: prototype.artifactId, revisionId });
   const options = { width: 640, height: 480, signal };
-  if (prototype.kind === "poster") return (await import("@societas/poster-editor")).renderPosterSnapshot(prototype.document.content, resource => read(resource, { kind: "revision", artifactId: prototype.artifactId, revisionId }), options);
-  return (await import("@societas/scene-editor")).renderSceneSnapshot(prototype.document.content, resource => read(resource, { kind: "revision", artifactId: prototype.artifactId, revisionId }), options);
+  if (prototype.kind === "poster") return (await import("@canvas/poster-editor")).renderPosterSnapshot(prototype.document.content, resource => read(resource, { kind: "revision", artifactId: prototype.artifactId, revisionId }), options);
+  return (await import("@canvas/scene-editor")).renderSceneSnapshot(prototype.document.content, resource => read(resource, { kind: "revision", artifactId: prototype.artifactId, revisionId }), options);
 };
 // Even when Canvas sessions switch during a render, only one background renderer owns a turn.
 let renderTurn: Promise<unknown> = Promise.resolve();

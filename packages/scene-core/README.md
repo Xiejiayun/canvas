@@ -1,4 +1,4 @@
-# @societas/scene-core
+# @canvas/scene-core
 
 Renderer-independent versioned Scene documents extracted from Scene main at
 `20d8a24`. See [SOURCE.md](SOURCE.md) and
@@ -33,7 +33,7 @@ copy migration; unsupported versions reject. `createEmptyDocument()` retains v1.
 ## Storage and host boundary
 
 `SceneAsset.blob` is an `ArtifactResourceRef` from
-`@societas/blob-store-contracts`, or `null` while local bytes await upload. The
+`@canvas/blob-store-contracts`, or `null` while local bytes await upload. The
 reference contains `kind: "canvas-resource"`, the normalized `sha256:` hash of
 the raw resource bytes, media type and byte length. It is metadata, not permission to read. The
 host must authorize project/revision ownership before resolving it and must
@@ -96,8 +96,8 @@ input is validated data, never executable code.
 From the Canvas workspace, after installing its locked dependencies:
 
 ```powershell
-pnpm --filter @societas/scene-core typecheck
-pnpm --filter @societas/scene-core test
+pnpm --filter @canvas/scene-core typecheck
+pnpm --filter @canvas/scene-core test
 ```
 
 The migrated engine, budget, GLB, archive and versioned geometry tests retain

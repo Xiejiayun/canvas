@@ -2,11 +2,11 @@ import {
   BOARD_TRANSACTION_ACCEPTED,
   projectBoardReadModelFromOutbox,
   type BoardReadModel,
-} from "@societas/outbox-projection";
-import { OutboxRelay } from "@societas/outbox-relay";
-import type { OutboxEvent } from "@societas/persistence-ports";
-import { projectUndoLineageFromOutbox } from "@societas/undo-lineage-projection";
-import { InMemoryUndoLineageStore } from "@societas/undo-lineage-store";
+} from "@canvas/outbox-projection";
+import { OutboxRelay } from "@canvas/outbox-relay";
+import type { OutboxEvent } from "@canvas/persistence-ports";
+import { projectUndoLineageFromOutbox } from "@canvas/undo-lineage-projection";
+import { InMemoryUndoLineageStore } from "@canvas/undo-lineage-store";
 
 import { rejectOutboxRelayPump } from "./errors.js";
 import type {

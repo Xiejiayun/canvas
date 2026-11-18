@@ -1,5 +1,5 @@
 import { Transform } from 'konva/lib/Util.js';
-import { parentIdOf, resizePathGeometry, scaleRichTextMetrics, type PathGeometry, type TextElementV4, type LegacyPosterElement, type LegacyElementStylePatch, type ElementStylePatch, type PosterDraftScene, type PosterElement } from '@societas/poster-core';
+import { parentIdOf, resizePathGeometry, scaleRichTextMetrics, type PathGeometry, type TextElementV4, type LegacyPosterElement, type LegacyElementStylePatch, type ElementStylePatch, type PosterDraftScene, type PosterElement } from '@canvas/poster-core';
 
 /** Geometry changes also affect descendants; ordinary child edits only inspect its ancestry. */
 export function isEffectivelyLocked(scene: PosterDraftScene, id: string, options: { descendants?: boolean } = {}): boolean {

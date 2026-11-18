@@ -3,9 +3,9 @@ import test from 'node:test';
 import {
   applyOperations, compileQualityAsset, createAssetImport, createEmptyDocument, createEmptySpaceDocument,
   encodeSnapshot, identityTransform, inspectGlb, verifyAssetBytes,
-} from '@societas/scene-core';
-import type { ArtifactResourceRef } from '@societas/blob-store-contracts';
-import type { NativeArtifactEditScope, SceneArtifactDocument } from '@societas/editable-artifact-contracts';
+} from '@canvas/scene-core';
+import type { ArtifactResourceRef } from '@canvas/blob-store-contracts';
+import type { NativeArtifactEditScope, SceneArtifactDocument } from '@canvas/editable-artifact-contracts';
 import { hasSceneQualityOperations, prepareSceneModelOperations, sceneQualityOperationsPrompt } from '../src/scene-quality-generation.js';
 
 const now = '2026-11-04T08:00:00.000Z', groupId = 'c0000000-0000-4000-8000-000000000001';

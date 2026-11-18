@@ -1,5 +1,5 @@
-import type { MeshExportReport } from "@societas/scene-core";
-export type { MeshExportReport } from "@societas/scene-core";
+import type { MeshExportReport } from "@canvas/scene-core";
+export type { MeshExportReport } from "@canvas/scene-core";
 /** Fixed-revision exports never resolve a mutable head or a local editor draft. */
 export type NativeExportKind = "poster" | "scene";
 export type PosterExportSelection =

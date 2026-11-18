@@ -1,4 +1,4 @@
-import type { DraftResourceEntry, LocalAssetBytes, PosterDraftScene, PosterSchemaVersion } from '@societas/poster-core';
+import type { DraftResourceEntry, LocalAssetBytes, PosterDraftScene, PosterSchemaVersion } from '@canvas/poster-core';
 
 /** A session-issued capability. Matching public fields alone never authorize an apply. */
 export interface ScenePreviewBasis {

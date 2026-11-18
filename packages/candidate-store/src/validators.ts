@@ -2,7 +2,7 @@ import {
   validateCandidateRevision,
   validateCandidateSet,
   type CandidateRevision,
-} from "@societas/agent-contracts";
+} from "@canvas/agent-contracts";
 import { reject } from "./errors.js";
 import type {
   AppendCandidateRevisionInput,

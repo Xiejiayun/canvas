@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { app, BrowserWindow, session } from "electron";
-import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 import { ElectronHtmlAppInspector } from "../src/main/electron-html-app-inspector.js";
 import { blurSubmissionFixture, inputContrastFixture } from "../../../packages/browser-protocol/test/fixtures/html-form-review.js";
 

@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 
-import type { AgentAttempt, CandidateRevision, CandidateSet } from "@societas/agent-contracts";
+import type { AgentAttempt, CandidateRevision, CandidateSet } from "@canvas/agent-contracts";
 import {
   AgentLifecycleRejected,
   type ClaimInput,
   type CompleteInput,
   type FailInput,
-} from "@societas/agent-lifecycle";
-import { CandidateStoreRejected } from "@societas/candidate-store";
+} from "@canvas/agent-lifecycle";
+import { CandidateStoreRejected } from "@canvas/candidate-store";
 
 import {
   createPgSqlClient,

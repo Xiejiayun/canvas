@@ -7,7 +7,7 @@ import {
   type AgentPhase,
   type AgentRun,
   type AgentRunObservation,
-} from "@societas/agent-lifecycle-contracts";
+} from "@canvas/agent-lifecycle-contracts";
 
 import { int8ToSafeNumber, PostgresCodecError } from "./codec.js";
 import type { SqlClient, SqlExecutor, SqlRow } from "./sql-client.js";

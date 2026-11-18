@@ -1,5 +1,5 @@
 {
-  "format": "societas-poster-upstream/1",
+  "format": "canvas-poster-upstream/1",
   "commit": "8627c60533f3f093eb3e5f4409a0fa9f902db9ac",
   "source": "Poster repository; extract from Git objects, never the dirty working tree",
   "excludedCoreWorkingTreeChanges": [

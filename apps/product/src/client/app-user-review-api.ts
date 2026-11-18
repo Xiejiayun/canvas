@@ -1,7 +1,7 @@
 import {
   parseAppUserReviewRequest, parseAppUserReviewResult, parseAppUserReviewState,
   type AppUserReviewPort,
-} from "@societas/editable-artifact-contracts";
+} from "@canvas/editable-artifact-contracts";
 import { ProductApiError } from "./product-adapter";
 
 export interface AppUserReviewTarget {

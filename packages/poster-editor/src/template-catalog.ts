@@ -1,4 +1,4 @@
-import { POSTER_TEMPLATES } from '@societas/poster-core';
+import { POSTER_TEMPLATES } from '@canvas/poster-core';
 
 export const TEMPLATE_CATEGORIES: readonly string[] = [...new Set(POSTER_TEMPLATES.map(template => template.category))];
 

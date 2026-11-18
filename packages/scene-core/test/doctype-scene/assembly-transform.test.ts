@@ -3,7 +3,7 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import {
   applyOperations, compileSelectionTransform, createEmptyAssemblyDocument, createEmptyComponentDocument, createEmptyMechanismDocument, createEmptySpaceDocument, encodeSnapshot, identityTransform, migrateToAssembly, previewSelectionTransform, previewSelectionTranslation,
   SceneError, validateDocument, worldMatrix, type AssemblyDocument, type SceneOperation, type Transform, type Vec3,
-} from '@societas/scene-core';
+} from '@canvas/scene-core';
 import { aid, assemblyFixture, assemblyIds as ids, assemblyJoint } from './assembly-fixtures.js';
 import * as assembly from '../../src/assembly.js';
 

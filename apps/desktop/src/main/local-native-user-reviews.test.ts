@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { createEmptyDocument } from "@societas/scene-core";
-import type { NativeUserReviewRequest, SceneArtifactDocument } from "@societas/editable-artifact-contracts";
+import { createEmptyDocument } from "@canvas/scene-core";
+import type { NativeUserReviewRequest, SceneArtifactDocument } from "@canvas/editable-artifact-contracts";
 import { LocalSessionStore } from "./local-session-store.js";
 
 const cleanups: (() => void)[] = [];

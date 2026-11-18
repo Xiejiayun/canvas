@@ -97,7 +97,7 @@ pnpm test:postgres
 pnpm exec tsx scripts/verify_app_user_reviews.ts
 pnpm exec tsx scripts/verify_html_apps.ts
 pnpm exec tsx scripts/verify_html_app_quality_live.ts
-pnpm --filter @societas/desktop test:html-inspector
+pnpm --filter @canvas/desktop test:html-inspector
 ```
 
 `verify_html_apps.ts` is opt-in: it uses the current authorized GitHub credential in process memory to run real Copilot generation and editing, launches isolated PostgreSQL and real product/browser services, and writes evidence under `output/html-apps/product/`. Google identity and selected-model metadata are explicitly local fixtures. It checks source editing, queued AI Preview/Apply, save/reload, reopened HTML/ZIP interactions at desktop/mobile widths, PNG/PDF, process restart and history restoration. Inspect `result.json` and the screenshots; the existence of the script is not a passing acceptance result.

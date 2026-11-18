@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
-import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import type { HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 import { materializeHtmlDesignAssets } from "../src/html-design-assets.js";
 import { buildUiDeliverable } from "../src/ui-deliverable.js";
 

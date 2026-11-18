@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { effectivePageSize, pageElementIds } from '@societas/poster-core';
+import { effectivePageSize, pageElementIds } from '@canvas/poster-core';
 import type { PosterSession } from './session.js';
 import type { ScenePreviewInput } from './preview-transaction.js';
 import { prepareResizePreview, RESIZE_PREVIEW_BATCH_PAGES, type ResizePreview } from './resize-preview.js';

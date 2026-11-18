@@ -4,7 +4,7 @@ import type {
   ApplyResult,
   CandidateApplyAtomicDeps,
   CandidateApplyAtomicPort,
-} from "@societas/candidate-apply";
+} from "@canvas/candidate-apply";
 import { applyCandidateSetVertical } from "../src/index.js";
 
 const deps: CandidateApplyAtomicDeps = {

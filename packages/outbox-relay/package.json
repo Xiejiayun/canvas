@@ -1,5 +1,5 @@
 {
-  "name": "@societas/outbox-relay",
+  "name": "@canvas/outbox-relay",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,6 +11,6 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/persistence-ports": "workspace:*"
+    "@canvas/persistence-ports": "workspace:*"
   }
 }

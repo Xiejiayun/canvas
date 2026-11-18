@@ -23,16 +23,16 @@
 // beat is awaited BEFORE finalization runs — so a slow heartbeat can never race the
 // completion/fail transaction.
 
-import type { ID } from "@societas/board-schema";
-import type { ISODateTime } from "@societas/board-schema";
+import type { ID } from "@canvas/board-schema";
+import type { ISODateTime } from "@canvas/board-schema";
 import type {
   AgentLifecycleService,
   ClaimInput,
   ClaimedAttempt,
   DurableTaskAttempt,
   ProviderSupervisor,
-} from "@societas/agent-lifecycle";
-import { AgentLifecycleRejected } from "@societas/agent-lifecycle";
+} from "@canvas/agent-lifecycle";
+import { AgentLifecycleRejected } from "@canvas/agent-lifecycle";
 import type { AgentLifecycleHeartbeatPort } from "./heartbeat-port.js";
 
 // A cancelable timer handle. Injected so the runtime has no ambient clock/timers and is

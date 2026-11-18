@@ -33,8 +33,8 @@ import {
   type WorkflowModelRoute,
   type WorkflowRunEvent,
   type WorkflowRunSnapshot,
-} from "@societas/workflow-graph/client";
-import { BROWSER_ACTION_TYPES } from "@societas/browser-protocol";
+} from "@canvas/workflow-graph/client";
+import { BROWSER_ACTION_TYPES } from "@canvas/browser-protocol";
 import { workflowRunStorageKey } from "./workspace-browser-cache";
 import { loadRememberedRun } from "./workflow-run-recovery";
 import { canonicalNodeChanges, preserveNodeMeasurements } from "./react-flow-adapter";

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import type { HtmlAppInspection, HtmlAppInspectionRequest, UiRenderRequest, UiRenderResponse } from "@societas/browser-protocol";
+import type { HtmlAppInspection, HtmlAppInspectionRequest, UiRenderRequest, UiRenderResponse } from "@canvas/browser-protocol";
 import { PDFDocument } from "pdf-lib";
 import { chromium, type Browser } from "playwright";
 

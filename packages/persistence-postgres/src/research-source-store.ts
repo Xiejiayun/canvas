@@ -12,7 +12,7 @@ import {
   type ResearchSourceSearchResult,
   type ResearchWebPageRevision,
   type ResearchYouTubeTranscriptRevision,
-} from "@societas/research-sources";
+} from "@canvas/research-sources";
 
 import { PostgresA26BlobStore } from "./a26-blob-store.js";
 import { int8ToSafeNumber } from "./codec.js";

@@ -2,12 +2,12 @@ import {
   ContextContractRejected,
   validateProjectContextRevision,
   type ProjectContextRevision,
-} from "@societas/project-context";
+} from "@canvas/project-context";
 import {
   ProjectContextStoreError,
   type ProjectContextSaveInput,
   type ProjectContextSaveResult,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 
 export interface ProjectContextReadPort {
   getCurrent(projectId: string): Promise<ProjectContextRevision | undefined>;

@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { readArtifactDocument, collectArtifactResourceRefs, parseArtifactResourceBindings, type ArtifactPlacementMutation } from "@societas/editable-artifact-contracts";
-import { validateArtifactResourceRef } from "@societas/blob-store-contracts";
-import { isDiagramType } from "@societas/prototype-artifacts";
+import { readArtifactDocument, collectArtifactResourceRefs, parseArtifactResourceBindings, type ArtifactPlacementMutation } from "@canvas/editable-artifact-contracts";
+import { validateArtifactResourceRef } from "@canvas/blob-store-contracts";
+import { isDiagramType } from "@canvas/prototype-artifacts";
 import { prototypeDocumentForContext, prototypeFromGeneratedDocument, type ArtifactDocument } from "../../../product/src/shared/artifact-projection";
 import { generationProgressFields, prototypeSize, type Prototype } from "../../../product/src/client/model";
 import { parseGenerationProgress } from "../../../product/src/client/generation-progress";

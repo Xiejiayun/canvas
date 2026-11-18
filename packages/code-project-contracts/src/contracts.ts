@@ -1,4 +1,4 @@
-import type { ID, ISODateTime } from "@societas/board-schema";
+import type { ID, ISODateTime } from "@canvas/board-schema";
 
 export type Digest = string;
 export type CodeProjectFileMode = "text" | "binary";
@@ -76,4 +76,4 @@ export interface CodeProjectRevision {
   createdAt: ISODateTime;
 }
 
-export type { ID, ISODateTime } from "@societas/board-schema";
+export type { ID, ISODateTime } from "@canvas/board-schema";

@@ -1,5 +1,5 @@
 {
-  "name": "@societas/agent-lifecycle-worker",
+  "name": "@canvas/agent-lifecycle-worker",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,8 +13,8 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/agent-contracts": "workspace:*",
-    "@societas/agent-lifecycle": "workspace:*",
-    "@societas/board-schema": "workspace:*"
+    "@canvas/agent-contracts": "workspace:*",
+    "@canvas/agent-lifecycle": "workspace:*",
+    "@canvas/board-schema": "workspace:*"
   }
 }

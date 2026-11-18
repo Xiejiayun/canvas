@@ -1,4 +1,4 @@
-import { collectHtmlScriptReferences, type GeneratedSourceFile } from "@societas/prototype-artifacts";
+import { collectHtmlScriptReferences, type GeneratedSourceFile } from "@canvas/prototype-artifacts";
 import { HTML_DESIGN_MEDIA_ASSETS, HTML_DESIGN_MEDIA_LICENSES } from "./html-design-media-data.js";
 
 const ASSET_ORIGIN = "https://canvas-app.invalid/";

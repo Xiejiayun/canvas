@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyOperations, encodeSnapshot, evaluateSceneGeometry, measureScene, type ExtrusionNode, type MeshGeometry } from '@societas/scene-core';
+import { applyOperations, encodeSnapshot, evaluateSceneGeometry, measureScene, type ExtrusionNode, type MeshGeometry } from '@canvas/scene-core';
 import { constrainedPlateFixture, constraintIds } from './constraint-fixtures.js';
 import { extrusion, length, rectangle, sid, sketchFixture } from './sketch-fixtures.js';
 

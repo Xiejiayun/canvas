@@ -70,7 +70,7 @@ for (const path of paths) {
   }
 }
 writeFileSync(resolve(root, "upstream-manifest.json"), JSON.stringify({
-  format: "societas-poster-upstream/1", commit,
+  format: "canvas-poster-upstream/1", commit,
   source: "Poster repository; extract from Git objects, never the dirty working tree",
   excludedCoreWorkingTreeChanges: ["packages/doctype-poster/src/merge-v4.ts", "packages/doctype-poster/src/merge-v4-types.ts"],
   excludedTests, files: records.sort((a, b) => a.targetPath.localeCompare(b.targetPath)),

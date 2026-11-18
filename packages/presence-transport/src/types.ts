@@ -1,5 +1,5 @@
-import type { PersistencePort } from "@societas/persistence-ports";
-import type { JobPresence } from "@societas/presence-projection";
+import type { PersistencePort } from "@canvas/persistence-ports";
+import type { JobPresence } from "@canvas/presence-projection";
 
 export type DecodedPresenceRequest =
   | { kind: "listActiveJobs"; boardId: string }

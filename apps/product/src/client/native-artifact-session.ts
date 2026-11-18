@@ -1,5 +1,5 @@
-import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
-import { collectArtifactResourceRefs, validateEditableArtifactDocument, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceBinding, type NativeArtifactDocument, type NewPlacement, type PlacementMutationTarget } from "@societas/editable-artifact-contracts";
+import type { ArtifactResourceRef } from "@canvas/blob-store-contracts";
+import { collectArtifactResourceRefs, validateEditableArtifactDocument, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceBinding, type NativeArtifactDocument, type NewPlacement, type PlacementMutationTarget } from "@canvas/editable-artifact-contracts";
 import { nextClientId } from "./client-id";
 import { verifyNativeResource, type NativeArtifactPort } from "./native-artifact-api";
 import type { NativeDraftLease, NativeDraftRecord, NativeDraftScope, NativeDraftStore, NativeEditorDraft } from "./native-artifact-drafts";

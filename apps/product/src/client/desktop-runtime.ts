@@ -1,6 +1,6 @@
 import type { WorkspaceSnapshot } from "./model";
 import type { GitHubCopilotApi } from "./github-copilot-client";
-import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
+import type { GenerationInteraction, GenerationInteractionResponse } from "@canvas/product-runtime/generation-interaction";
 import type { PrototypeGenerationProgress } from "./generation-progress";
 import type { LocalGeneratedArtifactResources } from "../../../desktop/src/shared/artifact-storage";
 
@@ -98,7 +98,7 @@ export interface CanvasDesktopBridge {
       resume(input: { sessionId: string; submissionId: string }, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void): Promise<import("../../../desktop/src/shared/generation-recovery").DesktopRecoveryOutcome>;
     };
     respondToGenerationInteraction(id: string, response: GenerationInteractionResponse): Promise<void>;
-    generatePrototype(input: { intent: string; prototypeId: string; artifactKind: "mobile" | "web" | "diagram" | string; sessionId?: string; purpose?: "design" | "prototype"; artifactEdit?: import("@societas/product-runtime/artifact-edit-input").ArtifactEditInput; referenceImages?: import("./generation-image-attachments").GenerationImageAttachment[]; imageReferences?: import("./generation-image-attachments").GenerationImageReference[] }, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress } & LocalGeneratedArtifactResources>;
+    generatePrototype(input: { intent: string; prototypeId: string; artifactKind: "mobile" | "web" | "diagram" | string; sessionId?: string; purpose?: "design" | "prototype"; artifactEdit?: import("@canvas/product-runtime/artifact-edit-input").ArtifactEditInput; referenceImages?: import("./generation-image-attachments").GenerationImageAttachment[]; imageReferences?: import("./generation-image-attachments").GenerationImageReference[] }, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void): Promise<{ document: unknown; providerId: string; progress?: PrototypeGenerationProgress } & LocalGeneratedArtifactResources>;
   };
   readonly accounts: {
     getState(): Promise<DesktopAccountState>;

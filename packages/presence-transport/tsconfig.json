@@ -14,8 +14,8 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@societas/persistence-ports": ["../persistence-ports/src/index.ts"],
-      "@societas/presence-projection": ["../presence-projection/src/index.ts"]
+      "@canvas/persistence-ports": ["../persistence-ports/src/index.ts"],
+      "@canvas/presence-projection": ["../presence-projection/src/index.ts"]
     }
   },
   "include": ["src", "test"]

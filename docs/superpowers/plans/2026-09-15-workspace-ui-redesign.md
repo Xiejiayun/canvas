@@ -43,7 +43,7 @@
 - Based on `origin/main` at `aa8812e5757138ef82fab918fb3bb45c881cc8b3`.
 - Product TypeScript checking, lint, production client/server build and root version validation passed in the isolated PR worktree.
 - Focused App, Home and thumbnail suites: 3 files, 38 tests passed. Coverage includes mobile catalog access, scoped favorites, creation and IME guards, image preparation, preview recovery and actual thumbnail geometry.
-- Full product suite: `pnpm --filter @societas/product exec vitest run --maxWorkers=1` — 51 test files, 664 tests passed on the isolated PR contents.
+- Full product suite: `pnpm --filter @canvas/product exec vitest run --maxWorkers=1` — 51 test files, 664 tests passed on the isolated PR contents.
 - The original sibling-page rendering assertions remain in the thumbnail test.
 - Review captures use representative test fixtures, not production account data: [desktop](../../images/ui-redesign/desktop.png) and [mobile covers](../../images/ui-redesign/mobile-covers.png).
 - Home no longer exposes the Automations shortcut. The existing workspace Workflow builder remains available through its established navigation.

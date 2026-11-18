@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { ProjectContextRevision } from "@societas/project-context";
-import type { ProjectContextSaveInput, ProjectContextSaveResult } from "@societas/persistence-postgres";
+import type { ProjectContextRevision } from "@canvas/project-context";
+import type { ProjectContextSaveInput, ProjectContextSaveResult } from "@canvas/persistence-postgres";
 
 import { createProjectContextHandler } from "../src/index.js";
 

@@ -1,5 +1,5 @@
-import { applyOperations, compileQualityAsset, createAssetImport, createEmptyDocument, parseGlb } from "@societas/scene-core";
-import { validateEditableArtifactDocument } from "@societas/editable-artifact-contracts";
+import { applyOperations, compileQualityAsset, createAssetImport, createEmptyDocument, parseGlb } from "@canvas/scene-core";
+import { validateEditableArtifactDocument } from "@canvas/editable-artifact-contracts";
 import type { NativeArtifactEditInput } from "../../src/native-artifact-edit-provider.js";
 
 export async function sceneAppearanceFixture(textured = true) {

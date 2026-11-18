@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { Pool } from "pg";
-import { createPgSqlClient, PostgresPersistenceAdapter, PostgresPrototypeArtifactStore, type SqlClient } from "@societas/persistence-postgres";
-import type { DiagramPrototypeDocument } from "@societas/prototype-artifacts";
+import { createPgSqlClient, PostgresPersistenceAdapter, PostgresPrototypeArtifactStore, type SqlClient } from "@canvas/persistence-postgres";
+import type { DiagramPrototypeDocument } from "@canvas/prototype-artifacts";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";
 import { deterministicPrototypeGenerationProvider, type PrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
 

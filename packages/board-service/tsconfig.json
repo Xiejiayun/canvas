@@ -14,9 +14,9 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@societas/board-schema": ["../board-schema/src/index.ts"],
-      "@societas/operations": ["../operations/src/index.ts"],
-      "@societas/persistence-ports": ["../persistence-ports/src/index.ts"]
+      "@canvas/board-schema": ["../board-schema/src/index.ts"],
+      "@canvas/operations": ["../operations/src/index.ts"],
+      "@canvas/persistence-ports": ["../persistence-ports/src/index.ts"]
     }
   },
   "include": ["src", "test"]

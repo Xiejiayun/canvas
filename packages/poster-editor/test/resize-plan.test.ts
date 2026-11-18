@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyOperations, assertPosterScene, centerCrop, clonePoster, elementBase, initialPosterScene, invertTransform, multiplyTransform, worldTransform } from '@societas/poster-core';
-import type { LegacyPosterDraftScene as PosterDraftScene, LegacyTextElement as TextElement } from '@societas/poster-core';
+import { applyOperations, assertPosterScene, centerCrop, clonePoster, elementBase, initialPosterScene, invertTransform, multiplyTransform, worldTransform } from '@canvas/poster-core';
+import type { LegacyPosterDraftScene as PosterDraftScene, LegacyTextElement as TextElement } from '@canvas/poster-core';
 import { minimumLinearScale, planPageResize, resizeElementBounds, resizeRequestKey, worldFontSize } from '../src/resize-plan.js';
 
 function fixture(): PosterDraftScene {

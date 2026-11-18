@@ -5,7 +5,7 @@ import {
   type DraftResourceEntry, type LocalAssetBytes, type PosterDraftScene,
   type ResourceAdmissionOptions,
 } from "#poster-domain";
-import { validateArtifactResourceRef, type ArtifactResourceRef } from "@societas/blob-store-contracts";
+import { validateArtifactResourceRef, type ArtifactResourceRef } from "@canvas/blob-store-contracts";
 
 /** A resource identity, never an authorization token or an arbitrary URL. */
 export type PosterResourceRef = ArtifactResourceRef;

@@ -16,7 +16,7 @@ import type {
   SolutionBranchHead,
   TrustedChangeSetAccessContext,
   WriteEffect,
-} from "@societas/change-set-contracts";
+} from "@canvas/change-set-contracts";
 import {
   computePayloadHash,
   computeSealedDigest,
@@ -26,8 +26,8 @@ import {
   validateCreateDraftChangeSetInput,
   validateDraftReadAccess,
   validateSealCandidateRevisionInput,
-} from "@societas/change-set-contracts";
-import { assertSolutionBranchHeadSuccessor, validateSolutionBranchHead } from "@societas/solution-branch-contracts";
+} from "@canvas/change-set-contracts";
+import { assertSolutionBranchHeadSuccessor, validateSolutionBranchHead } from "@canvas/solution-branch-contracts";
 import { appendOutboxEvent } from "./outbox-operations.js";
 import { bindSqlClientToTransaction, type SqlClient, type SqlExecutor, type SqlRow } from "./sql-client.js";
 import { PostgresA26BlobStore } from "./a26-blob-store.js";

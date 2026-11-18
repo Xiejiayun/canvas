@@ -21,8 +21,8 @@
 // Heartbeat is NOT part of the pure `AgentLifecyclePort`; the worker supplies a supervisor
 // that drives its own separate heartbeat port during the provider window.
 
-import type { ID } from "@societas/board-schema";
-import type { ISODateTime } from "@societas/board-schema";
+import type { ID } from "@canvas/board-schema";
+import type { ISODateTime } from "@canvas/board-schema";
 import type {
   AgentLifecyclePort,
   AgentProviderPort,

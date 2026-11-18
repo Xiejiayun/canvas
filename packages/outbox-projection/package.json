@@ -1,5 +1,5 @@
 {
-  "name": "@societas/outbox-projection",
+  "name": "@canvas/outbox-projection",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,8 +13,8 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/board-read-model": "workspace:*",
-    "@societas/board-schema": "workspace:*",
-    "@societas/persistence-ports": "workspace:*"
+    "@canvas/board-read-model": "workspace:*",
+    "@canvas/board-schema": "workspace:*",
+    "@canvas/persistence-ports": "workspace:*"
   }
 }

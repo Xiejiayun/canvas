@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Euler, Quaternion } from 'three';
-import { evaluateAssembly, newId, valuesEqual, type AssemblyDocument, type MechanismDocument, type SpaceDocument, type ComponentFrame, type MechanismJoint, type SceneOperation, type Vec3 } from '@societas/scene-core';
+import { evaluateAssembly, newId, valuesEqual, type AssemblyDocument, type MechanismDocument, type SpaceDocument, type ComponentFrame, type MechanismJoint, type SceneOperation, type Vec3 } from '@canvas/scene-core';
 import type { SceneSession } from './session.js';
 import { usePendingForm } from './pending-form.js';
 

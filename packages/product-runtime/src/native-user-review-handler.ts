@@ -1,5 +1,5 @@
-import { ArtifactValidationError, nativeUserReviewId } from "@societas/editable-artifact-contracts";
-import { ArtifactLibraryReadError, NativeUserReviewStoreError, PlacementMutationError, PrototypeArtifactStoreError, type PostgresNativeUserReviewStore, type NativeUserReviewActor } from "@societas/persistence-postgres";
+import { ArtifactValidationError, nativeUserReviewId } from "@canvas/editable-artifact-contracts";
+import { ArtifactLibraryReadError, NativeUserReviewStoreError, PlacementMutationError, PrototypeArtifactStoreError, type PostgresNativeUserReviewStore, type NativeUserReviewActor } from "@canvas/persistence-postgres";
 
 const rejection = (statusCode: number, code: string, message: string) => ({ statusCode, body: { rejection: { code, message } }, headers: { "cache-control": "no-store" } });
 export function isNativeUserReviewRequest(raw: unknown): boolean {

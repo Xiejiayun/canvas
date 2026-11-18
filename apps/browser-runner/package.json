@@ -1,5 +1,5 @@
 {
-  "name": "@societas/browser-runner",
+  "name": "@canvas/browser-runner",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,13 +11,13 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@societas/browser-protocol": "workspace:*",
-    "@societas/blob-store-contracts": "workspace:*",
-    "@societas/editable-artifact-contracts": "workspace:*",
-    "@societas/poster-core": "workspace:*",
-    "@societas/poster-editor": "workspace:*",
-    "@societas/scene-core": "workspace:*",
-    "@societas/scene-editor": "workspace:*",
+    "@canvas/browser-protocol": "workspace:*",
+    "@canvas/blob-store-contracts": "workspace:*",
+    "@canvas/editable-artifact-contracts": "workspace:*",
+    "@canvas/poster-core": "workspace:*",
+    "@canvas/poster-editor": "workspace:*",
+    "@canvas/scene-core": "workspace:*",
+    "@canvas/scene-editor": "workspace:*",
     "fastify": "5.10.0",
     "pdf-lib": "1.17.1",
     "playwright": "1.61.1",

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { CanvasSummary } from "@societas/persistence-postgres";
+import type { CanvasSummary } from "@canvas/persistence-postgres";
 import { canvasBoardScope, createCanvasCollectionHandler, withoutCanvasBoardQuery } from "../src/canvas-handler.js";
 
 const canvasId = "7fd05d1a-615c-4d11-a96e-3b5a07584801";

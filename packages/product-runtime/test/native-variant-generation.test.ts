@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collectArtifactResourceRefs } from "@societas/editable-artifact-contracts";
-import { nativeExportHash, placementContentHash } from "@societas/persistence-postgres";
+import { collectArtifactResourceRefs } from "@canvas/editable-artifact-contracts";
+import { nativeExportHash, placementContentHash } from "@canvas/persistence-postgres";
 import { nativeVariantSource } from "../../../scripts/test-support/native-variant-source.js";
 import { generateNativeArtifact, nativeGenerationResources, nativeGenerationVariant, validateNativeGeneration } from "../src/native-artifact-generation.js";
 import { RenderedNativeGenerationReviewer } from "../src/native-generation-review.js";

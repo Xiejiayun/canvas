@@ -1,5 +1,5 @@
 {
-  "name": "@societas/candidate-apply-transport",
+  "name": "@canvas/candidate-apply-transport",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,8 +13,8 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/candidate-apply": "workspace:*",
-    "@societas/candidate-apply-vertical": "workspace:*",
-    "@societas/candidate-conflict": "workspace:*"
+    "@canvas/candidate-apply": "workspace:*",
+    "@canvas/candidate-apply-vertical": "workspace:*",
+    "@canvas/candidate-conflict": "workspace:*"
   }
 }

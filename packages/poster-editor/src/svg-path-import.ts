@@ -1,4 +1,4 @@
-import { assertPathGeometry, elementBase, multiplyTransform, pathBounds, transformPathGeometry, type BezierSubpath, type PathElementV4, type PathGeometry, type Point, type Transform } from '@societas/poster-core';
+import { assertPathGeometry, elementBase, multiplyTransform, pathBounds, transformPathGeometry, type BezierSubpath, type PathElementV4, type PathGeometry, type Point, type Transform } from '@canvas/poster-core';
 
 const numberToken = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/;
 /** A deliberately finite SVG path grammar. No source path string is persisted. */

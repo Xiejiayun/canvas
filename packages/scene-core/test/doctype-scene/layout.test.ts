@@ -7,7 +7,7 @@ import {
   encodeSnapshot, identityTransform, measureScene, SceneError, SceneHistory, SCENE_LIMITS, sceneSnapshotSchema,
   previewAlignment, previewArray, previewDistribution, validateDocument, validateOperations, verifyDocumentAssets,
   type ArrayOptions, type Axis, type SceneDocument, type SceneNode, type Transform, type Vec3,
-} from '@societas/scene-core';
+} from '@canvas/scene-core';
 import { triangleFixture } from '../glb-fixtures.js';
 
 const id = (number: number): string => `10000000-0000-4000-8000-${String(number).padStart(12, '0')}`;

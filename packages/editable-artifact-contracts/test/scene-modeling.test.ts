@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyOperations, createEmptyDocument, createEmptySpaceDocument, identityTransform, validateDocument, type ParameterExpression, type SceneOperation, type SpaceDocument } from "@societas/scene-core";
+import { applyOperations, createEmptyDocument, createEmptySpaceDocument, identityTransform, validateDocument, type ParameterExpression, type SceneOperation, type SpaceDocument } from "@canvas/scene-core";
 import { ARTIFACT_CLIENT_CAPABILITIES, ArtifactUpgradeRequiredError, assertArtifactClientCanWrite, readArtifactDocument, type SceneArtifactDocument } from "../src/index.js";
 import { applyNativeArtifactEditOperations, validateScopedNativeArtifactEdit } from "../src/native-artifact-edits.js";
 

@@ -1,4 +1,4 @@
-import type { PosterContent, ReadPosterResource, StorePosterResource } from '@societas/poster-core';
+import type { PosterContent, ReadPosterResource, StorePosterResource } from '@canvas/poster-core';
 
 export interface PosterDownload { bytes: ArrayBuffer; filename: string; contentType: string }
 /** Canvas-specific recovery envelope; it is deliberately not a UniDocs draft. */

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { initialPosterScene } from "@societas/poster-core";
-import { createEmptyDocument } from "@societas/scene-core";
-import { ArtifactLibraryReadError, PostgresArtifactLibraryReader } from "@societas/persistence-postgres";
+import { initialPosterScene } from "@canvas/poster-core";
+import { createEmptyDocument } from "@canvas/scene-core";
+import { ArtifactLibraryReadError, PostgresArtifactLibraryReader } from "@canvas/persistence-postgres";
 import { createArtifactLibraryHandler } from "../src/artifact-library-handler.js";
 import { authorizeArtifactLibraryRead } from "../src/artifact-library-authorization.js";
 

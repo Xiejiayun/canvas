@@ -1,5 +1,5 @@
-import type { Precondition } from "@societas/board-schema";
-import type { CurrentPreconditionState } from "@societas/candidate-conflict";
+import type { Precondition } from "@canvas/board-schema";
+import type { CurrentPreconditionState } from "@canvas/candidate-conflict";
 
 import { PostgresCodecError } from "./codec.js";
 import type { SqlExecutor } from "./sql-client.js";

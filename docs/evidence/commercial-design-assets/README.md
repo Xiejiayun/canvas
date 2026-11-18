@@ -52,8 +52,8 @@ Focused regressions cover source budgets, exact ZIP bytes, untouched authored SV
 Verification commands:
 
     node scripts/generate_html_design_media.mjs --check
-    pnpm --filter @societas/product-runtime exec tsx --test test/html-design-media-data.test.ts test/html-design-media.test.ts test/html-design-media-integration.test.ts test/html-design-media.browser.test.ts
-    pnpm --filter @societas/prototype-artifacts exec tsx --test test/html-script-references.test.ts
+    pnpm --filter @canvas/product-runtime exec tsx --test test/html-design-media-data.test.ts test/html-design-media.test.ts test/html-design-media-integration.test.ts test/html-design-media.browser.test.ts
+    pnpm --filter @canvas/prototype-artifacts exec tsx --test test/html-script-references.test.ts
     pnpm exec tsx scripts/verify_html_design_media_live.ts --preflight
     pnpm exec tsx scripts/verify_html_design_media_live.ts
     pnpm verify

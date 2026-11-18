@@ -1,4 +1,4 @@
-import type { WorkflowRunEvent, WorkflowRunSnapshot } from "@societas/workflow-graph/client";
+import type { WorkflowRunEvent, WorkflowRunSnapshot } from "@canvas/workflow-graph/client";
 import { WorkflowApiError, type WorkflowApi, type WorkflowBranchComparison } from "./workflow-api";
 import { workflowRunStorageKey } from "./workspace-browser-cache";
 

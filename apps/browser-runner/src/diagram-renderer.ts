@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
 
-import { parseDiagramRenderRequest, type DiagramRenderRequest, type DiagramRenderResponse } from "@societas/browser-protocol";
+import { parseDiagramRenderRequest, type DiagramRenderRequest, type DiagramRenderResponse } from "@canvas/browser-protocol";
 
 export const DIAGRAM_RENDERER_VERSION = "canvas-librsvg-renderer@1";
 

@@ -1,4 +1,4 @@
-import type { CanvasSummary } from "@societas/persistence-postgres";
+import type { CanvasSummary } from "@canvas/persistence-postgres";
 
 export interface CanvasCollectionPort {
   list(): Promise<CanvasSummary[]>;

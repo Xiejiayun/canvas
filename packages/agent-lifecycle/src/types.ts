@@ -1,6 +1,6 @@
 // Durable lifecycle metadata for the Agent task/attempt/attempt flow (task #97 Slice 1).
 //
-// The existing `AgentTask` / `AgentAttempt` in @societas/agent-contracts remain the
+// The existing `AgentTask` / `AgentAttempt` in @canvas/agent-contracts remain the
 // closed domain payload AND the single authority for the lifecycle fields they already
 // carry: `AgentTask.status`; `AgentAttempt.status`, `outputManifestHash`, `startedAt`,
 // `finishedAt`. This package does NOT widen those validators and does NOT duplicate
@@ -11,13 +11,13 @@
 // Everything here is pure data + port signatures. No clock, randomness, or DB access
 // lives in this package; callers inject `now`, ids, and lease tokens.
 
-import type { ID, ISODateTime } from "@societas/board-schema";
+import type { ID, ISODateTime } from "@canvas/board-schema";
 import type {
   AgentAttempt,
   AgentAttemptStatus,
   AgentTask,
   AgentTaskStatus,
-} from "@societas/agent-contracts";
+} from "@canvas/agent-contracts";
 
 // Re-export the closed domain statuses so downstream code has a single import site.
 export type { AgentTaskStatus, AgentAttemptStatus };

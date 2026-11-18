@@ -1,13 +1,13 @@
-import { DIAGRAM_TYPE_LABELS, diagramSvgNodeShape, diagramSvgNodeStyle, generateDemoPrototype, getDeviceFrame, type DiagramNode as ArtifactDiagramNode, type DiagramType, type UiAction, type UiExperience, type UiInputNode, type UiPage as ArtifactUiPage, type UiPresentation, type UiVisibility } from "@societas/prototype-artifacts";
-import type { ArtifactReferencePin } from "@societas/project-context";
-import type { GenerationInteraction } from "@societas/product-runtime/generation-interaction";
+import { DIAGRAM_TYPE_LABELS, diagramSvgNodeShape, diagramSvgNodeStyle, generateDemoPrototype, getDeviceFrame, type DiagramNode as ArtifactDiagramNode, type DiagramType, type UiAction, type UiExperience, type UiInputNode, type UiPage as ArtifactUiPage, type UiPresentation, type UiVisibility } from "@canvas/prototype-artifacts";
+import type { ArtifactReferencePin } from "@canvas/project-context";
+import type { GenerationInteraction } from "@canvas/product-runtime/generation-interaction";
 import type { PrototypeGenerationProgress } from "./generation-progress";
 import { generationCompletion } from "./generation-completion";
 import { deviceFrameSize } from "./device-frame-geometry";
-import type { ArtifactDocumentRead, PosterArtifactDocument, SceneArtifactDocument } from "@societas/editable-artifact-contracts";
-import { nativeGenerationSize } from "@societas/editable-artifact-contracts/metadata";
+import type { ArtifactDocumentRead, PosterArtifactDocument, SceneArtifactDocument } from "@canvas/editable-artifact-contracts";
+import { nativeGenerationSize } from "@canvas/editable-artifact-contracts/metadata";
 
-export type { DiagramType } from "@societas/prototype-artifacts";
+export type { DiagramType } from "@canvas/prototype-artifacts";
 
 export type EntryPreset = "mobile" | "web" | "custom";
 export type CustomOutput = "software-diagram" | "blank-canvas" | "custom-size";
@@ -31,7 +31,7 @@ export interface GenerationStep {
 }
 
 export type GenerationPage = NonNullable<PrototypeGenerationProgress["pages"]>[number] & {
-  document?: import("@societas/prototype-artifacts").HtmlPrototypeDocument;
+  document?: import("@canvas/prototype-artifacts").HtmlPrototypeDocument;
 };
 
 export function mergeGenerationPages(previous: GenerationPage[] | undefined, progress: PrototypeGenerationProgress): GenerationPage[] | undefined {
@@ -162,7 +162,7 @@ export interface DiagramEdge {
 }
 
 interface PrototypeBase {
-  sourceFiles?: import("@societas/prototype-artifacts").GeneratedSourceFile[];
+  sourceFiles?: import("@canvas/prototype-artifacts").GeneratedSourceFile[];
   /** Canvas placement identity. Persisted placements use their Board element ID. */
   id: string;
   /** Resource identity; serialized documents keep this as their legacy prototypeId. */
@@ -214,7 +214,7 @@ interface PrototypeBase {
 
 interface UiPrototypeBase extends PrototypeBase {
   /** Canonical browser source. Pages are viewport metadata only for HTML Apps. */
-  html?: Pick<import("@societas/prototype-artifacts").HtmlPrototypeDocument, "entrypoint" | "files" | "purpose">;
+  html?: Pick<import("@canvas/prototype-artifacts").HtmlPrototypeDocument, "entrypoint" | "files" | "purpose">;
   pages: UiPage[];
   activePageId: string;
   experience?: UiExperience;

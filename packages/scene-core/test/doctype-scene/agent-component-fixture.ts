@@ -1,4 +1,4 @@
-import { createEmptyComponentDocument, identityTransform, validateDocument, type ComponentDocument, type ParameterExpression } from '@societas/scene-core';
+import { createEmptyComponentDocument, identityTransform, validateDocument, type ComponentDocument, type ParameterExpression } from '@canvas/scene-core';
 
 export const cid = (value: number): string => `a9000000-0000-4000-8000-${String(value).padStart(12, '0')}`;
 export const COMPONENT_IDS = { width: cid(1), base: cid(10), upright: cid(11), first: cid(20), second: cid(21), definition: cid(30), material: cid(100) };

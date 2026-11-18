@@ -1,5 +1,5 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { hydratePosterContent, type PosterContent, type ReadPosterResource, type StorePosterResource } from '@societas/poster-core';
+import { hydratePosterContent, type PosterContent, type ReadPosterResource, type StorePosterResource } from '@canvas/poster-core';
 import { Editor } from './editor.js';
 import { PosterSession } from './session.js';
 import { decodeDraft, MAX_DRAFT_BYTES } from './draft-codec.js';

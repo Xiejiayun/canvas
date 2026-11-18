@@ -2,7 +2,7 @@ import type {
   BoardDocument,
   ID,
   Precondition,
-} from "@societas/board-schema";
+} from "@canvas/board-schema";
 
 export interface EntityReadState {
   entityType: "artifact" | "context" | "designSystem";

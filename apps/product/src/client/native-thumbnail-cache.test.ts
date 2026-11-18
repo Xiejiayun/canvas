@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createEmptyDocument } from "@societas/scene-core";
+import { createEmptyDocument } from "@canvas/scene-core";
 import { prototypeFromRevisionResponse } from "./product-adapter";
 import { isNativePrototype, type NativePrototype } from "./model";
 import { NativeThumbnailQueue, nativeThumbnailKey, type NativeThumbnailStore } from "./native-thumbnail-cache";

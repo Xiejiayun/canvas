@@ -1,12 +1,12 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { validateEditableArtifactDocument, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
+import { validateEditableArtifactDocument, type NativeArtifactDocument } from "@canvas/editable-artifact-contracts";
 
-import type { Artifact, ArtifactRevision, ImageRecipe, ImageRecipeStep, Provenance } from "@societas/artifacts";
+import type { Artifact, ArtifactRevision, ImageRecipe, ImageRecipeStep, Provenance } from "@canvas/artifacts";
 import type {
   StoredImageArtifactRevision,
   WriteImageArtifactRevisionInput,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 
 import {
   WORKFLOW_CONTEXT_KINDS,
@@ -17,7 +17,7 @@ import {
   type WorkflowJsonValue,
   type WorkflowPortInput,
   type WorkflowPortOutput,
-} from "@societas/workflow-graph";
+} from "@canvas/workflow-graph";
 
 import type { WorkflowResearchProvider } from "./workflow-research-provider.js";
 import type { WorkflowListProvider } from "./workflow-list-provider.js";

@@ -1,7 +1,7 @@
 import {
   applyOperations, assertPosterScene, newPosterId, pageElementIds, parentIdOf, POSTER_LIMITS, posterLimitsForVersion, posterOperationLimitForVersion,
   type PosterDraftScene, type PosterOperation, type TextElement,
-} from '@societas/poster-core';
+} from '@canvas/poster-core';
 import { isEffectivelyLocked } from './geometry.js';
 
 export interface BulkData { headers: string[]; rows: string[][] }

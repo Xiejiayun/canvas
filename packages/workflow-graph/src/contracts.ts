@@ -1,6 +1,6 @@
-import type { ID, ISODateTime } from "@societas/board-schema";
-import type { BrowserActionType } from "@societas/browser-protocol";
-import type { NativeExportSelection } from "@societas/editable-artifact-contracts/native-exports";
+import type { ID, ISODateTime } from "@canvas/board-schema";
+import type { BrowserActionType } from "@canvas/browser-protocol";
+import type { NativeExportSelection } from "@canvas/editable-artifact-contracts/native-exports";
 
 export const WORKFLOW_BLOCK_KINDS = [
   "input",

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
-import { admitNativeArtifactResources, collectArtifactResourceRefs, type ArtifactResourceBinding } from "@societas/editable-artifact-contracts";
-import { inspectGlb } from "@societas/scene-core";
+import type { ArtifactResourceRef } from "@canvas/blob-store-contracts";
+import { admitNativeArtifactResources, collectArtifactResourceRefs, type ArtifactResourceBinding } from "@canvas/editable-artifact-contracts";
+import { inspectGlb } from "@canvas/scene-core";
 import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationCheckpoint } from "../src/prototype-generation-provider.js";
 import { emptyNativeGenerationDocument, generateNativeArtifact, nativeGenerationResources } from "../src/native-artifact-generation.js";
 import { prepareNativeArtifactEditResult } from "../src/native-artifact-edit-provider.js";

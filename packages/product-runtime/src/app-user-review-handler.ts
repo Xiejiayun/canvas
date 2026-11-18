@@ -1,5 +1,5 @@
-import { ArtifactValidationError, appUserReviewId } from "@societas/editable-artifact-contracts";
-import { ArtifactLibraryReadError, AppUserReviewStoreError, PlacementMutationError, PrototypeArtifactStoreError, type PostgresAppUserReviewStore, type AppUserReviewActor } from "@societas/persistence-postgres";
+import { ArtifactValidationError, appUserReviewId } from "@canvas/editable-artifact-contracts";
+import { ArtifactLibraryReadError, AppUserReviewStoreError, PlacementMutationError, PrototypeArtifactStoreError, type PostgresAppUserReviewStore, type AppUserReviewActor } from "@canvas/persistence-postgres";
 
 const rejection = (statusCode: number, code: string, message: string) => ({ statusCode, body: { rejection: { code, message } }, headers: { "cache-control": "no-store" } });
 export function isAppUserReviewRequest(raw: unknown): boolean {

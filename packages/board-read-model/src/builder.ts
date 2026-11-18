@@ -3,8 +3,8 @@ import {
   type BoardDocument,
   type BoardTransaction,
   type Precondition,
-} from "@societas/board-schema";
-import { reduce, validateInvariants } from "@societas/operations";
+} from "@canvas/board-schema";
+import { reduce, validateInvariants } from "@canvas/operations";
 
 import { rejectBoardReadModel } from "./errors.js";
 import type {

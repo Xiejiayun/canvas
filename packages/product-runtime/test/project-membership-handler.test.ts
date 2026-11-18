@@ -8,7 +8,7 @@ import {
   type ProjectMembership,
   type RequestProjectAccessInput,
   type ResolveProjectAccessInput,
-} from "@societas/persistence-postgres";
+} from "@canvas/persistence-postgres";
 
 import type { ProductRequestIdentity } from "../src/google-auth-store.js";
 import {

@@ -1,5 +1,5 @@
 import Konva from 'konva';
-import { effectivePageSize, type LocalAssetBytes, type PosterDraftScene } from '@societas/poster-core';
+import { effectivePageSize, type LocalAssetBytes, type PosterDraftScene } from '@canvas/poster-core';
 import { applyLibraryTemplatePages, type TemplateApplication } from './editor-actions.js';
 import { prepareTemplate } from './template-loader.js';
 import type { ScenePreviewInput } from './preview-transaction.js';

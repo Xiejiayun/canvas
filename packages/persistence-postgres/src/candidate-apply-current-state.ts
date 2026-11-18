@@ -1,11 +1,11 @@
-import type { CandidateRevision, CandidateSet } from "@societas/agent-contracts";
+import type { CandidateRevision, CandidateSet } from "@canvas/agent-contracts";
 import type {
   CandidateApplyCurrentState,
   CandidateApplyCurrentStateInput,
   CandidateApplyCurrentStatePort,
-} from "@societas/candidate-apply";
-import type { BoardDocument, Precondition } from "@societas/board-schema";
-import type { CurrentPreconditionState } from "@societas/candidate-conflict";
+} from "@canvas/candidate-apply";
+import type { BoardDocument, Precondition } from "@canvas/board-schema";
+import type { CurrentPreconditionState } from "@canvas/candidate-conflict";
 
 import { PostgresPersistenceAdapter } from "./adapter.js";
 import { loadCandidateArtifactStates } from "./candidate-artifact-state.js";

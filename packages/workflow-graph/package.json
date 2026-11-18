@@ -1,5 +1,5 @@
 {
-  "name": "@societas/workflow-graph",
+  "name": "@canvas/workflow-graph",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -14,8 +14,8 @@
     "test": "tsx --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@societas/board-schema": "workspace:*",
-    "@societas/editable-artifact-contracts": "workspace:*",
-    "@societas/browser-protocol": "workspace:*"
+    "@canvas/board-schema": "workspace:*",
+    "@canvas/editable-artifact-contracts": "workspace:*",
+    "@canvas/browser-protocol": "workspace:*"
   }
 }

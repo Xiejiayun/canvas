@@ -1,7 +1,7 @@
 import { lstat, mkdir, readFile, readdir, realpath, unlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { validatePrototypeArtifactDocument, type PrototypeArtifactDocument, type GeneratedSourceFile } from "@societas/prototype-artifacts";
+import { validatePrototypeArtifactDocument, type PrototypeArtifactDocument, type GeneratedSourceFile } from "@canvas/prototype-artifacts";
 
 import { buildDocument, prototypeGenerationSchema, prototypeModelContextDocument, type PrototypeGenerationInput } from "./prototype-generation-provider.js";
 import { HTML_DESIGN_ASSET_GUIDANCE } from "./html-design-assets.js";

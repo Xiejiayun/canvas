@@ -1,6 +1,6 @@
 import { memo, useMemo, type ReactNode } from 'react';
 import { Box, Eye, EyeOff, Layers, Lightbulb, Lock, Unlock } from 'lucide-react';
-import type { SceneDocument, SceneNode } from '@societas/scene-core';
+import type { SceneDocument, SceneNode } from '@canvas/scene-core';
 import type { SceneSession } from './session.js';
 
 /** One scan per document change; sibling ordering matches the document engine. */

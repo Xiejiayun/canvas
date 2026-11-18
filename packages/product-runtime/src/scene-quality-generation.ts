@@ -1,14 +1,14 @@
-import { validateArtifactResourceRef, type ArtifactResourceRef } from '@societas/blob-store-contracts';
+import { validateArtifactResourceRef, type ArtifactResourceRef } from '@canvas/blob-store-contracts';
 import { SCENE_LIGHT_BUDGET_GUIDANCE } from './scene-modeling.js';
 import {
   applyOperations, APPEARANCE_PRESETS, cloneDocument, compileQualityAsset, createAssetImport, descendantsOf,
   objectSchema, QUALITY_ASSET_LIMITS, QUALITY_OBJECT_SCHEMA, qualityTriangleBudget, SCENE_LIMITS, SceneError, validateSchema, vec3Schema,
   type Quaternion, type SceneDocument, type SceneOperation, type Schema, type Vec3,
-} from '@societas/scene-core';
+} from '@canvas/scene-core';
 import {
   createSourcePolicy, parseArtifactResourceBindings, parseNativeArtifactEditScope, validateScopedNativeArtifactEdit,
   type ArtifactResourceBinding, type NativeArtifactEditScope, type SceneArtifactDocument,
-} from '@societas/editable-artifact-contracts';
+} from '@canvas/editable-artifact-contracts';
 import { compileProductStage, productStageSchema } from './scene-product-stage.js';
 
 export interface SceneGeneratedResource { resource: ArtifactResourceRef; binding: ArtifactResourceBinding }

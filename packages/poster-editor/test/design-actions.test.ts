@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { LegacyImageElement as ImageElement, LegacyPathElement as PathElement, LegacyPosterDraftScene as PosterDraftScene, LegacyShapeElement as ShapeElement, LegacyTextElement as TextElement } from '@societas/poster-core';
+import type { LegacyImageElement as ImageElement, LegacyPathElement as PathElement, LegacyPosterDraftScene as PosterDraftScene, LegacyShapeElement as ShapeElement, LegacyTextElement as TextElement } from '@canvas/poster-core';
 import {
   applyOperations, clonePoster, elementBase, fullCrop, initialPosterScene, multiplyTransform, worldTransform,
-} from '@societas/poster-core';
+} from '@canvas/poster-core';
 import { captureStyle, movePageBefore, pasteStyle, recolorPage, resizeDesign } from '../src/design-actions.js';
 
 function text(name: string, value: string, x = 20): TextElement {

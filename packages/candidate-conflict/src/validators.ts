@@ -1,8 +1,8 @@
 import {
   ContractRejected,
   validateCandidateRevision,
-} from "@societas/agent-contracts";
-import type { BoardOperation, Precondition } from "@societas/board-schema";
+} from "@canvas/agent-contracts";
+import type { BoardOperation, Precondition } from "@canvas/board-schema";
 
 import { rejectConflictClassifier } from "./errors.js";
 import type {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
-import type { HtmlAppInspection } from "@societas/browser-protocol";
+import type { HtmlAppInspection } from "@canvas/browser-protocol";
 
 import { HttpHtmlAppInspector } from "../src/html-app-inspector.js";
 

@@ -1,17 +1,17 @@
-import type { AgentAttempt, AgentTask, CandidateRevision } from "@societas/agent-contracts";
-import type { BoardDocument, BoardTransaction } from "@societas/board-schema";
+import type { AgentAttempt, AgentTask, CandidateRevision } from "@canvas/agent-contracts";
+import type { BoardDocument, BoardTransaction } from "@canvas/board-schema";
 import type {
   AppendCandidateRevisionInput,
   CandidateRevisionDraft,
   CreateCandidateSetInput,
-} from "@societas/candidate-store";
+} from "@canvas/candidate-store";
 import type {
   BoardSnapshotRecord,
   CommitBoardTransactionInput,
   IdempotencyRecord,
   OutboxEvent,
   OutboxEventDraft,
-} from "@societas/persistence-ports";
+} from "@canvas/persistence-ports";
 import type {
   CreateQueuedAgentTaskInput,
   PostgresAgentLifecycleFacade,

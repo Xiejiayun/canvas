@@ -1,13 +1,13 @@
-# `societas-canvas-sdk`
+# `canvas-sdk`
 
-Zero-dependency Python 3.11+ client for the authenticated Societas Canvas
+Zero-dependency Python 3.11+ client for the authenticated Canvas
 `/api/v1` surface.
 
 ```python
 import os
 from uuid import uuid4
 
-from societas_canvas import CanvasClient
+from canvas import CanvasClient
 
 canvas = CanvasClient(
     base_url=os.environ["CANVAS_BASE_URL"],

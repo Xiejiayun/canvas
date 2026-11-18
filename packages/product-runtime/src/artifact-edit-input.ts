@@ -1,4 +1,4 @@
-import { validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
+import { validatePrototypeArtifactDocument } from "@canvas/prototype-artifacts";
 import type { PrototypeGenerationInput } from "./prototype-generation-provider.js";
 
 export type ArtifactEditInput = NonNullable<PrototypeGenerationInput["artifactEdit"]>;

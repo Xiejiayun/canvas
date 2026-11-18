@@ -1,4 +1,4 @@
-import type { NativeEditWorkflowBlock } from "@societas/workflow-graph/client";
+import type { NativeEditWorkflowBlock } from "@canvas/workflow-graph/client";
 import type { WorkflowNativeTarget } from "./workflow-native-targets";
 
 const targetKey = (target: Pick<WorkflowNativeTarget, "boardId" | "placementId" | "revisionId">) => JSON.stringify([target.boardId, target.placementId, target.revisionId]);

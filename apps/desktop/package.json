@@ -1,14 +1,14 @@
 {
-  "name": "@societas/desktop",
+  "name": "@canvas/desktop",
   "productName": "Canvas",
   "version": "1.4.1",
   "description": "Local-first AI canvas desktop client",
-  "author": "Societas",
+  "author": "Canvas",
   "private": true,
   "type": "module",
   "main": "dist/main/index.js",
   "scripts": {
-    "build": "pnpm --filter @societas/product build:desktop && tsup",
+    "build": "pnpm --filter @canvas/product build:desktop && tsup",
     "dev": "pnpm build && electron .",
     "lint": "eslint .",
     "package:macos": "pnpm build && electron-builder --mac dmg zip --universal",
@@ -26,20 +26,20 @@
     "undici": "7.29.0"
   },
   "devDependencies": {
-    "@societas/blob-store-contracts": "workspace:*",
-    "@societas/board-schema": "workspace:*",
-    "@societas/browser-protocol": "workspace:*",
-    "@societas/editable-artifact-contracts": "workspace:*",
-    "@societas/poster-core": "workspace:*",
-    "@societas/product": "workspace:*",
-    "@societas/product-runtime": "workspace:*",
-    "@societas/prototype-artifacts": "workspace:*",
-    "@societas/scene-core": "workspace:*",
+    "@canvas/blob-store-contracts": "workspace:*",
+    "@canvas/board-schema": "workspace:*",
+    "@canvas/browser-protocol": "workspace:*",
+    "@canvas/editable-artifact-contracts": "workspace:*",
+    "@canvas/poster-core": "workspace:*",
+    "@canvas/product": "workspace:*",
+    "@canvas/product-runtime": "workspace:*",
+    "@canvas/prototype-artifacts": "workspace:*",
+    "@canvas/scene-core": "workspace:*",
     "electron": "43.4.0",
     "electron-builder": "26.15.3"
   },
   "build": {
-    "appId": "com.societas.canvas",
+    "appId": "com.canvas.app",
     "productName": "Canvas",
     "asar": true,
     "directories": {

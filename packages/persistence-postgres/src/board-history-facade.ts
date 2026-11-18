@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { BoardDocument, BoardTransaction } from "@societas/board-schema";
-import { BoardService } from "@societas/board-service";
-import { assertWorkspaceArtifactCompatibility, plainRecord } from "@societas/editable-artifact-contracts";
-import { assertInverseEligible, CommandRejected, reduce } from "@societas/operations";
-import type { JsonValue } from "@societas/persistence-ports";
+import type { BoardDocument, BoardTransaction } from "@canvas/board-schema";
+import { BoardService } from "@canvas/board-service";
+import { assertWorkspaceArtifactCompatibility, plainRecord } from "@canvas/editable-artifact-contracts";
+import { assertInverseEligible, CommandRejected, reduce } from "@canvas/operations";
+import type { JsonValue } from "@canvas/persistence-ports";
 import { PostgresPersistenceAdapter } from "./adapter.js";
 import { placementContentHash, type PlacementMutationContext, type PlacementMutationOptions } from "./placement-mutation-facade.js";
 import { PostgresEditableArtifactStore } from "./prototype-artifact-store.js";

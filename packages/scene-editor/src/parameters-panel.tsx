@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { evaluateSceneGeometry, formatParameterExpression, identityTransform, newId, parseParameterExpression, type LengthParameter, type ParameterExpression, type PrototypeDocument, type SketchDocument, type RevolveDocument, type ConstraintDocument, type BooleanDocument, type ComponentDocument, type AssemblyDocument, type MechanismDocument, type SpaceDocument, type SceneNode } from '@societas/scene-core';
+import { evaluateSceneGeometry, formatParameterExpression, identityTransform, newId, parseParameterExpression, type LengthParameter, type ParameterExpression, type PrototypeDocument, type SketchDocument, type RevolveDocument, type ConstraintDocument, type BooleanDocument, type ComponentDocument, type AssemblyDocument, type MechanismDocument, type SpaceDocument, type SceneNode } from '@canvas/scene-core';
 import type { SceneSession } from './session.js';
 
 const run = (session: SceneSession, action: () => void): void => { try { action(); } catch (error) { session.report(error); } };

@@ -14,24 +14,24 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@societas/agent-contracts": ["../agent-contracts/src/index.ts"],
-      "@societas/agent-job-presence-emitter": ["../agent-job-presence-emitter/src/index.ts"],
-      "@societas/agent-lifecycle": ["../agent-lifecycle/src/index.ts"],
-      "@societas/agent-lifecycle-contracts": ["../agent-lifecycle-contracts/src/index.ts"],
-      "@societas/agent-lifecycle-transport": ["../agent-lifecycle-transport/src/index.ts"],
-      "@societas/agent-lifecycle-worker": ["../agent-lifecycle-worker/src/index.ts"],
-      "@societas/agent-runtime": ["../agent-runtime/src/index.ts"],
-      "@societas/blob-store-contracts": ["../blob-store-contracts/src/index.ts"],
-      "@societas/browser-protocol": ["../browser-protocol/src/index.ts"],
-      "@societas/board-service": ["../board-service/src/index.ts"],
-      "@societas/board-schema": ["../board-schema/src/index.ts"],
-      "@societas/outbox-relay-pump": ["../outbox-relay-pump/src/index.ts"],
-      "@societas/persistence-ports": ["../persistence-ports/src/index.ts"],
-      "@societas/persistence-postgres": ["../persistence-postgres/src/index.ts"],
-      "@societas/presence-transport": ["../presence-transport/src/index.ts"],
-      "@societas/project-context": ["../project-context/src/index.ts"],
-      "@societas/prototype-artifacts": ["../prototype-artifacts/src/index.ts"]
-      ,"@societas/workflow-graph": ["../workflow-graph/src/index.ts"]
+      "@canvas/agent-contracts": ["../agent-contracts/src/index.ts"],
+      "@canvas/agent-job-presence-emitter": ["../agent-job-presence-emitter/src/index.ts"],
+      "@canvas/agent-lifecycle": ["../agent-lifecycle/src/index.ts"],
+      "@canvas/agent-lifecycle-contracts": ["../agent-lifecycle-contracts/src/index.ts"],
+      "@canvas/agent-lifecycle-transport": ["../agent-lifecycle-transport/src/index.ts"],
+      "@canvas/agent-lifecycle-worker": ["../agent-lifecycle-worker/src/index.ts"],
+      "@canvas/agent-runtime": ["../agent-runtime/src/index.ts"],
+      "@canvas/blob-store-contracts": ["../blob-store-contracts/src/index.ts"],
+      "@canvas/browser-protocol": ["../browser-protocol/src/index.ts"],
+      "@canvas/board-service": ["../board-service/src/index.ts"],
+      "@canvas/board-schema": ["../board-schema/src/index.ts"],
+      "@canvas/outbox-relay-pump": ["../outbox-relay-pump/src/index.ts"],
+      "@canvas/persistence-ports": ["../persistence-ports/src/index.ts"],
+      "@canvas/persistence-postgres": ["../persistence-postgres/src/index.ts"],
+      "@canvas/presence-transport": ["../presence-transport/src/index.ts"],
+      "@canvas/project-context": ["../project-context/src/index.ts"],
+      "@canvas/prototype-artifacts": ["../prototype-artifacts/src/index.ts"]
+      ,"@canvas/workflow-graph": ["../workflow-graph/src/index.ts"]
     }
   },
   "include": ["src", "test", "test-postgres"]

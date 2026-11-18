@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { assertPosterScene, clonePoster, type FontSourcesValidator } from "#poster-domain";
-import { createTextEngine, type TextEngineModules } from "@societas/poster-core/text-layout";
+import { createTextEngine, type TextEngineModules } from "@canvas/poster-core/text-layout";
 
 const requireAsset = createRequire(import.meta.url);
 const RUNTIME_IDENTITY = "030d65d13d253da1eb1f4ded394fc1f491193b0d7e104f66c1a886067e92eab0";
@@ -21,7 +21,7 @@ async function loadModules(runtimeDirectory?: string): Promise<TextEngineModules
     // Resolve the installed package, including from a bundled Product entry.
     // No request-controlled URL or filesystem path reaches this loader.
     const path = runtimeDirectory === undefined
-      ? requireAsset.resolve(`@societas/poster-core/assets/text-runtime/${id}.wasm`)
+      ? requireAsset.resolve(`@canvas/poster-core/assets/text-runtime/${id}.wasm`)
       : resolve(runtimeDirectory, `${id}.wasm`);
     const bytes = await readFile(path);
     if (bytes.length !== length || createHash("sha256").update(bytes).digest("hex") !== digest) {

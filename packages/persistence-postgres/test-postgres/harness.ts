@@ -12,7 +12,7 @@ import {
   PostgresPersistenceAdapter,
   type SqlClient,
 } from "../src/index.js";
-import { parseCreateCandidateSetInput } from "@societas/candidate-store";
+import { parseCreateCandidateSetInput } from "@canvas/candidate-store";
 import { ensureQueuedLifecycleTask } from "./fixtures.js";
 
 const ADMIN_DATABASE = "canvas_contract_admin";

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import type { OutboxEvent } from "@societas/persistence-ports";
+import type { OutboxEvent } from "@canvas/persistence-ports";
 
 import { listProjectOutboxEventsAfter } from "./outbox-operations.js";
 import type { SqlClient, SqlExecutor, SqlRow } from "./sql-client.js";

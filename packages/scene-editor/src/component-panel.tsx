@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { componentDependents, isComponentSource, identityTransform, newId, valuesEqual, type ComponentDefinition, type ComponentDocument, type AssemblyDocument, type MechanismDocument, type SpaceDocument, type ComponentInstanceNode } from '@societas/scene-core';
+import { componentDependents, isComponentSource, identityTransform, newId, valuesEqual, type ComponentDefinition, type ComponentDocument, type AssemblyDocument, type MechanismDocument, type SpaceDocument, type ComponentInstanceNode } from '@canvas/scene-core';
 import type { SceneSession } from './session.js';
 import { usePendingForm } from './pending-form.js';
 

@@ -1,4 +1,4 @@
-import { assertPathGeometry, polylineToBezier, setBezierNodeMode, splitBezierSegment, type BezierNode, type PathGeometry, type Point } from '@societas/poster-core';
+import { assertPathGeometry, polylineToBezier, setBezierNodeMode, splitBezierSegment, type BezierNode, type PathGeometry, type Point } from '@canvas/poster-core';
 
 export type BezierGeometry = Extract<PathGeometry, { kind: 'bezier' }>;
 export function moveBezierPoint(geometry: BezierGeometry, subpath: number, index: number, part: 'anchor' | 'in' | 'out', target: Point): BezierGeometry {

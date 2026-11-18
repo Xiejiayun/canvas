@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { initialPosterScene } from "@societas/poster-core";
-import { createEmptyDocument } from "@societas/scene-core";
+import { initialPosterScene } from "@canvas/poster-core";
+import { createEmptyDocument } from "@canvas/scene-core";
 import { validateEditableArtifactDocument, validatePosterResourceOriginSources, type EditableArtifactRevisionRecord, type PosterArtifactDocument } from "../src/index.js";
 
 const now = "2026-10-30T00:00:00.000Z";

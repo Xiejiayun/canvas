@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { AgentLifecycleRejected } from "@societas/agent-lifecycle";
+import { AgentLifecycleRejected } from "@canvas/agent-lifecycle";
 
 import {
   decodeGeneratedCandidates,

@@ -1,9 +1,9 @@
 import { readBuiltinFont, bytesBase64 } from './builtin-assets.js';
 import coverage from './builtin-font-coverage.json' with {type:'json'};
-import { visiblePageElements } from '@societas/poster-core';
+import { visiblePageElements } from '@canvas/poster-core';
 export { visiblePageElements };
-export type { VisiblePageElement } from '@societas/poster-core';
-import { BUILTIN_FONTS, fontFallbackId, type PosterDraftScene, type VisiblePageElement } from '@societas/poster-core';
+export type { VisiblePageElement } from '@canvas/poster-core';
+import { BUILTIN_FONTS, fontFallbackId, type PosterDraftScene, type VisiblePageElement } from '@canvas/poster-core';
 import type { LegacyText as TextElement } from './legacy-types.js';
 import { BUILTIN_FONT_ASSETS } from './font-assets.js';
 

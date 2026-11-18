@@ -1,6 +1,6 @@
-import type { BoardTransaction } from "@societas/board-schema";
-import type { BuildBoardReadModelOptions, BoardReadModel } from "@societas/board-read-model";
-import type { OutboxEvent } from "@societas/persistence-ports";
+import type { BoardTransaction } from "@canvas/board-schema";
+import type { BuildBoardReadModelOptions, BoardReadModel } from "@canvas/board-read-model";
+import type { OutboxEvent } from "@canvas/persistence-ports";
 
 export const BOARD_TRANSACTION_ACCEPTED = "board.transaction.accepted";
 

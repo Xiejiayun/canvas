@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { applyOperations, effectivePageSize, exportNativePoster, importNativePoster, parentIdOf, BUILTIN_FONTS, fontFamilyFor, fontWeightVariant, centerCrop, elementBase, newPosterId, worldTransform, pageIdOf, pageElementIds, multiplyTransform, posterLimitsForVersion, migratePosterElementToV4, builtinFontsForVersion, type LegacyPosterElement, type LocalAssetBytes, type PosterDraftSceneV4, type TextElementV4, type PathElementV4, type ShapeStyle, type PosterDraftScene, type PosterElement, type PosterOperation, type Transform } from '@societas/poster-core';
+import { applyOperations, effectivePageSize, exportNativePoster, importNativePoster, parentIdOf, BUILTIN_FONTS, fontFamilyFor, fontWeightVariant, centerCrop, elementBase, newPosterId, worldTransform, pageIdOf, pageElementIds, multiplyTransform, posterLimitsForVersion, migratePosterElementToV4, builtinFontsForVersion, type LegacyPosterElement, type LocalAssetBytes, type PosterDraftSceneV4, type TextElementV4, type PathElementV4, type ShapeStyle, type PosterDraftScene, type PosterElement, type PosterOperation, type Transform } from '@canvas/poster-core';
 import type { PosterEditorHost } from './host.js';
 import type { PosterSession } from './session.js';
 import { isEffectivelyLocked } from './geometry.js';

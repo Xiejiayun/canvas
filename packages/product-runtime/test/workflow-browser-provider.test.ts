@@ -6,7 +6,7 @@ import type {
   BrowserActionBatchRequest,
   BrowserSessionCreateRequest,
   BrowserSessionSnapshot,
-} from "@societas/browser-protocol";
+} from "@canvas/browser-protocol";
 
 import {
   AerialWorkflowBrowserProvider,

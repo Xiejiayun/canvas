@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Transform as KonvaTransform } from 'konva/lib/Util.js';
 import { Group } from 'konva/lib/Group.js';
-import { applyOperations, elementBase, initialPosterScene, invertTransform, multiplyTransform, worldTransform, type LegacyPosterDraftScene as PosterDraftScene, type LegacyPosterElement as PosterElement, type LegacyTextElement as TextElement, type Transform } from '@societas/poster-core';
+import { applyOperations, elementBase, initialPosterScene, invertTransform, multiplyTransform, worldTransform, type LegacyPosterDraftScene as PosterDraftScene, type LegacyPosterElement as PosterElement, type LegacyTextElement as TextElement, type Transform } from '@canvas/poster-core';
 import { isEffectivelyLocked, resizedElementFrame, resizedElementStyle, type ElementResizeOptions } from '../src/geometry.js';
 
 function textElement(transform: Transform = [1, 0, 0, 1, 40, 80]): TextElement {

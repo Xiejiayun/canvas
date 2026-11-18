@@ -18,8 +18,8 @@ import {
   retry,
   toQueued,
 } from "../src/index.js";
-import type { AgentAttempt, AgentTask } from "@societas/agent-contracts";
-import { validateAgentAttempt } from "@societas/agent-contracts";
+import type { AgentAttempt, AgentTask } from "@canvas/agent-contracts";
+import { validateAgentAttempt } from "@canvas/agent-contracts";
 
 const T0 = "2026-07-17T00:00:00.000Z" as const;
 const THALF = "2026-07-17T00:00:30.000Z" as const;

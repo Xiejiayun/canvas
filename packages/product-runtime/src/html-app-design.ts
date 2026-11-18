@@ -1,4 +1,4 @@
-import type { HtmlAppPurpose, HtmlPrototypeDocument } from "@societas/prototype-artifacts";
+import type { HtmlAppPurpose, HtmlPrototypeDocument } from "@canvas/prototype-artifacts";
 
 /** Design decisions stay separate from the canonical App files and from technical validity. */
 export interface HtmlAppDesignBrief {

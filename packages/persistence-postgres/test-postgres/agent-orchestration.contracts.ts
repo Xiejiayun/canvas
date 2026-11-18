@@ -5,7 +5,7 @@ import type {
   AgentPhaseNode,
   AgentRun,
   AgentRunObservation,
-} from "@societas/agent-lifecycle-contracts";
+} from "@canvas/agent-lifecycle-contracts";
 
 import {
   AgentOrchestrationStoreError,

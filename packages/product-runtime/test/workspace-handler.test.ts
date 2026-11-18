@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
-import { BoardService } from "@societas/board-service";
-import type { BoardCommand, BoardDocument, BoardElement } from "@societas/board-schema";
-import { ARTIFACT_CLIENT_CAPABILITIES } from "@societas/editable-artifact-contracts";
-import { initialPosterScene } from "@societas/poster-core";
-import { createEmptyDocument } from "@societas/scene-core";
-import { InMemoryPersistenceAdapter, type BoardSnapshotRecord } from "@societas/persistence-ports";
+import { BoardService } from "@canvas/board-service";
+import type { BoardCommand, BoardDocument, BoardElement } from "@canvas/board-schema";
+import { ARTIFACT_CLIENT_CAPABILITIES } from "@canvas/editable-artifact-contracts";
+import { initialPosterScene } from "@canvas/poster-core";
+import { createEmptyDocument } from "@canvas/scene-core";
+import { InMemoryPersistenceAdapter, type BoardSnapshotRecord } from "@canvas/persistence-ports";
 import {
   generateDemoPrototype,
   generateDemoHtmlPrototype,
@@ -18,8 +18,8 @@ import {
   type PrototypeArtifactRecord,
   type PrototypeArtifactRevisionRecord,
   type UiPrototypeDocument,
-} from "@societas/prototype-artifacts";
-import type { PromptContextProjection } from "@societas/project-context";
+} from "@canvas/prototype-artifacts";
+import type { PromptContextProjection } from "@canvas/project-context";
 import type { PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
 import { GenerationFailure } from "../src/generation-failure.js";
 

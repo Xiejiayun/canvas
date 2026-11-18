@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useState, type RefObject } from 'react';
 import { Focus, MessageSquare } from 'lucide-react';
-import { type SceneDocument } from '@societas/scene-core';
+import { type SceneDocument } from '@canvas/scene-core';
 import type { SceneMarker } from './host.js';
 import type { SceneSession } from './session.js';
 import { ANCHOR_STATE_LABELS, type AnchorState, type SceneViewport } from './viewport.js';

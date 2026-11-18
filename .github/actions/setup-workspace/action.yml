@@ -31,5 +31,5 @@ runs:
         BROWSERS: ${{ inputs.browsers }}
       run: |
         read -r -a browsers <<< "$BROWSERS"
-        pnpm --filter @societas/browser-runner exec playwright install --with-deps "${browsers[@]}"
+        pnpm --filter @canvas/browser-runner exec playwright install --with-deps "${browsers[@]}"
         bash scripts/setup_ci_chromium_sandbox.sh

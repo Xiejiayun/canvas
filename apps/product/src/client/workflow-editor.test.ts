@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   validateWorkflowGraphDocument,
   type WorkflowGraphDocument,
-} from "@societas/workflow-graph/client";
+} from "@canvas/workflow-graph/client";
 
 import {
   connectWorkflowGraph,

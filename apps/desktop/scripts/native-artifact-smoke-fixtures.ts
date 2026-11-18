@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createEmptyDocument } from "@societas/scene-core";
-import { applyOperations, elementBaseV4, initialPosterScene, materializePosterContent, type InlineStyle } from "@societas/poster-core";
-import { createTextEngine } from "@societas/poster-core/text-layout";
+import { createEmptyDocument } from "@canvas/scene-core";
+import { applyOperations, elementBaseV4, initialPosterScene, materializePosterContent, type InlineStyle } from "@canvas/poster-core";
+import { createTextEngine } from "@canvas/poster-core/text-layout";
 
 /** Real user-uploaded font bytes; no mocked parser or metadata enters this smoke. */
 export async function prepareFixtures(root: string) {
