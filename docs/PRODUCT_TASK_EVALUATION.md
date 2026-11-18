@@ -420,3 +420,19 @@ the evidence belongs to the reported version, the reviewer type is accurate,
 and every required stage has its own outcome. This protocol does not replace
 [clean-source local CI](LOCAL_CI.md), actual-merge verification or deployment
 checks, and completing the protocol document does not complete M3 or M6.
+
+## Verification tooling
+
+Validate recorded `product-task-evaluation/1` JSON files (for example under
+ignored `output/product-task-evaluation/<run-id>/`) and check denominator,
+three-state divergence, and timing/token aggregation rules with:
+
+- `node scripts/evaluate_product_tasks.mjs --verify-baselines` — validates the
+  three archived baseline regression records above (`0a1ebfb`, `12d0cb5`, and
+  `c23cf3a`) and verifies divergence detection and A02 phase breakdowns.
+- `node scripts/evaluate_product_tasks.mjs --summarize <record.json> [...]` —
+  validates one or more stage-attempt JSON files (each containing a record
+  object or array of records) and outputs the aggregated suite summary.
+- `node --test scripts/test/evaluate_product_tasks.test.mjs` — runs the unit
+  and CLI regression tests for record validation, `reviewerType: "agent"`
+  guards, denominator accounting, and baseline checks.
