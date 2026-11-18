@@ -175,7 +175,12 @@ export async function verifyAzureDeployment(options, dependencies = {}) {
     await wait(Math.min(intervalMs, Math.max(1, deadline - now())));
   } while (now() < deadline);
 
-  throw new Error(`Azure deployment smoke checks failed after ${attempt} attempt(s): ${failures.join("; ")}`);
+  const bothProductEntry404 = failures.includes("Product health: Product health returned HTTP 404")
+    && failures.includes("Product readiness: Product readiness returned HTTP 404");
+  const hint = bothProductEntry404
+    ? " (hint: both /health and /ready returned HTTP 404; check custom domain binding, DNS/ingress routing, and active revision traffic weights)"
+    : "";
+  throw new Error(`Azure deployment smoke checks failed after ${attempt} attempt(s): ${failures.join("; ")}${hint}`);
 }
 
 async function main() {
