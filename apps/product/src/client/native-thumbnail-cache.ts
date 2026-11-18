@@ -6,18 +6,130 @@ export type NativeThumbnailScope = Pick<NativeDraftScope, "actorId" | "projectId
 export interface NativeThumbnailStore { read(key: string): Promise<Blob | undefined>; write(key: string, value: Blob): Promise<void>; dispose(): void }
 export interface NativeThumbnailState { status: "idle" | "loading" | "queued" | "rendering" | "ready" | "error"; url?: string; message?: string; cacheWarning?: string }
 export const EMPTY_NATIVE_THUMBNAIL: NativeThumbnailState = Object.freeze({ status: "idle" });
+export const MAX_THUMBNAIL_ENTRIES = 100;
+export const MAX_THUMBNAIL_CACHE_BYTES = 64 * 1024 * 1024;
 const MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024;
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
+
+export interface ThumbnailCacheEntry {
+  key: string;
+  size: number;
+  createdAt: number;
+}
+
+interface StoredThumbnailMetadata {
+  size: number;
+  createdAt: number;
+}
+
+interface StoredThumbnailRecord {
+  key?: unknown;
+  blob?: Blob;
+  createdAt?: unknown;
+}
+
+/**
+ * Selects cache keys to evict so at most `maxEntries` items and `maxBytes` bytes remain,
+ * keeping the newest entries by `createdAt` (preserving input order on timestamp ties).
+ */
+export function selectThumbnailKeysToEvict(
+  entries: ReadonlyArray<{ key: string; size: number; createdAt: number }>,
+  maxEntries = MAX_THUMBNAIL_ENTRIES,
+  maxBytes = MAX_THUMBNAIL_CACHE_BYTES,
+): string[] {
+  const sorted = [...entries].sort((left, right) => right.createdAt - left.createdAt);
+  const evicted: string[] = [];
+  let cumulativeBytes = 0;
+  for (let index = 0; index < sorted.length; index++) {
+    const entry = sorted[index]!;
+    cumulativeBytes += entry.size;
+    if (index >= maxEntries || cumulativeBytes > maxBytes) {
+      evicted.push(entry.key);
+    }
+  }
+  return evicted;
+}
+
 export function nativeThumbnailKey(scope: NativeThumbnailScope, prototype: NativePrototype): string | undefined {
   return prototype.artifactRevisionId === undefined ? undefined : JSON.stringify(["native-png/1", scope.actorId, scope.projectId, scope.desktopSessionId ?? null, prototype.kind, prototype.artifactId, prototype.artifactRevisionId]);
 }
 function verifyPng(blob: Blob): void { if (blob.type !== "image/png" || blob.size < 8 || blob.size > MAX_THUMBNAIL_BYTES) throw new Error("缩略图缓存格式或大小无效。"); }
 
+function attachRequestError(request: unknown, onError: (error: DOMException | null) => void): void {
+  if (request !== null && request !== undefined && typeof request === "object") {
+    (request as IDBRequest).onerror = () => onError((request as IDBRequest).error ?? null);
+  }
+}
+
+function toStoredMetadata(record: StoredThumbnailRecord | undefined): StoredThumbnailMetadata {
+  return {
+    size: typeof record?.blob?.size === "number" ? record.blob.size : 0,
+    createdAt: typeof record?.createdAt === "number" ? record.createdAt : 0,
+  };
+}
+
+function loadStoreMetadata(
+  store: IDBObjectStore,
+  onSuccess: (loaded: Map<string, StoredThumbnailMetadata>) => void,
+  onError: (reason: unknown) => void,
+): void {
+  const loaded = new Map<string, StoredThumbnailMetadata>();
+  if (typeof store.openCursor === "function") {
+    const cursorRequest = store.openCursor();
+    cursorRequest.onsuccess = () => {
+      try {
+        const cursor = cursorRequest.result;
+        if (cursor !== null && cursor !== undefined) {
+          const record = cursor.value as StoredThumbnailRecord | undefined;
+          const recordKey = typeof record?.key === "string"
+            ? record.key
+            : typeof cursor.key === "string"
+              ? cursor.key
+              : undefined;
+          if (recordKey !== undefined) {
+            loaded.set(recordKey, toStoredMetadata(record));
+          }
+          cursor.continue();
+          return;
+        }
+        onSuccess(loaded);
+      } catch (reason) {
+        onError(reason);
+      }
+    };
+    cursorRequest.onerror = () => onError(cursorRequest.error ?? null);
+    return;
+  }
+
+  const allRequest = store.getAll();
+  allRequest.onsuccess = () => {
+    try {
+      const records = (allRequest.result as StoredThumbnailRecord[] | undefined) ?? [];
+      for (const record of records) {
+        if (typeof record.key === "string") {
+          loaded.set(record.key, toStoredMetadata(record));
+        }
+      }
+      onSuccess(loaded);
+    } catch (reason) {
+      onError(reason);
+    }
+  };
+  allRequest.onerror = () => onError(allRequest.error ?? null);
+}
+
 /** Local previews are disposable derived data. Original documents and resources live elsewhere. */
 export function createNativeThumbnailStore(): NativeThumbnailStore {
   let connection: Promise<IDBDatabase> | undefined;
   let database: IDBDatabase | undefined, disposed = false;
+  let metadata: Map<string, StoredThumbnailMetadata> | undefined;
+  let writeChain: Promise<void> = Promise.resolve();
+  let writeEpoch = 0;
   const closed = () => new Error("预览缓存已关闭。");
+  const resetMetadata = () => {
+    metadata = undefined;
+    writeEpoch++;
+  };
   const open = () => disposed ? Promise.reject(closed()) : connection ??= new Promise<IDBDatabase>((resolve, reject) => {
     if (globalThis.indexedDB === undefined) { reject(new Error("本机预览缓存不可用。")); return; }
     const request = indexedDB.open("canvas-native-thumbnails", 1);
@@ -29,28 +141,122 @@ export function createNativeThumbnailStore(): NativeThumbnailStore {
     };
     request.onerror = () => reject(request.error ?? new Error("无法打开本机预览缓存。"));
   });
+  const serialWrite = (run: () => Promise<void>): Promise<void> => {
+    const next = writeChain.then(run, run);
+    writeChain = next.then(() => undefined, () => undefined);
+    return next;
+  };
   return {
-    dispose() { disposed = true; database?.close(); database = undefined; },
+    dispose() {
+      disposed = true;
+      resetMetadata();
+      database?.close();
+      database = undefined;
+    },
     async read(key) {
-      const database = await open();
+      const epoch = writeEpoch;
+      const db = await open();
       return new Promise((resolve, reject) => {
-        const request = database.transaction("previews", "readonly").objectStore("previews").get(key);
-        request.onsuccess = () => { const blob = (request.result as { blob?: Blob } | undefined)?.blob; try { if (blob !== undefined) verifyPng(blob); resolve(blob); } catch (reason) { reject(reason); } };
+        const request = db.transaction("previews", "readonly").objectStore("previews").get(key);
+        request.onsuccess = () => {
+          const record = request.result as StoredThumbnailRecord | undefined;
+          const blob = record?.blob;
+          try {
+            if (blob !== undefined) verifyPng(blob);
+            if (metadata !== undefined && epoch === writeEpoch) {
+              if (blob === undefined) {
+                metadata.delete(key);
+              } else {
+                const existing = metadata.get(key);
+                const createdAt = typeof record?.createdAt === "number" ? record.createdAt : existing?.createdAt;
+                if (createdAt !== undefined) {
+                  metadata.set(key, { size: blob.size, createdAt });
+                }
+              }
+            }
+            resolve(blob);
+          } catch (reason) {
+            reject(reason);
+          }
+        };
         request.onerror = () => reject(request.error ?? new Error("无法读取本机预览缓存。"));
       });
     },
     async write(key, blob) {
-      verifyPng(blob); const database = await open();
-      await new Promise<void>((resolve, reject) => {
-        const transaction = database.transaction("previews", "readwrite"), store = transaction.objectStore("previews");
-        store.put({ key, blob, createdAt: Date.now() });
-        const all = store.getAll();
-        all.onsuccess = () => {
-          const records = (all.result as Array<{ key: string; blob: Blob; createdAt: number }>).sort((left, right) => right.createdAt - left.createdAt);
-          let size = 0;
-          for (let index = 0; index < records.length; index++) { const record = records[index]!; size += record.blob.size; if (index >= 100 || size > 64 * 1024 * 1024) store.delete(record.key); }
-        };
-        transaction.oncomplete = () => resolve(); transaction.onerror = () => reject(transaction.error ?? new Error("无法保存本机预览缓存。")); transaction.onabort = () => reject(transaction.error ?? new Error("本机预览缓存写入已取消。"));
+      verifyPng(blob);
+      return serialWrite(async () => {
+        const db = await open();
+        if (disposed) throw closed();
+        writeEpoch++;
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const transaction = db.transaction("previews", "readwrite");
+            const store = transaction.objectStore("previews");
+            let workingMetadata: Map<string, StoredThumbnailMetadata> | undefined;
+            let settled = false;
+            const fail = (reason: unknown) => {
+              if (settled) return;
+              settled = true;
+              resetMetadata();
+              reject(reason);
+            };
+            const applyPutAndEvict = (index: Map<string, StoredThumbnailMetadata>) => {
+              if (settled) return;
+              if (disposed) {
+                try { transaction.abort(); } catch { /* ignore if transaction already finished */ }
+                fail(closed());
+                return;
+              }
+              const createdAt = Date.now();
+              const putRequest = store.put({ key, blob, createdAt });
+              attachRequestError(putRequest, error => fail(error ?? transaction.error ?? new Error("无法保存本机预览缓存。")));
+              if (settled) return;
+
+              // Delete and re-insert so Map order reflects write recency when Date.now() ties.
+              index.delete(key);
+              index.set(key, { size: blob.size, createdAt });
+
+              const entries: ThumbnailCacheEntry[] = [];
+              for (const [entryKey, entry] of index) {
+                entries.push({ key: entryKey, size: entry.size, createdAt: entry.createdAt });
+              }
+              entries.reverse();
+
+              for (const evictKey of selectThumbnailKeysToEvict(entries)) {
+                const deleteRequest = store.delete(evictKey);
+                attachRequestError(deleteRequest, error => fail(error ?? transaction.error ?? new Error("无法保存本机预览缓存。")));
+                if (settled) return;
+                index.delete(evictKey);
+              }
+              workingMetadata = index;
+            };
+
+            transaction.oncomplete = () => {
+              if (settled) return;
+              settled = true;
+              if (!disposed && workingMetadata !== undefined) {
+                metadata = workingMetadata;
+              }
+              resolve();
+            };
+            transaction.onerror = () => fail(transaction.error ?? new Error("无法保存本机预览缓存。"));
+            transaction.onabort = () => fail(transaction.error ?? new Error("本机预览缓存写入已取消。"));
+
+            if (metadata !== undefined) {
+              applyPutAndEvict(new Map(metadata));
+              return;
+            }
+            // Populate metadata once inside the active readwrite transaction so put/delete stay atomic.
+            loadStoreMetadata(
+              store,
+              applyPutAndEvict,
+              reason => fail(reason ?? transaction.error ?? new Error("无法保存本机预览缓存。")),
+            );
+          });
+        } catch (reason) {
+          resetMetadata();
+          throw reason;
+        }
       });
     },
   };

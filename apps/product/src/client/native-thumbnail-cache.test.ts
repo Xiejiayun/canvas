@@ -1,8 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEmptyDocument } from "@societas/scene-core";
 import { prototypeFromRevisionResponse } from "./product-adapter";
 import { isNativePrototype, type NativePrototype } from "./model";
-import { NativeThumbnailQueue, nativeThumbnailKey, type NativeThumbnailStore } from "./native-thumbnail-cache";
+import {
+  MAX_THUMBNAIL_CACHE_BYTES,
+  MAX_THUMBNAIL_ENTRIES,
+  NativeThumbnailQueue,
+  createNativeThumbnailStore,
+  nativeThumbnailKey,
+  selectThumbnailKeysToEvict,
+  type NativeThumbnailStore,
+} from "./native-thumbnail-cache";
 import type { NativeArtifactPort } from "./native-artifact-api";
 
 const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0]);
@@ -86,5 +94,461 @@ describe("immutable native thumbnail cache", () => {
       await vi.waitFor(() => expect(queue.get(queue.key(native())!)).toMatchObject({ status: "ready", cacheWarning: "Storage full" }));
       await vi.waitFor(() => expect(invalid.get(invalid.key(native())!)).toMatchObject({ status: "error" }));
     } finally { queue.dispose(); invalid.dispose(); }
+  });
+});
+
+const sharedMaxPng = new Uint8Array(2 * 1024 * 1024);
+sharedMaxPng.set(png);
+
+function makePngBlob(size = png.length): Blob {
+  if (size < png.length || size > sharedMaxPng.length) {
+    throw new Error(`Unsupported test PNG size: ${size}`);
+  }
+  return new Blob([sharedMaxPng.subarray(0, size)], { type: "image/png" });
+}
+
+interface FakeThumbnailRecord {
+  key: string;
+  blob: Blob;
+  createdAt: number;
+}
+
+interface FakeRequest<T = unknown> {
+  result: T;
+  error: DOMException | null;
+  onsuccess: ((event: Event) => void) | null;
+  onerror: ((event: Event) => void) | null;
+}
+
+interface FakeCursor {
+  key: string;
+  value: FakeThumbnailRecord;
+  continue(): void;
+}
+
+interface FakeObjectStore {
+  get(key: string): FakeRequest<FakeThumbnailRecord | undefined>;
+  put(record: FakeThumbnailRecord): FakeRequest<string>;
+  delete(key: string): FakeRequest<undefined>;
+  getAll(): FakeRequest<FakeThumbnailRecord[]>;
+  openCursor?: () => FakeRequest<FakeCursor | null>;
+}
+
+interface FakeTransaction {
+  error: DOMException | null;
+  oncomplete: ((event: Event) => void) | null;
+  onerror: ((event: Event) => void) | null;
+  onabort: ((event: Event) => void) | null;
+  objectStore(name: string): FakeObjectStore;
+  abort(): void;
+}
+
+function createFakeIndexedDb(options: { initialRecords?: FakeThumbnailRecord[]; supportsCursor?: boolean } = {}) {
+  const records = new Map<string, FakeThumbnailRecord>();
+  for (const record of options.initialRecords ?? []) {
+    records.set(record.key, record);
+  }
+  const counts = { openCursor: 0, getAll: 0, put: 0, delete: 0, get: 0 };
+  const deletedKeys: string[] = [];
+  let nextWriteFailure: "abort" | "error" | undefined;
+  let closedCount = 0;
+
+  const database = {
+    createObjectStore: vi.fn(),
+    close: vi.fn(() => { closedCount++; }),
+    transaction(_storeName: string, mode: "readonly" | "readwrite"): FakeTransaction {
+      const staged = new Map(records);
+      let pending = 0;
+      let finished = false;
+      let outcome: "commit" | "abort" | "error" = "commit";
+      let txError: DOMException | null = null;
+
+      const transaction: FakeTransaction = {
+        error: null,
+        oncomplete: null,
+        onerror: null,
+        onabort: null,
+        objectStore() {
+          const store: FakeObjectStore = {
+            get(key) {
+              counts.get++;
+              return schedule(() => staged.get(key));
+            },
+            put(record) {
+              counts.put++;
+              return schedule(() => {
+                if (nextWriteFailure !== undefined) {
+                  const failure = nextWriteFailure;
+                  nextWriteFailure = undefined;
+                  outcome = failure;
+                  txError = new DOMException(
+                    `Simulated ${failure}`,
+                    failure === "abort" ? "AbortError" : "UnknownError",
+                  );
+                  return record.key;
+                }
+                staged.set(record.key, record);
+                return record.key;
+              });
+            },
+            delete(key) {
+              counts.delete++;
+              deletedKeys.push(key);
+              return schedule(() => {
+                staged.delete(key);
+                return undefined;
+              });
+            },
+            getAll() {
+              counts.getAll++;
+              return schedule(() => [...staged.keys()].sort().map(key => staged.get(key)!));
+            },
+          };
+          if (options.supportsCursor ?? true) {
+            store.openCursor = () => {
+              counts.openCursor++;
+              const keys = [...staged.keys()].sort();
+              let index = 0;
+              const cursorRequest: FakeRequest<FakeCursor | null> = {
+                result: null,
+                error: null,
+                onsuccess: null,
+                onerror: null,
+              };
+              const emitStep = () => {
+                pending++;
+                queueMicrotask(() => {
+                  if (finished || outcome !== "commit") {
+                    pending--;
+                    finishIfIdle();
+                    return;
+                  }
+                  if (index < keys.length) {
+                    const key = keys[index++]!;
+                    const record = staged.get(key)!;
+                    cursorRequest.result = {
+                      key: record.key,
+                      value: record,
+                      continue: () => { emitStep(); },
+                    };
+                  } else {
+                    cursorRequest.result = null;
+                  }
+                  cursorRequest.onsuccess?.(new Event("success"));
+                  pending--;
+                  finishIfIdle();
+                });
+              };
+              emitStep();
+              return cursorRequest;
+            };
+          }
+          return store;
+        },
+        abort() {
+          if (finished) return;
+          outcome = "abort";
+          txError = new DOMException("Transaction aborted", "AbortError");
+          finishIfIdle();
+        },
+      };
+
+      const finishIfIdle = () => {
+        if (finished || pending > 0) return;
+        finished = true;
+        if (outcome === "abort") {
+          transaction.error = txError;
+          transaction.onabort?.(new Event("abort"));
+          return;
+        }
+        if (outcome === "error") {
+          transaction.error = txError;
+          transaction.onerror?.(new Event("error"));
+          return;
+        }
+        if (mode === "readwrite") {
+          records.clear();
+          for (const [key, record] of staged) records.set(key, record);
+        }
+        transaction.oncomplete?.(new Event("complete"));
+      };
+
+      const schedule = <T>(executor: () => T): FakeRequest<T> => {
+        const request: FakeRequest<T> = { result: undefined as T, error: null, onsuccess: null, onerror: null };
+        pending++;
+        queueMicrotask(() => {
+          if (finished || outcome !== "commit") {
+            pending--;
+            finishIfIdle();
+            return;
+          }
+          try {
+            request.result = executor();
+            request.onsuccess?.(new Event("success"));
+          } catch (error) {
+            const domError = error instanceof DOMException
+              ? error
+              : new DOMException(error instanceof Error ? error.message : String(error), "AbortError");
+            request.error = domError;
+            txError = domError;
+            outcome = "error";
+            request.onerror?.(new Event("error"));
+          } finally {
+            pending--;
+            finishIfIdle();
+          }
+        });
+        return request;
+      };
+
+      return transaction;
+    },
+  };
+
+  return {
+    records,
+    counts,
+    deletedKeys,
+    get closedCount() { return closedCount; },
+    failNextWrite(mode: "abort" | "error") {
+      nextWriteFailure = mode;
+    },
+    indexedDB: {
+      open: vi.fn(() => {
+        const request: FakeRequest<typeof database> & { onupgradeneeded: ((event: Event) => void) | null } = {
+          result: database,
+          error: null,
+          onsuccess: null,
+          onerror: null,
+          onupgradeneeded: null,
+        };
+        queueMicrotask(() => {
+          request.onupgradeneeded?.(new Event("upgradeneeded"));
+          request.onsuccess?.(new Event("success"));
+        });
+        return request;
+      }),
+    },
+  };
+}
+
+describe("selectThumbnailKeysToEvict", () => {
+  it("exports cache limits and keeps entries within entry and byte limits", () => {
+    expect(MAX_THUMBNAIL_ENTRIES).toBe(100);
+    expect(MAX_THUMBNAIL_CACHE_BYTES).toBe(64 * 1024 * 1024);
+    expect(selectThumbnailKeysToEvict([])).toEqual([]);
+    expect(selectThumbnailKeysToEvict([
+      { key: "a", size: 50, createdAt: 10 },
+      { key: "b", size: 50, createdAt: 20 },
+    ], 2, 100)).toEqual([]);
+  });
+
+  it("evicts oldest entries beyond maxEntries while keeping newest entries and input intact", () => {
+    const entries = [
+      { key: "oldest", size: 10, createdAt: 100 },
+      { key: "newest", size: 10, createdAt: 300 },
+      { key: "middle", size: 10, createdAt: 200 },
+    ];
+    const snapshot = entries.map(entry => ({ ...entry }));
+    expect(selectThumbnailKeysToEvict(entries, 2, 1024)).toEqual(["oldest"]);
+    expect(entries).toEqual(snapshot);
+  });
+
+  it("evicts oldest entries once cumulative size exceeds maxBytes", () => {
+    const entries = [
+      { key: "old-1", size: 40, createdAt: 10 },
+      { key: "new-2", size: 30, createdAt: 30 },
+      { key: "old-0", size: 20, createdAt: 5 },
+      { key: "new-1", size: 30, createdAt: 20 },
+    ];
+    expect(selectThumbnailKeysToEvict(entries, 10, 60)).toEqual(["old-1", "old-0"]);
+  });
+
+  it("preserves stable input order when timestamps tie", () => {
+    const entries = [
+      { key: "first", size: 10, createdAt: 500 },
+      { key: "second", size: 10, createdAt: 500 },
+      { key: "third", size: 10, createdAt: 500 },
+    ];
+    expect(selectThumbnailKeysToEvict(entries, 1, 100)).toEqual(["second", "third"]);
+  });
+});
+
+describe("createNativeThumbnailStore metadata index and eviction", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("initializes metadata once via openCursor and skips scans on 2nd and 3rd writes", async () => {
+    const fakeDb = createFakeIndexedDb({
+      initialRecords: [{ key: "seed", blob: makePngBlob(64), createdAt: 50 }],
+    });
+    vi.stubGlobal("indexedDB", fakeDb.indexedDB);
+    const store = createNativeThumbnailStore();
+
+    try {
+      await store.write("k1", makePngBlob(100));
+      await store.write("k2", makePngBlob(120));
+      await store.write("k3", makePngBlob(140));
+
+      expect(fakeDb.counts.openCursor).toBe(1);
+      expect(fakeDb.counts.getAll).toBe(0);
+      expect(fakeDb.counts.put).toBe(3);
+      expect(fakeDb.records.size).toBe(4);
+      expect((await store.read("seed"))?.size).toBe(64);
+      expect((await store.read("k3"))?.size).toBe(140);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it("falls back to getAll once when openCursor is absent and skips getAll on subsequent writes", async () => {
+    const fakeDb = createFakeIndexedDb({
+      initialRecords: [{ key: "seed", blob: makePngBlob(64), createdAt: 50 }],
+      supportsCursor: false,
+    });
+    vi.stubGlobal("indexedDB", fakeDb.indexedDB);
+    const store = createNativeThumbnailStore();
+
+    try {
+      await store.write("k1", makePngBlob(100));
+      await store.write("k2", makePngBlob(110));
+      await store.write("k3", makePngBlob(120));
+
+      expect(fakeDb.counts.openCursor).toBe(0);
+      expect(fakeDb.counts.getAll).toBe(1);
+      expect(fakeDb.counts.put).toBe(3);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it("deletes only the oldest keys when exceeding MAX_THUMBNAIL_ENTRIES", async () => {
+    const initialRecords: FakeThumbnailRecord[] = Array.from({ length: MAX_THUMBNAIL_ENTRIES }, (_, index) => ({
+      key: `entry-${String(index).padStart(3, "0")}`,
+      blob: makePngBlob(32),
+      createdAt: index + 1,
+    }));
+    const fakeDb = createFakeIndexedDb({ initialRecords });
+    vi.stubGlobal("indexedDB", fakeDb.indexedDB);
+    const nowSpy = vi.spyOn(Date, "now");
+    nowSpy.mockReturnValueOnce(1000).mockReturnValueOnce(1001);
+    const store = createNativeThumbnailStore();
+
+    try {
+      await store.write("entry-100", makePngBlob(32));
+      await store.write("entry-101", makePngBlob(32));
+
+      expect(fakeDb.counts.openCursor).toBe(1);
+      expect(fakeDb.deletedKeys).toEqual(["entry-000", "entry-001"]);
+      expect(fakeDb.records.size).toBe(MAX_THUMBNAIL_ENTRIES);
+      expect(fakeDb.records.has("entry-000")).toBe(false);
+      expect(fakeDb.records.has("entry-001")).toBe(false);
+      expect(fakeDb.records.has("entry-002")).toBe(true);
+      expect(fakeDb.records.has("entry-101")).toBe(true);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it("deletes only the oldest keys when exceeding MAX_THUMBNAIL_CACHE_BYTES", async () => {
+    const twoMiB = 2 * 1024 * 1024;
+    const initialRecords: FakeThumbnailRecord[] = Array.from({ length: 32 }, (_, index) => ({
+      key: `big-${String(index).padStart(2, "0")}`,
+      blob: makePngBlob(twoMiB),
+      createdAt: index + 1,
+    }));
+    const fakeDb = createFakeIndexedDb({ initialRecords });
+    vi.stubGlobal("indexedDB", fakeDb.indexedDB);
+    const nowSpy = vi.spyOn(Date, "now");
+    nowSpy.mockReturnValueOnce(1000).mockReturnValueOnce(1001);
+    const store = createNativeThumbnailStore();
+
+    try {
+      await store.write("big-32", makePngBlob(twoMiB));
+      expect(fakeDb.deletedKeys).toEqual(["big-00"]);
+      expect(fakeDb.records.has("big-00")).toBe(false);
+      expect(fakeDb.records.has("big-01")).toBe(true);
+      expect(fakeDb.records.has("big-32")).toBe(true);
+
+      await store.write("small-33", makePngBlob(1024));
+      expect(fakeDb.deletedKeys).toEqual(["big-00", "big-01"]);
+      expect(fakeDb.records.has("big-01")).toBe(false);
+      expect(fakeDb.records.has("big-02")).toBe(true);
+      expect(fakeDb.records.has("small-33")).toBe(true);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it("resets metadata on aborted or errored writes so the next write resynchronizes", async () => {
+    const fakeDb = createFakeIndexedDb({
+      initialRecords: Array.from({ length: MAX_THUMBNAIL_ENTRIES - 2 }, (_, index) => ({
+        key: `seed-${index}`,
+        blob: makePngBlob(32),
+        createdAt: index + 1,
+      })),
+    });
+    vi.stubGlobal("indexedDB", fakeDb.indexedDB);
+    const nowSpy = vi.spyOn(Date, "now");
+    nowSpy
+      .mockReturnValueOnce(500)
+      .mockReturnValueOnce(501)
+      .mockReturnValueOnce(502)
+      .mockReturnValueOnce(503)
+      .mockReturnValueOnce(504);
+    const store = createNativeThumbnailStore();
+
+    try {
+      await store.write("good-1", makePngBlob(32));
+      expect(fakeDb.counts.openCursor).toBe(1);
+      expect(fakeDb.records.size).toBe(MAX_THUMBNAIL_ENTRIES - 1);
+
+      fakeDb.failNextWrite("abort");
+      await expect(store.write("aborted-2", makePngBlob(32))).rejects.toThrow();
+      expect(fakeDb.records.has("aborted-2")).toBe(false);
+      expect(fakeDb.records.size).toBe(MAX_THUMBNAIL_ENTRIES - 1);
+
+      // Resynchronizing from IDB sees 99 real records, so writing good-3 does not falsely evict seed-0.
+      await store.write("good-3", makePngBlob(32));
+      expect(fakeDb.counts.openCursor).toBe(2);
+      expect(fakeDb.deletedKeys).toEqual([]);
+      expect(fakeDb.records.size).toBe(MAX_THUMBNAIL_ENTRIES);
+      expect(fakeDb.records.has("seed-0")).toBe(true);
+
+      fakeDb.failNextWrite("error");
+      await expect(store.write("errored-4", makePngBlob(32))).rejects.toThrow();
+      expect(fakeDb.records.has("errored-4")).toBe(false);
+      expect(fakeDb.records.has("seed-0")).toBe(true);
+
+      await store.write("good-5", makePngBlob(32));
+      expect(fakeDb.counts.openCursor).toBe(3);
+      expect(fakeDb.records.has("seed-0")).toBe(false);
+      expect(fakeDb.records.has("good-5")).toBe(true);
+      expect(fakeDb.records.size).toBe(MAX_THUMBNAIL_ENTRIES);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it("serializes concurrent writes and resets connection/metadata on dispose", async () => {
+    const fakeDb = createFakeIndexedDb();
+    vi.stubGlobal("indexedDB", fakeDb.indexedDB);
+    const store = createNativeThumbnailStore();
+
+    await Promise.all([
+      store.write("c1", makePngBlob(32)),
+      store.write("c2", makePngBlob(32)),
+      store.write("c3", makePngBlob(32)),
+    ]);
+
+    expect(fakeDb.counts.openCursor).toBe(1);
+    expect(fakeDb.counts.getAll).toBe(0);
+    expect(fakeDb.records.size).toBe(3);
+
+    store.dispose();
+    expect(fakeDb.closedCount).toBe(1);
+    await expect(store.write("c4", makePngBlob(32))).rejects.toThrow("预览缓存已关闭。");
   });
 });
