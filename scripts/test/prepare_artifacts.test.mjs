@@ -10,6 +10,7 @@ import {
   computeArtifactInputsHash,
   expectedArtifactOutputs,
   prepareArtifacts,
+  resolveArtifactInputPackages,
   summarizeCiReceiptTimings,
 } from "../prepare_artifacts.mjs";
 
@@ -343,4 +344,122 @@ test("CLI --analyze-receipt prints formatted timing JSON and rejects invalid opt
   });
   assert.equal(rejected.status, 1);
   assert.match(rejected.stderr, /output\//u);
+});
+
+test("computeArtifactInputsHash tracks transitive workspace:* dependencies and invalidates cache on edits", async (t) => {
+  const root = createArtifactFixture(t, { withGit: true });
+  mkdirSync(join(root, "packages/scene-core/src"), { recursive: true });
+  mkdirSync(join(root, "packages/board-schema/src"), { recursive: true });
+  writeFileSync(join(root, "packages/board-schema/package.json"), JSON.stringify({ name: "@societas/board-schema", version: "0.0.0" }));
+  writeFileSync(join(root, "packages/board-schema/src/index.ts"), "export const schemaVersion = 1;\n");
+  writeFileSync(
+    join(root, "packages/scene-core/package.json"),
+    JSON.stringify({ name: "@societas/scene-core", version: "0.0.0", dependencies: { "@societas/board-schema": "workspace:*" } }),
+  );
+  writeFileSync(join(root, "packages/scene-core/src/index.ts"), "export const core = 1;\n");
+  writeFileSync(
+    join(root, "packages/scene-editor/package.json"),
+    JSON.stringify({ name: "@societas/scene-editor", version: "0.0.0", dependencies: { "@societas/scene-core": "workspace:*" } }),
+  );
+
+  assert.deepEqual(resolveArtifactInputPackages(root), [
+    "packages/board-schema",
+    "packages/poster-core",
+    "packages/poster-editor",
+    "packages/scene-core",
+    "packages/scene-editor",
+  ]);
+
+  let buildCount = 0;
+  const runBuild = async () => {
+    buildCount += 1;
+    writeExpectedOutputs(root, `dep-build-${buildCount}`);
+  };
+
+  const first = await prepareArtifacts({ root, runBuild });
+  assert.equal(first.status, "rebuilt");
+  assert.equal(buildCount, 1);
+
+  const cached = await prepareArtifacts({ root, runBuild });
+  assert.equal(cached.status, "cached");
+  assert.equal(buildCount, 1);
+
+  // Editing a direct workspace:* dependency invalidates the cache.
+  writeFileSync(join(root, "packages/scene-core/src/index.ts"), "export const core = 2;\n");
+  const afterDirectDepEdit = await prepareArtifacts({ root, runBuild });
+  assert.equal(afterDirectDepEdit.status, "rebuilt");
+  assert.equal(buildCount, 2);
+
+  // Editing a transitive workspace:* dependency also invalidates the cache.
+  writeFileSync(join(root, "packages/board-schema/src/index.ts"), "export const schemaVersion = 2;\n");
+  const afterTransitiveDepEdit = await prepareArtifacts({ root, runBuild });
+  assert.equal(afterTransitiveDepEdit.status, "rebuilt");
+  assert.equal(buildCount, 3);
+});
+
+test("CANVAS_FORCE_ARTIFACTS_PREPARE env forces rebuild even on a warm cache", async (t) => {
+  const root = createArtifactFixture(t, { withGit: true });
+  let buildCount = 0;
+  const runBuild = async () => {
+    buildCount += 1;
+    writeExpectedOutputs(root, `env-build-${buildCount}`);
+  };
+
+  const cold = await prepareArtifacts({ root, runBuild, env: {} });
+  assert.equal(cold.status, "rebuilt");
+  assert.equal(buildCount, 1);
+
+  const warm = await prepareArtifacts({ root, runBuild, env: {} });
+  assert.equal(warm.status, "cached");
+  assert.equal(buildCount, 1);
+
+  const forcedByEnv = await prepareArtifacts({ root, runBuild, env: { CANVAS_FORCE_ARTIFACTS_PREPARE: "1" } });
+  assert.equal(forcedByEnv.status, "rebuilt");
+  assert.equal(buildCount, 2);
+});
+
+test("root package.json wires cached artifact preparation into CI stages while preserving raw and force entry points", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+  assert.match(manifest.scripts["artifacts:prepare"], /@societas\/poster-core.*@societas\/poster-editor.*@societas\/scene-editor/u);
+  assert.equal(manifest.scripts["artifacts:prepare:cached"], "node scripts/prepare_artifacts.mjs --prepare");
+  assert.equal(manifest.scripts["artifacts:prepare:force"], "node scripts/prepare_artifacts.mjs --prepare --force");
+  assert.equal(manifest.scripts["ci:fast"], "node scripts/local_ci.mjs fast");
+  assert.equal(manifest.scripts["ci:local"], "node scripts/local_ci.mjs run");
+  assert.equal(manifest.scripts["ci:verify"], "node scripts/local_ci.mjs verify --require-clean");
+
+  for (const scriptName of ["typecheck", "test", "build", "test:postgres", "performance:canvas", "test:e2e"]) {
+    assert.ok(
+      manifest.scripts[scriptName].startsWith("pnpm artifacts:prepare:cached && "),
+      `Expected ${scriptName} to start with pnpm artifacts:prepare:cached`,
+    );
+  }
+
+  // Real repository workspace dependencies are resolved automatically.
+  const repoPackages = resolveArtifactInputPackages(new URL("../..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/u, "$1"));
+  for (const expectedPkg of [
+    "packages/poster-core",
+    "packages/poster-editor",
+    "packages/scene-editor",
+    "packages/scene-core",
+    "packages/blob-store-contracts",
+    "packages/board-schema",
+  ]) {
+    assert.ok(repoPackages.includes(expectedPkg), `Expected ${expectedPkg} in resolved artifact input packages`);
+  }
+});
+
+test("summarizeCiReceiptTimings supports canvas-local-ci-fast@1 receipts", () => {
+  const summary = summarizeCiReceiptTimings({
+    schema: "canvas-local-ci-fast@1",
+    status: "passed",
+    totalDurationMs: 1500,
+    stages: [
+      { id: "lint", command: ["pnpm", "run", "lint"], durationMs: 500, status: "passed" },
+      { id: "types", command: ["pnpm", "run", "typecheck"], durationMs: 1000, status: "passed" },
+    ],
+  });
+  assert.equal(summary.schema, "canvas-local-ci-fast@1");
+  assert.equal(summary.totalDurationMs, 1500);
+  assert.equal(summary.slowestStages[0].id, "types");
+  assert.deepEqual(summary.artifactsPrepareStages.map((s) => s.id), ["types"]);
 });

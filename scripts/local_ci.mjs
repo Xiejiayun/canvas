@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const LOCAL_CI_SCHEMA = "canvas-local-ci@1";
+export const LOCAL_CI_FAST_SCHEMA = "canvas-local-ci-fast@1";
 export const LOCAL_CI_STAGES = Object.freeze([
   { id: "install", args: ["install", "--frozen-lockfile"] },
   { id: "version", args: ["run", "version:check"] },
@@ -18,6 +19,31 @@ export const LOCAL_CI_STAGES = Object.freeze([
   { id: "renderer", args: ["run", "performance:canvas"] },
   { id: "e2e", args: ["run", "test:e2e"] },
 ].map((stage) => Object.freeze({ ...stage, args: Object.freeze(stage.args) })));
+export const LOCAL_CI_FAST_STAGE_IDS = Object.freeze(["version", "lint", "types", "tests", "build"]);
+export const LOCAL_CI_FAST_STAGES = Object.freeze(
+  LOCAL_CI_STAGES.filter((stage) => LOCAL_CI_FAST_STAGE_IDS.includes(stage.id)),
+);
+
+const LOCAL_CI_STAGE_MAP = new Map(LOCAL_CI_STAGES.map((stage) => [stage.id, stage]));
+
+export function resolveFastStages(stageIds) {
+  if (stageIds === undefined) return LOCAL_CI_FAST_STAGES;
+  if (!Array.isArray(stageIds) || stageIds.length === 0) {
+    throw new Error("Expected at least one stage ID for fast local CI.");
+  }
+  const seen = new Set();
+  for (const rawId of stageIds) {
+    const id = typeof rawId === "string" ? rawId.trim() : "";
+    if (!id || !LOCAL_CI_STAGE_MAP.has(id)) {
+      throw new Error(`Unsupported fast local CI stage: ${String(rawId)}. Valid stages: ${LOCAL_CI_STAGES.map((s) => s.id).join(", ")}.`);
+    }
+    if (seen.has(id)) {
+      throw new Error(`Duplicate fast local CI stage: ${id}.`);
+    }
+    seen.add(id);
+  }
+  return Object.freeze(LOCAL_CI_STAGES.filter((stage) => seen.has(stage.id)));
+}
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
@@ -149,7 +175,18 @@ export async function executeStage({ root, stage, logPath, env = process.env }) 
   });
 }
 
-export async function runLocalCi({ root, output = "output/local-ci/receipt.json", env = process.env, runStage = executeStage, toolchain = detectToolchain, report = (message) => process.stdout.write(message) }) {
+async function executeLocalCiPipeline({
+  root,
+  output,
+  schema,
+  stages,
+  extraFields = {},
+  logPrefix = "[local-ci]",
+  env = process.env,
+  runStage = executeStage,
+  toolchain = detectToolchain,
+  report = (message) => process.stdout.write(message),
+}) {
   root = realpathSync(root);
   const destination = receiptDestination(root, output);
   const startedAt = new Date().toISOString();
@@ -157,7 +194,8 @@ export async function runLocalCi({ root, output = "output/local-ci/receipt.json"
   const logs = join(dirname(destination), "runs", runId);
   mkdirSync(logs, { recursive: true });
   const receipt = {
-    schema: LOCAL_CI_SCHEMA, runId, status: "running", startedAt,
+    schema, runId, status: "running", startedAt,
+    ...extraFields,
     source: sourceSnapshot(root),
     scope: {
       rendererAuthority: "hosted-report",
@@ -170,11 +208,11 @@ export async function runLocalCi({ root, output = "output/local-ci/receipt.json"
   await writeReceipt(destination, receipt, report);
   try {
     receipt.toolchain = toolchain(root, env);
-    for (const [index, stage] of LOCAL_CI_STAGES.entries()) {
+    for (const [index, stage] of stages.entries()) {
       const result = { id: stage.id, command: ["pnpm", ...stage.args], startedAt: new Date().toISOString(), status: "running", logPath: join(logs, `${String(index + 1).padStart(2, "0")}-${stage.id}.log`) };
       receipt.stages.push(result);
       await writeReceipt(destination, receipt, report);
-      report(`\n[local-ci] ${stage.id}: ${result.command.join(" ")}\n`);
+      report(`\n${logPrefix} ${stage.id}: ${result.command.join(" ")}\n`);
       const outcome = await runStage({ root, stage, logPath: result.logPath, env });
       const completedAt = new Date().toISOString();
       Object.assign(result, outcome, {
@@ -200,6 +238,40 @@ export async function runLocalCi({ root, output = "output/local-ci/receipt.json"
   return receipt;
 }
 
+export async function runLocalCi({ root, output = "output/local-ci/receipt.json", env = process.env, runStage = executeStage, toolchain = detectToolchain, report = (message) => process.stdout.write(message) }) {
+  return await executeLocalCiPipeline({
+    root,
+    output,
+    schema: LOCAL_CI_SCHEMA,
+    stages: LOCAL_CI_STAGES,
+    logPrefix: "[local-ci]",
+    env,
+    runStage,
+    toolchain,
+    report,
+  });
+}
+
+export async function runFastLocalCi({ root, stages, output = "output/local-ci/fast-receipt.json", env = process.env, runStage = executeStage, toolchain = detectToolchain, report = (message) => process.stdout.write(message) }) {
+  const selectedStages = resolveFastStages(stages);
+  return await executeLocalCiPipeline({
+    root,
+    output,
+    schema: LOCAL_CI_FAST_SCHEMA,
+    stages: selectedStages,
+    extraFields: {
+      mode: "fast",
+      releaseGateEligible: false,
+      selectedStages: selectedStages.map((stage) => stage.id),
+    },
+    logPrefix: "[local-ci:fast]",
+    env,
+    runStage,
+    toolchain,
+    report,
+  });
+}
+
 export function verifyLocalCiReceipt({ root, receiptPath = "output/local-ci/receipt.json", requireClean = false, env = process.env, toolchain = detectToolchain }) {
   const receipt = JSON.parse(readFileSync(resolve(root, receiptPath), "utf8"));
   if (receipt.schema !== LOCAL_CI_SCHEMA || receipt.status !== "passed") throw new Error("A passed local CI receipt is required.");
@@ -217,19 +289,28 @@ export function verifyLocalCiReceipt({ root, receiptPath = "output/local-ci/rece
   return receipt;
 }
 
-function parseArguments(args) {
+export function parseArguments(args) {
   const [command, ...options] = args;
-  if (!["run", "verify"].includes(command)) throw new Error("Usage: node scripts/local_ci.mjs run [--output path] | verify [--receipt path] [--require-clean]");
+  if (!["run", "fast", "verify"].includes(command)) {
+    throw new Error("Usage: node scripts/local_ci.mjs run [--output path] | fast [--stages id1,id2,...] [--output path] | verify [--receipt path] [--require-clean]");
+  }
   const parsed = { command };
   for (let index = 0; index < options.length; index++) {
     const flag = options[index];
     if (flag === "--require-clean" && command === "verify" && !parsed.requireClean) parsed.requireClean = true;
-    else if ((flag === "--output" && command === "run") || (flag === "--receipt" && command === "verify")) {
-      const key = command === "run" ? "output" : "receiptPath";
+    else if ((flag === "--output" && (command === "run" || command === "fast")) || (flag === "--receipt" && command === "verify")) {
+      const key = command === "verify" ? "receiptPath" : "output";
       const value = options[++index];
       if (!value || value.startsWith("--") || parsed[key]) throw new Error(`Expected one path after ${flag}.`);
       parsed[key] = value;
+    } else if (flag === "--stages" && command === "fast") {
+      const value = options[++index];
+      if (!value || value.startsWith("--") || parsed.stages) throw new Error("Expected a comma-separated stage list after --stages.");
+      parsed.stages = value.split(",");
     } else throw new Error(`Unsupported argument: ${flag}`);
+  }
+  if (command === "fast" && parsed.stages) {
+    resolveFastStages(parsed.stages);
   }
   return parsed;
 }
@@ -238,8 +319,13 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   try {
     const { command, ...options } = parseArguments(process.argv.slice(2));
     const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-    const receipt = command === "run" ? await runLocalCi({ root, ...options }) : verifyLocalCiReceipt({ root, ...options });
-    process.stdout.write(`Local CI ${receipt.status}: ${receipt.source.head} (${receipt.source.productVersion}).\n`);
+    const receipt = command === "run"
+      ? await runLocalCi({ root, ...options })
+      : command === "fast"
+        ? await runFastLocalCi({ root, ...options })
+        : verifyLocalCiReceipt({ root, ...options });
+    const label = command === "fast" ? "Local CI (fast)" : "Local CI";
+    process.stdout.write(`${label} ${receipt.status}: ${receipt.source.head} (${receipt.source.productVersion}).\n`);
     if (receipt.status !== "passed") { process.stderr.write(`${receipt.error}\n`); process.exitCode = 1; }
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);

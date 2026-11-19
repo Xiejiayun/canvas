@@ -27,7 +27,7 @@ export const ARTIFACT_PREPARE_PACKAGES = Object.freeze([
 const ARTIFACT_CACHE_SCHEMA = "canvas-artifact-build-cache@1";
 const DEFAULT_STAMP_PATH = "output/artifact-build-cache/stamp.json";
 const DEFAULT_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const ROOT_INPUT_FILES = Object.freeze(["package.json", "pnpm-lock.yaml", "tsconfig.base.json"]);
+const ROOT_INPUT_FILES = Object.freeze(["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.base.json"]);
 const IGNORED_INPUT_DIRS = new Set(["dist", "node_modules", ".turbo", "coverage"]);
 
 // Verified against packages/*/scripts/build.mjs and packages/*/package.json.
@@ -52,16 +52,21 @@ const EXPECTED_ARTIFACT_OUTPUT_RELATIVE_PATHS = Object.freeze([
 
 const SUPPORTED_RECEIPT_SCHEMAS = new Set([
   "canvas-local-ci@1",
+  "canvas-local-ci-fast@1",
   "canvas-web-validation@1",
 ]);
 
 const ARTIFACTS_PREPARE_STAGE_IDS = new Set([
   "artifacts:prepare",
+  "artifacts:prepare:cached",
+  "artifacts:prepare:force",
   "prepare-web-editors",
 ]);
 
 const ARTIFACTS_PREPARE_SCRIPTS = new Set([
   "artifacts:prepare",
+  "artifacts:prepare:cached",
+  "artifacts:prepare:force",
   "build",
   "desktop:dev",
   "desktop:package:macos",
@@ -110,7 +115,72 @@ function collectPackageEntries(resolvedRoot, pkgRel, entries) {
   walk(pkgAbs, pkgRel);
 }
 
-/** Deterministically hash root toolchain manifests and source/asset inputs for the prepared packages. */
+function indexWorkspacePackages(resolvedRoot) {
+  const byName = new Map();
+  for (const container of ["packages", "apps"]) {
+    const containerAbs = join(resolvedRoot, container);
+    const stat = lstatSync(containerAbs, { throwIfNoEntry: false });
+    if (!stat || !stat.isDirectory()) continue;
+    for (const entry of readdirSync(containerAbs, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const relPath = `${container}/${entry.name}`;
+      const manifestPath = join(resolvedRoot, relPath, "package.json");
+      const manifestStat = lstatSync(manifestPath, { throwIfNoEntry: false });
+      if (!manifestStat || !manifestStat.isFile()) continue;
+      try {
+        const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+        if (typeof manifest?.name === "string" && manifest.name) {
+          byName.set(manifest.name, relPath);
+        }
+      } catch {
+        // Ignore unreadable manifests; direct package inputs still hash raw bytes.
+      }
+    }
+  }
+  return byName;
+}
+
+/** Resolve ARTIFACT_PREPARE_PACKAGES plus any transitive workspace:* dependencies. */
+export function resolveArtifactInputPackages(root = DEFAULT_REPO_ROOT) {
+  const resolvedRoot = realpathSync(resolve(root));
+  const workspacePackages = indexWorkspacePackages(resolvedRoot);
+  const visited = new Set(ARTIFACT_PREPARE_PACKAGES);
+  const queue = [...ARTIFACT_PREPARE_PACKAGES];
+  for (let index = 0; index < queue.length; index++) {
+    const pkgRel = queue[index];
+    const manifestPath = join(resolvedRoot, pkgRel, "package.json");
+    const manifestStat = lstatSync(manifestPath, { throwIfNoEntry: false });
+    if (!manifestStat || !manifestStat.isFile()) continue;
+    let manifest;
+    try {
+      manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    } catch {
+      continue;
+    }
+    for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
+      const deps = manifest?.[field];
+      if (!deps || typeof deps !== "object") continue;
+      for (const [depName, depSpec] of Object.entries(deps)) {
+        if (typeof depSpec !== "string" || !depSpec.startsWith("workspace:")) continue;
+        const depRel = workspacePackages.get(depName);
+        if (depRel && !visited.has(depRel)) {
+          visited.add(depRel);
+          queue.push(depRel);
+        }
+      }
+    }
+  }
+  return [...visited].sort(compareCodeUnits);
+}
+
+function isForceEnvEnabled(env = process.env) {
+  const value = env?.CANVAS_FORCE_ARTIFACTS_PREPARE;
+  if (typeof value !== "string") return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized === "1" || normalized === "true" || normalized === "yes";
+}
+
+/** Deterministically hash root toolchain manifests and source/asset inputs for the prepared packages and their workspace dependencies. */
 export function computeArtifactInputsHash(root = DEFAULT_REPO_ROOT) {
   const resolvedRoot = realpathSync(resolve(root));
   const entries = [];
@@ -118,7 +188,7 @@ export function computeArtifactInputsHash(root = DEFAULT_REPO_ROOT) {
     const absPath = join(resolvedRoot, relPath);
     entries.push(collectFileEntry(absPath, relPath, lstatSync(absPath, { throwIfNoEntry: false })));
   }
-  for (const pkgRel of ARTIFACT_PREPARE_PACKAGES) {
+  for (const pkgRel of resolveArtifactInputPackages(resolvedRoot)) {
     collectPackageEntries(resolvedRoot, pkgRel, entries);
   }
   entries.sort((left, right) => compareCodeUnits(left.path, right.path));
@@ -277,8 +347,9 @@ export async function prepareArtifacts({
   const resolvedRoot = realpathSync(resolve(root));
   const destination = resolveStampDestination(resolvedRoot, stampPath);
   const { inputsSha256, fileCount } = computeArtifactInputsHash(resolvedRoot);
+  const effectiveForce = Boolean(force) || isForceEnvEnabled(env);
 
-  if (!force) {
+  if (!effectiveForce) {
     const cachedDist = readValidCachedStamp(resolvedRoot, destination, inputsSha256);
     if (cachedDist) {
       return {
@@ -341,7 +412,7 @@ function formatStageCommand(stage) {
 }
 
 function subcommandInvokesArtifactsPrepare(tokens) {
-  if (tokens.some((token) => token === "artifacts:prepare" || token === "prepare-web-editors")) {
+  if (tokens.some((token) => ARTIFACTS_PREPARE_STAGE_IDS.has(token))) {
     return true;
   }
   const hasPackageManager = tokens.some((token) => /(?:^|[\\/])?(?:pnpm|npm)(?:\.c?js)?$/iu.test(token));
