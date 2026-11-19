@@ -11,13 +11,63 @@ export const UNROUTED_404_RECOMMENDED_CHECKS = Object.freeze([
   "containerapp-ingress-and-traffic-weights",
   "active-revision-and-replica-logs",
 ]);
+export const DEACTIVATED_REVISION_RECOMMENDED_CHECKS = Object.freeze([
+  "containerapp-revision-list-and-active-state",
+  "containerapp-revision-activate-or-redeploy",
+  "containerapp-ingress-and-traffic-weights",
+]);
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 const MAX_JSON_BYTES = 64 * 1024;
 const MAX_HTML_BYTES = 512 * 1024;
+const MAX_ERROR_SNIPPET_BYTES = 16 * 1024;
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 const EXPECTED_CALLBACK_LOCATION = "/?copilotError=session_expired";
 const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+const ACA_STOPPED_HEADER_NAMES = [
+  "x-ms-containerapp-status",
+  "x-ms-containerapp-state",
+  "x-ms-containerapp-revision-status",
+];
+
+const ACA_STOPPED_BODY_PATTERNS = [
+  {
+    signal: "azure-container-app-unavailable-title",
+    pattern: /<title>\s*azure container app\s*-\s*unavailable\s*<\/title>/iu,
+  },
+  {
+    signal: "container-app-stopped-message",
+    pattern: /\bthis container app is stopped(?:\s+or does not exist)?\b/iu,
+  },
+  {
+    signal: "container-app-currently-stopped-message",
+    pattern: /\bcontainer app(?:\s+you have attempted to reach)?\s+is\s+(?:currently\s+)?(?:stopped|deactivated)\b/iu,
+  },
+  {
+    signal: "container-app-revision-deactivated-message",
+    pattern: /\bcontainer app\b[\s\S]{0,200}\brevision\b[\s\S]{0,80}\b(?:deactivated|stopped|inactive)\b/iu,
+  },
+];
+
+export function matchAzureContainerAppStoppedSignature({ headers, body } = {}) {
+  if (headers) {
+    for (const headerName of ACA_STOPPED_HEADER_NAMES) {
+      const value = typeof headers.get === "function" ? headers.get(headerName) : headers[headerName];
+      if (typeof value === "string" && /\b(?:stopped|deactivated|inactive)\b/iu.test(value)) {
+        return { detected: true, signal: `header:${headerName}` };
+      }
+    }
+  }
+  if (typeof body === "string" && body.length > 0) {
+    for (const { signal, pattern } of ACA_STOPPED_BODY_PATTERNS) {
+      if (pattern.test(body)) {
+        return { detected: true, signal };
+      }
+    }
+  }
+  return { detected: false, signal: null };
+}
 
 function positiveIntegerString(value, name) {
   if (!/^\d+$/u.test(value)) throw new Error(`${name} must be a positive integer`);
@@ -197,6 +247,55 @@ async function readBoundedText(response, maxBytes, label) {
   return Buffer.concat(chunks, total).toString("utf8");
 }
 
+async function readBoundedSnippet(response, maxBytes) {
+  if (!response.body || typeof response.body.getReader !== "function") {
+    const text = await response.text().catch(() => "");
+    return Buffer.from(text, "utf8").subarray(0, maxBytes).toString("utf8");
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const remaining = maxBytes - total;
+      if (value.byteLength >= remaining) {
+        chunks.push(value.subarray(0, remaining));
+        total += remaining;
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } catch {
+    await reader.cancel().catch(() => {});
+  } finally {
+    reader.releaseLock?.();
+  }
+  return Buffer.concat(chunks, total).toString("utf8");
+}
+
+async function detectAzureContainerAppStopped(response) {
+  const headerMatch = matchAzureContainerAppStoppedSignature({ headers: response.headers });
+  if (headerMatch.detected) {
+    await cancelBody(response);
+    return headerMatch;
+  }
+  const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+  const inspectableBody = contentType === ""
+    || contentType.includes("text/html")
+    || contentType.includes("text/plain")
+    || contentType.includes("application/xhtml");
+  if (!inspectableBody) {
+    await cancelBody(response);
+    return { detected: false, signal: null };
+  }
+  const snippet = await readBoundedSnippet(response, MAX_ERROR_SNIPPET_BYTES);
+  return matchAzureContainerAppStoppedSignature({ body: snippet });
+}
+
 async function readBoundedJson(response, label) {
   const text = await readBoundedText(response, MAX_JSON_BYTES, label);
   try {
@@ -267,7 +366,9 @@ async function evaluateHomepage(response, expectedVersion) {
   const contentType = response.headers.get("content-type") ?? null;
   const location = response.headers.get("location") ?? null;
   if (response.status !== 200) {
-    await cancelBody(response);
+    const stoppedInfo = response.status === 404
+      ? await detectAzureContainerAppStopped(response)
+      : (await cancelBody(response), { detected: false, signal: null });
     return {
       ok: false,
       error: `/ returned HTTP ${response.status}`,
@@ -277,6 +378,10 @@ async function evaluateHomepage(response, expectedVersion) {
         versionEvaluated: false,
         contentType,
         ...(location !== null ? { location } : {}),
+        ...(stoppedInfo.detected ? {
+          azureContainerAppStopped: true,
+          azureContainerAppSignal: stoppedInfo.signal,
+        } : {}),
       },
     };
   }
@@ -317,11 +422,17 @@ async function evaluateJsonContract(path, response, expectedStatus, validate) {
   const location = response.headers.get("location") ?? null;
   if (response.status !== expectedStatus) {
     let bodyStatus = null;
+    let stoppedInfo = { detected: false, signal: null };
     if (contentType?.toLowerCase().includes("application/json")) {
+      stoppedInfo = response.status === 404
+        ? matchAzureContainerAppStoppedSignature({ headers: response.headers })
+        : stoppedInfo;
       const { parsed } = await readBoundedJson(response, path).catch(() => ({ parsed: undefined }));
       if (isPlainObject(parsed) && typeof parsed.status === "string") {
         bodyStatus = parsed.status;
       }
+    } else if (response.status === 404) {
+      stoppedInfo = await detectAzureContainerAppStopped(response);
     } else {
       await cancelBody(response);
     }
@@ -332,6 +443,10 @@ async function evaluateJsonContract(path, response, expectedStatus, validate) {
         contentType,
         ...(bodyStatus !== null ? { bodyStatus } : {}),
         ...(location !== null ? { location } : {}),
+        ...(stoppedInfo.detected ? {
+          azureContainerAppStopped: true,
+          azureContainerAppSignal: stoppedInfo.signal,
+        } : {}),
       },
     };
   }
@@ -389,12 +504,29 @@ function classifyEntryRoutes(routes) {
   const all = [root, health, ready, authConfig, copilotAccount, copilotCallback];
 
   if (all.every((route) => route.ok)) {
-    return { classification: "healthy", recommendedChecks: [] };
+    return {
+      classification: "healthy",
+      recommendedChecks: [],
+      remediation: null,
+    };
   }
   if (root.status === 404 && health.status === 404 && ready.status === 404) {
+    if ([root, health, ready].some((route) => route.details?.azureContainerAppStopped === true)) {
+      return {
+        classification: "container_app_revision_deactivated",
+        recommendedChecks: [...DEACTIVATED_REVISION_RECOMMENDED_CHECKS],
+        remediation:
+          "Ingress, DNS, and TLS reached Azure Container Apps, but the app or active revision is stopped/deactivated. "
+          + "Inspect revisions with `az containerapp revision list` and reactivate an existing revision with "
+          + "`az containerapp revision activate` or deploy a new revision.",
+      };
+    }
     return {
       classification: "ingress_or_domain_unrouted_404",
       recommendedChecks: [...UNROUTED_404_RECOMMENDED_CHECKS],
+      remediation:
+        "Core routes returned HTTP 404 without an Azure Container Apps stopped-revision page. "
+        + "Verify DNS/CNAME resolution, custom domain and certificate bindings, and ingress routing.",
     };
   }
   if ([health, ready].some((route) =>
@@ -409,6 +541,9 @@ function classifyEntryRoutes(routes) {
         "containerapp-ingress-and-traffic-weights",
         "containerapp-replica-health-and-readiness",
       ],
+      remediation:
+        "Core health or readiness probes failed with 5xx, timeout, or network error. "
+        + "Inspect active revision state, replica health, and container logs.",
     };
   }
   const hasVersionDrift = root.status === 200 && root.details?.versionEvaluated === true && !root.ok;
@@ -429,6 +564,9 @@ function classifyEntryRoutes(routes) {
         "deployed-image-and-canvas-version",
         "containerapp-auth-config-and-env",
       ],
+      remediation:
+        "Core routes are reachable, but deployed version or auth policy drifted from expectations. "
+        + "Verify the deployed image tag and Container App auth environment configuration.",
     };
   }
   return {
@@ -438,6 +576,9 @@ function classifyEntryRoutes(routes) {
       "active-revision-and-replica-logs",
       "product-route-handlers-and-static-assets",
     ],
+    remediation:
+      "Some routes succeeded while others failed unexpectedly. "
+      + "Inspect ingress traffic weights, active revision logs, and product route handlers.",
   };
 }
 
@@ -516,7 +657,9 @@ export async function diagnoseProductionEntry(options, dependencies = {}) {
       path: "/api/auth/github-copilot/callback",
       expectedStatus: 302,
       evaluate: async (response) => {
-        await cancelBody(response);
+        const stoppedInfo = response.status === 404
+          ? await detectAzureContainerAppStopped(response)
+          : (await cancelBody(response), { detected: false, signal: null });
         const location = response.headers.get("location") ?? null;
         let error = null;
         if (response.status !== 302) {
@@ -530,6 +673,10 @@ export async function diagnoseProductionEntry(options, dependencies = {}) {
           details: {
             location,
             expectedLocation: EXPECTED_CALLBACK_LOCATION,
+            ...(stoppedInfo.detected ? {
+              azureContainerAppStopped: true,
+              azureContainerAppSignal: stoppedInfo.signal,
+            } : {}),
           },
         };
       },
@@ -546,7 +693,7 @@ export async function diagnoseProductionEntry(options, dependencies = {}) {
     evaluate: spec.evaluate,
   })));
   const routes = Object.fromEntries(results.map((result) => [result.path, result]));
-  const { classification, recommendedChecks } = classifyEntryRoutes(routes);
+  const { classification, recommendedChecks, remediation } = classifyEntryRoutes(routes);
   const observedVersion = routes["/"].details?.observedVersion ?? null;
 
   return {
@@ -561,6 +708,7 @@ export async function diagnoseProductionEntry(options, dependencies = {}) {
     googleAccessRestricted: googleAccessRestricted ?? null,
     routes,
     recommendedChecks,
+    remediation,
   };
 }
 
