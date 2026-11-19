@@ -29,18 +29,25 @@ function posterTextFeedback(details: unknown, document: NativeArtifactDocument, 
   const findings = details.findings.slice(0, 32).flatMap((finding: unknown) => {
     if (!finding || typeof finding !== "object") return [];
     const item = finding as Record<string, unknown>;
-    if (item.pageId !== pageId || typeof item.elementId !== "string" || document.content.scene.elements[item.elementId]?.type !== "text"
+    if (item.pageId !== pageId || typeof item.elementId !== "string"
       || (item.code !== "text-overflow" && item.code !== "missing-glyph")) return [];
+    const element = document.content.scene.elements[item.elementId];
+    if (element?.type !== "text") return [];
+    const fontSize = "fontSize" in element && typeof element.fontSize === "number" && Number.isFinite(element.fontSize) ? element.fontSize : undefined;
     return [{ pageId, elementId: item.elementId, code: item.code,
+      currentWidth: element.width, currentHeight: element.height,
+      ...(fontSize === undefined ? {} : { fontSize }),
       ...(typeof item.horizontal === "boolean" ? { horizontal: item.horizontal } : {}),
       ...(typeof item.vertical === "boolean" ? { vertical: item.vertical } : {}),
+      ...(typeof item.requiredWidth === "number" && Number.isFinite(item.requiredWidth) && item.requiredWidth > 0 && item.requiredWidth <= 100_000 ? { requiredWidth: item.requiredWidth } : {}),
       ...(typeof item.requiredHeight === "number" && Number.isFinite(item.requiredHeight) && item.requiredHeight > 0 && item.requiredHeight <= 100_000 ? { requiredHeight: item.requiredHeight } : {}) }];
   });
   const trackedRightOverflow = findings.some(finding => {
     const element = document.content.scene.elements[finding.elementId];
     return finding.horizontal && element?.type === "text" && !("defaultStyle" in element) && element.align === "right" && element.letterSpacing < 0;
   });
-  return findings.length ? ` Text findings: ${JSON.stringify(findings)}. horizontal and vertical identify the measured overflow directions. requiredHeight is the measured wrapped height, not a guarantee of horizontal fit. Adjust only the affected frame, font size, tracking or alignment as needed; use an admitted font for missing glyphs.${trackedRightOverflow ? " Right-aligned legacy text with negative tracking can put the final glyph past the right edge regardless of frame width or font size. Remove negative tracking or choose an alignment that keeps every glyph in bounds; preserve the text and unrelated styling." : ""}` : "";
+  const horizontalOverflow = findings.some(finding => finding.horizontal);
+  return findings.length ? ` Text findings: ${JSON.stringify(findings)}. horizontal and vertical identify the measured overflow directions. currentWidth/currentHeight show the element's current box; requiredHeight is the measured wrapped height, not a guarantee of horizontal fit. Adjust only the affected frame, font size, tracking or alignment as needed; use an admitted font for missing glyphs.${horizontalOverflow ? " When horizontal is true, widen the text box (staying within page bounds) or reduce fontSize/letterSpacing with comfortable margin so CJK and Latin lines fit without clipping." : ""}${trackedRightOverflow ? " Right-aligned legacy text with negative tracking can put the final glyph past the right edge regardless of frame width or font size. Remove negative tracking or choose an alignment that keeps every glyph in bounds; preserve the text and unrelated styling." : ""}` : "";
 }
 
 /** Use the production export path, including actual font loading/text layout.

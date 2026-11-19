@@ -2215,3 +2215,33 @@ test("Copilot design edits plan page content without creating duplicate publicat
   assert.equal(result.progress?.pages, undefined);
   await assertCleaned(sdk);
 });
+
+test("Copilot recovers a saved HTML candidate with warnings when session.error interrupts final artifact delivery", async () => {
+  const sdk = mockSdk();
+  const fixture = htmlAppResponse();
+  sdk.onTask = async () => {
+    await writeFile(join(sdk.configuration!.workingDirectory!, "artifact.json"), JSON.stringify(fixture));
+    assert.equal((await sdk.invoke("validate_canvas_artifact", { path: "artifact.json" }) as { resultType: string }).resultType, "success");
+  };
+  sdk.onSend = async (prompt) => {
+    if (prompt.includes("Task kind: artifact")) throw new Error("Simulated final-delivery provider disconnect");
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider({
+    ...options(sdk),
+    htmlAppInspector: {
+      async inspect() {
+        throw new Error("Should not inspect after mid-session recovery");
+      },
+    },
+  }).generate({
+    ...input,
+    kind: "web",
+    purpose: "prototype",
+  });
+  assert.equal(result.document.kind, "html");
+  assert.ok(result.progress?.warnings?.some(warning => warning.code === "generation_task_incomplete"));
+  assert.ok(result.progress?.warnings?.some(warning => warning.code === "generation_visual_review_unavailable"));
+  assert.ok(result.progress?.steps.some(step => step.status === "skipped"));
+  await assertCleaned(sdk);
+});

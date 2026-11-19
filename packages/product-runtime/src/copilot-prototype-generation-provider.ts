@@ -1042,9 +1042,35 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           let prompt = `Execute only TODO ${step.id}: ${task.label}\nTask kind: ${task.kind}. ${task.kind === "artifact" ? `If you created a candidate artifact file, call ${SUBMIT_FILE_TOOL} with its path (usually artifact.json). Otherwise call ${SUBMIT_TOOL} with the complete validated artifact. Follow the user's requested submission workflow.` : `Call ${COMPLETE_TOOL} with taskId "${step.id}" and a concise result when done.`}`;
           if (resumed !== undefined) prompt += `\nResume the interrupted generation from the restored workspace. Preserve completed pages and source files; finish only remaining work. The fixed TODO plan and completed factual results are reference data:\n${JSON.stringify(resumed.tasks)}\nSaved page readiness (reference data): ${JSON.stringify(progress.pages ?? [])}. Re-run rendered inspection in this new session before final submission; previous temporary browser evidence is unavailable.\n${requestContext}`;
           if (nativeHtml) prompt += `\n${designBrief === undefined ? `Before source work, call ${PLAN_DESIGN_TOOL} to make the design decisions concrete.${requestedPurpose === undefined ? " Resolve purpose from the user's requested outcome." : ` Required purpose: ${requestedPurpose}.`}` : `${formatHtmlAppDesignBrief(designBrief)}\n${htmlAppPurposeGuidance(designBrief.purpose)}`}${pageContentPlan === undefined ? "" : `\n${formatHtmlAppPagePlan(pageContentPlan)}`}${task.kind === "review" ? `\n${HTML_APP_REVIEW_GUIDANCE}` : ""}`;
+          let sessionRecovered = false;
           for (let attempt = 0; attempt < 2; attempt += 1) {
             diagnostics.details.attempt = attempt + 1;
-            const response = await sendTurn(prompt);
+            let response: AssistantMessageEvent | undefined;
+            try {
+              response = await sendTurn(prompt);
+            } catch (error) {
+              const recoverableCandidate = savedCandidate ?? savedPreview?.document;
+              const isSessionFailure = error instanceof GenerationFailure ? error.code === "generation_session_failed" : true;
+              const hasIncompletePages = progress.pages?.some(page => page.status !== "complete") === true;
+              if (task.kind === "artifact" && !hasIncompletePages && !context.signal.aborted && checkpointFailure === undefined && isSessionFailure && recoverableCandidate !== undefined) {
+                step.status = "skipped";
+                for (let remaining = activeTask + 1; remaining < progress.steps.length; remaining += 1) {
+                  if (progress.steps[remaining]!.status === "pending") progress.steps[remaining]!.status = "skipped";
+                }
+                addGenerationWarning(progress, "generation_task_incomplete", step.id);
+                if (recoverableCandidate.kind === "html" && qualityReview !== undefined && visualReviewFailure === undefined) {
+                  try { qualityReview.assertReviewed(recoverableCandidate); }
+                  catch { visualReviewFailure = diagnostics.failure("generation_visual_review_unavailable", "artifact_validation"); }
+                }
+                await shell.settle?.();
+                document = acceptReviewedArtifact(recoverableCandidate);
+                taskCompleted = true;
+                sessionRecovered = true;
+                publish();
+                break;
+              }
+              throw error;
+            }
             if (checkpointFailure !== undefined) throw checkpointFailure;
             if (visualReviewFailure !== undefined) {
               const failure = visualReviewFailure;
@@ -1087,6 +1113,11 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
             document = acceptReviewedArtifact(savedCandidate);
             addGenerationWarning(progress, "generation_task_incomplete", step.id);
             taskCompleted = true;
+          }
+          if (sessionRecovered) {
+            await saveCheckpoint();
+            publish();
+            break;
           }
           if (!taskCompleted) throw diagnostics.failure("generation_artifact_invalid", "artifact_validation");
           step.status = "complete";
