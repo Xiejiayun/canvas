@@ -23,8 +23,11 @@ test("repair feedback accepts only known findings for the pinned document and om
   } }).review(document);
   assert.equal(result.approved, false);
   assert.match(result.feedback, /"elementId":"headline"/);
+  assert.match(result.feedback, /"currentWidth":\d+/);
+  assert.match(result.feedback, /"currentHeight":\d+/);
   assert.match(result.feedback, /"requiredHeight":123/);
   assert.match(result.feedback, /"horizontal":true/); assert.match(result.feedback, /"vertical":false/);
+  assert.match(result.feedback, /widen the text box/i);
   assert.match(result.feedback, /missing-glyph/);
   assert.doesNotMatch(result.feedback, /PRIVATE|Infinity/);
 });

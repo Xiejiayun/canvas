@@ -110,6 +110,21 @@ test("failed inspection retains repairable work; cancellation and failed persist
   assert.equal(calls, 4);
 });
 
+test("poster generation allows up to two render repairs before failing", async () => {
+  let calls = 0, reviews = 0;
+  const provider: PrototypeGenerationProvider = { id: "fixture", async generate() { throw new Error("unused"); }, async editNative(input) {
+    calls++;
+    return calls === 1 ? nativeGenerationFixture(input) : { document: { ...input.document, name: `Repair ${calls - 1}` }, providerId: "fixture", summary: "adjusted" };
+  } };
+  const result = await generateNativeArtifact(provider, { ...base, kind: "poster", reviewer: { async review() {
+    reviews++;
+    return reviews < 3 ? { approved: false, feedback: "Text overflow" } : { approved: true, renderApproved: true, feedback: "Passed on second render repair" };
+  } } });
+  assert.equal(calls, 3);
+  assert.equal(reviews, 3);
+  assert.equal(result.document.name, "Repair 2");
+});
+
 test("quality repair preserves the candidate and cached approval binds both document and original brief", async () => {
   let checkpoint: PrototypeGenerationCheckpoint | undefined, calls = 0, reviews = 0;
   const provider: PrototypeGenerationProvider = { id: "fixture", async generate() { throw new Error("unused"); }, async reviewNative() { throw new Error("reviewer fixture supplies the judgment"); }, async editNative(input) {

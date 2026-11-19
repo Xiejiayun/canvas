@@ -231,7 +231,8 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
         reviewFailure = { policy: qualityFailed ? NATIVE_GENERATION_QUALITY_POLICY : NATIVE_GENERATION_RENDER_POLICY,
           sourceContentHash, briefHash, stage: qualityFailed ? "quality" : "render", feedback: review.feedback.slice(0, 8000) };
         publish(); await save();
-        if (qualityFailed ? qualityRepairs >= 2 : renderRepairs >= 1) throw new GenerationFailure(qualityFailed ? "generation_native_quality_failed" : "generation_native_render_failed");
+        const maxRenderRepairs = input.kind === "poster" ? 2 : 1;
+        if (qualityFailed ? qualityRepairs >= 2 : renderRepairs >= maxRenderRepairs) throw new GenerationFailure(qualityFailed ? "generation_native_quality_failed" : "generation_native_render_failed");
         if (qualityFailed) qualityRepairs++; else renderRepairs++;
         correction = repairPrompt(reviewFailure.stage, reviewFailure.feedback);
         progress.steps[0]!.status = "active"; progress.steps[1]!.status = "pending"; progress.steps[2]!.status = "pending"; progress.steps[3]!.status = "pending"; publish();
