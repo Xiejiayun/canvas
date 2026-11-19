@@ -9,7 +9,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  DEACTIVATED_REVISION_RECOMMENDED_CHECKS,
   diagnoseProductionEntry,
+  matchAzureContainerAppStoppedSignature,
   parseEntryDiagnosisArgs,
   UNROUTED_404_RECOMMENDED_CHECKS,
 } from "../diagnose_production_entry.mjs";
@@ -233,6 +235,7 @@ test("diagnoseProductionEntry classifies a healthy deployment with read-only GET
   assert.equal(report.checkedAt, new Date(fixedNow).toISOString());
   assert.equal(report.observedVersion, "1.4.1");
   assert.deepEqual(report.recommendedChecks, []);
+  assert.equal(report.remediation, null);
   assert.deepEqual(
     Object.keys(report.routes),
     ["/", "/health", "/ready", "/api/auth/config", "/api/account/github-copilot", "/api/auth/github-copilot/callback"],
@@ -277,6 +280,116 @@ test("diagnoseProductionEntry classifies ingress_or_domain_unrouted_404 when /, 
     "active-revision-and-replica-logs",
   ]);
   assert.deepEqual(report.recommendedChecks, UNROUTED_404_RECOMMENDED_CHECKS);
+  assert.equal(report.routes["/"].details.azureContainerAppStopped, undefined);
+  assert.equal(report.routes["/health"].details.azureContainerAppStopped, undefined);
+  assert.match(report.remediation, /DNS\/CNAME/u);
+
+  // Generic HTML 404 (including oversized body > 16 KiB) remains ingress_or_domain_unrouted_404.
+  const genericHtmlServer = await listen((_request, response) => {
+    response.statusCode = 404;
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(`<!doctype html><html><head><title>404 Not Found</title></head><body>${"x".repeat(32 * 1024)}</body></html>`);
+  });
+  context.after(() => genericHtmlServer.close());
+
+  const genericHtmlReport = await diagnoseProductionEntry({ productUrl: genericHtmlServer.url });
+  assert.equal(genericHtmlReport.status, "unhealthy");
+  assert.equal(genericHtmlReport.classification, "ingress_or_domain_unrouted_404");
+  assert.equal(genericHtmlReport.routes["/"].status, 404);
+  assert.equal(genericHtmlReport.routes["/health"].status, 404);
+  assert.equal(genericHtmlReport.routes["/ready"].status, 404);
+  assert.equal(genericHtmlReport.routes["/"].details.azureContainerAppStopped, undefined);
+});
+
+const AZURE_CONTAINER_APP_STOPPED_HTML = `<!DOCTYPE html>
+<html>
+<head>
+    <title>Azure Container App - Unavailable</title>
+</head>
+<body>
+<div id="feature">
+    <div id="content">
+        <h1 id="unavailable">Error 404 - This Container App is stopped or does not exist.</h1>
+        <p id="tryAgain">The Container App you have attempted to reach is currently stopped or does not exist.</p>
+        <p id="toAdmin">If you are the Container App administrator, please visit <a href="https://portal.azure.com/">Azure Portal</a>.</p>
+    </div>
+</div>
+</body>
+</html>`;
+
+test("matchAzureContainerAppStoppedSignature detects ACA stopped/deactivated signatures without false positives", () => {
+  assert.deepEqual(
+    matchAzureContainerAppStoppedSignature({ body: AZURE_CONTAINER_APP_STOPPED_HTML }),
+    { detected: true, signal: "azure-container-app-unavailable-title" },
+  );
+  assert.deepEqual(
+    matchAzureContainerAppStoppedSignature({ body: "Error 404 - This Container App is stopped or does not exist." }),
+    { detected: true, signal: "container-app-stopped-message" },
+  );
+  assert.deepEqual(
+    matchAzureContainerAppStoppedSignature({ body: "The Container App is currently deactivated." }),
+    { detected: true, signal: "container-app-currently-stopped-message" },
+  );
+  assert.deepEqual(
+    matchAzureContainerAppStoppedSignature({ body: "Container App revision canvas--001 is deactivated." }),
+    { detected: true, signal: "container-app-revision-deactivated-message" },
+  );
+  assert.deepEqual(
+    matchAzureContainerAppStoppedSignature({ headers: new Headers({ "x-ms-containerapp-status": "Stopped" }) }),
+    { detected: true, signal: "header:x-ms-containerapp-status" },
+  );
+  assert.deepEqual(
+    matchAzureContainerAppStoppedSignature({ headers: { "x-ms-containerapp-revision-status": "deactivated" } }),
+    { detected: true, signal: "header:x-ms-containerapp-revision-status" },
+  );
+
+  for (const nonMatch of [
+    {},
+    { body: "" },
+    { body: JSON.stringify({ error: "not_found" }) },
+    { body: "<html><head><title>404 Not Found</title></head><body>nginx</body></html>" },
+    { headers: new Headers({ "x-ms-containerapp-status": "Running" }), body: "Not Found" },
+  ]) {
+    assert.deepEqual(matchAzureContainerAppStoppedSignature(nonMatch), { detected: false, signal: null });
+  }
+});
+
+test("diagnoseProductionEntry classifies container_app_revision_deactivated when ACA returns a stopped/deactivated 404", async (context) => {
+  const stoppedHtmlServer = await listen((_request, response) => {
+    response.statusCode = 404;
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(AZURE_CONTAINER_APP_STOPPED_HTML);
+  });
+  context.after(() => stoppedHtmlServer.close());
+
+  const htmlReport = await diagnoseProductionEntry({ productUrl: stoppedHtmlServer.url, expectedVersion: "1.4.1" });
+  assert.equal(htmlReport.status, "unhealthy");
+  assert.equal(htmlReport.classification, "container_app_revision_deactivated");
+  assert.equal(htmlReport.productionWrites, false);
+  assert.equal(htmlReport.observedVersion, null);
+  assert.deepEqual(htmlReport.recommendedChecks, DEACTIVATED_REVISION_RECOMMENDED_CHECKS);
+  assert.match(htmlReport.remediation, /az containerapp revision list/u);
+  assert.match(htmlReport.remediation, /az containerapp revision activate/u);
+  for (const routePath of ["/", "/health", "/ready", "/api/auth/config", "/api/account/github-copilot", "/api/auth/github-copilot/callback"]) {
+    assert.equal(htmlReport.routes[routePath].status, 404);
+    assert.equal(htmlReport.routes[routePath].details.azureContainerAppStopped, true);
+    assert.equal(htmlReport.routes[routePath].details.azureContainerAppSignal, "azure-container-app-unavailable-title");
+  }
+
+  const stoppedHeaderServer = await listen((_request, response) => {
+    response.statusCode = 404;
+    response.setHeader("content-type", "application/json");
+    response.setHeader("x-ms-containerapp-revision-status", "deactivated");
+    response.end(JSON.stringify({ error: "not_found" }));
+  });
+  context.after(() => stoppedHeaderServer.close());
+
+  const headerReport = await diagnoseProductionEntry({ productUrl: stoppedHeaderServer.url });
+  assert.equal(headerReport.status, "unhealthy");
+  assert.equal(headerReport.classification, "container_app_revision_deactivated");
+  assert.deepEqual(headerReport.recommendedChecks, DEACTIVATED_REVISION_RECOMMENDED_CHECKS);
+  assert.equal(headerReport.routes["/"].details.azureContainerAppSignal, "header:x-ms-containerapp-revision-status");
+  assert.equal(headerReport.routes["/health"].details.azureContainerAppSignal, "header:x-ms-containerapp-revision-status");
 });
 
 test("diagnoseProductionEntry classifies revision_unavailable_5xx on 5xx, timeout, or network failure", async (context) => {
@@ -474,6 +587,24 @@ test("CLI writes JSON output, exits 0 when healthy, and exits non-zero when unhe
   const failReport = JSON.parse(failRun.stdout);
   assert.equal(failReport.classification, "ingress_or_domain_unrouted_404");
   assert.deepEqual(JSON.parse(readFileSync(unroutedOutput, "utf8")), failReport);
+
+  const deactivatedServer = await listen((_req, res) => {
+    res.statusCode = 404;
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    res.end(AZURE_CONTAINER_APP_STOPPED_HTML);
+  });
+  context.after(() => deactivatedServer.close());
+
+  const deactivatedOutput = join(outDir, "deactivated.json");
+  const deactivatedRun = await runCli([
+    "--product-url", deactivatedServer.url,
+    "--output", deactivatedOutput,
+  ]);
+  assert.equal(deactivatedRun.status, 1);
+  const deactivatedReport = JSON.parse(deactivatedRun.stdout);
+  assert.equal(deactivatedReport.classification, "container_app_revision_deactivated");
+  assert.match(deactivatedReport.remediation, /az containerapp revision list/u);
+  assert.deepEqual(JSON.parse(readFileSync(deactivatedOutput, "utf8")), deactivatedReport);
 
   const readmeBefore = readFileSync(join(REPO_ROOT, "README.md"), "utf8");
   const rejectedOutputRun = await runCli([

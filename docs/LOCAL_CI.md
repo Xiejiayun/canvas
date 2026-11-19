@@ -83,27 +83,48 @@ the same clean commit, source bytes, lockfile, toolchain, and unmodified logs.
 `--output` / `--receipt` may select another ignored output location.
 
 To inspect per-stage timings, slowest stages, and repeated `artifacts:prepare`
-invocations from a receipt:
+invocations from a receipt (including fast-mode receipts):
 
 ```sh
 node scripts/prepare_artifacts.mjs --analyze-receipt output/local-ci/receipt.json
 ```
 
-You can also prebuild or verify the compiled `@societas/poster-core`,
-`@societas/poster-editor`, and `@societas/scene-editor` outputs against an
-input/output SHA-256 cache stamp at `output/artifact-build-cache/stamp.json`:
+### Cached artifact preparation
 
-```sh
-node scripts/prepare_artifacts.mjs --prepare
-```
+Workspace validation scripts (`typecheck`, `test`, `build`, `test:postgres`,
+`performance:canvas`, `test:e2e`, and local dev/packaging scripts) invoke
+`pnpm artifacts:prepare:cached` (`node scripts/prepare_artifacts.mjs --prepare`)
+so repeated stages within a run skip redundant rebuilds of
+`@societas/poster-core`, `@societas/poster-editor`, and `@societas/scene-editor`
+when inputs and compiled outputs are unchanged.
+
+- The cache stamp is written atomically to
+  `output/artifact-build-cache/stamp.json` (git-ignored) and records both
+  `inputsSha256` and `distSha256`.
+- `inputsSha256` hashes raw bytes (including unstaged/untracked working-tree
+  edits) of root manifests (`package.json`, `pnpm-lock.yaml`,
+  `pnpm-workspace.yaml`, `tsconfig.base.json`), the three compiled packages, and
+  all transitive `workspace:*` dependencies (`packages/scene-core`,
+  `packages/blob-store-contracts`, `packages/board-schema`), while ignoring
+  generated directories (`dist`, `node_modules`, `.turbo`, `coverage`).
+- Any source/config edit, missing or tampered `dist/` file, or corrupted stamp
+  immediately invalidates the cache and triggers a full rebuild.
+- To force an uncached rebuild at any time:
+  - `pnpm artifacts:prepare` runs the direct uncached 3-package build (also used
+    by container builds without `scripts/`).
+  - `pnpm artifacts:prepare:force` forces a full rebuild and refreshes the cache
+    stamp.
+  - Setting `CANVAS_FORCE_ARTIFACTS_PREPARE=1` forces rebuilds through
+    `pnpm artifacts:prepare:cached` (for example,
+    `CANVAS_FORCE_ARTIFACTS_PREPARE=1 corepack pnpm ci:local`).
 
 Do **not** execute `postgres` (`test:postgres`) and `e2e` (`test:e2e`)
 concurrently in the same working directory. Both scripts begin by running
-`pnpm artifacts:prepare`, which writes compiled files into the same
-`packages/*/dist/` directories and triggers pnpm's `syncInjectedDepsAfterScripts`
-sync into shared injected workspace copies under `node_modules/.pnpm`; running
-them in parallel in one checkout races on those shared outputs and injected
-copies.
+`pnpm artifacts:prepare:cached`, which on a cache miss writes compiled files
+into the same `packages/*/dist/` directories and triggers pnpm's
+`syncInjectedDepsAfterScripts` sync into shared injected workspace copies under
+`node_modules/.pnpm`; running them in parallel in one checkout races on those
+shared outputs and injected copies.
 
 On Windows, a reader holding the existing receipt can temporarily prevent its
 atomic replacement. The runner reports this and retries that rename up to 20
@@ -112,9 +133,30 @@ skip checks. Persistent failures still stop the run; the previous complete
 receipt and the unsaved `.tmp` file remain available for diagnosis. A `.tmp`
 file is not a successful receipt and must not be used to approve publication.
 
-`pnpm verify` remains a shorter developer check and is not the release gate.
-Run the complete gate again after committing any subsequent source change or
-after a merge produces a different commit.
+### Fast developer-feedback mode
+
+For rapid local iteration without waiting on Docker/PostgreSQL, renderer
+measurements, or browser E2E, run the fast developer-feedback mode:
+
+```sh
+corepack pnpm ci:fast
+```
+
+By default, `pnpm ci:fast` runs `version`, `lint`, `types`, `tests`, and `build`
+with cached artifact preparation, and writes a separate receipt to
+`output/local-ci/fast-receipt.json` (`schema: "canvas-local-ci-fast@1"`,
+`releaseGateEligible: false`) so it never overwrites `output/local-ci/receipt.json`.
+You can also scope a fast run to specific stages (executed in canonical order):
+
+```sh
+corepack pnpm ci:fast -- --stages lint,types
+node scripts/local_ci.mjs fast --stages version,lint,tests
+```
+
+`pnpm ci:fast` and `pnpm verify` are developer-feedback checks only and are
+**not** the release gate. `pnpm ci:verify` rejects `canvas-local-ci-fast@1`
+receipts. Before merging or releasing, commit your changes and run the complete
+9-stage `corepack pnpm ci:local` and `corepack pnpm ci:verify` gate again.
 
 ## What the evidence establishes
 

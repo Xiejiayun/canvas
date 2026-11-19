@@ -5,7 +5,20 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import process from "node:process";
 import test from "node:test";
-import { detectToolchain, executeStage, LOCAL_CI_STAGES, pnpmInvocation, runLocalCi, sourceSnapshot, verifyLocalCiReceipt } from "../local_ci.mjs";
+import {
+  detectToolchain,
+  executeStage,
+  LOCAL_CI_FAST_SCHEMA,
+  LOCAL_CI_FAST_STAGES,
+  LOCAL_CI_STAGES,
+  parseArguments,
+  pnpmInvocation,
+  resolveFastStages,
+  runFastLocalCi,
+  runLocalCi,
+  sourceSnapshot,
+  verifyLocalCiReceipt,
+} from "../local_ci.mjs";
 
 const toolchain = () => ({ node: process.version, pnpm: "10.33.0", nestedPnpm: "10.33.0", python: "Python 3.12.0", platform: process.platform, arch: process.arch });
 
@@ -275,4 +288,70 @@ test("receipt destination cannot overwrite tracked or nonignored source", async 
 test("direct invocation uses Corepack instead of unpinned global pnpm", () => {
   assert.deepEqual(pnpmInvocation({}, "linux"), { file: "corepack", prefix: ["pnpm"] });
   assert.deepEqual(pnpmInvocation({ ComSpec: "C:\\Windows\\System32\\cmd.exe" }, "win32"), { file: "C:\\Windows\\System32\\cmd.exe", prefix: ["/d", "/s", "/c", "corepack", "pnpm"] });
+});
+
+test("fast local CI runs default fast stages into a separate receipt and cannot pass release verification", async (t) => {
+  const repo = fixture(t);
+  // Seed a full receipt first to prove fast mode never overwrites it.
+  const fullReceipt = await runLocalCi({ ...repo, toolchain });
+  assert.equal(fullReceipt.status, "passed", fullReceipt.error);
+  repo.calls.length = 0;
+
+  writeFileSync(join(repo.root, "source.txt"), "dirty dev edit\n");
+  const fastReceipt = await runFastLocalCi({ ...repo, toolchain });
+  assert.equal(fastReceipt.status, "passed", fastReceipt.error);
+  assert.equal(fastReceipt.schema, LOCAL_CI_FAST_SCHEMA);
+  assert.equal(fastReceipt.mode, "fast");
+  assert.equal(fastReceipt.releaseGateEligible, false);
+  assert.deepEqual(fastReceipt.selectedStages, LOCAL_CI_FAST_STAGES.map(({ id }) => id));
+  assert.deepEqual(repo.calls, ["version", "lint", "types", "tests", "build"]);
+  assertNonNegativeInteger(fastReceipt.totalDurationMs, "fastReceipt.totalDurationMs");
+
+  // Full receipt file must remain untouched.
+  assert.equal(repo.readReceipt().runId, fullReceipt.runId);
+  // Fast receipt must be written to output/local-ci/fast-receipt.json.
+  const persistedFast = JSON.parse(readFileSync(join(repo.root, "output/local-ci/fast-receipt.json"), "utf8"));
+  assert.equal(persistedFast.runId, fastReceipt.runId);
+  // Release gate verifier must reject a fast receipt even when passed explicitly.
+  assert.throws(
+    () => verifyLocalCiReceipt({ root: repo.root, receiptPath: "output/local-ci/fast-receipt.json", toolchain }),
+    /passed local CI receipt/u,
+  );
+});
+
+test("fast local CI supports targeted --stages in canonical order and rejects invalid stage selections", async (t) => {
+  const repo = fixture(t);
+  const receipt = await runFastLocalCi({ ...repo, stages: ["tests", "lint"], toolchain });
+  assert.equal(receipt.status, "passed", receipt.error);
+  assert.deepEqual(repo.calls, ["lint", "tests"]);
+  assert.deepEqual(receipt.selectedStages, ["lint", "tests"]);
+
+  assert.deepEqual(parseArguments(["fast"]), { command: "fast" });
+  assert.deepEqual(parseArguments(["fast", "--stages", "lint,types", "--output", "output/local-ci/custom.json"]), {
+    command: "fast",
+    stages: ["lint", "types"],
+    output: "output/local-ci/custom.json",
+  });
+
+  assert.throws(() => resolveFastStages([]), /at least one stage/u);
+  assert.throws(() => resolveFastStages(["unknown-stage"]), /Unsupported fast local CI stage/u);
+  assert.throws(() => resolveFastStages(["lint", "lint"]), /Duplicate fast local CI stage/u);
+  assert.throws(() => parseArguments(["run", "--stages", "lint"]), /Unsupported argument/u);
+  assert.throws(() => parseArguments(["fast", "--require-clean"]), /Unsupported argument/u);
+});
+
+test("fast local CI fails if source changes mid-run", async (t) => {
+  const repo = fixture(t);
+  const receipt = await runFastLocalCi({
+    ...repo,
+    stages: ["lint", "types"],
+    toolchain,
+    runStage: async (input) => {
+      const result = await repo.runStage(input);
+      if (input.stage.id === "types") writeFileSync(join(repo.root, "source.txt"), "mutated mid-fast-run\n");
+      return result;
+    },
+  });
+  assert.equal(receipt.status, "failed");
+  assert.match(receipt.error, /Source changed/u);
 });
