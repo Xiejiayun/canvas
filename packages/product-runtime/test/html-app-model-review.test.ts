@@ -313,3 +313,49 @@ test("image capacity failure preserves the draft without spending model calls re
   assert.equal(result.progress?.steps.find(step => step.id === "review")?.status, "skipped");
   assert.equal(generations, 1);
 });
+
+test("prototype model review rejects press-only Enter verification and prompts for pointer click, blur-shift, contrast and mobile bar occlusion checks", async () => {
+  let capturedPrompt = "";
+  const result = await reviewHtmlAppWithModel(multiPageDocument(1, "prototype"), inspector({ interactive: true }), async (prompt, _schema, images) => {
+    if (!capturedPrompt) capturedPrompt = prompt;
+    return images.some(image => image.label === "after-probes")
+      ? approved("Submitted via Enter key.")
+      : JSON.stringify({
+        approved: false,
+        feedback: "Submit via Enter.",
+        probes: [
+          { entrypoint: "index.html", width: 1280, type: "fill", selector: "#email", value: "bad", key: null, expect: null },
+          { entrypoint: "index.html", width: 1280, type: "press", selector: "#email", value: null, key: "Enter", expect: { selector: "#error", state: "visible", value: null } },
+        ],
+      });
+  });
+  assert.match(capturedPrompt, /pointer click/iu);
+  assert.match(capturedPrompt, /blur-induced layout shifts/iu);
+  assert.match(capturedPrompt, /4\.5:1/u);
+  assert.match(capturedPrompt, /fixed\/sticky bar occlusion|fixed or sticky headers, bottom action bars/iu);
+  assert.equal(result.approved, false, "Press-only Enter probes must not satisfy prototype pointer-click verification");
+  assert.match(result.feedback, /pointer click/iu);
+});
+
+test("model approval cannot bypass low placeholder contrast errors or mobile fixed-bar probe occlusion", async () => {
+  const base = inspector({ interactive: true });
+  const contrastResult = await reviewHtmlAppWithModel(multiPageDocument(1, "prototype"), { async inspect(input) {
+    const result = await base.inspect(input);
+    result.findings = [{ severity: "error", code: "low_input_contrast", message: "Input placeholder contrast is approximately 4.30:1; use at least 4.5:1." }];
+    return result;
+  } }, async (_prompt, _schema, images) => images.some(image => image.label === "after-probes")
+    ? approved("Looks readable.")
+    : JSON.stringify({ approved: true, feedback: "Check submit.", probes: [{ entrypoint: "index.html", width: 1280, type: "click", selector: "#submit", value: null, key: null, expect: { selector: "#summary", state: "visible", value: null } }] }));
+  assert.equal(contrastResult.approved, false);
+  assert.match(contrastResult.feedback, /4\.30:1/);
+
+  const occlusionResult = await reviewHtmlAppWithModel(multiPageDocument(1, "prototype"), { async inspect(input) {
+    const result = await base.inspect(input);
+    if (input.probes?.length) result.probes = result.probes.map(probe => ({ ...probe, status: "failed", message: "Probe target is obscured." }));
+    return result;
+  } }, async (_prompt, _schema, images) => images.some(image => image.label === "after-probes")
+    ? approved("Mobile controls look fine.")
+    : JSON.stringify({ approved: true, feedback: "Check mobile bottom control.", probes: [{ entrypoint: "index.html", width: 390, type: "click", selector: "#end-time", value: null, key: null, expect: { selector: "#end-time", state: "visible", value: null } }] }));
+  assert.equal(occlusionResult.approved, false);
+  assert.match(occlusionResult.feedback, /Probe target is obscured/);
+});

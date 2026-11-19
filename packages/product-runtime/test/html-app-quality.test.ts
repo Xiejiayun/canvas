@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { HtmlAppQualityReview, htmlAppSourceHash } from "../src/html-app-quality.js";
+import { HTML_VISUAL_REVIEW_GUIDANCE, HtmlAppQualityReview, htmlAppSourceHash } from "../src/html-app-quality.js";
 import type { HtmlAppInspector, HtmlAppInspection } from "../src/html-app-inspector.js";
 import { htmlAppDocument } from "./fixtures/html-app.js";
 
@@ -85,6 +85,8 @@ test("rendered interactive controls require current primary-flow evidence", asyn
   assert.throws(() => review.assertReviewed(document), /expected outcome/, "Filling input alone cannot establish a working primary action.");
   await review.inspect(document, "index.html", 390, [{ type: "select", selector: "#assignee", value: "zhou", expect: { selector: "#assignee", state: "value", value: "zhou" } }]);
   assert.throws(() => review.assertReviewed(document), /expected outcome/, "Selecting an option alone cannot establish a saved business result.");
+  await review.inspect(document, "index.html", 390, [{ type: "press", selector: "#email", key: "Enter", expect: { selector: "#confirmation", state: "visible" } }]);
+  assert.throws(() => review.assertReviewed(document), /pointer click/, "Keyboard press/Enter alone cannot verify pointer submission.");
   await review.inspect(document, "index.html", 390, [{ type: "click", selector: "#book", expect: { selector: "#confirmation", state: "visible" } }]);
   review.assertReviewed(document);
 });
@@ -167,4 +169,28 @@ test("a completely static App cannot complete Prototype but static supporting pa
   assert.throws(() => review.assertReviewed(document), /completely static App/);
   await review.inspect(document, "index.html", 390, [{ type: "click", selector: "#book", expect: { selector: "#confirmation", state: "visible" } }]);
   review.assertReviewed(document);
+});
+
+test("visual review guidance requires pointer click verification, blur-shift checks, 4.5:1 contrast, and mobile bar occlusion checks", () => {
+  assert.match(HTML_VISUAL_REVIEW_GUIDANCE, /pointer click/iu);
+  assert.match(HTML_VISUAL_REVIEW_GUIDANCE, /blur-induced layout shifts|blur-triggered/iu);
+  assert.match(HTML_VISUAL_REVIEW_GUIDANCE, /4\.5:1/u);
+  assert.match(HTML_VISUAL_REVIEW_GUIDANCE, /fixed\/sticky bar occlusion/iu);
+});
+
+test("low placeholder contrast errors and obscured mobile controls block quality review approval", async () => {
+  const document = htmlAppDocument();
+  const contrastReview = new HtmlAppQualityReview(inspector(
+    [{ severity: "error", code: "low_input_contrast", message: "Input placeholder contrast is approximately 4.30:1; use at least 4.5:1." }],
+    [{ type: "click", selector: "#book", expect: { selector: "#confirmation", state: "visible" }, status: "passed" }],
+  ));
+  for (const width of [1280, 390]) await contrastReview.inspect(document, "index.html", width, [{ type: "click", selector: "#book", expect: { selector: "#confirmation", state: "visible" } }]);
+  assert.throws(() => contrastReview.assertReviewed(document), /4\.30:1/);
+
+  const occlusionReview = new HtmlAppQualityReview(inspector(
+    [],
+    [{ type: "click", selector: "#end-time", expect: { selector: "#end-time", state: "visible" }, status: "failed", message: "Probe target is obscured." }],
+  ));
+  for (const width of [1280, 390]) await occlusionReview.inspect(document, "index.html", width, [{ type: "click", selector: "#end-time", expect: { selector: "#end-time", state: "visible" } }]);
+  assert.throws(() => occlusionReview.assertReviewed(document), /Probe target is obscured/);
 });
