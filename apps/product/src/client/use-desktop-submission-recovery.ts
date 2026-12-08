@@ -28,8 +28,51 @@ export function useDesktopSubmissionRecovery(accountId: string | null, activeSes
   const hasStarted = records.some(record => record.state === "started");
   useEffect(() => {
     if (!hasStarted) return;
-    const timer = window.setInterval(() => { void refresh(); }, 3000);
-    return () => window.clearInterval(timer);
+    let active = true;
+    let inFlight = false;
+    let timer: number | undefined;
+    let failures = 0;
+    const schedule = (delayMs: number) => {
+      if (!active || (typeof document !== "undefined" && document.hidden)) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        void tick();
+      }, delayMs);
+    };
+    const tick = async () => {
+      if (!active || inFlight || (typeof document !== "undefined" && document.hidden)) return;
+      inFlight = true;
+      try {
+        await refresh();
+        failures = 0;
+        schedule(3_000);
+      } catch {
+        const delay = Math.min(3_000 * 2 ** failures, 30_000);
+        failures = Math.min(failures + 1, 5);
+        schedule(delay);
+      } finally {
+        inFlight = false;
+      }
+    };
+    const onVisibility = () => {
+      if (!active) return;
+      if (document.hidden) {
+        if (timer !== undefined) {
+          window.clearTimeout(timer);
+          timer = undefined;
+        }
+      } else if (!inFlight && timer === undefined) {
+        void tick();
+      }
+    };
+    if (typeof document === "undefined" || !document.hidden) schedule(3_000);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [hasStarted, refresh]);
   return { records, refresh, unreadable: state.accountId === accountId ? state.unreadable : 0, message: state.accountId === accountId ? state.message : undefined };
 }

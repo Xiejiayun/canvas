@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import {
   migratePostgresPersistence,
+  PostgresMigrationError,
   type SqlClient,
   type SqlExecutor,
   type SqlResult,
@@ -753,4 +754,103 @@ test("v31 persists recurring Workflow schedules, fenced occurrences, and trigger
   assert.match(trigger, /UNIQUE \(tenant_id, project_id, schedule_id, scheduled_for\)/);
   assert.match(trigger, /status IN \('run_created', 'failed'\)/);
   assert.match(due, /WHERE status = 'active'/);
+});
+
+test("migration sets lock_timeout and statement_timeout inside the migration transaction", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+
+  await migratePostgresPersistence(client);
+
+  const lockTimeoutIdx = queries.indexOf("SET LOCAL lock_timeout = '10s'");
+  const statementTimeoutIdx = queries.indexOf("SET LOCAL statement_timeout = '120s'");
+  const advisoryLockIdx = queries.findIndex((q) => q.startsWith("SELECT pg_advisory_xact_lock"));
+  assert.notEqual(lockTimeoutIdx, -1, JSON.stringify(queries.slice(0, 10)));
+  assert.notEqual(statementTimeoutIdx, -1, JSON.stringify(queries.slice(0, 10)));
+  assert.ok(lockTimeoutIdx < advisoryLockIdx);
+  assert.ok(statementTimeoutIdx < advisoryLockIdx);
+});
+
+test("v47 creates missing hot-path indexes and drops duplicate review source index", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      queries.push(normalize(text));
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+
+  await migratePostgresPersistence(client);
+
+  assert.ok(queries.some((q) => q.includes("ON workflow_run (project_id, status, created_at, run_id)")));
+  assert.ok(queries.some((q) => q.includes("ON outbox_event (project_id, sequence)")));
+  assert.ok(queries.some((q) => q.includes("ON outbox_event (correlation_id, sequence)")));
+  assert.ok(queries.some((q) => q.includes("ON project_webhook_delivery (tenant_id, project_id, next_attempt_at)") && q.includes("WHERE status = 'pending'")));
+  assert.ok(queries.some((q) => q.includes("ON project_webhook_delivery (tenant_id, project_id, subscription_id, created_at DESC)")));
+  assert.ok(queries.some((q) => q.includes("ON workflow_schedule (tenant_id, project_id, next_run_at, schedule_id)") && q.includes("WHERE status = 'active'")));
+  assert.ok(queries.some((q) => q.includes("ON candidate_apply_idempotency (applied_transaction_id)")));
+  assert.ok(queries.some((q) => q.includes("ON artifact_export_job (tenant_id, project_id, actor_id)") && q.includes("WHERE status IN ('queued', 'running')")));
+  assert.ok(queries.some((q) => q.includes("ON google_auth_session (tenant_id, expires_at)")));
+  assert.ok(queries.some((q) => q.includes("ON google_auth_login_attempt (tenant_id, expires_at)")));
+  assert.ok(queries.some((q) => q.includes("ON canvas_generation_run (tenant_id, project_id, board_id, lease_expires_at, updated_at DESC)")));
+  assert.ok(queries.some((q) => q === "DROP INDEX IF EXISTS prototype_artifact_revision_review_source"));
+});
+
+test("migration fails closed when schema_migrations contains a newer version than the binary supports", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text) {
+      const normalized = normalize(text);
+      queries.push(normalized);
+      if (normalized.startsWith("SELECT version, name, checksum FROM schema_migrations")) {
+        return {
+          rowCount: 1,
+          rows: [{ version: 999, name: "future_schema_change", checksum: "abc" }],
+        };
+      }
+      return empty();
+    },
+  };
+  const client: SqlClient = {
+    ...executor,
+    async transaction<T>(action: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return action(executor);
+    },
+  };
+
+  await assert.rejects(migratePostgresPersistence(client), (error: unknown) => {
+    assert.ok(error instanceof PostgresMigrationError);
+    assert.equal(error.version, 999);
+    assert.equal(error.migrationName, "future_schema_change");
+    assert.match(error.message, /newer than this binary supports/i);
+    return true;
+  });
+  assert.ok(
+    !queries.some(
+      (q) =>
+        (q.startsWith("CREATE TABLE ") && !q.startsWith("CREATE TABLE IF NOT EXISTS schema_migrations"))
+        || q.startsWith("CREATE INDEX")
+        || q.startsWith("CREATE UNIQUE INDEX")
+        || q.startsWith("ALTER TABLE")
+        || q.startsWith("INSERT INTO schema_migrations"),
+    ),
+    "must not apply any migration DDL or ledger writes when schema is ahead of binary",
+  );
 });

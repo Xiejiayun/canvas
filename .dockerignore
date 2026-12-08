@@ -1,5 +1,9 @@
 .git
 .github
+.worktrees
+artifacts
+docs
+infra
 **/node_modules
 **/dist
 coverage

@@ -10,7 +10,7 @@ import { readFile } from "node:fs/promises";
 
 import { createProductServer, type ApiHandler } from "./app.js";
 import { createGoogleAuthService } from "./google-auth.js";
-import { GenerationDeploymentGate, startGenerationDeploymentControl } from "./generation-deployment.js";
+import { GenerationDeploymentGate, parseGenerationControlPort, startGenerationDeploymentControl } from "./generation-deployment.js";
 
 const unavailableHandler: ApiHandler = async () => ({
   statusCode: 501,
@@ -22,7 +22,11 @@ const unavailableHandler: ApiHandler = async () => ({
   },
 });
 
-function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFactory {
+const DEFAULT_KEEP_ALIVE_TIMEOUT_MS = 65_000;
+const DEFAULT_MAX_REQUESTS_PER_SOCKET = 1_000;
+const SHUTDOWN_TIMEOUT_MS = 20_000;
+
+function createHttpFactory(config: ProductRuntimeConfig, generationControlPort: number | undefined): PostgresRuntimeHttpFactory {
   return {
     async build(input) {
       const googleClientSecret = config.googleClientSecret
@@ -47,6 +51,16 @@ function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFac
         developmentActorId: config.callerActorId,
       });
       const generationDeploymentGate = new GenerationDeploymentGate();
+      const keepAliveTimeoutMs = process.env["HTTP_KEEP_ALIVE_TIMEOUT_MS"] === undefined
+        ? DEFAULT_KEEP_ALIVE_TIMEOUT_MS
+        : (config.httpKeepAliveTimeoutMs ?? DEFAULT_KEEP_ALIVE_TIMEOUT_MS);
+      const maxRequestsPerSocket = process.env["HTTP_MAX_REQUESTS_PER_SOCKET"] === undefined
+        ? DEFAULT_MAX_REQUESTS_PER_SOCKET
+        : (config.httpMaxRequestsPerSocket ?? DEFAULT_MAX_REQUESTS_PER_SOCKET);
+      const headersTimeoutMs = Math.max(
+        config.httpHeadersTimeoutMs ?? 15_000,
+        Math.min(120_000, keepAliveTimeoutMs + 1_000),
+      );
       const app = await createProductServer({
         generationDeploymentGate,
         ...(config.browserRunnerUrl === undefined || config.browserRunnerTokenFile === undefined ? {} : {
@@ -61,15 +75,12 @@ function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFac
           production: config.nodeEnv === "production",
           ...(config.publicOrigin === undefined ? {} : { publicOrigin: config.publicOrigin }),
           trustProxyHops: config.httpTrustProxyHops ?? (config.nodeEnv === "production" ? 1 : 0),
-          headersTimeoutMs: Math.max(
-            config.httpHeadersTimeoutMs ?? 15_000,
-            Math.min(60_000, (config.httpKeepAliveTimeoutMs ?? 5_000) + 1_000),
-          ),
+          headersTimeoutMs,
           requestTimeoutMs: config.httpRequestTimeoutMs ?? 330_000,
           handlerExecutionTimeoutMs: config.httpHandlerExecutionTimeoutMs ?? 300_000,
-          keepAliveTimeoutMs: config.httpKeepAliveTimeoutMs ?? 5_000,
+          keepAliveTimeoutMs,
           maxHeadersCount: config.httpMaxHeadersCount ?? 64,
-          maxRequestsPerSocket: config.httpMaxRequestsPerSocket ?? 100,
+          maxRequestsPerSocket,
           rateLimit: {
             windowMs: config.httpRateLimitWindowMs ?? 60_000,
             authMax: config.httpRateLimitAuthMax ?? 30,
@@ -93,7 +104,11 @@ function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFac
       let deploymentControl: Awaited<ReturnType<typeof startGenerationDeploymentControl>> | undefined;
       return {
         async listen() {
-          if (config.nodeEnv === "production") deploymentControl = await startGenerationDeploymentControl(generationDeploymentGate);
+          if (config.nodeEnv === "production") {
+            deploymentControl = await startGenerationDeploymentControl(generationDeploymentGate, {
+              ...(generationControlPort === undefined ? {} : { port: generationControlPort }),
+            });
+          }
           await app.listen({ host: config.host, port: config.port });
         },
         async close() {
@@ -106,26 +121,57 @@ function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFac
 }
 
 const config = parseProductRuntimeConfig(process.env);
+const generationControlPort = config.nodeEnv === "production" || process.env["GENERATION_CONTROL_PORT"] !== undefined
+  ? parseGenerationControlPort(process.env, config.port)
+  : undefined;
 const runtime = new ProductRuntime(
-  createPostgresRuntimeComposition(config, createHttpFactory(config)),
+  createPostgresRuntimeComposition(config, createHttpFactory(config, generationControlPort)),
 );
 
-async function shutdown(signal: string): Promise<void> {
+let shutdownPromise: Promise<void> | undefined;
+let started = false;
+let startupPromise: Promise<void> | undefined;
+
+function shutdown(signal: string): Promise<void> {
+  if (shutdownPromise !== undefined) return shutdownPromise;
   console.info(`Shutting down product runtime after ${signal}`);
-  try {
-    await runtime.stop();
-    process.exitCode = 0;
-  } catch (error) {
-    console.error("Product runtime shutdown failed", error);
-    process.exitCode = 1;
-  }
+  const forcedExit = setTimeout(() => {
+    console.error(`Product runtime shutdown exceeded ${SHUTDOWN_TIMEOUT_MS}ms; forcing exit.`);
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  forcedExit.unref();
+  shutdownPromise = (async () => {
+    try {
+      if (!started && startupPromise !== undefined) {
+        await Promise.race([
+          startupPromise.catch(() => undefined),
+          new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, Math.floor(SHUTDOWN_TIMEOUT_MS / 2));
+            timer.unref();
+          }),
+        ]);
+      }
+      await runtime.stop();
+      process.exitCode = 0;
+    } catch (error) {
+      console.error("Product runtime shutdown failed", error);
+      process.exitCode = 1;
+    } finally {
+      clearTimeout(forcedExit);
+    }
+  })();
+  return shutdownPromise;
 }
 
+process.once("SIGINT", () => void shutdown("SIGINT"));
+process.once("SIGTERM", () => void shutdown("SIGTERM"));
+
 try {
-  await runtime.start();
-  process.once("SIGINT", () => void shutdown("SIGINT"));
-  process.once("SIGTERM", () => void shutdown("SIGTERM"));
+  startupPromise = runtime.start();
+  await startupPromise;
+  started = true;
 } catch (error) {
   console.error("Product runtime startup failed", error);
   process.exitCode = 1;
+  await runtime.stop().catch(() => undefined);
 }

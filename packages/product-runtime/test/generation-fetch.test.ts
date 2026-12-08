@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer, type ServerResponse } from "node:http";
 import test, { type TestContext } from "node:test";
 
-import { createGenerationFetch } from "../src/generation-fetch.js";
+import { createGenerationFetch, closeSharedGenerationDispatchers } from "../src/generation-fetch.js";
 
 async function advanceSixMinutes(context: TestContext): Promise<void> {
   // Undici advances its timeout clock in periodic ticks, independently of Date.now().
@@ -16,6 +16,7 @@ test("generation transport waits beyond five minutes for headers and body then c
   const transport = createGenerationFetch();
   context.after(async () => {
     await transport.close();
+    await closeSharedGenerationDispatchers();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
@@ -40,6 +41,7 @@ test("generation transport waits beyond five minutes for headers and body then c
   reply.end(" second");
   assert.equal(await body, "first second");
   await transport.close();
+  await closeSharedGenerationDispatchers();
   await socketClosed;
 });
 
@@ -48,6 +50,7 @@ test("generation transport propagates caller cancellation and closes an unfinish
   const transport = createGenerationFetch();
   context.after(async () => {
     await transport.close();
+    await closeSharedGenerationDispatchers();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
@@ -64,5 +67,48 @@ test("generation transport propagates caller cancellation and closes an unfinish
   controller.abort();
   await rejected;
   await transport.close();
+  await closeSharedGenerationDispatchers();
   await socketClosed;
+});
+
+test("generation transport blocks private and rebinding DNS addresses at socket connect time", async (context) => {
+  const server = createServer((_request, reply) => {
+    reply.writeHead(200, { "content-type": "text/plain" });
+    reply.end("should never be reached");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+
+  const rebindingTransport = createGenerationFetch(fetch, {
+    requirePublicAddress: true,
+    lookup: (_hostname, options, callback) => {
+      if (options.all) callback(null, [{ address: "127.0.0.1", family: 4 }]);
+      else callback(null, "127.0.0.1", 4);
+    },
+  });
+  const literalPrivateTransport = createGenerationFetch(fetch, { requirePublicAddress: true });
+  context.after(async () => {
+    await rebindingTransport.close();
+    await literalPrivateTransport.close();
+    await closeSharedGenerationDispatchers();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  await assert.rejects(
+    () => rebindingTransport.fetch(`http://rebind.example.test:${address.port}`, { redirect: "error" }),
+    (error: unknown) => {
+      const cause = error instanceof Error ? (error.cause as { code?: string; message?: string } | undefined) : undefined;
+      return cause?.code === "ERR_SSRF_PRIVATE_ADDRESS" || /public network addresses/u.test(String(cause?.message ?? error));
+    },
+  );
+  await assert.rejects(
+    () => literalPrivateTransport.fetch(`http://127.0.0.1:${address.port}`, { redirect: "error" }),
+    (error: unknown) => {
+      const cause = error instanceof Error ? (error.cause as { code?: string; message?: string } | undefined) : undefined;
+      return cause?.code === "ERR_SSRF_PRIVATE_ADDRESS" || /public network addresses/u.test(String(cause?.message ?? error));
+    },
+  );
 });

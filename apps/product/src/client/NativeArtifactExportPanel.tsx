@@ -111,12 +111,68 @@ function ExportSession({ actorId, source, document, dirty, disabled = false, api
   useEffect(() => {
     if (!job || !["queued", "running"].includes(job.status) || pending || recovering) return;
     let active = true;
-    const controller = new AbortController(), requests = controllers.current; requests.add(controller);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let inFlight = false;
+    let failures = 0;
+    const requests = controllers.current;
+    let currentController: AbortController | undefined;
     const generation = sequence.current.value;
-    const timer = setTimeout(() => {
-      void port.read(source, job, controller.signal).then(result => { if (active && generation === sequence.current.value) { receive(result); setError(""); } }).catch(reason => { if (active && generation === sequence.current.value) reportFailure(reason); });
-    }, 1200);
-    return () => { active = false; clearTimeout(timer); controller.abort(); requests.delete(controller); };
+    const schedule = (delayMs: number) => {
+      if (!active || (typeof window !== "undefined" && typeof window.document !== "undefined" && window.document.hidden)) return;
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        void poll();
+      }, delayMs);
+    };
+    const poll = async () => {
+      if (!active || inFlight || (typeof window !== "undefined" && typeof window.document !== "undefined" && window.document.hidden)) return;
+      inFlight = true;
+      const controller = new AbortController();
+      currentController = controller;
+      requests.add(controller);
+      try {
+        const result = await port.read(source, job, controller.signal);
+        if (!active || generation !== sequence.current.value) return;
+        failures = 0;
+        receive(result);
+        setError("");
+        if (result.status === "queued" || result.status === "running") {
+          schedule(1_200);
+        }
+      } catch (reason) {
+        if (!active || generation !== sequence.current.value || (reason instanceof DOMException && reason.name === "AbortError")) return;
+        reportFailure(reason);
+        const delay = Math.min(1_200 * 2 ** failures, 15_000);
+        failures = Math.min(failures + 1, 5);
+        schedule(delay);
+      } finally {
+        requests.delete(controller);
+        if (currentController === controller) currentController = undefined;
+        inFlight = false;
+      }
+    };
+    const onVisibility = () => {
+      if (!active) return;
+      if (window.document.hidden) {
+        if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+        currentController?.abort();
+      } else if (!inFlight && timer === undefined) {
+        void poll();
+      }
+    };
+    if (typeof window === "undefined" || typeof window.document === "undefined" || !window.document.hidden) schedule(1_200);
+    if (typeof window !== "undefined" && typeof window.document !== "undefined") {
+      window.document.addEventListener("visibilitychange", onVisibility);
+    }
+    return () => {
+      active = false;
+      if (timer !== undefined) clearTimeout(timer);
+      currentController?.abort();
+      if (typeof window !== "undefined" && typeof window.document !== "undefined") {
+        window.document.removeEventListener("visibilitychange", onVisibility);
+      }
+    };
   }, [job, pending, port, source, receive, recovering, reportFailure]);
   const working = job?.status === "queued" || job?.status === "running";
   const locked = disabled || pending || working || recovering;

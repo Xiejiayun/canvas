@@ -47,17 +47,19 @@ export async function exportSceneContent(content: SceneDocument, resolveResource
   let stage: SceneExportDiagnostics['stage'] = 'initialize';
   const cancel = () => viewport?.dispose();
   try {
+    const headlessGlb = options.format === 'glb';
     viewport = new SceneViewport(element, async hash => {
       signal?.throwIfAborted();
       const asset = Object.values(saved.scene.assets).find(candidate => candidate.sha256 === hash);
       if (!asset?.blob) throw new Error('已保存场景的模型资源缺少引用');
       const bytes = await resolveResource(asset.blob); await verifyAssetBytes(asset, bytes); signal?.throwIfAborted(); return bytes;
-    }, { select() {}, transform() {}, error(error) { renderError = error; } }, true);
-    signal?.addEventListener('abort', cancel, { once: true }); viewport.renderer.setPixelRatio(1); viewport.renderer.setSize(width, height);
+    }, { select() {}, transform() {}, error(error) { renderError = error; } }, true, headlessGlb ? { headlessGlb: true } : undefined);
+    signal?.addEventListener('abort', cancel, { once: true });
+    if (!headlessGlb) { viewport.renderer.setPixelRatio(1); viewport.renderer.setSize(width, height); }
     stage = 'load'; await viewport.setDocument(saved);
     stage = 'ready'; await viewport.ready(); signal?.throwIfAborted();
     if (renderError) throw renderError;
-    stage = 'camera'; viewport.setCamera(saved.scene.views[viewId]!);
+    stage = 'camera'; if (!headlessGlb) viewport.setCamera(saved.scene.views[viewId]!);
     stage = 'encode';
     const result = options.format === 'png' ? {bytes: await viewport.png()} : await viewport.glbWithReport();
     signal?.throwIfAborted();

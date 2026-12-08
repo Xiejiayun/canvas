@@ -144,6 +144,29 @@ test("private workspaces route every runtime surface to the signed-in Google acc
     status(await call("workspaceHandler", ALICE, "GET", `${ownArtifact}/revisions`), 200, "own artifact history");
     status(await call("workspaceHandler", ALICE, "GET", `${projectPath(alice)}/context`), 200, "own project context");
     status(await call("presenceHandler", ALICE, "GET", `${boardPath(alice)}/presence/jobs`), 200, "own encoded-board Agent presence");
+    for (const encodedProject of [encodeURIComponent(alice.projectId), alice.projectId]) {
+      const sessionId = `session-${encodedProject}`;
+      status(await call("workspaceHandler", ALICE, "POST", `/api/projects/${encodedProject}/presence/sessions`, {
+        boardId: alice.boardId,
+        sessionId,
+        sequence: 1,
+        activity: "active",
+        cursor: { x: 16, y: 24 },
+        selection: { nodeIds: [] },
+        viewport: { x: 0, y: 0, zoom: 1 },
+      }), 200, `own presence upsert (${encodedProject})`);
+      const listedPresence = status(
+        await call("workspaceHandler", ALICE, "GET", `/api/projects/${encodedProject}/presence?boardId=${encodeURIComponent(alice.boardId)}`),
+        200,
+        `own presence list (${encodedProject})`,
+      );
+      assert.equal((listedPresence.body as { presence: { members: unknown[] } }).presence.members.length, 1);
+      status(
+        await call("workspaceHandler", ALICE, "POST", `/api/projects/${encodedProject}/presence/sessions/${encodeURIComponent(sessionId)}/leave`, { sequence: 2 }),
+        200,
+        `own presence leave (${encodedProject})`,
+      );
+    }
 
     const graphCreated = status(await call("workflowGraphHandler", BOB, "POST", `${projectPath(bob)}/workflows`, {
       idempotencyKey: "bob-workflow",

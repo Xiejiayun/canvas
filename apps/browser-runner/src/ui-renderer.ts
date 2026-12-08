@@ -20,8 +20,8 @@ export interface PlaywrightUiRendererOptions {
 }
 
 interface RenderedPages {
-  png: Buffer;
-  pages: Buffer[];
+  png?: Buffer;
+  pages?: Buffer[];
   widthPx: number;
   heightPx: number;
 }
@@ -113,22 +113,34 @@ export class PlaywrightUiRenderer implements UiRenderer {
 
   async #browser(): Promise<Browser> {
     if (this.#browserPromise === undefined) {
-      this.#browserPromise = chromium.launch({
+      const launching = chromium.launch({
         headless: true,
         chromiumSandbox: true,
         env: {},
         args: ["--disable-extensions", "--disable-file-system", "--disable-background-networking"],
         ...(this.#options.executablePath === undefined ? {} : { executablePath: this.#options.executablePath }),
+      }).then((browser) => {
+        browser.on("disconnected", () => {
+          if (this.#browserPromise === launching) {
+            this.#browserPromise = undefined;
+          }
+        });
+        return browser;
       }).catch((error: unknown) => {
-        this.#browserPromise = undefined;
+        if (this.#browserPromise === launching) {
+          this.#browserPromise = undefined;
+        }
         throw error;
       });
+      this.#browserPromise = launching;
     }
     return this.#browserPromise;
   }
 
-  async #renderPages(input: UiRenderRequest, html: string): Promise<RenderedPages> {
+  async #renderPages(input: UiRenderRequest, html: string, signal?: AbortSignal): Promise<RenderedPages> {
+    signal?.throwIfAborted();
     const browser = await this.#browser();
+    signal?.throwIfAborted();
     const context = await browser.newContext({
       viewport: { width: input.viewportWidth, height: input.viewportHeight ?? 720 },
       deviceScaleFactor: 1,
@@ -138,7 +150,12 @@ export class PlaywrightUiRenderer implements UiRenderer {
       serviceWorkers: "block",
       permissions: [],
     });
+    let closing: Promise<void> | undefined;
+    const closeContext = () => closing ??= context.close();
+    const onAbort = () => { void closeContext().catch(() => undefined); };
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
+      signal?.throwIfAborted();
       await context.route("**/*", async (route) => route.abort("blockedbyclient"));
       await context.routeWebSocket("**/*", () => undefined);
       const page = await context.newPage();
@@ -150,6 +167,7 @@ export class PlaywrightUiRenderer implements UiRenderer {
       });
       await page.setContent(html, { waitUntil: "load" });
       await page.evaluate(async () => document.fonts.ready);
+      signal?.throwIfAborted();
       if (input.renderMode === "html-app") {
         if (input.pageCount !== 1) throw new Error("HTML App rendering requires one entry surface.");
         const app = page.locator("#canvas-html-app");
@@ -175,9 +193,12 @@ export class PlaywrightUiRenderer implements UiRenderer {
         });
         if (errors.length > 0) throw new Error(`HTML App runtime failed: ${errors[0]!.slice(0, 500)}`);
         if (!Number.isFinite(bounds.height) || bounds.height < 1 || bounds.height > 4_096 || bounds.width > 4_096 || bounds.height * bounds.width > 100_000_000) throw new Error("HTML App rendered content exceeds the supported image bounds.");
+        signal?.throwIfAborted();
         const png = Buffer.from(await page.screenshot({ type: "png", fullPage: true, animations: "disabled", caret: "hide" }));
         const dimensions = pngDimensions(png);
-        return { png, pages: [png], widthPx: dimensions.width, heightPx: dimensions.height };
+        return input.format === "png"
+          ? { png, widthPx: dimensions.width, heightPx: dimensions.height }
+          : { pages: [png], widthPx: dimensions.width, heightPx: dimensions.height };
       }
       const documentLocator = page.locator(".canvas-render-document");
       if (await documentLocator.count() !== 1) throw new Error("UI render document root was not found.");
@@ -213,28 +234,39 @@ export class PlaywrightUiRenderer implements UiRenderer {
         || documentBounds.height > 65_535
         || Math.ceil(documentBounds.width) * Math.ceil(documentBounds.height) > 100_000_000
       ) throw new Error("UI render exceeded the total pixel budget.");
-      const contactSheet = Buffer.from(await documentLocator.screenshot({ type: "png", animations: "disabled", caret: "hide" }));
-      const contactDimensions = pngDimensions(contactSheet);
+      signal?.throwIfAborted();
+      if (input.format === "png") {
+        const contactSheet = Buffer.from(await documentLocator.screenshot({ type: "png", animations: "disabled", caret: "hide" }));
+        const contactDimensions = pngDimensions(contactSheet);
+        return {
+          png: contactSheet,
+          widthPx: contactDimensions.width,
+          heightPx: contactDimensions.height,
+        };
+      }
       const pages: Buffer[] = [];
       for (let index = 0; index < input.pageCount; index += 1) {
+        signal?.throwIfAborted();
         const bytes = Buffer.from(await pageLocator.nth(index).screenshot({ type: "png", animations: "disabled", caret: "hide" }));
         pngDimensions(bytes);
         pages.push(bytes);
       }
       return {
-        png: contactSheet,
         pages,
-        widthPx: contactDimensions.width,
-        heightPx: contactDimensions.height,
+        widthPx: Math.max(1, Math.round(documentBounds.width)),
+        heightPx: Math.max(1, Math.round(documentBounds.height)),
       };
     } finally {
-      await context.close();
+      signal?.removeEventListener("abort", onAbort);
+      await closeContext().catch(() => undefined);
     }
   }
 
-  async render(input: UiRenderRequest): Promise<UiRenderResponse> {
-    const release = await this.#acquire();
+  async render(input: UiRenderRequest, signal?: AbortSignal): Promise<UiRenderResponse> {
+    signal?.throwIfAborted();
+    const release = await this.#acquire(signal);
     try {
+      signal?.throwIfAborted();
       const htmlBytes = Buffer.from(input.htmlBase64, "base64");
       if (
         htmlBytes.length !== input.htmlBytes
@@ -243,8 +275,9 @@ export class PlaywrightUiRenderer implements UiRenderer {
       ) throw new Error("UI render HTML bytes or digest were invalid.");
       const html = new TextDecoder("utf-8", { fatal: true }).decode(htmlBytes);
       if (!html.startsWith("<!doctype html>")) throw new Error("UI render HTML must be a complete document.");
-      const rendered = await this.#renderPages(input, html);
-      const bytes = input.format === "png" ? rendered.png : await pdfFromPages(rendered.pages);
+      const rendered = await this.#renderPages(input, html, signal);
+      signal?.throwIfAborted();
+      const bytes = input.format === "png" ? rendered.png! : await pdfFromPages(rendered.pages!);
       if (bytes.length > input.maxOutputBytes) throw new Error("UI render exceeded maxOutputBytes.");
       return {
         schemaVersion: 1,

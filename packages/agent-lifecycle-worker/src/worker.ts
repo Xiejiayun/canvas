@@ -62,9 +62,18 @@ export interface WorkerDeps {
   heartbeatMs: number;
   // Idle backoff between empty polls, in milliseconds.
   idleBackoffMs: number;
+  // Maximum idle/error backoff cap when resilient polling is enabled.
+  maxBackoffMs?: number;
+  // Bounded timeout for draining an in-flight attempt during `stop()`.
+  stopDrainTimeoutMs?: number;
+  // Optional callback invoked when `stop()` requests aborting in-flight work.
+  onStopAbort?(signal: AbortSignal): void;
   // Optional sink for heartbeat failures (e.g. lease_fenced): the provider keeps running
   // but a fenced heartbeat means the lease was lost; surfaced for observability only.
   onHeartbeatError?(error: unknown, attempt: ClaimedAttempt): void;
+  // Optional sink for transient loop/poll errors. When provided, transient errors are
+  // logged/reported and retried with capped exponential backoff instead of terminating run().
+  onPollError?(error: unknown, backoffMs: number): void;
   // A user cancellation can win while the provider is finishing. Verify that durable
   // outcome before treating its rejected late finalization as a drained attempt.
   getCurrentTaskAttempt?(taskId: ID): Promise<DurableTaskAttempt | undefined>;
@@ -92,6 +101,12 @@ function validateDeps(deps: WorkerDeps): void {
   if (!Number.isFinite(deps.idleBackoffMs) || deps.idleBackoffMs < 0) {
     throw new Error("AgentLifecycleWorker: idleBackoffMs must be a finite non-negative number");
   }
+  if (deps.maxBackoffMs !== undefined && (!Number.isFinite(deps.maxBackoffMs) || deps.maxBackoffMs < deps.idleBackoffMs)) {
+    throw new Error("AgentLifecycleWorker: maxBackoffMs must be a finite number >= idleBackoffMs");
+  }
+  if (deps.stopDrainTimeoutMs !== undefined && (!Number.isFinite(deps.stopDrainTimeoutMs) || deps.stopDrainTimeoutMs <= 0)) {
+    throw new Error("AgentLifecycleWorker: stopDrainTimeoutMs must be a finite positive number");
+  }
 }
 
 type RunState = "idle" | "running" | "stopping";
@@ -101,6 +116,7 @@ export class AgentLifecycleWorker {
   readonly #deps: WorkerDeps;
   #state: RunState = "idle";
   #inFlight: Promise<void> | undefined;
+  #stopController = new AbortController();
 
   constructor(service: AgentLifecycleService, deps: WorkerDeps) {
     validateDeps(deps);
@@ -108,20 +124,48 @@ export class AgentLifecycleWorker {
     this.#deps = deps;
   }
 
-  // Run the poll loop until `stop()` is requested. Between empty polls it idles for
-  // `idleBackoffMs`; after a successful run it polls again immediately. A second
-  // concurrent `run()` fails closed — a single worker owns exactly one poll loop.
+  get stopSignal(): AbortSignal {
+    return this.#stopController.signal;
+  }
+
+  // Run the poll loop until `stop()` is requested. Between empty polls it idles with
+  // capped exponential backoff (`idleBackoffMs -> maxBackoffMs`); after a successful run
+  // it resets backoff and polls again immediately. When `onPollError` is provided,
+  // transient poll/finalize errors are caught, reported, and backed off rather than
+  // crashing the worker loop.
   async run(): Promise<void> {
     if (this.#state !== "idle") {
       throw new Error("AgentLifecycleWorker: run() is already active");
     }
     this.#state = "running";
+    const baseDelay = this.#deps.idleBackoffMs;
+    const maxDelay = Math.max(baseDelay, this.#deps.maxBackoffMs ?? baseDelay);
+    let idleDelay = baseDelay;
+    let errorDelay = Math.max(baseDelay, 100);
     try {
       while (this.#state === "running") {
-        const ran = await this.#pollOnce();
+        let ran = false;
+        try {
+          ran = await this.#pollOnce();
+          errorDelay = Math.max(baseDelay, 100);
+        } catch (error: unknown) {
+          if (this.#state !== "running") break;
+          if (this.#deps.onPollError === undefined) throw error;
+          const waitMs = Math.min(errorDelay, maxDelay);
+          errorDelay = Math.min(Math.max(waitMs * 2, 100), maxDelay);
+          try { this.#deps.onPollError(error, waitMs); } catch { /* Observer error cannot terminate the worker. */ }
+          await this.#deps.clock.sleep(waitMs);
+          continue;
+        }
         if (this.#state !== "running") break;
-        if (!ran) {
-          await this.#deps.clock.sleep(this.#deps.idleBackoffMs);
+        if (ran) {
+          idleDelay = baseDelay;
+        } else {
+          const waitMs = idleDelay;
+          idleDelay = maxDelay > baseDelay
+            ? Math.min(Math.max(idleDelay * 2, baseDelay), maxDelay)
+            : baseDelay;
+          await this.#deps.clock.sleep(waitMs);
         }
       }
     } finally {
@@ -230,13 +274,34 @@ export class AgentLifecycleWorker {
     };
   }
 
-  // Request a bounded shutdown: stop acquiring new claims immediately and wait only for
-  // the single in-flight attempt (if any) to finish its finalize transaction. Idempotent:
-  // repeated calls simply await the same in-flight work.
+  // Request a bounded shutdown: stop acquiring new claims immediately, abort any in-flight
+  // provider execution via the stop AbortController, and wait up to `stopDrainTimeoutMs`
+  // (when configured) for the single in-flight attempt to finish its finalize transaction.
+  // Idempotent: repeated calls simply await the same bounded drain.
   async stop(): Promise<void> {
     this.#state = "stopping";
-    if (this.#inFlight !== undefined) {
-      await this.#inFlight;
+    if (!this.#stopController.signal.aborted) {
+      this.#stopController.abort(new Error("AgentLifecycleWorker is stopping"));
+      try { this.#deps.onStopAbort?.(this.#stopController.signal); } catch { /* Best-effort abort callback. */ }
+    }
+    const inFlight = this.#inFlight;
+    if (inFlight === undefined) return;
+    const drainTimeoutMs = this.#deps.stopDrainTimeoutMs;
+    if (drainTimeoutMs === undefined) {
+      await inFlight;
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        inFlight.catch(() => undefined),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, drainTimeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }
 

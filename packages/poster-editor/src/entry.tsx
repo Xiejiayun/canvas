@@ -103,13 +103,16 @@ export const PosterEditor = forwardRef<PosterEditorHandle, PosterEditorProps>(fu
         if (recoveryEnvelopeFailed) throw new Error('原始草稿封装无法读取，宿主必须保留备份，不能覆盖。');
         const bytes = new Uint8Array(captured.bytes), isClear = captured.state.cleared === true;
         const content = isClear ? boundProps().content : await (async () => {
+          if (captured.scene && captured.resources) {
+            return projectDraftContent(captured.scene, captured.resources, resourceCache);
+          }
           const decoded = decodeDraft(bytes);
           return projectDraftContent(decoded.state.scene, decoded.bytes, resourceCache);
         })();
         const sequence = captured.editSequence ?? 0;
         const snapshot = envelope(placementId, {baseRevisionId: captured.baseRevisionId, editSequence: sequence, format: captured.format, bytes});
         await boundProps().onDraftChange(content, {placementId, baseRevisionId: captured.baseRevisionId, editSequence: sequence, draft: snapshot, dirty: captured.state.dirty === true, resourceState: content ? 'complete' : 'local-only', ...(isClear ? {cleared: true} : {})});
-        draft = {...captured, bytes: captured.bytes.slice(0)};
+        draft = { baseRevisionId: captured.baseRevisionId, format: captured.format, state: captured.state, editSequence: captured.editSequence, bytes: captured.bytes.slice(0) };
       },
       loadDraft: async () => draft,
       download: file => (boundProps().download ?? browserDownload)(file),

@@ -17,7 +17,7 @@
 .design-check-page li strong{font-size:12px}
 .design-check-page li button>span:not(.diagnostic-source){font-size:12px;line-height:1.5}
 .design-check-page li small{color:var(--ud-accent);font-size:11px}
-.diagnostic-source{font-size:10px;padding:3px 6px;border-radius:3px;background:var(--ud-bg-surface);color:var(--ud-text-3)}
+.diagnostic-source{font-size:11px;padding:3px 6px;border-radius:3px;background:var(--ud-bg-surface);color:var(--ud-text-3)}
 .diagnostic-browser{background:var(--ud-danger-soft);color:var(--ud-danger)}
 .design-check-empty{font-size:12px;color:var(--ud-text-4);line-height:1.5}
 @media(max-width:700px){.design-check-button>span{display:none}.design-check-backdrop{padding:8px}.design-check-dialog{max-height:calc(100dvh - 16px);padding:12px}.design-check-dialog>p{font-size:11px}.design-check-heading h2{font-size:16px}}

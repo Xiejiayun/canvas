@@ -1,10 +1,10 @@
-import { readFile } from "node:fs/promises";
-
-import { createBrowserRunnerServer } from "./server.js";
+import { createBrowserRunnerServer, createRotatingTokenFileReader } from "./server.js";
 import { PlaywrightBrowserSessionManager } from "./session-manager.js";
 import { PlaywrightUiRenderer } from "./ui-renderer.js";
 import { FirefoxUiRenderer } from "./firefox-ui-renderer.js";
 import { createNativeRenderer, nativeEngine } from "./native-renderer.js";
+
+const SHUTDOWN_TIMEOUT_MS = 20_000;
 
 function positiveInteger(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -16,7 +16,9 @@ function positiveInteger(name: string, fallback: number): number {
 async function start(): Promise<void> {
   const tokenFile = process.env["BROWSER_RUNNER_TOKEN_FILE"]?.trim();
   if (tokenFile === undefined || tokenFile.length === 0) throw new Error("BROWSER_RUNNER_TOKEN_FILE is required.");
-  const token = (await readFile(tokenFile, "utf8")).trim();
+  const getToken = createRotatingTokenFileReader(tokenFile);
+  // Fail fast at boot if the initial token file is unreadable or invalid.
+  await getToken();
   const nodeEnv = process.env["NODE_ENV"] ?? "development";
   const allowPrivateNetwork = process.env["BROWSER_RUNNER_ALLOW_PRIVATE_NETWORK"] === "true";
   if (nodeEnv === "production" && allowPrivateNetwork) throw new Error("Private Browser networking is forbidden in production.");
@@ -40,17 +42,47 @@ async function start(): Promise<void> {
   const nativeRenderer = createNativeRenderer(nativeRenderEngine, { maximumConcurrentRenders: maximumNativeRequests,
     ...(nativeExecutable === undefined ? {} : { executablePath: nativeExecutable }),
   });
-  const app = createBrowserRunnerServer({ token, manager, renderer, nativeRenderer, maximumNativeRequests, logger: true });
+  let shuttingDown = false;
+  const app = createBrowserRunnerServer({
+    getToken,
+    isReady: () => !shuttingDown,
+    manager,
+    renderer,
+    nativeRenderer,
+    maximumNativeRequests,
+    logger: true,
+  });
   const host = process.env["HOST"]?.trim() || "0.0.0.0";
   const port = positiveInteger("PORT", 3200);
   if (port > 65_535) throw new Error("PORT must be at most 65535.");
-  await app.listen({ host, port });
-  const shutdown = async (signal: string) => {
+
+  let shutdownPromise: Promise<void> | undefined;
+  const shutdown = (signal: string): Promise<void> => {
+    if (shutdownPromise !== undefined) return shutdownPromise;
+    shuttingDown = true;
     console.info(`Shutting down Browser runner after ${signal}`);
-    await app.close();
+    const forcedExit = setTimeout(() => {
+      console.error(`Browser runner shutdown exceeded ${SHUTDOWN_TIMEOUT_MS}ms; forcing exit.`);
+      process.exit(1);
+    }, SHUTDOWN_TIMEOUT_MS);
+    forcedExit.unref();
+    shutdownPromise = (async () => {
+      try {
+        await app.close();
+        process.exitCode = 0;
+      } catch (error) {
+        console.error("Browser runner shutdown failed", error);
+        process.exitCode = 1;
+      } finally {
+        clearTimeout(forcedExit);
+      }
+    })();
+    return shutdownPromise;
   };
   process.once("SIGINT", () => void shutdown("SIGINT"));
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
+
+  await app.listen({ host, port });
 }
 
 await start();

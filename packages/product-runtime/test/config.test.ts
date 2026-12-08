@@ -84,6 +84,12 @@ test("rejects invalid fail-closed configuration", () => {
   const invalidCases: Array<[string, Record<string, string | undefined>]> = [
     ["missing database", {}],
     ["blank database", { ...BASE_ENV, DATABASE_URL: " " }],
+    ["non-url database", { ...BASE_ENV, DATABASE_URL: "not-a-url" }],
+    ["non-postgres database", { ...BASE_ENV, DATABASE_URL: "mysql://user:pass@localhost:3306/canvas" }],
+    ["missing host database", { ...BASE_ENV, DATABASE_URL: "postgres:///canvas" }],
+    ["invalid session pool endpoint scheme", { ...BASE_ENV, CANVAS_COPILOT_SESSION_POOL_ENDPOINT: "http://pool.azurecontainerapps.io" }],
+    ["invalid session pool endpoint host", { ...BASE_ENV, CANVAS_COPILOT_SESSION_POOL_ENDPOINT: "https://example.com" }],
+    ["invalid session pool endpoint path", { ...BASE_ENV, CANVAS_COPILOT_SESSION_POOL_ENDPOINT: "https://pool.azurecontainerapps.io/custom" }],
     ["unsupported environment", { ...BASE_ENV, NODE_ENV: "staging" }],
     ["invalid boolean", { ...BASE_ENV, DEV_AUTH_ENABLED: "yes" }],
     ["invalid pool size", { ...BASE_ENV, DATABASE_POOL_SIZE: "0" }],
@@ -222,4 +228,19 @@ test("parses an explicit matching Product origin and bounded HTTP policy", () =>
     GOOGLE_CLIENT_SECRET_FILE: "/run/secrets/google-client-secret",
     GOOGLE_REDIRECT_URI: "http://localhost:3000/api/auth/google/callback",
   }), /must match GOOGLE_REDIRECT_URI origin/);
+});
+
+test("accepts valid postgresql:// DATABASE_URL and optional CANVAS_COPILOT_SESSION_POOL_ENDPOINT", () => {
+  const config = parseProductRuntimeConfig({
+    DATABASE_URL: "postgresql://canvas:secret@db.example.internal:5432/canvas?sslmode=require",
+    CANVAS_COPILOT_SESSION_POOL_ENDPOINT: "https://pool.eastus.azurecontainerapps.io/",
+    HTTP_KEEP_ALIVE_TIMEOUT_MS: "65000",
+    HTTP_HEADERS_TIMEOUT_MS: "66000",
+    HTTP_MAX_REQUESTS_PER_SOCKET: "1000",
+  });
+  assert.equal(config.databaseUrl, "postgresql://canvas:secret@db.example.internal:5432/canvas?sslmode=require");
+  assert.equal(config.copilotSessionPoolEndpoint, "https://pool.eastus.azurecontainerapps.io");
+  assert.equal(config.httpKeepAliveTimeoutMs, 65_000);
+  assert.equal(config.httpHeadersTimeoutMs, 66_000);
+  assert.equal(config.httpMaxRequestsPerSocket, 1_000);
 });

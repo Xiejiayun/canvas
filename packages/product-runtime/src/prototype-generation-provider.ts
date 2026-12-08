@@ -157,6 +157,7 @@ export interface OpenAiPrototypeGenerationProviderOptions {
   fetchImpl?: typeof fetch;
   readApiKey?: (path: string) => Promise<string>;
   htmlAppInspector?: HtmlAppInspector;
+  requirePublicAddress?: boolean;
 }
 
 export interface AerialPrototypeGenerationProviderOptions {
@@ -479,6 +480,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
   readonly #fetch: typeof fetch;
   readonly #readApiKey: (path: string) => Promise<string>;
   readonly #htmlAppInspector: HtmlAppInspector | undefined;
+  readonly #requirePublicAddress: boolean;
 
   constructor(options: OpenAiPrototypeGenerationProviderOptions) {
     if (options.apiKey !== undefined && options.apiKeyFile !== undefined) {
@@ -493,16 +495,17 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
     this.#fetch = options.fetchImpl ?? fetch;
     this.#readApiKey = options.readApiKey ?? ((path) => readFile(path, "utf8"));
     this.#htmlAppInspector = options.htmlAppInspector;
+    this.#requirePublicAddress = options.requirePublicAddress ?? false;
   }
 
   async editNative(input: NativeArtifactEditInput): Promise<NativeArtifactEditResult> {
     input.signal?.throwIfAborted();
-    const prompt = await nativeArtifactEditModelPrompt(input), transport = createGenerationFetch(this.#fetch);
+    const prompt = await nativeArtifactEditModelPrompt(input), transport = createGenerationFetch(this.#fetch, { requirePublicAddress: this.#requirePublicAddress });
     try {
       const apiKey = (this.#apiKey ?? (this.#apiKeyFile === undefined ? "" : await this.#readApiKey(this.#apiKeyFile))).trim();
       const responses = this.#protocol === "openai-responses", format = { name: "canvas_native_edit", strict: true, schema: NATIVE_EDIT_SCHEMA };
       const response = await transport.fetch(`${this.#baseUrl}/${responses ? "responses" : "chat/completions"}`, {
-        method: "POST", headers: { "content-type": "application/json", ...(apiKey === "" ? {} : { authorization: `Bearer ${apiKey}` }) },
+        method: "POST", redirect: "error", headers: { "content-type": "application/json", ...(apiKey === "" ? {} : { authorization: `Bearer ${apiKey}` }) },
         body: JSON.stringify(responses ? { model: input.modelId ?? this.#model, instructions: NATIVE_EDIT_INSTRUCTIONS, input: prompt, text: { format: { type: "json_schema", ...format } }, store: false }
           : { model: input.modelId ?? this.#model, messages: [{ role: "system", content: NATIVE_EDIT_INSTRUCTIONS }, { role: "user", content: prompt }], response_format: { type: "json_schema", json_schema: format } }),
         ...(input.signal === undefined ? {} : { signal: input.signal }),
@@ -514,14 +517,14 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
   }
 
   async reviewNative(input: NativeArtifactReviewInput): Promise<NativeArtifactReviewResult> {
-    const prompt = nativeArtifactReviewPrompt(input), transport = createGenerationFetch(this.#fetch);
+    const prompt = nativeArtifactReviewPrompt(input), transport = createGenerationFetch(this.#fetch, { requirePublicAddress: this.#requirePublicAddress });
     try {
       const apiKey = (this.#apiKey ?? (this.#apiKeyFile === undefined ? "" : await this.#readApiKey(this.#apiKeyFile))).trim();
       input.signal?.throwIfAborted();
       const responses = this.#protocol === "openai-responses", format = { name: "canvas_native_review", strict: true, schema: NATIVE_REVIEW_SCHEMA };
       const imageUrl = `data:image/png;base64,${input.image.base64}`;
       const response = await transport.fetch(`${this.#baseUrl}/${responses ? "responses" : "chat/completions"}`, {
-        method: "POST", headers: { "content-type": "application/json", ...(apiKey === "" ? {} : { authorization: `Bearer ${apiKey}` }) },
+        method: "POST", redirect: "error", headers: { "content-type": "application/json", ...(apiKey === "" ? {} : { authorization: `Bearer ${apiKey}` }) },
         body: JSON.stringify(responses ? { model: input.modelId ?? this.#model, instructions: NATIVE_REVIEW_INSTRUCTIONS,
           input: [{ role: "user", content: [{ type: "input_text", text: prompt }, { type: "input_image", image_url: imageUrl, detail: "high" }] }],
           text: { format: { type: "json_schema", ...format } }, store: false }
@@ -547,7 +550,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
     const resumed = generationResumeCheckpoint(input, this.id);
     const completed = completedCheckpointResult(resumed);
     if (completed !== undefined) return completed;
-    const transport = createGenerationFetch(this.#fetch);
+    const transport = createGenerationFetch(this.#fetch, { requirePublicAddress: this.#requirePublicAddress });
     let failProgress = () => {};
     try {
       input.signal?.throwIfAborted();
@@ -647,6 +650,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
         input.signal?.throwIfAborted();
         const response = await transport.fetch(`${this.#baseUrl}/${responsesProtocol ? "responses" : "chat/completions"}`, {
           method: "POST",
+          redirect: "error",
           headers: {
             ...(apiKey === "" ? {} : { authorization: `Bearer ${apiKey}` }),
             "content-type": "application/json",

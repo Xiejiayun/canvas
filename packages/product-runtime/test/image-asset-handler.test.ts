@@ -74,6 +74,7 @@ test("Image asset handler uploads metadata and serves protected binary content",
   assert.equal(served.headers?.["content-type"], "image/png");
   assert.equal(served.headers?.["content-security-policy"], "default-src 'none'; img-src data:; sandbox");
   assert.equal(served.headers?.["cache-control"], "private, no-store");
+  assert.equal(served.headers?.["x-canvas-content-hash"], stored?.revision.contentHash);
 
   const hidden = await handler({ method: "GET", path: view.contentUrl.replace("project-1", "project-2") });
   assert.equal(hidden.statusCode, 404);

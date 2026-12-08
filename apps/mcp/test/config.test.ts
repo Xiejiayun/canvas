@@ -12,7 +12,15 @@ test("parses bounded development configuration with loopback host protection", (
   assert.equal(config.port, 3100);
   assert.ok(config.allowedHosts.has("127.0.0.1"));
   assert.ok(config.allowedHosts.has("localhost"));
+  assert.ok(config.allowedHosts.has("[::1]"));
   assert.ok(config.allowedOrigins.has("https://agent.example"));
+
+  const ipv6Config = parseMcpRuntimeConfig({
+    CANVAS_BASE_URL: "http://[::1]:3000/",
+    MCP_ALLOWED_ORIGINS: "http://[::1]:5173",
+  });
+  assert.equal(ipv6Config.canvasBaseUrl, "http://[::1]:3000");
+  assert.ok(ipv6Config.allowedOrigins.has("http://[::1]:5173"));
 });
 
 test("requires production HTTPS and an explicit public host allowlist", () => {

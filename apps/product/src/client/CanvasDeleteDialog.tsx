@@ -16,8 +16,14 @@ export function CanvasDeleteDialog({ session, onDelete, onClose, onDeleted }: {
   const id = useId();
 
   useEffect(() => {
-    dialog.current?.showModal();
+    const element = dialog.current;
+    const previousFocus = document.activeElement;
+    if (element !== null && !element.open && typeof element.showModal === "function") element.showModal();
     cancel.current?.focus();
+    return () => {
+      if (element?.open && typeof element.close === "function") element.close();
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+    };
   }, []);
 
   const submit = (event: FormEvent) => {

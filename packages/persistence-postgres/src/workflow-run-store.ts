@@ -3,7 +3,8 @@ import {
   createWorkflowRunEvent,
   hashWorkflowValue,
   initialWorkflowRunSnapshot,
-  projectWorkflowRunEvent,
+  prepareWorkflowGraphIndex,
+  projectWorkflowRunEventInternal,
   reconstructWorkflowRunSnapshot,
   validateWorkflowGraphDocument,
   validateWorkflowRun,
@@ -389,43 +390,25 @@ function decodeEvent(row: SqlRow, runId: string): WorkflowRunEvent {
   return event;
 }
 
-const RUN_SELECT = `
+const RUN_HEADER_SELECT = `
   SELECT wr.project_id, wr.run_id, wr.graph_id, wr.graph_version,
          wr.document AS run_document, wr.snapshot, wr.status, wr.high_water_sequence,
          wr.created_by AS run_created_by, wr.created_at AS run_created_at,
          wr.started_at, wr.cancel_requested_at, wr.finished_at,
          gr.document AS graph_document, gr.content_hash AS graph_content_hash,
-         gr.created_by AS graph_created_by, gr.created_at AS graph_created_at,
-         we.sequence AS event_sequence, we.event_id AS run_event_id,
-         we.event AS run_event, we.event_hash AS run_event_hash,
-         we.observed_at AS run_event_observed_at
+         gr.created_by AS graph_created_by, gr.created_at AS graph_created_at
   FROM workflow_run wr
   JOIN workflow_graph_revision gr
     ON gr.project_id = wr.project_id
    AND gr.graph_id = wr.graph_id
-   AND gr.version = wr.graph_version
-  LEFT JOIN workflow_run_event we
-    ON we.project_id = wr.project_id AND we.run_id = wr.run_id`;
+   AND gr.version = wr.graph_version`;
 
-async function loadStoredRun(
-  client: SqlExecutor,
-  projectId: string,
-  runId: string,
-  lock: boolean,
-): Promise<StoredWorkflowRun | undefined> {
-  const result = await client.query(
-    `${RUN_SELECT}
-     WHERE wr.project_id = $1 AND wr.run_id = $2
-     ORDER BY we.sequence ASC${lock ? " FOR UPDATE OF wr" : ""}`,
-    [projectId, runId],
-  );
-  const row = result.rows[0];
-  if (row === undefined) return undefined;
-  const run = decodeRun(row);
-  const graph = decodeGraph(row);
-  const events = result.rows
-    .filter((eventRow) => eventRow["event_sequence"] !== null)
-    .map((eventRow) => decodeEvent(eventRow, runId));
+function verifyStoredRun(
+  row: SqlRow,
+  run: WorkflowRun,
+  graph: WorkflowGraphDocument,
+  events: WorkflowRunEvent[],
+): StoredWorkflowRun {
   let snapshot: WorkflowRunSnapshot;
   try {
     snapshot = reconstructWorkflowRunSnapshot(run, graph, events);
@@ -456,6 +439,34 @@ async function loadStoredRun(
     );
   }
   return { run, graph, events, snapshot };
+}
+
+async function loadStoredRun(
+  client: SqlExecutor,
+  projectId: string,
+  runId: string,
+  lock: boolean,
+): Promise<StoredWorkflowRun | undefined> {
+  const headerResult = await client.query(
+    `${RUN_HEADER_SELECT}
+     WHERE wr.project_id = $1 AND wr.run_id = $2${lock ? " FOR UPDATE OF wr" : ""}`,
+    [projectId, runId],
+  );
+  const row = headerResult.rows[0];
+  if (row === undefined) return undefined;
+  const run = decodeRun(row);
+  const graph = decodeGraph(row);
+  const eventResult = await client.query(
+    `SELECT sequence AS event_sequence, event_id AS run_event_id,
+            event AS run_event, event_hash AS run_event_hash,
+            observed_at AS run_event_observed_at
+     FROM workflow_run_event
+     WHERE project_id = $1 AND run_id = $2
+     ORDER BY sequence ASC`,
+    [projectId, runId],
+  );
+  const events = eventResult.rows.map((eventRow) => decodeEvent(eventRow, runId));
+  return verifyStoredRun(row, run, graph, events);
 }
 
 export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
@@ -565,18 +576,40 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
   async listBranchRuns(projectId: string, baseRunId: string): Promise<WorkflowRunSnapshot[]> {
     requiredString(projectId, "projectId");
     requiredString(baseRunId, "baseRunId");
-    const result = await this.client.query(
-      `SELECT run_id
-       FROM workflow_run
-       WHERE project_id = $1 AND document->'branch'->>'baseRunId' = $2
-       ORDER BY created_at ASC, run_id ASC`,
+    const headerResult = await this.client.query(
+      `${RUN_HEADER_SELECT}
+       WHERE wr.project_id = $1 AND wr.document->'branch'->>'baseRunId' = $2
+       ORDER BY wr.created_at ASC, wr.run_id ASC`,
       [projectId, baseRunId],
     );
+    if (headerResult.rows.length === 0) return [];
+    const runIds = headerResult.rows.map((row) => requiredString(row["run_id"], "workflow_run.run_id"));
+    const eventResult = await this.client.query(
+      `SELECT run_id, sequence AS event_sequence, event_id AS run_event_id,
+              event AS run_event, event_hash AS run_event_hash,
+              observed_at AS run_event_observed_at
+       FROM workflow_run_event
+       WHERE project_id = $1 AND run_id = ANY($2::text[])
+       ORDER BY run_id ASC, sequence ASC`,
+      [projectId, runIds],
+    );
+    const eventsByRunId = new Map<string, WorkflowRunEvent[]>();
+    for (const eventRow of eventResult.rows) {
+      const eventRunId = requiredString(eventRow["run_id"], "workflow_run_event.run_id");
+      let list = eventsByRunId.get(eventRunId);
+      if (list === undefined) {
+        list = [];
+        eventsByRunId.set(eventRunId, list);
+      }
+      list.push(decodeEvent(eventRow, eventRunId));
+    }
     const branches: WorkflowRunSnapshot[] = [];
-    for (const row of result.rows) {
+    for (const row of headerResult.rows) {
       const runId = requiredString(row["run_id"], "workflow_run.run_id");
-      const stored = await loadStoredRun(this.client, projectId, runId, false);
-      if (stored === undefined || stored.run.branch?.baseRunId !== baseRunId) {
+      const run = decodeRun(row);
+      const graph = decodeGraph(row);
+      const stored = verifyStoredRun(row, run, graph, eventsByRunId.get(runId) ?? []);
+      if (stored.run.branch?.baseRunId !== baseRunId) {
         throw new PostgresCodecError(
           "workflow branch index points to divergent lineage",
           "workflow_run.document.branch.baseRunId",
@@ -731,7 +764,16 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
       );
       let snapshot: WorkflowRunSnapshot;
       try {
-        snapshot = projectWorkflowRunEvent(stored.snapshot, event, stored.graph);
+        const preparedGraph = prepareWorkflowGraphIndex(stored.graph);
+        const blockIndexById = new Map<string, number>();
+        for (let i = 0; i < stored.snapshot.blocks.length; i++) {
+          blockIndexById.set(stored.snapshot.blocks[i]!.blockId, i);
+        }
+        snapshot = projectWorkflowRunEventInternal(stored.snapshot, event, stored.graph, {
+          preparedGraph,
+          blockIndexById,
+          structuralShare: true,
+        });
       } catch (error) {
         throw new WorkflowRunStoreError(
           "conflicting_record",

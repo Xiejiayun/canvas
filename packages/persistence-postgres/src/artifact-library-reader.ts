@@ -254,16 +254,26 @@ export class PostgresArtifactLibraryReader implements ArtifactLibraryReadPort {
   private async references(artifactIds: string[]): Promise<Map<string, ArtifactLibraryPlacement[]>> {
     const references = new Map<string, ArtifactLibraryPlacement[]>();
     if (artifactIds.length === 0) return references;
-    const result = await this.sql.query(`SELECT head.board_id, element.key AS placement_id,
+    // Scope candidate boards first using indexed canvas(tenant_id, project_id, canvas_id)
+    // plus the single legacy board id when no canvas row exists for it, avoiding a
+    // cross-tenant scan over all board_head and board_snapshot rows.
+    const result = await this.sql.query(`WITH scoped_boards AS (
+        SELECT canvas.canvas_id AS board_id
+        FROM canvas
+        WHERE canvas.tenant_id = $1 AND canvas.project_id = $2 AND canvas.deleted_at IS NULL
+        UNION
+        SELECT $3::text AS board_id
+        WHERE NOT EXISTS (SELECT 1 FROM canvas WHERE canvas.canvas_id = $3)
+      )
+      SELECT head.board_id, element.key AS placement_id,
         element.value->>'artifactId' AS artifact_id, element.value->>'artifactRevisionId' AS revision_id
-      FROM board_head head JOIN board_snapshot snapshot ON snapshot.board_id = head.board_id AND snapshot.board_sequence = head.current_sequence
-      LEFT JOIN canvas ON canvas.canvas_id = head.board_id
+      FROM scoped_boards scoped
+      JOIN board_head head ON head.board_id = scoped.board_id
+      JOIN board_snapshot snapshot ON snapshot.board_id = head.board_id AND snapshot.board_sequence = head.current_sequence
       CROSS JOIN LATERAL jsonb_each(snapshot.document->'elements') element
       JOIN prototype_artifact_revision revision ON revision.artifact_id = element.value->>'artifactId'
         AND revision.revision_id = element.value->>'artifactRevisionId' AND revision.project_id = $2
       WHERE snapshot.document->>'projectId' = $2 AND element.value->>'artifactId' = ANY($4::text[])
-        AND ((canvas.tenant_id = $1 AND canvas.project_id = $2 AND canvas.deleted_at IS NULL)
-          OR (canvas.canvas_id IS NULL AND head.board_id = $3))
       ORDER BY head.board_id, element.key`, [this.scope.tenantId, this.scope.projectId, this.scope.legacyBoardId, artifactIds]);
     for (const row of result.rows) {
       const artifactId = required(row["artifact_id"]), items = references.get(artifactId) ?? [];

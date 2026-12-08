@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { ToolInvocation, ToolResultObject } from "@github/copilot-sdk";
-import { createSessionPoolShellTools, getSessionPoolIdentityToken } from "../src/copilot-session-pool-tools.js";
+import {
+  clearSessionPoolIdentityTokenCache,
+  createSessionPoolShellTools,
+  getSessionPoolIdentityToken,
+} from "../src/copilot-session-pool-tools.js";
 
 test("session endpoint selection cannot redirect privileged requests to arbitrary URLs", () => {
   const options = { directory: tmpdir(), signal: new AbortController().signal };
@@ -32,6 +36,39 @@ test("managed identity requests use the Dynamic Sessions audience and selected P
   assert.equal(calls, 1);
   await assert.rejects(getSessionPoolIdentityToken({ IDENTITY_ENDPOINT: "https://example.com/token", IDENTITY_HEADER: "secret" }, request), /endpoint is invalid/u);
   assert.equal(calls, 1);
+});
+
+test("managed identity token is cached until expires_on - 60s and refreshed thereafter", async () => {
+  clearSessionPoolIdentityTokenCache();
+  let nowMs = 1_700_000_000_000;
+  let calls = 0;
+  const env = {
+    IDENTITY_ENDPOINT: "http://127.0.0.1:4001/msi/token",
+    IDENTITY_HEADER: "cached-identity-header",
+  };
+  const request: typeof fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({
+      access_token: `cached-session-token-${calls}-000000`,
+      expires_on: String(Math.floor(nowMs / 1000) + 600),
+    }), { status: 200 });
+  };
+  const first = await getSessionPoolIdentityToken(env, request, () => nowMs);
+  assert.equal(first, "cached-session-token-1-000000");
+  assert.equal(calls, 1);
+
+  // 539 seconds later: still before expires_on - 60s -> cache hit.
+  nowMs += 539_000;
+  const second = await getSessionPoolIdentityToken(env, request, () => nowMs);
+  assert.equal(second, first);
+  assert.equal(calls, 1);
+
+  // At expires_on - 60s -> refresh.
+  nowMs += 1_000;
+  const third = await getSessionPoolIdentityToken(env, request, () => nowMs);
+  assert.equal(third, "cached-session-token-2-000000");
+  assert.equal(calls, 2);
+  clearSessionPoolIdentityTokenCache();
 });
 
 async function shellFixture(directory: string) {

@@ -360,23 +360,45 @@ export class PostgresPersistenceAdapter implements PersistencePort {
     return insertOutboxEvent(tx, event);
   }
 
-  async listPendingOutboxEvents(afterSequence = -1): Promise<OutboxEvent[]> {
-    const result = await this.#client.query(
-      `SELECT ${OUTBOX_COLUMNS} FROM outbox_event
-       WHERE published_at IS NULL AND sequence > $1
-       ORDER BY sequence ASC, event_id ASC`,
-      [afterSequence],
-    );
+  async listPendingOutboxEvents(afterSequence = -1, limit?: number): Promise<OutboxEvent[]> {
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
+      rejectPersistence("invalid_record", "limit must be a positive safe integer");
+    }
+    const result = limit === undefined
+      ? await this.#client.query(
+          `SELECT ${OUTBOX_COLUMNS} FROM outbox_event
+           WHERE published_at IS NULL AND sequence > $1
+           ORDER BY sequence ASC, event_id ASC`,
+          [afterSequence],
+        )
+      : await this.#client.query(
+          `SELECT ${OUTBOX_COLUMNS} FROM outbox_event
+           WHERE published_at IS NULL AND sequence > $1
+           ORDER BY sequence ASC, event_id ASC
+           LIMIT $2`,
+          [afterSequence, limit],
+        );
     return result.rows.map((row) => rowToOutbox(row as never));
   }
 
-  async listOutboxEventsAfter(afterSequence = -1): Promise<OutboxEvent[]> {
-    const result = await this.#client.query(
-      `SELECT ${OUTBOX_COLUMNS} FROM outbox_event
-       WHERE sequence > $1
-       ORDER BY sequence ASC, event_id ASC`,
-      [afterSequence],
-    );
+  async listOutboxEventsAfter(afterSequence = -1, limit?: number): Promise<OutboxEvent[]> {
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
+      rejectPersistence("invalid_record", "limit must be a positive safe integer");
+    }
+    const result = limit === undefined
+      ? await this.#client.query(
+          `SELECT ${OUTBOX_COLUMNS} FROM outbox_event
+           WHERE sequence > $1
+           ORDER BY sequence ASC, event_id ASC`,
+          [afterSequence],
+        )
+      : await this.#client.query(
+          `SELECT ${OUTBOX_COLUMNS} FROM outbox_event
+           WHERE sequence > $1
+           ORDER BY sequence ASC, event_id ASC
+           LIMIT $2`,
+          [afterSequence, limit],
+        );
     return result.rows.map((row) => rowToOutbox(row as never));
   }
 
@@ -404,6 +426,72 @@ export class PostgresPersistenceAdapter implements PersistencePort {
         [eventId, canonicalPublishedAt],
       );
     });
+  }
+
+  async markOutboxEventsPublished(eventIds: readonly ID[], publishedAt: ISODateTime): Promise<void> {
+    if (eventIds.length === 0) return;
+    requireNonEmpty(publishedAt, "publishedAt");
+    for (const eventId of eventIds) {
+      requireNonEmpty(eventId, "eventId");
+    }
+    const uniqueIds = [...new Set(eventIds)];
+    const canonicalPublishedAt = normalizeInputTimestamp(publishedAt, "publishedAt");
+    await this.#client.transaction(async (tx) => {
+      const current = await tx.query(
+        `SELECT event_id, published_at FROM outbox_event
+         WHERE event_id = ANY($1::text[])
+         ORDER BY event_id ASC
+         FOR UPDATE`,
+        [uniqueIds],
+      );
+      const byId = new Map<string, unknown>();
+      for (const row of current.rows) {
+        byId.set(String(row["event_id"]), (row as { published_at: unknown }).published_at);
+      }
+      const toUpdate: string[] = [];
+      for (const eventId of uniqueIds) {
+        if (!byId.has(eventId)) {
+          rejectPersistence("record_not_found", "outbox event was not found", { eventId });
+        }
+        const existingPublished = byId.get(eventId);
+        if (existingPublished !== null && existingPublished !== undefined) {
+          const existingIso = toCanonicalUtc(existingPublished, "outbox.publishedAt");
+          if (existingIso !== canonicalPublishedAt) {
+            conflict("outbox event was already published at a different time", { eventId });
+          }
+          continue;
+        }
+        toUpdate.push(eventId);
+      }
+      if (toUpdate.length > 0) {
+        await tx.query(
+          "UPDATE outbox_event SET published_at = $2 WHERE event_id = ANY($1::text[])",
+          [toUpdate, canonicalPublishedAt],
+        );
+      }
+    });
+  }
+
+  async resolveBoardProjectId(boardId: ID): Promise<string | undefined> {
+    requireNonEmpty(boardId, "boardId");
+    const result = await this.#client.query(
+      `SELECT COALESCE(
+         (SELECT s.document->>'projectId'
+          FROM board_head bh
+          JOIN board_snapshot s
+            ON s.board_id = bh.board_id
+           AND s.board_sequence = bh.current_sequence
+          WHERE bh.board_id = $1),
+         (SELECT s.document->>'projectId'
+          FROM board_snapshot s
+          WHERE s.board_id = $1
+          ORDER BY s.board_sequence DESC, s.snapshot_id ASC
+          LIMIT 1)
+       ) AS project_id`,
+      [boardId],
+    );
+    const projectId = result.rows[0]?.["project_id"];
+    return typeof projectId === "string" && projectId.length > 0 ? projectId : undefined;
   }
 
   async commitBoardTransaction(input: CommitBoardTransactionInput): Promise<void> {

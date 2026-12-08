@@ -28,7 +28,7 @@ export interface PosterBudgetUsage {
   readonly snapshotValueCount: number;
   readonly maxSnapshotValueCount: number;
 }
-interface AdmittedDraft { state: DraftContent; cache: RetainedDraftCache; bytes: LocalAssetBytes; encoded: Uint8Array; budget: PosterBudgetUsage }
+interface AdmittedDraft { state: DraftContent; cache: RetainedDraftCache; bytes: LocalAssetBytes; encoded?: Uint8Array; budget: PosterBudgetUsage }
 /** One editable scene, one serialized draft writer, and an explicit version boundary. */
 export class PosterSession {
   scene: PosterDraftScene;
@@ -117,8 +117,8 @@ export class PosterSession {
   captureDraft(): {baseRevisionId: string; editSequence: number; format: string; bytes: Uint8Array; dirty: boolean} {
     this.#live();
     if (this.#draftUnread || this.#restoring) throw new Error('原草稿尚未恢复，不能覆盖。');
-    const admitted = this.#admit(this.#content(), this.bytes);
-    return {baseRevisionId: this.baseRevisionId, editSequence: this.#revision, format: draftFormat(this.scene.schemaVersion), bytes: Uint8Array.from(admitted.encoded), dirty: this.dirty};
+    const admitted = this.#admit(this.#content(), this.bytes, true);
+    return {baseRevisionId: this.baseRevisionId, editSequence: this.#revision, format: draftFormat(this.scene.schemaVersion), bytes: Uint8Array.from(admitted.encoded!), dirty: this.dirty};
   }
   get savedPageCount(): number { return this.#savedScene.pageOrder.length; }
   get preparing(): boolean { return this.#preparing !== null; }
@@ -217,8 +217,8 @@ export class PosterSession {
     const scene = this.#cache.own(this.scene), snapshot = this.#cache.budget(scene);
     if (!snapshot.fits) throw new RangeError('正式快照超过 Host 字节预算。');
     const state = this.#content(scene), retained = this.#cache.collect(draftScenes(state), this.bytes);
-    let draftBytes: number, draftBytesExact = true, draftBudgetError: string | undefined;
-    try { draftBytes = this.#cache.encode(state, retained).length; }
+    let draftBytes: number, draftBytesExact = false, draftBudgetError: string | undefined;
+    try { draftBytes = this.#cache.validateDraftAdmission(state, retained).expandedBytes; }
     catch (error) {
       if (!(error instanceof RangeError)) throw error;
       draftBytes = expandedDraftBytes(state, retained); draftBytesExact = false; draftBudgetError = textOf(error);
@@ -229,7 +229,7 @@ export class PosterSession {
       draftBytes, draftBytesExact, ...(draftBudgetError ? { draftBudgetError } : {}), maxDraftBytes: MAX_DRAFT_BYTES, snapshotBytes: snapshot.byteLength, maxSnapshotBytes: snapshot.maxByteLength,
       snapshotValueCount: snapshot.valueCount, maxSnapshotValueCount: snapshot.maxValueCount });
   }
-  #admit(state: DraftContent, bytes: LocalAssetBytes): AdmittedDraft {
+  #admit(state: DraftContent, bytes: LocalAssetBytes, encodeArchive = false): AdmittedDraft {
     if (state.version !== this.scene.schemaVersion) throw new Error('不能改变当前文档类型的格式版本，请新建对应版本海报后导入恢复包。');
     const cache = this.#cache.fork();
     state = { ...state, scene: cache.own(state.scene), savedScene: cache.own(state.savedScene), undo: state.undo.map(scene => cache.own(scene)), redo: state.redo.map(scene => cache.own(scene)),
@@ -240,13 +240,25 @@ export class PosterSession {
     const scenes = [...draftScenes(state), ...(inFlight ? [inFlight] : [])];
     for (const scene of scenes) if (!cache.budget(scene).fits) throw new RangeError('正式快照字节预算超限：保留场景超过 8 MiB');
     const retained = cache.collect(scenes, bytes);
-    const encoded = cache.encode(state, retained);
-    // A concurrent edit must remain admissible after captured A becomes the
-    // saved base, even after A has fallen out of the 30-entry undo window.
-    if (inFlight && state.savedScene !== inFlight) cache.encode({ ...state, savedScene: inFlight, dirty: !cache.equal(state.scene, inFlight) }, retained);
+    let encoded: Uint8Array | undefined;
+    let draftBytes: number;
+    let draftBytesExact: boolean;
+    if (encodeArchive) {
+      encoded = cache.encode(state, retained);
+      // A concurrent edit must remain admissible after captured A becomes the
+      // saved base, even after A has fallen out of the 30-entry undo window.
+      if (inFlight && state.savedScene !== inFlight) cache.encode({ ...state, savedScene: inFlight, dirty: !cache.equal(state.scene, inFlight) }, retained);
+      draftBytes = encoded.length;
+      draftBytesExact = true;
+    } else {
+      const checked = cache.validateDraftAdmission(state, retained);
+      if (inFlight && state.savedScene !== inFlight) cache.validateDraftAdmission({ ...state, savedScene: inFlight, dirty: !cache.equal(state.scene, inFlight) }, retained);
+      draftBytes = checked.expandedBytes;
+      draftBytesExact = false;
+    }
     const sum = (values: LocalAssetBytes) => Object.values(values).reduce((total, data) => total + data.byteLength, 0);
     const budget = Object.freeze({ currentAssetBytes: sum(cache.collect([state.scene], retained)), retainedAssetBytes: sum(retained), maxRetainedAssetBytes: posterLimitsForVersion(state.version).totalAssetBytes,
-      draftBytes: encoded.length, draftBytesExact: true as const, maxDraftBytes: MAX_DRAFT_BYTES, snapshotBytes: snapshot.byteLength, maxSnapshotBytes: snapshot.maxByteLength, snapshotValueCount: snapshot.valueCount, maxSnapshotValueCount: snapshot.maxValueCount });
+      draftBytes, draftBytesExact, maxDraftBytes: MAX_DRAFT_BYTES, snapshotBytes: snapshot.byteLength, maxSnapshotBytes: snapshot.maxByteLength, snapshotValueCount: snapshot.valueCount, maxSnapshotValueCount: snapshot.maxValueCount });
     cache.retain([...scenes, this.#formal.scene]);
     return { state, cache, bytes: retained, encoded, budget };
   }
@@ -339,13 +351,21 @@ export class PosterSession {
     if (this.#draftUnread || this.#restoring) throw new Error('原草稿尚未恢复，不能覆盖。');
     this.#cancelTimer();
     const revision = this.#revision, baseRevisionId = this.baseRevisionId;
-    let bytes: Uint8Array, state: DraftContent;
-    try { state = this.#content(); const admitted = this.#admit(state, this.bytes); bytes = admitted.encoded; this.#budget = admitted.budget; this.#cache = admitted.cache; }
+    let bytes: Uint8Array, state: DraftContent, projectedScene: PosterDraftScene, projectedBytes: LocalAssetBytes;
+    try {
+      state = this.#content();
+      const admitted = this.#admit(state, this.bytes, true);
+      bytes = admitted.encoded!;
+      projectedScene = admitted.state.scene;
+      projectedBytes = admitted.bytes;
+      this.#budget = admitted.budget;
+      this.#cache = admitted.cache;
+    }
     catch (error) { this.#fail(error, '本地草稿保存失败'); throw error; }
     const dirty = state.dirty, format = draftFormat(state.version);
     const write = this.#draftQueue.then(async () => {
       this.#live();
-      await this.host.saveDraft({ baseRevisionId, format, bytes: Uint8Array.from(bytes).buffer, state: { dirty }, editSequence: revision });
+      await this.host.saveDraft({ baseRevisionId, format, bytes: Uint8Array.from(bytes).buffer, state: { dirty }, editSequence: revision, scene: projectedScene, resources: projectedBytes });
       if (!this.#disposed && this.#revision === revision && !this.#saving) {
         this.error = null;
         this.status = this.conflict ? '版本冲突，草稿已保留' : this.dirty ? '本地草稿已保存' : `已保存为 v${this.baseRevisionId}`;
@@ -419,7 +439,7 @@ export class PosterSession {
     const scene = this.#cache.fork().own(this.scene), bytes = copyBytes(collectRetainedBytes([scene], this.bytes)), baseRevisionId = this.baseRevisionId, editSequence = this.#revision;
     assertPosterSnapshotFitsHost(scene);
     this.#inFlightScene = scene;
-    try { const admitted = this.#admit(this.#content(), this.bytes); this.#budget = admitted.budget; this.#cache = admitted.cache; }
+    try { const admitted = this.#admit(this.#content(), this.bytes, true); this.#budget = admitted.budget; this.#cache = admitted.cache; }
     catch (error) { this.#inFlightScene = null; this.#fail(error); return Promise.reject(error); }
     this.status = '正在提交'; this.error = null;
     let committedVersion: string | null = null;

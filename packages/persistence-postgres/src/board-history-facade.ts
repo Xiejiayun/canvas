@@ -3,8 +3,10 @@ import type { BoardDocument, BoardTransaction } from "@societas/board-schema";
 import { BoardService } from "@societas/board-service";
 import { assertWorkspaceArtifactCompatibility, plainRecord } from "@societas/editable-artifact-contracts";
 import { assertInverseEligible, CommandRejected, reduce } from "@societas/operations";
-import type { JsonValue } from "@societas/persistence-ports";
+import type { BoardSnapshotRecord, JsonValue } from "@societas/persistence-ports";
+import type { UndoLineageRecord, UndoLineageState } from "@societas/undo-lineage-store";
 import { PostgresPersistenceAdapter } from "./adapter.js";
+import { PostgresCodecError, requireStringColumn, rowToSnapshot, rowToTransaction } from "./codec.js";
 import { placementContentHash, type PlacementMutationContext, type PlacementMutationOptions } from "./placement-mutation-facade.js";
 import { PostgresEditableArtifactStore } from "./prototype-artifact-store.js";
 import { bindSqlClientToTransaction, type SqlClient } from "./sql-client.js";
@@ -78,10 +80,8 @@ export class PostgresBoardHistoryFacade {
   async list(context: PlacementMutationContext, beforeSequence?: number): Promise<BoardHistoryPage> {
     if (beforeSequence !== undefined && (!Number.isSafeInteger(beforeSequence) || beforeSequence < 1)) throw new BoardHistoryError(400, "invalid_history_cursor", "History cursor must be a positive safe integer.");
     return this.client.transaction(async tx => {
-      await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`canvas-lifecycle:${JSON.stringify([context.tenantId, context.projectId, context.boardId])}`]);
-      const canvas = (await tx.query("SELECT tenant_id, project_id, deleted_at FROM canvas WHERE canvas_id = $1 FOR SHARE", [context.boardId])).rows[0];
+      const canvas = (await tx.query("SELECT tenant_id, project_id, deleted_at FROM canvas WHERE canvas_id = $1", [context.boardId])).rows[0];
       if (canvas !== undefined && (canvas["tenant_id"] !== context.tenantId || canvas["project_id"] !== context.projectId || canvas["deleted_at"] !== null)) missing();
-      await tx.query("SELECT current_sequence FROM board_head WHERE board_id = $1 FOR SHARE", [context.boardId]);
       await this.options.authorize(tx, context);
       const bound = bindSqlClientToTransaction(tx);
       const adapter = new PostgresPersistenceAdapter(bound);
@@ -93,36 +93,10 @@ export class PostgresBoardHistoryFacade {
           AND t.payload->>'source' IN ('human', 'agent-apply')
           AND (r.role IS NULL OR r.role = 'original') AND ($3::bigint IS NULL OR t.board_sequence < $3)
         ORDER BY t.board_sequence DESC LIMIT 51`, [context.boardId, context.actorId, beforeSequence ?? null]);
-      const lineage = new PostgresUndoLineageStore(bound);
-      const entries: BoardHistoryEntry[] = [];
-      let lastSequence: number | null = null;
-      const readEntry = async (transactionId: string): Promise<BoardHistoryEntry> => {
-        const original = await adapter.getBoardTransaction(transactionId);
-        if (original === undefined) missing();
-        const state = await lineage.getLineage(original.transactionId);
-        const nextAction = state?.state === "undone" ? "redo" : "undo";
-        const targetId = state?.state === "undone" ? state.undoTransactionId : state?.state === "redone" ? state.redoTransactionId : original.transactionId;
-        const target = targetId === undefined ? undefined : await adapter.getBoardTransaction(targetId);
-        const entry: BoardHistoryEntry = { originalTransactionId: original.transactionId, expectedTransactionId: targetId ?? original.transactionId, nextAction,
-          lastActionSequence: target?.boardSequence ?? original.boardSequence, acceptedAt: original.acceptedAt, operationTypes: [...new Set(original.operations.map(operation => operation.type))], available: false };
-        if (target === undefined || target.boardId !== context.boardId || (target.transactionId !== original.transactionId && target.actor.actorId !== context.actorId)) entry.unavailableReason = "history_target_unavailable";
-        else {
-          const beforeId = (await tx.query("SELECT snapshot_id FROM board_snapshot WHERE board_id = $1 AND board_sequence = $2", [context.boardId, target.beforeBoardRevision])).rows[0]?.["snapshot_id"];
-          const before = typeof beforeId === "string" ? await adapter.getBoardSnapshot(beforeId) : undefined;
-          if (before === undefined) entry.unavailableReason = "history_base_unavailable";
-          else try { assertInverseEligible(before.document, target, current.document); entry.available = true; }
-          catch (error) {
-            if (!(error instanceof CommandRejected)) throw error;
-            entry.unavailableReason = error.rejection.code;
-          }
-        }
-        return entry;
-      };
-      for (const row of rows.rows.slice(0, 50)) {
-        const entry = await readEntry(String(row["transaction_id"]));
-        lastSequence = Number(row["board_sequence"]);
-        entries.push(entry);
-      }
+      const pageRows = rows.rows.slice(0, 50);
+      const pageTransactionIds = pageRows.map(row => String(row["transaction_id"]));
+      const lastSequence = pageRows.length > 0 ? Number(pageRows.at(-1)!["board_sequence"]) : null;
+
       // Pagination is by original sequence; toolbar targets must include old
       // transactions that were just undone/redone on another history page.
       const latest = await tx.query(`SELECT DISTINCT ON (next_action) transaction_id, next_action FROM (
@@ -135,10 +109,147 @@ export class PostgresBoardHistoryFacade {
         WHERE t.board_id = $1 AND ${OWN_HISTORY}
           AND t.payload->>'source' IN ('human', 'agent-apply') AND (r.role IS NULL OR r.role = 'original')
         ) actions ORDER BY next_action, action_sequence DESC`, [context.boardId, context.actorId]);
+
+      const neededOriginalIds = [
+        ...new Set([
+          ...pageTransactionIds,
+          ...latest.rows.map(row => String(row["transaction_id"])),
+        ]),
+      ];
+
+      const lineageByOriginal = new Map<string, UndoLineageRecord>();
+      const transactionsById = new Map<string, BoardTransaction>();
+      const beforeSnapshotsBySeq = new Map<number, BoardSnapshotRecord>();
+
+      if (neededOriginalIds.length > 0) {
+        const lineageRows = await tx.query(
+          `SELECT original_transaction_id, state, undo_transaction_id, redo_transaction_id
+           FROM undo_lineage
+           WHERE original_transaction_id = ANY($1::text[])`,
+          [neededOriginalIds],
+        );
+        for (const row of lineageRows.rows) {
+          const originalTransactionId = requireStringColumn(row["original_transaction_id"], "undoLineage.originalTransactionId");
+          const state = requireStringColumn(row["state"], "undoLineage.state");
+          if (state !== "active" && state !== "undone" && state !== "redone") {
+            throw new PostgresCodecError("stored lineage state is invalid", "undoLineage.state");
+          }
+          const undoTransactionId = row["undo_transaction_id"] == null
+            ? undefined
+            : requireStringColumn(row["undo_transaction_id"], "undoLineage.undoTransactionId");
+          const redoTransactionId = row["redo_transaction_id"] == null
+            ? undefined
+            : requireStringColumn(row["redo_transaction_id"], "undoLineage.redoTransactionId");
+          lineageByOriginal.set(originalTransactionId, {
+            originalTransactionId,
+            state: state as UndoLineageState,
+            ...(undoTransactionId === undefined ? {} : { undoTransactionId }),
+            ...(redoTransactionId === undefined ? {} : { redoTransactionId }),
+          });
+        }
+
+        const neededTxIds = new Set<string>(neededOriginalIds);
+        for (const originalId of neededOriginalIds) {
+          const state = lineageByOriginal.get(originalId);
+          const targetId = state?.state === "undone"
+            ? state.undoTransactionId
+            : state?.state === "redone"
+              ? state.redoTransactionId
+              : originalId;
+          if (targetId !== undefined) neededTxIds.add(targetId);
+        }
+
+        const txRows = await tx.query(
+          `SELECT transaction_id, board_id, board_sequence, payload
+           FROM board_transaction
+           WHERE transaction_id = ANY($1::text[])`,
+          [[...neededTxIds]],
+        );
+        for (const row of txRows.rows) {
+          const transaction = rowToTransaction(row as never);
+          transactionsById.set(transaction.transactionId, transaction);
+        }
+
+        const neededBeforeSeqs = new Set<number>();
+        for (const originalId of neededOriginalIds) {
+          const original = transactionsById.get(originalId);
+          if (original === undefined) continue;
+          const state = lineageByOriginal.get(originalId);
+          const targetId = state?.state === "undone"
+            ? state.undoTransactionId
+            : state?.state === "redone"
+              ? state.redoTransactionId
+              : original.transactionId;
+          const target = targetId === undefined ? undefined : transactionsById.get(targetId);
+          if (
+            target !== undefined
+            && target.boardId === context.boardId
+            && (target.transactionId === original.transactionId || target.actor.actorId === context.actorId)
+          ) {
+            neededBeforeSeqs.add(target.beforeBoardRevision);
+          }
+        }
+
+        if (neededBeforeSeqs.size > 0) {
+          const snapshotRows = await tx.query(
+            `SELECT snapshot_id, board_id, board_sequence, document, content_hash, created_at
+             FROM board_snapshot
+             WHERE board_id = $1 AND board_sequence = ANY($2::bigint[])`,
+            [context.boardId, [...neededBeforeSeqs]],
+          );
+          for (const row of snapshotRows.rows) {
+            const snap = rowToSnapshot(row as never);
+            beforeSnapshotsBySeq.set(snap.boardSequence, snap);
+          }
+        }
+      }
+
+      const buildEntry = (transactionId: string): BoardHistoryEntry => {
+        const original = transactionsById.get(transactionId);
+        if (original === undefined) missing();
+        const state = lineageByOriginal.get(original.transactionId);
+        const nextAction: BoardHistoryAction = state?.state === "undone" ? "redo" : "undo";
+        const targetId = state?.state === "undone"
+          ? state.undoTransactionId
+          : state?.state === "redone"
+            ? state.redoTransactionId
+            : original.transactionId;
+        const target = targetId === undefined ? undefined : transactionsById.get(targetId);
+        const entry: BoardHistoryEntry = {
+          originalTransactionId: original.transactionId,
+          expectedTransactionId: targetId ?? original.transactionId,
+          nextAction,
+          lastActionSequence: target?.boardSequence ?? original.boardSequence,
+          acceptedAt: original.acceptedAt,
+          operationTypes: [...new Set(original.operations.map(operation => operation.type))],
+          available: false,
+        };
+        if (target === undefined || target.boardId !== context.boardId || (target.transactionId !== original.transactionId && target.actor.actorId !== context.actorId)) {
+          entry.unavailableReason = "history_target_unavailable";
+        } else {
+          const before = beforeSnapshotsBySeq.get(target.beforeBoardRevision);
+          if (before === undefined) entry.unavailableReason = "history_base_unavailable";
+          else try { assertInverseEligible(before.document, target, current.document); entry.available = true; }
+          catch (error) {
+            if (!(error instanceof CommandRejected)) throw error;
+            entry.unavailableReason = error.rejection.code;
+          }
+        }
+        return entry;
+      };
+
+      const entries: BoardHistoryEntry[] = [];
+      const entriesByOriginal = new Map<string, BoardHistoryEntry>();
+      for (const transactionId of pageTransactionIds) {
+        const entry = buildEntry(transactionId);
+        entries.push(entry);
+        entriesByOriginal.set(transactionId, entry);
+      }
+
       let nextUndo: BoardHistoryEntry | null = null, nextRedo: BoardHistoryEntry | null = null;
       for (const row of latest.rows) {
         const transactionId = String(row["transaction_id"]);
-        const entry = entries.find(value => value.originalTransactionId === transactionId) ?? await readEntry(transactionId);
+        const entry = entriesByOriginal.get(transactionId) ?? buildEntry(transactionId);
         if (row["next_action"] === "undo") nextUndo = entry; else nextRedo = entry;
       }
       // Availability describes placement conflicts at this snapshot. Mutation
@@ -200,12 +311,14 @@ export class PostgresBoardHistoryFacade {
       for (const board of [snapshot.document, next]) for (const element of Object.values(board.elements)) {
         if (element.type === "ui" || element.type === "diagram" || element.type === "poster" || element.type === "model3d") referenced.add(element.artifactId);
       }
-      await tx.query("SELECT artifact_id FROM prototype_artifact WHERE artifact_id = ANY($1::text[]) ORDER BY artifact_id FOR UPDATE", [[...referenced].sort()]);
+      const referencedList = [...referenced].sort();
+      await tx.query("SELECT artifact_id FROM prototype_artifact WHERE artifact_id = ANY($1::text[]) ORDER BY artifact_id FOR UPDATE", [referencedList]);
       const validate = async (board: BoardDocument) => assertWorkspaceArtifactCompatibility(store, board, context.projectId, context.artifactCapabilities);
       await validate(snapshot.document);
       await validate(next);
-      for (const artifactId of referenced) {
-        const artifact = await store.getArtifact(artifactId);
+      const loadedArtifacts = await store.getArtifactsBatch(referencedList);
+      for (const artifactId of referencedList) {
+        const artifact = loadedArtifacts.get(artifactId);
         if (artifact === undefined || artifact.projectId !== context.projectId || artifact.deletedAt !== undefined) conflict("history_resource_unavailable", "A resource referenced by this history action is unavailable.");
       }
       const result = await new BoardService(adapter).applyCommand({

@@ -21,13 +21,11 @@ import { BoardService } from "@societas/board-service";
 import type { BoardDocument, ISODateTime } from "@societas/board-schema";
 import { handleCandidateApplyRequest } from "@societas/candidate-apply-transport";
 import { handleCandidatePreviewRequest } from "@societas/candidate-preview-transport";
-import { OutboxRelayProjectionPump } from "@societas/outbox-relay-pump";
 import type { OutboxEventDraft } from "@societas/persistence-ports";
 import { createPresenceRequestHandler } from "@societas/presence-transport";
 import {
   bindSqlClientToTransaction,
   createPgSqlClient,
-  listOutboxEventsAfter,
   migratePostgresPersistence,
   PostgresAgentLifecycleFacade,
   PostgresAgentOrchestrationStore,
@@ -80,9 +78,10 @@ import {
   type ArtifactReferenceSource,
   type PromptContextProjection,
 } from "@societas/project-context";
-import { WorkflowBlockExecutionError, WorkflowRunEngine, WorkflowRunWorker, type WorkflowBlockExecutionInput } from "@societas/workflow-graph";
+import { WorkflowBlockExecutionError, WorkflowRunEngine, WorkflowRunWorker, type WorkflowBlockExecutionInput, type WorkflowRunExecutionStore } from "@societas/workflow-graph";
 
 import type { ProductRuntimeConfig } from "./config.js";
+import { logRuntimeLoopError, nextBackoffMs } from "./runtime-logging.js";
 import { PersonalWorkspaceDirectory, type PersonalWorkspaceScope } from "./personal-workspace.js";
 import { ProjectWorkerSupervisor } from "./project-worker-supervisor.js";
 import {
@@ -420,17 +419,154 @@ function eventDraft(input: {
 }
 
 class RealWorkerClock implements WorkerClock {
+  readonly #sleepers = new Set<() => void>();
+
   now(): ISODateTime {
     return now();
   }
 
   everyMs(callback: () => void, ms: number) {
     const handle = setInterval(callback, ms);
+    handle.unref?.();
     return { cancel: () => clearInterval(handle) };
   }
 
   async sleep(ms: number): Promise<void> {
-    await new Promise<void>((resolve) => setTimeout(resolve, ms));
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.#sleepers.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      timer.unref?.();
+      this.#sleepers.add(done);
+    });
+  }
+
+  wake(): void {
+    for (const done of [...this.#sleepers]) done();
+  }
+}
+
+class ResilientWorkflowRunWorker implements RuntimeWorker {
+  readonly #store: WorkflowRunExecutionStore;
+  readonly #engine: WorkflowRunEngine;
+  readonly #options: {
+    projectId: string;
+    owner: string;
+    leaseMs: number;
+    heartbeatMs: number;
+    idleBackoffMs: number;
+    maxBackoffMs: number;
+    mintLeaseToken(): string;
+  };
+  #stopRequested = false;
+  #activeWorker: WorkflowRunWorker | undefined;
+  #activeClock: RealWorkerClock | undefined;
+  #wake: (() => void) | undefined;
+
+  constructor(
+    store: WorkflowRunExecutionStore,
+    engine: WorkflowRunEngine,
+    options: {
+      projectId: string;
+      owner: string;
+      leaseMs: number;
+      heartbeatMs: number;
+      idleBackoffMs: number;
+      maxBackoffMs?: number;
+      mintLeaseToken(): string;
+    },
+  ) {
+    this.#store = store;
+    this.#engine = engine;
+    this.#options = {
+      ...options,
+      maxBackoffMs: Math.max(options.idleBackoffMs, options.maxBackoffMs ?? 5_000),
+    };
+  }
+
+  async run(): Promise<void> {
+    let errorDelayMs = 100;
+    while (!this.#stopRequested) {
+      const clock = new RealWorkerClock();
+      let idleDelayMs = Math.max(10, this.#options.idleBackoffMs);
+      const backoffClock: RealWorkerClock = Object.assign(Object.create(clock) as RealWorkerClock, {
+        now: () => clock.now(),
+        everyMs: (callback: () => void, ms: number) => clock.everyMs(callback, ms),
+        sleep: async () => {
+          const delay = idleDelayMs;
+          idleDelayMs = nextBackoffMs(idleDelayMs, Math.max(10, this.#options.idleBackoffMs), this.#options.maxBackoffMs);
+          await clock.sleep(delay);
+        },
+        wake: () => clock.wake(),
+      });
+      const trackedStore: WorkflowRunExecutionStore = {
+        ...this.#store,
+        claimRun: async (input) => {
+          const claimed = await this.#store.claimRun(input);
+          if (claimed !== undefined) {
+            idleDelayMs = Math.max(10, this.#options.idleBackoffMs);
+            errorDelayMs = 100;
+          }
+          return claimed;
+        },
+        heartbeatRun: (input) => this.#store.heartbeatRun(input),
+        releaseRun: (input) => this.#store.releaseRun(input),
+      };
+      const worker = new WorkflowRunWorker(trackedStore, this.#engine, {
+        projectId: this.#options.projectId,
+        owner: this.#options.owner,
+        leaseMs: this.#options.leaseMs,
+        heartbeatMs: this.#options.heartbeatMs,
+        idleBackoffMs: this.#options.idleBackoffMs,
+        clock: backoffClock,
+        mintLeaseToken: this.#options.mintLeaseToken,
+        onHeartbeatError: (error, claimed) => {
+          logRuntimeLoopError("workflow-run-worker.heartbeat", error, {
+            projectId: claimed.snapshot.run.projectId,
+            runId: claimed.snapshot.run.runId,
+          });
+        },
+      });
+      this.#activeClock = clock;
+      this.#activeWorker = worker;
+      try {
+        await worker.run();
+        if (this.#stopRequested) return;
+      } catch (error) {
+        if (this.#stopRequested) return;
+        const waitMs = Math.min(errorDelayMs, this.#options.maxBackoffMs);
+        errorDelayMs = nextBackoffMs(errorDelayMs, 100, this.#options.maxBackoffMs);
+        logRuntimeLoopError("workflow-run-worker", error, {
+          projectId: this.#options.projectId,
+          backoffMs: waitMs,
+        });
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, waitMs);
+          timer.unref?.();
+          this.#wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        this.#wake = undefined;
+      } finally {
+        if (this.#activeWorker === worker) this.#activeWorker = undefined;
+        if (this.#activeClock === clock) this.#activeClock = undefined;
+      }
+    }
+  }
+
+  async stop(): Promise<void> {
+    this.#stopRequested = true;
+    this.#wake?.();
+    this.#activeClock?.wake();
+    await this.#activeWorker?.stop();
   }
 }
 
@@ -869,27 +1005,82 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
   }
 }
 
+const OUTBOX_BATCH_LIMIT = 100;
+
+interface OutboxBatchPort {
+  listPendingOutboxEvents(afterSequence?: number, limit?: number): Promise<Array<{ eventId: string; sequence: number }>>;
+  markOutboxEventsPublished(eventIds: readonly string[], publishedAt: ISODateTime): Promise<void>;
+}
+
 class RelayLoop implements RuntimeRelay {
-  readonly #pump: OutboxRelayProjectionPump;
+  readonly #port: OutboxBatchPort;
   readonly #pollMs: number;
+  readonly #maxIdleBackoffMs: number;
+  readonly #maxErrorBackoffMs: number;
   #stopRequested = false;
   #wake: (() => void) | undefined;
-  #activeDrain: ReturnType<OutboxRelayProjectionPump["drain"]> | undefined;
+  #activeDrain: Promise<number> | undefined;
 
-  constructor(pump: OutboxRelayProjectionPump, pollMs: number) {
-    this.#pump = pump;
-    this.#pollMs = pollMs;
+  constructor(
+    port: OutboxBatchPort,
+    pollMs: number,
+    options: { maxIdleBackoffMs?: number; maxErrorBackoffMs?: number } = {},
+  ) {
+    this.#port = port;
+    this.#pollMs = Math.max(10, pollMs);
+    this.#maxIdleBackoffMs = Math.max(this.#pollMs, options.maxIdleBackoffMs ?? 2_000);
+    this.#maxErrorBackoffMs = Math.max(100, options.maxErrorBackoffMs ?? 5_000);
+  }
+
+  async drainBatch(): Promise<number> {
+    const pending = await this.#port.listPendingOutboxEvents(-1, OUTBOX_BATCH_LIMIT);
+    if (pending.length === 0) return 0;
+    await this.#port.markOutboxEventsPublished(
+      pending.map((event) => event.eventId),
+      now(),
+    );
+    return pending.length;
+  }
+
+  async drainInitial(maxBatches = 50): Promise<void> {
+    for (let batch = 0; batch < maxBatches; batch += 1) {
+      const count = await this.drainBatch();
+      if (count < OUTBOX_BATCH_LIMIT) return;
+    }
   }
 
   async run(): Promise<void> {
+    let idleDelayMs = this.#pollMs;
+    let errorDelayMs = 100;
     while (!this.#stopRequested) {
-      this.#pump.resume();
-      this.#activeDrain = this.#pump.drain();
-      const result = await this.#activeDrain;
-      this.#activeDrain = undefined;
-      if (result.status === "failed") throw result.error;
+      let waitMs: number;
+      try {
+        this.#activeDrain = this.drainBatch();
+        const drained = await this.#activeDrain;
+        this.#activeDrain = undefined;
+        errorDelayMs = 100;
+        if (drained >= OUTBOX_BATCH_LIMIT) {
+          idleDelayMs = this.#pollMs;
+          continue;
+        }
+        if (drained > 0) {
+          idleDelayMs = this.#pollMs;
+          waitMs = this.#pollMs;
+        } else {
+          waitMs = idleDelayMs;
+          idleDelayMs = nextBackoffMs(idleDelayMs, this.#pollMs, this.#maxIdleBackoffMs);
+        }
+      } catch (error) {
+        this.#activeDrain = undefined;
+        if (this.#stopRequested) return;
+        waitMs = Math.min(errorDelayMs, this.#maxErrorBackoffMs);
+        errorDelayMs = nextBackoffMs(errorDelayMs, 100, this.#maxErrorBackoffMs);
+        logRuntimeLoopError("outbox-relay", error, { backoffMs: waitMs });
+      }
+      if (this.#stopRequested) return;
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, this.#pollMs);
+        const timer = setTimeout(resolve, waitMs);
+        timer.unref?.();
         this.#wake = () => {
           clearTimeout(timer);
           resolve();
@@ -904,11 +1095,13 @@ class RelayLoop implements RuntimeRelay {
     this.#wake?.();
     try {
       await this.#activeDrain;
-      this.#pump.resume();
-      const result = await this.#pump.drain();
-      if (result.status === "failed") throw result.error;
-    } finally {
-      this.#pump.requestStop();
+    } catch (error) {
+      logRuntimeLoopError("outbox-relay.stop", error);
+    }
+    try {
+      await this.drainInitial(10);
+    } catch (error) {
+      logRuntimeLoopError("outbox-relay.final-drain", error);
     }
   }
 }
@@ -1218,7 +1411,17 @@ export function createPostgresRuntimeComposition(
   const generationInteractions = new GenerationInteractionBroker();
   return {
     async openPool() {
-      const pool = new Pool({ connectionString: config.databaseUrl, max: config.databasePoolSize });
+      const pool = new Pool({
+        connectionString: config.databaseUrl,
+        max: config.databasePoolSize,
+        connectionTimeoutMillis: 10_000,
+        idleTimeoutMillis: 30_000,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 10_000,
+      });
+      pool.on("error", (error) => {
+        logRuntimeLoopError("postgres-pool", error);
+      });
       return { pool, sql: createPgSqlClient(pool), close: () => pool.end() };
     },
     async migrate(resource) {
@@ -1258,10 +1461,8 @@ export function createPostgresRuntimeComposition(
       const projectContextSaveFacade = new PostgresProjectContextSaveFacade(resource.sql, { shareAcrossProjectBoards: true, legacyBoardId: config.boardId });
       const draftSaveFacade = new PostgresPrototypeDraftSaveFacade(resource.sql);
       const boardService = new BoardService(adapter);
-      const pump = new OutboxRelayProjectionPump({ port: adapter, clock: now });
-      await pump.recover(await listOutboxEventsAfter(resource.sql));
-      const initialDrain = await pump.drain();
-      if (initialDrain.status === "failed") throw initialDrain.error;
+      const relayLoop = new RelayLoop(adapter, config.relayPollMs);
+      await relayLoop.drainInitial();
       const blobStore = new PostgresA26BlobStore(resource.sql);
       const webhookSigningKey = config.webhookSigningKeyFile === undefined
         ? undefined
@@ -1380,8 +1581,9 @@ export function createPostgresRuntimeComposition(
         now,
         computeFinalRequestHash: (taskAttempt) => hash(taskAttempt),
       });
+      const agentWorkerClock = new RealWorkerClock();
       const agentWorker = new AgentLifecycleWorker(service, {
-        clock: new RealWorkerClock(),
+        clock: agentWorkerClock,
         heartbeat: facade,
         getCurrentTaskAttempt: (taskId) => facade.getCurrentTaskAttempt(taskId),
         mintLeaseToken: randomUUID,
@@ -1389,6 +1591,15 @@ export function createPostgresRuntimeComposition(
         leaseMs: config.workerLeaseMs,
         heartbeatMs: config.workerHeartbeatMs,
         idleBackoffMs: config.workerIdleBackoffMs,
+        maxBackoffMs: 5_000,
+        stopDrainTimeoutMs: 15_000,
+        onStopAbort: () => {
+          generationInteractions.close();
+          agentWorkerClock.wake();
+        },
+        onPollError: (error, backoffMs) => {
+          logRuntimeLoopError("agent-lifecycle-worker", error, { backoffMs });
+        },
       });
       const workspacePort: Parameters<typeof createWorkspaceReadHandler>[0] = {
         generationRuns: new PostgresGenerationRunStore(resource.sql),
@@ -1541,25 +1752,36 @@ export function createPostgresRuntimeComposition(
         { projectId: config.projectId, boardId },
       );
       const agentPresenceHandler = createPresenceRequestHandler({ port: adapter });
-      const canvasSummary = async (boardId: string): Promise<CanvasSummary | undefined> => {
-        const snapshot = await adapter.getLatestBoardSnapshot(boardId);
+      const canvasSummary = async (
+        boardId: string,
+        preloaded?: {
+          snapshot?: { document: BoardDocument; createdAt: ISODateTime };
+          prototypes?: readonly unknown[];
+        },
+      ): Promise<CanvasSummary | undefined> => {
+        const snapshot = preloaded?.snapshot ?? await adapter.getLatestBoardSnapshot(boardId);
         if (snapshot === undefined || snapshot.document.projectId !== config.projectId) return undefined;
         const record = await canvasStore.get(config.tenantId, config.projectId, boardId, { includeDeleted: true });
         if (record?.deletedAt !== undefined) return undefined;
         if (record === undefined && boardId !== config.boardId) return undefined;
         const prototypes = Object.values(snapshot.document.elements).filter((element) => element.type === "ui" || element.type === "diagram" || element.type === "poster" || element.type === "model3d");
-        const placements = prototypes.length === 0
-          ? []
-          : await workspacePort.readArtifactPlacementsBatch!(
-              config.projectId,
-              prototypes.map((element) => ({ artifactId: element.artifactId, revisionId: element.artifactRevisionId })),
-            );
+        let placements: Array<{ revision?: { document?: unknown; createdBy?: string } } | undefined>;
+        if (preloaded?.prototypes !== undefined && preloaded.prototypes.length === prototypes.length) {
+          placements = preloaded.prototypes as Array<{ revision?: { document?: unknown; createdBy?: string } } | undefined>;
+        } else {
+          placements = prototypes.length === 0
+            ? []
+            : await workspacePort.readArtifactPlacementsBatch!(
+                config.projectId,
+                prototypes.map((element) => ({ artifactId: element.artifactId, revisionId: element.artifactRevisionId })),
+              );
+        }
         const firstRevision = placements[0]?.revision;
         const firstDocument = firstRevision?.document as { name?: string } | undefined;
         const counts = { app: 0, web: 0, diagram: 0, poster: 0, scene: 0 };
         for (let i = 0; i < prototypes.length; i++) {
           const element = prototypes[i]!;
-          const doc = placements[i]?.revision.document as { kind?: unknown; preset?: unknown; schemaVersion?: unknown } | undefined;
+          const doc = placements[i]?.revision?.document as { kind?: unknown; preset?: unknown; schemaVersion?: unknown } | undefined;
           if (doc === undefined || (doc.schemaVersion !== undefined && doc.schemaVersion !== 1)) continue;
           if (element.type === "ui" && (doc.kind === "ui" || doc.kind === "html")) {
             if (doc.preset === "mobile") counts.app += 1;
@@ -1581,21 +1803,37 @@ export function createPostgresRuntimeComposition(
           ...(generation.generationActivity === undefined ? {} : { generationActivity: generation.generationActivity }),
         };
       };
+      const canvasSummaryFromBody = (
+        boardId: string,
+        body: Record<string, unknown>,
+      ): Promise<CanvasSummary | undefined> => {
+        const board = body["board"] as BoardDocument | undefined;
+        const prototypes = Array.isArray(body["prototypes"]) ? body["prototypes"] : undefined;
+        if (board !== undefined && typeof board === "object" && typeof board.updatedAt === "string") {
+          return canvasSummary(boardId, {
+            snapshot: { document: board, createdAt: board.updatedAt as ISODateTime },
+            ...(prototypes === undefined ? {} : { prototypes }),
+          });
+        }
+        return canvasSummary(boardId);
+      };
       const resolveBoard = async (raw: unknown) => {
         const scope = canvasBoardScope(raw, config.boardId);
         if (scope === undefined) return undefined;
         const canvas = await canvasStore.get(config.tenantId, config.projectId, scope.boardId, { includeDeleted: true });
         if (canvas?.deletedAt !== undefined || (scope.boardId !== config.boardId && canvas === undefined)) return undefined;
-        const snapshot = await adapter.getLatestBoardSnapshot(scope.boardId);
-        return snapshot?.document.projectId === config.projectId ? scope : undefined;
+        const ownerProjectId = await adapter.resolveBoardProjectId(scope.boardId);
+        return ownerProjectId === config.projectId ? scope : undefined;
       };
       const boardNotFound = () => ({ statusCode: 404, body: { rejection: { code: "workspace_not_found", message: "Canvas was not found." } } });
       const canvasCollection = (actorId: string) => createCanvasCollectionHandler({
         async list() {
           const canvases = await canvasStore.list(config.tenantId, config.projectId);
-          const legacySnapshot = await adapter.getLatestBoardSnapshot(config.boardId);
-          if (legacySnapshot !== undefined && !canvases.some((canvas) => canvas.canvasId === config.boardId)) {
-            const legacy = await canvasSummary(config.boardId);
+          const legacySnapshot = !canvases.some((canvas) => canvas.canvasId === config.boardId)
+            ? await adapter.getLatestBoardSnapshot(config.boardId)
+            : undefined;
+          if (legacySnapshot !== undefined) {
+            const legacy = await canvasSummary(config.boardId, { snapshot: legacySnapshot });
             if (legacy !== undefined && (Object.keys(legacySnapshot.document.elements).length > 0 || legacy.generationActivity !== undefined)) canvases.push(legacy);
           }
           return canvases.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.canvasId.localeCompare(right.canvasId));
@@ -1796,21 +2034,19 @@ export function createPostgresRuntimeComposition(
           const identity = requestIdentity(config, suppliedIdentity);
           if (identity === undefined) return unauthenticatedRuntimeResponse();
           const access = await projectAccess.resolve(identity);
+          if (access === undefined) return projectAccessDeniedResponse({ status: "not_found" });
           const scope = await resolveBoard(raw);
           if (scope === undefined) return boardNotFound();
-          return access === undefined
-            ? projectAccessDeniedResponse({ status: "not_found" })
-            : canvasCommentHandlerFor(scope.boardId)(raw, identity, access);
+          return canvasCommentHandlerFor(scope.boardId)(raw, identity, access);
         }
         if (isProjectPresenceRequest(raw)) {
           const identity = requestIdentity(config, suppliedIdentity);
           if (identity === undefined) return unauthenticatedRuntimeResponse();
           const access = await projectAccess.resolve(identity);
+          if (access === undefined) return projectAccessDeniedResponse({ status: "not_found" });
           const scope = await resolveBoard(raw);
           if (scope === undefined) return boardNotFound();
-          return access === undefined
-            ? projectAccessDeniedResponse({ status: "not_found" })
-            : projectPresenceHandlerFor(scope.boardId)(raw, identity, access);
+          return projectPresenceHandlerFor(scope.boardId)(raw, identity, access, signal);
         }
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
@@ -1978,7 +2214,7 @@ export function createPostgresRuntimeComposition(
               return response;
             });
             if (response.statusCode === 200 && typeof response.body === "object" && response.body !== null && "board" in response.body) {
-              const canvas = await canvasSummary(scope.boardId);
+              const canvas = await canvasSummaryFromBody(scope.boardId, response.body as Record<string, unknown>);
               if (canvas !== undefined) return { ...response, body: { ...response.body, canvas: canvasView(canvas) } };
             }
             return response;
@@ -1990,7 +2226,7 @@ export function createPostgresRuntimeComposition(
         }
         const result = requiredRuntimeResponse(await workspaceHandlerFor(authorized.identity.actorId, scope.boardId, authorized.identity)(raw, signal, onProgress, onInteraction));
         if (result.statusCode === 200 && typeof result.body === "object" && result.body !== null && "board" in result.body) {
-          const canvas = await canvasSummary(scope.boardId);
+          const canvas = await canvasSummaryFromBody(scope.boardId, result.body as Record<string, unknown>);
           if (canvas !== undefined) return { ...result, body: { ...result.body, canvas: canvasView(canvas) } };
         }
         return result;
@@ -2029,6 +2265,7 @@ export function createPostgresRuntimeComposition(
         : config.providerMode === "aerial"
           ? new AerialWorkflowImageProvider({ ...aerialOptions, model: config.imageModelId! })
           : deterministicWorkflowImageProvider;
+      const MAX_WORKFLOW_EXECUTORS = 128;
       const workflowExecutors = new Map<string, ProductWorkflowBlockExecutor>();
       const workflowEngine = new WorkflowRunEngine({
         graphReader: workflowGraphStore,
@@ -2047,8 +2284,14 @@ export function createPostgresRuntimeComposition(
             const requester: ProductRequestIdentity | undefined = membership === undefined ? undefined : {
               actorId, email: membership.email, displayName: membership.displayName, authMethod: "google",
             };
-            let executor = workflowExecutors.get(actorId);
-            if (executor === undefined) executor = new ProductWorkflowBlockExecutor(
+            const executorKey = `${actorId}\0${serviceRun ? "1" : "0"}\0${requester?.email ?? ""}\0${requester?.displayName ?? ""}`;
+            let executor = workflowExecutors.get(executorKey);
+            if (executor !== undefined) {
+              // Refresh LRU order.
+              workflowExecutors.delete(executorKey);
+              workflowExecutors.set(executorKey, executor);
+            } else {
+              executor = new ProductWorkflowBlockExecutor(
               {
                 projectId: config.projectId,
                 actorId,
@@ -2109,20 +2352,25 @@ export function createPostgresRuntimeComposition(
                 },
               },
             );
-            workflowExecutors.set(actorId, executor);
+              if (workflowExecutors.size >= MAX_WORKFLOW_EXECUTORS) {
+                const oldestKey = workflowExecutors.keys().next().value;
+                if (oldestKey !== undefined) workflowExecutors.delete(oldestKey);
+              }
+              workflowExecutors.set(executorKey, executor);
+            }
             return executor.executeBlock(input);
           },
         },
         clock: { now },
         mintEventId: randomUUID,
       });
-      const workflowWorker = new WorkflowRunWorker(workflowRunStore, workflowEngine, {
+      const workflowWorker = new ResilientWorkflowRunWorker(workflowRunStore, workflowEngine, {
         projectId: config.projectId,
         owner: `${config.workerOwner}:workflow`,
         leaseMs: config.workerLeaseMs,
         heartbeatMs: config.workerHeartbeatMs,
         idleBackoffMs: config.workerIdleBackoffMs,
-        clock: new RealWorkerClock(),
+        maxBackoffMs: 5_000,
         mintLeaseToken: randomUUID,
       });
       const workflowScheduleWorker = new WorkflowScheduleWorker({
@@ -2356,13 +2604,32 @@ export function createPostgresRuntimeComposition(
       };
       const directory = new PersonalWorkspaceDirectory(resource.sql, config, (sql, scope) =>
         ensureWorkspaceBaseline(sql, { ...config, ...scope, devAuthEnabled: false }));
+      const discoveredProjects = new Set<string>();
       const projects = new Map<string, ReturnType<typeof createProjectRuntime>>();
-      const projectWorkers = new ProjectWorkerSupervisor(async () => {
-        for (const scope of await directory.list()) projectRuntimeFor(scope);
-      });
+      const projectWorkers = new ProjectWorkerSupervisor(
+        async () => {
+          for (const scope of await directory.list()) {
+            // Only enroll newly discovered projects; already-evicted idle projects spin back up on demand.
+            if (!discoveredProjects.has(scope.projectId)) {
+              discoveredProjects.add(scope.projectId);
+              if (!projects.has(scope.projectId)) projectRuntimeFor(scope);
+            }
+          }
+        },
+        {
+          pollMs: 30_000,
+          maxActiveWorkers: 64,
+          idleEvictMs: 15 * 60_000,
+          maxBackoffMs: 5_000,
+          onEvict: (projectId) => {
+            projects.delete(projectId);
+          },
+        },
+      );
       const projectRuntimeFor = (scope: PersonalWorkspaceScope) => {
+        discoveredProjects.add(scope.projectId);
         let project = projects.get(scope.projectId);
-        if (project === undefined) {
+        if (project === undefined || !projectWorkers.has(scope.projectId)) {
           project = createProjectRuntime({
             ...config, ...scope,
             // Google owner enrollment is done once by the actor-bound home directory.
@@ -2371,6 +2638,8 @@ export function createPostgresRuntimeComposition(
           });
           projectWorkers.add(scope.projectId, project.worker);
           projects.set(scope.projectId, project);
+        } else {
+          projectWorkers.touch(scope.projectId);
         }
         return project;
       };
@@ -2427,7 +2696,7 @@ export function createPostgresRuntimeComposition(
         authStore: new PostgresGoogleAuthStore(resource.sql, config.tenantId),
         apiTokenStore: projectApiTokenStore,
         worker: new CompositeRuntimeWorker([agentWorker, projectWorkers], () => generationInteractions.close()),
-        relay: new RelayLoop(pump, config.relayPollMs),
+        relay: relayLoop,
       };
     },
     buildHttp(input) {

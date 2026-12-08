@@ -26,7 +26,7 @@ function cachedPreviewDocument(prototype: UiPrototype) {
 export const HtmlAppCanvas = memo(function HtmlAppCanvas({ prototype, focused, onInteract }: { prototype: UiPrototype; focused: boolean; onInteract(): void }) {
   const viewport = prototype.defaultViewport ?? { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 };
   const result = useMemo(() => cachedPreviewDocument(prototype), [prototype]);
-  if (result.document === undefined) return <div className="html-app-canvas" style={viewport}><p role="alert">{result.error}</p></div>;
+  if (result.document === undefined) return <div className="html-app-canvas html-app-canvas-error" style={viewport}><p className="html-app-canvas-error-message" role="alert">{result.error}</p></div>;
   return <DeviceFrame deviceFrame={prototype.deviceFrame} viewport={viewport}><HtmlAppFrame editPrototypeId={prototype.html?.purpose === "design" ? undefined : prototype.id} className="html-app-canvas nodrag nopan nowheel" style={viewport} document={result.document} title={`${prototype.title} App`} tabIndex={focused ? 0 : -1}>
     {focused ? null : <button type="button" className="html-app-activate" aria-label={`Interact with ${prototype.title}`} onClick={onInteract}><span>Interact with App</span></button>}
   </HtmlAppFrame></DeviceFrame>;

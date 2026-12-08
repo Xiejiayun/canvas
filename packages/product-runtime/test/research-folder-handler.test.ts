@@ -85,3 +85,57 @@ test("Folder aggregation is not attempted when a later independent File fails", 
   assert.deepEqual(context.files, ["a.md", "b.txt"]);
   assert.equal(context.folderWrite, undefined);
 });
+
+test("Folder ingestion validates all files upfront before writing any source", async () => {
+  // Invalid UTF-8 in file #2 must not write file #1.
+  const invalidUtf8 = setup();
+  const utf8Res = await invalidUtf8.handler({
+    method: "POST",
+    path: "/api/projects/project-1/research-folders",
+    body: {
+      name: "Docs",
+      idempotencyKey: "folder-utf8",
+      files: [
+        { fileName: "good.md", mediaType: "text/markdown", contentBase64: "YQ==" },
+        { fileName: "bad.txt", mediaType: "text/plain", contentBase64: Buffer.from([0xff, 0xfe]).toString("base64") },
+      ],
+    },
+  });
+  assert.equal(utf8Res.statusCode, 400);
+  assert.deepEqual(invalidUtf8.files, [], "must not write file #1 when file #2 has invalid UTF-8");
+  assert.equal(invalidUtf8.folderWrite, undefined);
+
+  // Unsupported mediaType in file #2 must not write file #1.
+  const badMedia = setup();
+  const mediaRes = await badMedia.handler({
+    method: "POST",
+    path: "/api/projects/project-1/research-folders",
+    body: {
+      name: "Docs",
+      idempotencyKey: "folder-media",
+      files: [
+        { fileName: "good.md", mediaType: "text/markdown", contentBase64: "YQ==" },
+        { fileName: "archive.zip", mediaType: "application/zip", contentBase64: "YQ==" },
+      ],
+    },
+  });
+  assert.equal(mediaRes.statusCode, 422);
+  assert.deepEqual(badMedia.files, [], "must not write file #1 when file #2 has unsupported mediaType");
+
+  // Duplicate filenames within the folder must not write file #1.
+  const duplicate = setup();
+  const dupRes = await duplicate.handler({
+    method: "POST",
+    path: "/api/projects/project-1/research-folders",
+    body: {
+      name: "Docs",
+      idempotencyKey: "folder-dup",
+      files: [
+        { fileName: "notes.md", mediaType: "text/markdown", contentBase64: "YQ==" },
+        { fileName: "Notes.md", mediaType: "text/markdown", contentBase64: "Yg==" },
+      ],
+    },
+  });
+  assert.equal(dupRes.statusCode, 400);
+  assert.deepEqual(duplicate.files, [], "must not write file #1 when file #2 duplicates fileName");
+});

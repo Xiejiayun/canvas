@@ -1,6 +1,6 @@
 import { NativeArtifactCard } from "./NativeArtifactPreview";
 import { diagramEdgeAnchors as diagramAnchors, resolveUiPresentation, type UiExperience } from "@societas/prototype-artifacts/light";
-import { BlockTitle as MobileTitle, Button as MobileButton, Card as MobileCard, Chip as MobileChip, KonstaProvider } from "konsta/react";
+import { LegacyMobileProvider, LegacyMobileWidget } from "./LegacyMobileKonsta";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type Dispatch, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesState, useReactFlow, useStore, useStoreApi, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
 import { Bot, Bookmark, ChevronDown, ChevronRight, CircleAlert, ImageIcon, MessageSquareText, MousePointer2 } from "lucide-react";
@@ -142,10 +142,10 @@ function UiNodeViewComponent({ node, prototypeId, pageId, root, mobile, selected
   const controlStyle: CSSProperties | undefined = inputStyle === undefined ? undefined : { background: inputStyle.background, color: inputStyle.color, borderColor: inputStyle.borderColor, borderRadius: inputStyle.radius, fontSize: inputStyle.fontSize, fontFamily: inputStyle.fontFamily, fontWeight: inputStyle.fontWeight, lineHeight: inputStyle.lineHeight };
   const content = node.kind === "image" ? <span className="image-placeholder" role="img" aria-label={`Image placeholder: ${node.alt ?? node.label}`}><ImageIcon aria-hidden="true" /><small>Image placeholder · {node.alt ?? node.label}</small></span>
     : node.controlType === "input" ? <label className="canvas-input-preview"><span>{node.inputLabel ?? node.label}{node.required ? " *" : ""}</span>{node.inputType === "select" ? <select style={controlStyle} aria-label={node.inputLabel ?? node.label} tabIndex={-1} value={experience?.initialState?.[node.fieldName ?? node.id] ?? node.options?.[0]?.value ?? ""} onChange={() => undefined}>{node.options?.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select> : <input style={controlStyle} aria-label={node.inputLabel ?? node.label} placeholder={node.text ?? node.label} value={experience?.initialState?.[node.fieldName ?? node.id] ?? ""} type={node.inputType ?? "text"} readOnly tabIndex={-1} />}{node.helpText === undefined ? null : <small>{node.helpText}</small>}</label>
-    : node.kind === "container" ? legacyMobile && root !== true ? <MobileCard className="mobile-card" contentWrap={false} /> : null
-      : legacyMobile && node.kind === "component" ? <MobileButton component="div" className="mobile-button" largeIos>{text}</MobileButton>
-        : mobile && node.kind === "icon" ? <MobileChip className="mobile-chip">{text}</MobileChip>
-          : mobile && node.kind === "text" && (node.fontSize ?? 0) >= 20 ? <MobileTitle className="mobile-title">{text}</MobileTitle>
+    : node.kind === "container" ? legacyMobile && root !== true ? <LegacyMobileWidget variant="card" /> : null
+      : legacyMobile && node.kind === "component" ? <LegacyMobileWidget variant="button">{text}</LegacyMobileWidget>
+        : mobile && node.kind === "icon" ? <LegacyMobileWidget variant="chip">{text}</LegacyMobileWidget>
+          : mobile && node.kind === "text" && (node.fontSize ?? 0) >= 20 ? <LegacyMobileWidget variant="title">{text}</LegacyMobileWidget>
             : text;
   return <div className={`ui-node nodrag ${node.kind}${legacyMobile ? " mobile-library" : ""}${node.controlType === "input" ? " input-control" : ""}${root === true ? " root-container" : ""}${selected ? " selected" : ""}${node.locked === true ? " locked" : ""}`} style={nodeStyle(node, preview, experience)} data-render-object={node.id} data-control-type={node.controlType} onPointerDown={(event) => onPointerDown(event, node)}>
     {content}
@@ -392,7 +392,7 @@ function PrototypeNodeComponent({ data, selected }: NodeProps<PrototypeFlowNode>
   return <article className={`prototype-frame ${prototype.kind} ${prototype.status}${selected ? " selected" : ""}${focused ? " focused" : ""}`} data-prototype={prototype.id} onDoubleClick={(event) => { event.stopPropagation(); dispatch({ type: "focusPrototype", prototypeId: prototype.id }); }}>
     {presenceSelections.length === 0 ? null : <div className="remote-selection-stack" aria-label={`${presenceSelections.length} collaborators selecting this surface`}>{presenceSelections.slice(0, 3).map((presence) => <span key={presence.actorId} style={{ "--presence-color": presence.color } as CSSProperties} title={`${presence.displayName} selected ${presence.nodeCount === 0 ? "this surface" : `${presence.nodeCount} object${presence.nodeCount === 1 ? "" : "s"}`}`}>{presence.displayName.slice(0, 1).toUpperCase()}</span>)}</div>}
     <header className="prototype-chrome" title="Drag boundary"><div><strong>{prototype.title}</strong>{showGenerationState ? null : <span>{prototype.kind} · v{prototype.version}{prototype.variantModelRoute === undefined ? "" : ` · ${prototype.variantModelRoute.displayName}`}</span>}</div>{!showGenerationState && (prototype.kind === "mobile" || prototype.kind === "web") && prototype.html?.purpose === "design" ? <HtmlDesignPagePicker html={prototype.html} selected={prototype.activePageId} onChange={(pageId) => { dispatch({ type: "setActivePage", prototypeId: prototype.id, pageId }); dispatch({ type: "focusPrototype", prototypeId: prototype.id }); }} /> : null}{!showGenerationState && (prototype.kind === "mobile" || prototype.kind === "web") ? <DeviceFramePicker compact value={prototype.deviceFrame} disabled={readOnly || prototype.locked} onChange={(deviceFrame) => dispatch({ type: "setDeviceFrame", prototypeId: prototype.id, deviceFrame })} /> : null}<div className="prototype-status"><span>{prototype.status === "generating" ? "Creating" : prototype.status === "failed" && prototype.retainedSubmissionId === prototype.id ? "unconfirmed" : prototype.status}</span>{prototype.variantBranchId === undefined ? null : <span>Variant</span>}{prototype.locked ? <span>Locked</span> : null}</div></header>
-    {prototype.kind === "poster" || prototype.kind === "scene" || prototype.kind === "unsupported" ? <NativeArtifactCard prototype={prototype} onOpen={handleOpenNative} /> : showGenerationState ? <BlankView prototype={prototype} /> : prototype.kind === "mobile" || prototype.kind === "web" ? (prototype.html !== undefined ? <HtmlAppCanvas prototype={prototype} focused={focused || readOnly} onInteract={handleHtmlInteract} /> : prototype.kind === "mobile" ? <KonstaProvider theme="ios"><div className={`prototype-pages${focused ? " interactive" : ""}${prototype.deviceFrame ? " device-framed-pages" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div></KonstaProvider> : <div className={`prototype-pages${focused ? " interactive" : ""}${prototype.deviceFrame ? " device-framed-pages" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div>) : prototype.kind === "diagram" ? <DiagramView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} /> : <BlankView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />}
+    {prototype.kind === "poster" || prototype.kind === "scene" || prototype.kind === "unsupported" ? <NativeArtifactCard prototype={prototype} onOpen={handleOpenNative} /> : showGenerationState ? <BlankView prototype={prototype} /> : prototype.kind === "mobile" || prototype.kind === "web" ? (prototype.html !== undefined ? <HtmlAppCanvas prototype={prototype} focused={focused || readOnly} onInteract={handleHtmlInteract} /> : prototype.kind === "mobile" ? <LegacyMobileProvider><div className={`prototype-pages${focused ? " interactive" : ""}${prototype.deviceFrame ? " device-framed-pages" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div></LegacyMobileProvider> : <div className={`prototype-pages${focused ? " interactive" : ""}${prototype.deviceFrame ? " device-framed-pages" : ""}`}>{prototype.pages.map((page) => <UiPageView key={page.id} page={page} prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />)}</div>) : prototype.kind === "diagram" ? <DiagramView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} /> : <BlankView prototype={prototype} focused={focused} selectedNodeIds={selectedNodeIds} nodePreview={nodePreview} readOnly={readOnly} startNodeDrag={startNodeDrag} dispatch={dispatch} />}
   </article>;
 }
 
@@ -528,27 +528,37 @@ export const InfiniteCanvas = memo(function InfiniteCanvas({ onOpenNative, onDro
     () => presence.length === 0 ? EMPTY_PRESENCE_MEMBERS : presence.filter((member) => member.actorId !== selfActorId),
     [presence, selfActorId],
   );
-  const presenceSelectionsByPrototype = useMemo<ReadonlyMap<string, PresenceSelectionVisual[]>>(() => {
-    if (collaborators.length === 0) return EMPTY_PRESENCE_MAP;
-    const grouped = new Map<string, PresenceSelectionVisual[]>();
+  const selectionSignature = useMemo(() => {
+    if (collaborators.length === 0) return "";
+    const parts: string[] = [];
     for (let i = 0; i < collaborators.length; i += 1) {
       const member = collaborators[i]!;
       const prototypeId = member.selection.prototypeId;
       if (prototypeId === undefined) continue;
+      parts.push(`${prototypeId}\u0000${member.actorId}\u0000${member.displayName}\u0000${member.selection.nodeIds.length}`);
+    }
+    return parts.join("\u0001");
+  }, [collaborators]);
+  const presenceSelectionsByPrototype = useMemo<ReadonlyMap<string, PresenceSelectionVisual[]>>(() => {
+    if (selectionSignature === "") return EMPTY_PRESENCE_MAP;
+    const grouped = new Map<string, PresenceSelectionVisual[]>();
+    for (const entry of selectionSignature.split("\u0001")) {
+      const [prototypeId, actorId, displayName, nodeCountRaw] = entry.split("\u0000");
+      if (prototypeId === undefined || actorId === undefined || displayName === undefined) continue;
       let bucket = grouped.get(prototypeId);
       if (bucket === undefined) {
         bucket = [];
         grouped.set(prototypeId, bucket);
       }
       bucket.push({
-        actorId: member.actorId,
-        displayName: member.displayName,
-        color: presenceColor(member.actorId),
-        nodeCount: member.selection.nodeIds.length,
+        actorId,
+        displayName,
+        color: presenceColor(actorId),
+        nodeCount: Number(nodeCountRaw ?? "0"),
       });
     }
     return grouped.size === 0 ? EMPTY_PRESENCE_MAP : grouped;
-  }, [collaborators]);
+  }, [selectionSignature]);
   const baseNodes = useMemo<Array<FrameFlowNode | PrototypeFlowNode>>(() => {
     const frameById = new Map(state.frames.map((frame) => [frame.id, frame]));
     const frameNodes: FrameFlowNode[] = state.frames.map((frame) => ({

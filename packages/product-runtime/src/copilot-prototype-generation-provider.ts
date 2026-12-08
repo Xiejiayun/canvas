@@ -707,6 +707,9 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           if (task.kind === "review" && successfulReviews === 0) return fail("This review TODO needs a successful artifact validation or completed reviewer result.");
           if (task.kind === "review" && qualityReview !== undefined) {
             try {
+              if (inspectedCandidatePath === undefined) {
+                throw new Error("Run inspect_canvas_app on the candidate before completing the review task.");
+              }
               const candidate = await readWorkspaceArtifact(context.directory, inspectedCandidatePath, input);
               if (candidate.kind !== "html") return fail("Visual review requires an HTML App.");
               qualityReview.assertReviewed(candidate);

@@ -147,3 +147,78 @@ test("Project presence expires abandoned sessions and leave is source-preserving
   assert.equal(snapshot.members.length, 0);
   assert.equal(snapshot.revision, 4);
 });
+
+test("Project presence decodes project:<uuid> paths for both encoded %3A and raw colon forms", async () => {
+  const projectId = "project:11111111-2222-3333-4444-555555555555";
+  const boardId = "board:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const coordinator = new ProjectPresenceCoordinator();
+  const handler = createProjectPresenceHandler(coordinator, { projectId, boardId });
+  const personalAccess: ProjectAccess = { ...access(owner, "owner"), projectId };
+
+  for (const segment of [encodeURIComponent(projectId), projectId]) {
+    const upserted = await handler({
+      method: "POST",
+      path: `/api/projects/${segment}/presence/sessions`,
+      body: {
+        boardId,
+        sessionId: `session-${segment}`,
+        sequence: 1,
+        activity: "active",
+        cursor: { x: 42, y: 24 },
+        selection: { prototypeId: "proto-1", nodeIds: ["n1"] },
+        viewport: { x: 0, y: 0, zoom: 1 },
+      },
+    }, owner, personalAccess);
+    assert.equal(upserted.statusCode, 200);
+
+    const listed = await handler({
+      method: "GET",
+      path: `/api/projects/${segment}/presence?boardId=${encodeURIComponent(boardId)}`,
+    }, owner, personalAccess);
+    assert.equal(listed.statusCode, 200);
+    assert.equal((listed.body as { presence: { members: unknown[] } }).presence.members.length, 1);
+
+    const left = await handler({
+      method: "POST",
+      path: `/api/projects/${segment}/presence/sessions/${encodeURIComponent(`session-${segment}`)}/leave`,
+      body: { sequence: 2 },
+    }, owner, personalAccess);
+    assert.equal(left.statusCode, 200);
+    assert.equal((left.body as { presence: { left: boolean } }).presence.left, true);
+  }
+});
+
+test("Project presence scopes revisions and listeners per board and cleans up on AbortSignal", async () => {
+  const coordinator = new ProjectPresenceCoordinator();
+  const boardOneHandler = createProjectPresenceHandler(coordinator, { projectId: "project-1", boardId: "board-1" });
+  const boardTwoHandler = createProjectPresenceHandler(coordinator, { projectId: "project-1", boardId: "board-2" });
+
+  let boardOneSettled = false;
+  const controller = new AbortController();
+  const waitingBoardOne = boardOneHandler(
+    { method: "GET", path: "/api/projects/project-1/presence?boardId=board-1&after=0&waitMs=5000" },
+    owner,
+    access(owner, "owner"),
+    controller.signal,
+  ).then((response) => {
+    boardOneSettled = true;
+    return response;
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  const boardTwoUpdate = await boardTwoHandler(
+    update("session-b2", 1, { boardId: "board-2" }),
+    viewer,
+    access(viewer, "viewer"),
+  );
+  assert.equal(boardTwoUpdate.statusCode, 200);
+  assert.equal((boardTwoUpdate.body as { presence: { revision: number } }).presence.revision, 1);
+
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(boardOneSettled, false, "updates on board-2 must not wake listeners on board-1");
+
+  controller.abort();
+  const abortedResponse = await waitingBoardOne;
+  assert.equal(abortedResponse.statusCode, 200);
+  assert.equal((abortedResponse.body as { presence: { revision: number } }).presence.revision, 0);
+});

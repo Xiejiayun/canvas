@@ -318,3 +318,68 @@ test("constructor and initial snapshot reject unsafe execution configuration", (
   }), /maxParallelism/);
   assert.throws(() => createInitialAgentRunObservation({ ...run, status: "running" }), /must be planned/);
 });
+
+test("post-execution output validation errors durably transition affected nodes and run to failed", async () => {
+  const store = new MemoryStore(plan());
+  const executor: AgentNodeExecutor = {
+    async execute(context) {
+      const result = resultFor(context);
+      if (context.node.nodeId === "planner") {
+        // Trigger post-execution validation failure (unknown resolved finding id).
+        return { ...result, resolvedFindingIds: ["finding-does-not-exist"] };
+      }
+      return result;
+    },
+  };
+
+  const final = await orchestrator(store, executor).run("project-1", "run-1");
+  assert.equal(final.observation.status, "failed");
+  assert.equal(store.record.observation.status, "failed");
+  const planner = final.observation.nodeObservations.find((node) => node.nodeId === "planner")!;
+  assert.equal(planner.status, "failed");
+  assert.match(planner.progress.message, /^output_validation_failed:/);
+  assert.equal(
+    final.observation.nodeObservations.some((node) => node.status === "running"),
+    false,
+    "no node may remain stuck in running after validation failure",
+  );
+  assert.equal(
+    final.observation.nodeObservations.find((node) => node.nodeId === "strategist")?.status,
+    "cancelled",
+  );
+});
+
+test("malformed manifest output failing contract validation durably fails the run instead of leaving nodes running", async () => {
+  const store = new MemoryStore(plan());
+  const executor: AgentNodeExecutor = {
+    async execute(context) {
+      const result = resultFor(context);
+      if (context.node.nodeId === "planner") {
+        // Invalid contentHash violates validateAgentRunObservation manifest validation.
+        return {
+          ...result,
+          intermediateArtifacts: [{
+            artifactRef: `artifact-${context.attemptId}`,
+            nodeId: context.node.nodeId,
+            attemptId: context.attemptId,
+            kind: "agent-output",
+            contentHash: "not-a-sha256-digest",
+            createdAt: NOW,
+          }],
+        };
+      }
+      return result;
+    },
+  };
+
+  const final = await orchestrator(store, executor).run("project-1", "run-1");
+  assert.equal(final.observation.status, "failed");
+  assert.equal(store.record.observation.status, "failed");
+  const planner = final.observation.nodeObservations.find((node) => node.nodeId === "planner")!;
+  assert.equal(planner.status, "failed");
+  assert.match(planner.progress.message, /^output_validation_failed:/);
+  assert.equal(
+    final.observation.nodeObservations.some((node) => node.status === "running"),
+    false,
+  );
+});

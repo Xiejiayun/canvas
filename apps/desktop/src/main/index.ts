@@ -153,7 +153,7 @@ function createWindow(): BrowserWindow {
     minWidth: 1040,
     minHeight: 680,
     show: false,
-    backgroundColor: "#f7f8fa",
+    backgroundColor: "#ffffff",
     autoHideMenuBar: true,
     title: "Canvas",
     icon: applicationIcon,

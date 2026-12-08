@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
-import { HtmlAppEditingContext, type HtmlAppContentState, type HtmlAppEditFrame, type HtmlAppSource } from "./html-app-editing";
+import { HtmlAppEditingActionsContext, HtmlAppEditingContentContext, HtmlAppEditingContext, type HtmlAppContentState, type HtmlAppEditFrame, type HtmlAppSource } from "./html-app-editing";
 
 /** Connect the content controls to the App already running on the canvas. */
 export function HtmlAppEditingProvider({ prototypeId, children }: { prototypeId?: string; children: ReactNode }) {
@@ -30,6 +30,12 @@ export function HtmlAppEditingProvider({ prototypeId, children }: { prototypeId?
     const frame = frames.current.get(prototypeId);
     if (frame !== undefined && draftFrames.current.get(prototypeId) === frame) frame.preserveSource(source);
   }, [prototypeId]);
-  const value = useMemo(() => ({ prototypeId, content: prototypeId === undefined ? undefined : received[prototypeId], register, receive, send, preserveSource }), [prototypeId, received, register, receive, send, preserveSource]);
-  return <HtmlAppEditingContext.Provider value={value}>{children}</HtmlAppEditingContext.Provider>;
+  const actions = useMemo(() => ({ prototypeId, register, receive, send, preserveSource }), [prototypeId, register, receive, send, preserveSource]);
+  const content = prototypeId === undefined ? undefined : received[prototypeId];
+  const combined = useMemo(() => ({ ...actions, content }), [actions, content]);
+  return <HtmlAppEditingActionsContext.Provider value={actions}>
+    <HtmlAppEditingContentContext.Provider value={content}>
+      <HtmlAppEditingContext.Provider value={combined}>{children}</HtmlAppEditingContext.Provider>
+    </HtmlAppEditingContentContext.Provider>
+  </HtmlAppEditingActionsContext.Provider>;
 }

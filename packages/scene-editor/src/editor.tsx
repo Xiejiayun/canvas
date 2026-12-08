@@ -29,8 +29,8 @@ import { ExportReport } from './export-report.js';
 const cameraLabels: Record<CameraMode, string> = { perspective: '透视', top: '顶视', front: '前视', right: '右视' };
 
 const safe = (session: SceneSession, action: () => unknown): void => { try { const result = action(); if (result instanceof Promise) void result.catch(error => session.report(error)); } catch (error) { session.report(error); } };
-function Button({ title, children, onClick, disabled = false, active = false }: { title: string; children: ReactNode; onClick: () => void; disabled?: boolean; active?: boolean }) {
-  return <button type="button" title={title} aria-label={title} disabled={disabled} aria-pressed={active} className={`tool ${active ? 'active' : ''}`} onClick={onClick}>{children}</button>;
+function Button({ title, children, onClick, disabled = false, active = false, ariaExpanded }: { title: string; children: ReactNode; onClick: () => void; disabled?: boolean; active?: boolean; ariaExpanded?: boolean }) {
+  return <button type="button" title={title} aria-label={title} disabled={disabled} aria-pressed={ariaExpanded !== undefined ? undefined : active} aria-expanded={ariaExpanded} className={`tool ${active ? 'active' : ''}`} onClick={onClick}>{children}</button>;
 }
 function Colour({ label, value, onCommit, disabled = false }: { label: string; value: string; onCommit(value: string): void; disabled?: boolean }) {
   const [colour, setColour] = useState(value); useEffect(() => setColour(value), [value]);
@@ -107,18 +107,82 @@ export function SceneEditor({ session, markers, viewportReady, comment, exportFi
   const [formEpoch, setFormEpoch] = useState(0);
   const exampleRequest = useRef(0);
   const [exportResult, setExportResult] = useState<{ report: MeshExportReport; session: SceneSession; revision: number; contextRevision: number } | null>(null);
-  const exportControl = useRef<HTMLDivElement>(null);
+  const exportControl = useRef<HTMLDivElement>(null), addControl = useRef<HTMLDivElement>(null);
+  const adoptDialog = useRef<HTMLDialogElement>(null), adoptTrigger = useRef<HTMLButtonElement>(null);
+  const glbSceneDialog = useRef<HTMLDialogElement>(null), glbSceneInput = useRef<HTMLInputElement>(null);
+  const [adoptConfirmOpen, setAdoptConfirmOpen] = useState(false);
+  const [pendingGlbImport, setPendingGlbImport] = useState<{ file: File; error: unknown } | null>(null);
+  const [glbSceneIndex, setGlbSceneIndex] = useState('0');
+  const [glbSceneError, setGlbSceneError] = useState('');
   const exportDocument = async (format: string) => {
     setExportMenu(false); setExportResult(null);
     const report = await exportFile(format);
     if (report) setExportResult({ report, session, revision: state.revision, contextRevision: state.contextRevision });
   };
+  useEffect(() => {
+    const dialog = adoptDialog.current;
+    if (!dialog) return;
+    if (adoptConfirmOpen) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+      adoptTrigger.current?.focus();
+    }
+  }, [adoptConfirmOpen]);
+  useEffect(() => {
+    const dialog = glbSceneDialog.current;
+    if (!dialog) return;
+    if (pendingGlbImport) {
+      setGlbSceneIndex('0');
+      setGlbSceneError('');
+      if (!dialog.open) dialog.showModal();
+      glbSceneInput.current?.focus();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [pendingGlbImport]);
+  useEffect(() => {
+    if (!addMenu && !exportMenu) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (addMenu && addControl.current && !addControl.current.contains(target)) setAddMenu(false);
+      if (exportMenu && exportControl.current && !exportControl.current.contains(target)) setExportMenu(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key !== 'Escape') return;
+      if (addMenu) { event.preventDefault(); event.stopPropagation(); setAddMenu(false); addControl.current?.querySelector<HTMLButtonElement>('button')?.focus(); }
+      else if (exportMenu) { event.preventDefault(); event.stopPropagation(); setExportMenu(false); exportControl.current?.querySelector<HTMLButtonElement>('button')?.focus(); }
+    };
+    const doc = session.host.eventRoot()?.ownerDocument ?? globalThis.document;
+    doc.addEventListener('pointerdown', onPointerDown, true);
+    doc.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      doc.removeEventListener('pointerdown', onPointerDown, true);
+      doc.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [addMenu, exportMenu, session]);
+  useEffect(() => { if (!state.remote && adoptConfirmOpen) setAdoptConfirmOpen(false); }, [state.remote, adoptConfirmOpen]);
   const [snapping, setSnapping] = useState(DEFAULT_SNAP_SETTINGS);
   const measureToggle = useRef<HTMLButtonElement>(null);
   const closeMeasurement = () => { setMeasureOpen(false); measureToggle.current?.focus(); };
   const [drawViewport, setDrawViewport] = useState<SceneViewport | null>(null);
   const [compact, setCompact] = useState(false);
   const [compactPanel, setCompactPanel] = useState<'objects' | 'properties' | null>(null);
+  const [viewActionsBottom, setViewActionsBottom] = useState(126);
+  const viewActionsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = viewActionsRef.current;
+    if (!el) return;
+    const update = () => {
+      const top = el.offsetTop;
+      const height = el.offsetHeight;
+      if (height > 0) setViewActionsBottom(top + height + 8);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [state.thumbnail, state.compare, presentation, compact]);
   const objectsPanel = useRef<HTMLElement>(null), propertiesPanel = useRef<HTMLElement>(null);
   const objectsToggle = useRef<HTMLButtonElement>(null), propertiesToggle = useRef<HTMLButtonElement>(null);
   const showLeft = !presentation && (compact ? compactPanel === 'objects' : leftOpen);
@@ -145,7 +209,7 @@ export function SceneEditor({ session, markers, viewportReady, comment, exportFi
   const togglePresentation = () => {
     if (!viewport.current) return;
     viewport.current.setPresentation(!presentation);
-    setPresentation(!presentation); setCompactPanel(null); setMeasureOpen(false); setAddMenu(false);
+    setPresentation(!presentation); setCompactPanel(null); setMeasureOpen(false); setAddMenu(false); setExportMenu(false);
   };
   const loadLivingRoom = () => run(async () => {
     const request = ++exampleRequest.current;
@@ -219,30 +283,60 @@ export function SceneEditor({ session, markers, viewportReady, comment, exportFi
     if (viewport.current) { viewport.current.setLightingMode(mode); setLightingMode(mode); }
   })}>{Object.entries(VIEW_LIGHTING_LABELS).map(([mode, name]) => <option key={mode} value={mode}>{name}</option>)}</select>;
   return <div className={`scene-editor ${state.thumbnail ? 'thumbnail' : ''} ${state.compare ? 'compare' : ''}`} data-testid="scene-editor" data-presentation={presentation} data-lighting-mode={lightingMode} data-camera-mode={cameraMode} data-compact-panel={compact ? compactPanel ?? undefined : undefined} data-version={state.baseRevisionId} data-dirty={state.dirty}>
-    {!state.thumbnail && !state.compare && <header className="toolbar"><div className="scene-brand"><Box size={20}/><strong>Scene</strong><span>{state.document.version === 10 ? '空间原型' : state.document.version === 9 ? '机构原型' : state.document.version === 8 ? '装配原型' : state.document.version === 7 ? '组件原型' : state.document.version === 6 ? '布尔原型' : state.document.version === 5 ? '约束原型' : state.document.version === 4 ? '旋转原型' : state.document.version === 3 ? '轮廓原型' : state.document.version === 2 ? '参数原型' : '3D 场景设计'}</span></div><div className="toolbar-tools"><div className="menu-wrap"><button className="insert-button" onClick={() => setAddMenu(!addMenu)} disabled={disabled}><Plus size={15}/>添加<ChevronDown size={12}/></button>{addMenu && <div className="menu">{(['box', 'sphere', 'cylinder', 'plane', 'group', 'light'] as const).map(kind => <button key={kind} onClick={() => add(kind)}>{({ box: '立方体', sphere: '球体', cylinder: '圆柱 / 圆锥', plane: '平面', group: '空分组', light: '点光源' })[kind]}</button>)}</div>}</div><span className="divider"/><Button title="移动 W" active={tool === 'translate'} disabled={disabled} onClick={() => setTool('translate')}><Move size={17}/></Button><Button title="旋转 E" active={tool === 'rotate'} disabled={disabled} onClick={() => setTool('rotate')}><Rotate3D size={17}/></Button><Button title="缩放 R" active={tool === 'scale'} disabled={disabled} onClick={() => setTool('scale')}><Scaling size={17}/></Button><span className="divider"/><Button title="撤销 Ctrl+Z" disabled={disabled || !state.undoCount} onClick={() => run(() => session.undo())}><Undo2 size={17}/></Button><Button title="重做 Ctrl+Shift+Z" disabled={disabled || !state.redoCount} onClick={() => run(() => session.redo())}><Redo2 size={17}/></Button><Button title="聚焦选中 F" onClick={() => viewport.current?.focus()}><Focus size={17}/></Button></div><div className="toolbar-right"><Button title="导入 GLB 或原生 ZIP" disabled={disabled} onClick={() => fileInput.current?.click()}><Upload size={16}/></Button><div className="menu-wrap" ref={exportControl}><Button title="导出当前内容" onClick={() => setExportMenu(!exportMenu)}><Download size={16}/></Button>{exportMenu && <div className="menu right"><button onClick={() => run(() => exportDocument('png'))}>PNG · 当前视角</button><button disabled={!!state.compatibilityError} onClick={() => run(() => exportDocument('scene'))}>原生 ZIP · 完整场景</button><button onClick={() => run(() => exportDocument('glb'))}>GLB · 仅几何与材质</button><button disabled={!!state.compatibilityError} onClick={() => run(() => exportDocument('stl'))}>二进制 STL · 毫米 / Z 向上</button></div>}</div>{showSaveAction !== false && <button className="save-button" disabled={writeDisabled || exampleLoading || session.hasPendingForms || !state.dirty && state.baseRevisionId !== null} onClick={() => run(() => session.save())}><Save size={14}/>{state.saving ? '保存中' : '保存'}</button>}</div></header>}
+    {!state.thumbnail && !state.compare && <header className="toolbar"><div className="scene-brand"><Box size={20}/><strong>Scene</strong><span>{state.document.version === 10 ? '空间原型' : state.document.version === 9 ? '机构原型' : state.document.version === 8 ? '装配原型' : state.document.version === 7 ? '组件原型' : state.document.version === 6 ? '布尔原型' : state.document.version === 5 ? '约束原型' : state.document.version === 4 ? '旋转原型' : state.document.version === 3 ? '轮廓原型' : state.document.version === 2 ? '参数原型' : '3D 场景设计'}</span></div><div className="toolbar-tools"><div className="menu-wrap" ref={addControl}><button type="button" className="insert-button" aria-expanded={addMenu} onClick={() => { setExportMenu(false); setAddMenu(open => !open); }} disabled={disabled}><Plus size={15}/>添加<ChevronDown size={12}/></button>{addMenu && <div className="menu">{(['box', 'sphere', 'cylinder', 'plane', 'group', 'light'] as const).map(kind => <button type="button" key={kind} onClick={() => add(kind)}>{({ box: '立方体', sphere: '球体', cylinder: '圆柱 / 圆锥', plane: '平面', group: '空分组', light: '点光源' })[kind]}</button>)}</div>}</div><span className="divider"/><Button title="移动 W" active={tool === 'translate'} disabled={disabled} onClick={() => setTool('translate')}><Move size={17}/></Button><Button title="旋转 E" active={tool === 'rotate'} disabled={disabled} onClick={() => setTool('rotate')}><Rotate3D size={17}/></Button><Button title="缩放 R" active={tool === 'scale'} disabled={disabled} onClick={() => setTool('scale')}><Scaling size={17}/></Button><span className="divider"/><Button title="撤销 Ctrl+Z" disabled={disabled || !state.undoCount} onClick={() => run(() => session.undo())}><Undo2 size={17}/></Button><Button title="重做 Ctrl+Shift+Z" disabled={disabled || !state.redoCount} onClick={() => run(() => session.redo())}><Redo2 size={17}/></Button><Button title="聚焦选中 F" onClick={() => viewport.current?.focus()}><Focus size={17}/></Button></div><div className="toolbar-right"><Button title="导入 GLB 或原生 ZIP" disabled={disabled} onClick={() => fileInput.current?.click()}><Upload size={16}/></Button><div className="menu-wrap" ref={exportControl}><Button title="导出当前内容" active={exportMenu} ariaExpanded={exportMenu} onClick={() => { setAddMenu(false); setExportMenu(open => !open); }}><Download size={16}/></Button>{exportMenu && <div className="menu right"><button type="button" onClick={() => run(() => exportDocument('png'))}>PNG · 当前视角</button><button type="button" disabled={!!state.compatibilityError} onClick={() => run(() => exportDocument('scene'))}>原生 ZIP · 完整场景</button><button type="button" onClick={() => run(() => exportDocument('glb'))}>GLB · 仅几何与材质</button><button type="button" disabled={!!state.compatibilityError} onClick={() => run(() => exportDocument('stl'))}>二进制 STL · 毫米 / Z 向上</button></div>}</div>{showSaveAction !== false && <button type="button" className="save-button" disabled={writeDisabled || exampleLoading || session.hasPendingForms || !state.dirty && state.baseRevisionId !== null} onClick={() => run(() => session.save())}><Save size={14}/>{state.saving ? '保存中' : '保存'}</button>}</div></header>}
     {!state.thumbnail && !state.compare && state.document.version < 10 && !state.readOnly && <div className="notice"><span>启用参数、草图、布尔运算、组件和装配工具。</span><button disabled={disabled} onClick={() => run(() => session.upgradeToLatest())}>启用完整建模</button></div>}
     {state.compatibilityError && <div role="status" className="notice warning">{state.compatibilityError}</div>}
     {state.readOnly && session.hasPendingForms && <div role="status" className="notice warning"><span>场景已变为只读，未应用的表单修改仍保留。</span><button onClick={() => setFormEpoch(value => value + 1)}>放弃表单修改</button></div>}
     {exportResult?.session === session && exportResult.revision === state.revision && exportResult.contextRevision === state.contextRevision && <ExportReport report={exportResult.report} close={() => { setExportResult(null); exportControl.current?.querySelector<HTMLButtonElement>('button')?.focus(); }}/>}
     {state.draft && <div className="notice"><span>发现此浏览器的未保存草稿（基于 V{state.draft.baseRevisionId}）</span><button onClick={() => run(() => session.restoreDraft())}>恢复草稿</button><button onClick={() => run(() => session.downloadOriginalDraft())}>下载原始草稿</button></div>}
-    {state.remote && <div className="notice warning"><span>发现 V{state.remote.context.revisionId}，本地修改已保留。</span><button onClick={() => run(() => session.rebase())}>将本地操作重放到最新版本</button><button onClick={() => run(() => exportFile('scene'))}>导出本地草稿</button><button onClick={() => { if (confirm('加载最新版本会放弃当前未保存修改。建议先导出本地草稿。')) run(() => session.adoptLatest()); }}>放弃修改并加载最新版本</button></div>}
+    {state.remote && <div className="notice warning"><span>发现 V{state.remote.context.revisionId}，本地修改已保留。</span><button type="button" onClick={() => run(() => session.rebase())}>将本地操作重放到最新版本</button><button type="button" onClick={() => run(() => exportFile('scene'))}>导出本地草稿</button><button type="button" ref={adoptTrigger} onClick={() => setAdoptConfirmOpen(true)}>放弃修改并加载最新版本</button></div>}
     <main className="workspace">
       {!state.thumbnail && !state.compare && showLeft && <aside ref={objectsPanel} id={objectsId} className="object-panel"><div className="panel-heading"><h2>对象</h2><span>{Object.keys(state.document.scene.nodes).length}</span><Button title="收起对象树" onClick={() => closePanel('objects')}><PanelLeftClose size={15}/></Button></div><div className="tree" role="tree" aria-label="场景对象树"><ObjectTree session={session} nodes={state.document.scene.nodes} selected={state.selected} disabled={disabled}/>{!Object.keys(state.document.scene.nodes).length && <p className="muted tree-empty">场景还没有对象<br/>从上方添加基本体</p>}</div><div className="tree-actions"><Button title="分组选中对象" disabled={disabled || !state.selected.length} onClick={() => run(() => session.apply([{ type: 'group', ids: state.selected, name: '新分组' }]))}><Layers size={15}/></Button><Button title="复制选中对象 Ctrl+D" disabled={disabled || !state.selected.length} onClick={() => run(() => session.apply([{ type: 'duplicate', ids: state.selected }]))}><Copy size={15}/></Button><Button title="删除选中对象 Delete" disabled={disabled || !state.selected.length} onClick={() => run(() => session.apply([{ type: 'delete', ids: state.selected }]))}><Trash2 size={15}/></Button></div></aside>}
       <section className="viewport-wrapper"><div className="viewport" ref={viewportElement}/>{!state.thumbnail && !presentation && <div className="viewport-badges"><span>{state.readOnly ? '只读 · ' : ''}{cameraLabels[cameraMode]}视图</span><span>米</span>{!state.compare && (compact || !showLeft) && <button ref={objectsToggle} aria-expanded={showLeft} aria-controls={objectsId} onClick={() => compact ? setCompactPanel(showLeft ? null : 'objects') : setLeftOpen(true)}>对象</button>}{!state.compare && (compact || !showRight) && <button ref={propertiesToggle} aria-expanded={showRight} aria-controls={propertiesId} onClick={() => compact ? setCompactPanel(showRight ? null : 'properties') : setRightOpen(true)}>属性</button>}</div>}
         {!state.thumbnail && state.compare && <div className="view-actions">{lightingControl}</div>}
-        {!state.thumbnail && !state.compare && <><div className="view-actions">{lightingControl}<button className="presentation-toggle" aria-pressed={presentation} disabled={!drawViewport || exampleLoading || !Object.keys(state.document.scene.nodes).length} onClick={() => run(togglePresentation)}>{presentation ? '返回编辑' : '展示模式'}</button><select className="editing-control" aria-label="工作视图" value={cameraMode} onChange={event => viewport.current?.setCameraMode(event.target.value as CameraMode)}>{Object.entries(cameraLabels).map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}</select><select aria-label="保存的视角" defaultValue="" onChange={event => { const view = state.document.scene.views[event.target.value]; if (view) viewport.current?.setCamera(view); event.target.value = ''; }}><option value="">保存的视角</option>{Object.entries(state.document.scene.views).map(([id, view]) => <option key={id} value={id}>{view.name}</option>)}</select><button className="editing-control" disabled={disabled || cameraMode !== 'perspective' && state.document.version !== 10} title={cameraMode !== 'perspective' && state.document.version !== 10 ? '当前文档仅支持保存透视视角' : undefined} onClick={() => run(() => { const view = viewport.current?.cameraView(); if (view) session.apply([{ type: 'saveView', id: 'default', view: { ...view, name: '默认视角' } }]); })}>保存当前视角</button><button className="editing-control" ref={measureToggle} aria-expanded={measureOpen} onClick={() => setMeasureOpen(!measureOpen)}>测量</button></div>
-        {measureOpen && <PrecisionPanel document={state.document} selected={state.selected} viewport={drawViewport} element={viewportElement} close={closeMeasurement}/>}
+        {!state.thumbnail && !state.compare && <><div className="view-actions" ref={viewActionsRef}>{lightingControl}<button type="button" className="presentation-toggle" aria-pressed={presentation} disabled={!drawViewport || exampleLoading || !Object.keys(state.document.scene.nodes).length} onClick={() => run(togglePresentation)}>{presentation ? '返回编辑' : '展示模式'}</button><select className="editing-control" aria-label="工作视图" value={cameraMode} onChange={event => viewport.current?.setCameraMode(event.target.value as CameraMode)}>{Object.entries(cameraLabels).map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}</select><select aria-label="保存的视角" defaultValue="" onChange={event => { const view = state.document.scene.views[event.target.value]; if (view) viewport.current?.setCamera(view); event.target.value = ''; }}><option value="">保存的视角</option>{Object.entries(state.document.scene.views).map(([id, view]) => <option key={id} value={id}>{view.name}</option>)}</select><button type="button" className="editing-control" disabled={disabled || cameraMode !== 'perspective' && state.document.version !== 10} title={cameraMode !== 'perspective' && state.document.version !== 10 ? '当前文档仅支持保存透视视角' : undefined} onClick={() => run(() => { const view = viewport.current?.cameraView(); if (view) session.apply([{ type: 'saveView', id: 'default', view: { ...view, name: '默认视角' } }]); })}>保存当前视角</button><button type="button" className="editing-control" ref={measureToggle} aria-expanded={measureOpen} onClick={() => setMeasureOpen(!measureOpen)}>测量</button></div>
+        {measureOpen && <PrecisionPanel document={state.document} selected={state.selected} viewport={drawViewport} element={viewportElement} topOffset={viewActionsBottom} close={closeMeasurement}/>}
         {!Object.keys(state.document.scene.nodes).length && <div className="empty-scene"><Box size={40}/><h1>构建你的第一个场景</h1><p>{state.document.version === 10 ? '设置房间、门洞和工位，检查走道并保存工作视角。' : state.document.version === 9 ? '创建组件与命名基准，用移动副或转动副构建可调机构。' : state.document.version === 8 ? '创建组件、命名基准系，再用移动副连接固定根和运动实例。' : state.document.version === 7 ? '创建可编辑实体，将选中实体定义为组件，再放置多个实例。' : state.document.version === 6 ? '创建实体，再用并集、差集或交集组合为可回改的原型。' : state.document.version === 5 ? '在右侧创建尺寸约束轮廓，再拉伸为实体。' : state.document.version === 4 ? '在右侧创建截面，再绕平面内的轴旋转成形。' : state.document.version === 3 ? '在右侧创建可编辑轮廓，再拉伸为实体。' : state.document.version === 2 ? '在右侧创建命名参数和箱体，之后可随时回改尺寸。' : '从日光客厅开始，体验材质、灯光与空间编辑。'}</p>{state.document.version !== 1 ? <button className="primary" onClick={() => compact ? setCompactPanel('properties') : setRightOpen(true)}>{state.document.version === 10 ? '打开空间工具' : state.document.version === 9 ? '打开机构面板' : state.document.version === 8 ? '打开装配面板' : state.document.version === 7 ? '打开组件面板' : state.document.version === 6 ? '打开布尔工具' : state.document.version === 5 ? '打开约束工具' : state.document.version === 4 ? '打开旋转工具' : state.document.version === 3 ? '打开轮廓工具' : '打开参数工具'}</button> : <><label className="example-palette">客厅配色<select aria-label="客厅配色" value={examplePalette} disabled={disabled} onChange={event => setExamplePalette(event.target.value as LivingRoomPalette)}>{Object.entries(LIVING_ROOM_PALETTES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label><button className="primary" disabled={disabled} onClick={loadLivingRoom}>{exampleLoading ? '正在载入日光客厅…' : '载入日光客厅'}</button><button disabled={disabled} onClick={() => run(() => session.template())}>载入桌面样例</button></>}<button disabled={disabled} onClick={() => fileInput.current?.click()}>导入 GLB 模型</button></div>}
         <div className="viewport-hint">{cameraMode === 'perspective' ? '拖动旋转 · ' : ''}右键平移 · 滚轮缩放 · F 聚焦</div>
         {!presentation && state.selected.length > 0 && comment && <button className="comment-button" disabled={state.readOnly || state.saving || state.restoring} onClick={() => run(comment)}><MessageSquare size={15}/>评论</button>}</>}
         {!state.thumbnail && !presentation && <CommentLayer session={session} document={state.document} markers={markers} viewport={drawViewport} element={viewportElement}/>}
       </section>
       {/* Explicit discard remounts every form from the current document and releases its pending registration. */}
-      {!state.thumbnail && !state.compare && <aside key={formEpoch} hidden={!showRight} ref={propertiesPanel} id={propertiesId} className="property-panel"><div className="panel-heading"><h2>检查器</h2><Button title="收起属性面板" onClick={() => closePanel('properties')}><PanelRightClose size={15}/></Button></div><div className="properties snapping-controls"><SnappingPanel settings={snapping} onChange={setSnapping} disabled={disabled}/></div><SpacePanel session={session} importLegacy={() => migrationInput.current?.click()}/><InterferencePanel session={session} viewport={drawViewport} element={viewportElement}/><>{(state.document.version === 3 || state.document.version === 4 || state.document.version === 5 || state.document.version === 6 || state.document.version === 7 || state.document.version === 8 || state.document.version === 9 || state.document.version === 10) && <><Properties session={session}/><AssemblyPanel session={session} importLegacy={() => migrationInput.current?.click()}/><ComponentPanel session={session} importLegacy={() => migrationInput.current?.click()}/>{(state.document.version === 6 || state.document.version === 7 || state.document.version === 8 || state.document.version === 9 || state.document.version === 10) && <BooleanPanel session={session} importLegacy={() => migrationInput.current?.click()}/>} {(state.document.version === 4 || state.document.version === 5 || state.document.version === 6 || state.document.version === 7 || state.document.version === 8 || state.document.version === 9 || state.document.version === 10) && <RevolvePanel session={session} importLegacy={() => migrationInput.current?.click()}/>}<SketchPanel session={session} importLegacy={() => migrationInput.current?.click()}/></>}<ParametersPanel session={session} importLegacy={() => migrationInput.current?.click()}/>{state.document.version !== 3 && state.document.version !== 4 && state.document.version !== 5 && state.document.version !== 6 && state.document.version !== 7 && state.document.version !== 8 && state.document.version !== 9 && state.document.version !== 10 && <Properties session={session}/>}</></aside>}
+      {!state.thumbnail && !state.compare && showRight && <aside key={formEpoch} ref={propertiesPanel} id={propertiesId} className="property-panel"><div className="panel-heading"><h2>检查器</h2><Button title="收起属性面板" onClick={() => closePanel('properties')}><PanelRightClose size={15}/></Button></div><div className="properties snapping-controls"><SnappingPanel settings={snapping} onChange={setSnapping} disabled={disabled}/></div><SpacePanel session={session} importLegacy={() => migrationInput.current?.click()}/><InterferencePanel session={session} viewport={drawViewport} element={viewportElement}/><>{(state.document.version === 3 || state.document.version === 4 || state.document.version === 5 || state.document.version === 6 || state.document.version === 7 || state.document.version === 8 || state.document.version === 9 || state.document.version === 10) && <><Properties session={session}/><AssemblyPanel session={session} importLegacy={() => migrationInput.current?.click()}/><ComponentPanel session={session} importLegacy={() => migrationInput.current?.click()}/>{(state.document.version === 6 || state.document.version === 7 || state.document.version === 8 || state.document.version === 9 || state.document.version === 10) && <BooleanPanel session={session} importLegacy={() => migrationInput.current?.click()}/>} {(state.document.version === 4 || state.document.version === 5 || state.document.version === 6 || state.document.version === 7 || state.document.version === 8 || state.document.version === 9 || state.document.version === 10) && <RevolvePanel session={session} importLegacy={() => migrationInput.current?.click()}/>}<SketchPanel session={session} importLegacy={() => migrationInput.current?.click()}/></>}<ParametersPanel session={session} importLegacy={() => migrationInput.current?.click()}/>{state.document.version !== 3 && state.document.version !== 4 && state.document.version !== 5 && state.document.version !== 6 && state.document.version !== 7 && state.document.version !== 8 && state.document.version !== 9 && state.document.version !== 10 && <Properties session={session}/>}</></aside>}
     </main>
+    <dialog ref={adoptDialog} className="scene-dialog" aria-labelledby="scene-adopt-title" onCancel={event => { event.preventDefault(); setAdoptConfirmOpen(false); }}>
+      <h2 id="scene-adopt-title">确认加载最新版本</h2>
+      <p>加载最新版本会放弃当前未保存修改。建议先导出本地草稿。</p>
+      <div className="scene-dialog-actions">
+        <button type="button" onClick={() => setAdoptConfirmOpen(false)}>取消</button>
+        <button type="button" className="danger-button" onClick={() => { setAdoptConfirmOpen(false); run(() => session.adoptLatest()); }}>放弃修改并加载</button>
+      </div>
+    </dialog>
+    <dialog ref={glbSceneDialog} className="scene-dialog" aria-labelledby="scene-glb-index-title" onCancel={event => { event.preventDefault(); const pending = pendingGlbImport; setPendingGlbImport(null); if (pending) session.report(pending.error); }}>
+      <form onSubmit={event => {
+        event.preventDefault();
+        const trimmed = glbSceneIndex.trim();
+        if (!/^\d+$/.test(trimmed)) { setGlbSceneError('请输入非负整数索引（例如 0）'); return; }
+        const pending = pendingGlbImport;
+        setPendingGlbImport(null);
+        if (pending) run(() => session.importFile(pending.file, Number(trimmed)));
+      }}>
+        <h2 id="scene-glb-index-title">选择要导入的 GLB 场景</h2>
+        <p>GLB 包含多个场景，请输入要导入的 scene 索引（从 0 开始）。</p>
+        <label className="full-field">
+          <span>场景索引</span>
+          <input ref={glbSceneInput} type="number" min={0} step={1} inputMode="numeric" value={glbSceneIndex} onChange={event => { setGlbSceneIndex(event.target.value); setGlbSceneError(''); }}/>
+        </label>
+        {glbSceneError && <p className="scene-dialog-error" role="alert">{glbSceneError}</p>}
+        <div className="scene-dialog-actions">
+          <button type="button" onClick={() => { const pending = pendingGlbImport; setPendingGlbImport(null); if (pending) session.report(pending.error); }}>取消</button>
+          <button type="submit" className="primary">导入</button>
+        </div>
+      </form>
+    </dialog>
     {!state.thumbnail && <footer className="statusbar"><span className={`status-dot ${state.dirty ? 'dirty' : ''}`}/><span>{state.status}</span>{state.baseRevisionId !== null && <span className="version">V{state.baseRevisionId}</span>}<span className="draft-message">{state.draftMessage}</span><span>{state.selected.length ? `${state.selected.length} 个选中` : `${Object.keys(state.document.scene.nodes).length} 个对象`}</span></footer>}
     {state.error && <div role="alert" className="error-banner"><strong>无法完成操作</strong><span>{state.error}</span><button onClick={() => recoveryInput.current?.click()}>重新选择缺失模型</button><button onClick={() => session.clearError()}>关闭</button></div>}
-    <input hidden ref={fileInput} aria-label="导入模型文件" type="file" accept=".glb,.zip" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) run(async () => { try { await session.importFile(file); } catch (error) { if (/multiple|多个|scene.*select|scene.*index/i.test(String(error))) { const answer = prompt('GLB 包含多个场景，请输入要导入的 scene 索引（从 0 开始）'); if (answer !== null && /^\d+$/.test(answer)) await session.importFile(file, Number(answer)); else throw error; } else throw error; } }); }}/>
+    <input hidden ref={fileInput} aria-label="导入模型文件" type="file" accept=".glb,.zip" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) run(async () => { try { await session.importFile(file); } catch (error) { if (/multiple|多个|scene.*select|scene.*index/i.test(String(error))) { setPendingGlbImport({ file, error }); } else throw error; } }); }}/>
     <input hidden ref={recoveryInput} aria-label="恢复缺失模型文件" type="file" accept=".glb" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) run(() => session.recoverAsset(file)); }}/>
     <input hidden ref={migrationInput} aria-label={state.document.version === 10 ? "导入旧 Scene 空间副本文件" : state.document.version === 9 ? "导入旧 Scene 机构副本文件" : state.document.version === 8 ? "导入旧 Scene 装配副本文件" : state.document.version === 7 ? "导入旧 Scene 组件副本文件" : state.document.version === 6 ? "导入旧 Scene 布尔副本文件" : state.document.version === 5 ? "导入旧 Scene 约束副本文件" : state.document.version === 4 ? "导入旧 Scene 旋转副本文件" : state.document.version === 3 ? "导入旧 Scene 轮廓副本文件" : "导入旧 Scene 副本文件"} type="file" accept=".zip" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) run(() => session.importFile(file, undefined, state.document.version === 10 ? { migrateSpace: true } : state.document.version === 9 ? { migrateMechanism: true } : state.document.version === 8 ? { migrateAssembly: true } : state.document.version === 7 ? { migrateComponent: true } : state.document.version === 6 ? { migrateBoolean: true } : state.document.version === 5 ? { migrateConstraint: true } : state.document.version === 4 ? { migrateRevolve: true } : state.document.version === 3 ? { migrateSketch: true } : { migrateLegacy: true })); }}/>
   </div>;

@@ -375,4 +375,65 @@ describe("Google authentication", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(calls);
     expect(store.identities.size).toBe(0);
   });
+
+  it("caches API tokens and Google access tokens within TTL without invalidating other users' cookie sessions", async () => {
+    let currentTimeMs = NOW.getTime();
+    const store = new MemoryGoogleAuthStore();
+    const getSessionSpy = vi.spyOn(store, "getSession");
+    const secret = mintProjectApiTokenSecret(() => Buffer.alloc(32, 9));
+    const authenticateToken = vi.fn(async () => ({
+      projectId: "project-1",
+      tokenId: "token-cache-1",
+      scope: "read" as const,
+      actorId: "actor-pat",
+      email: "pat@example.com",
+      displayName: "PAT User",
+      expiresAt: new Date(currentTimeMs + 120_000).toISOString(),
+    }));
+    const fetchImpl = vi.fn(async () => Response.json({
+      sub: "bearer-subject",
+      email: "owner@example.com",
+      email_verified: true,
+      name: "Bearer Owner",
+    }));
+    const auth = service(store, {
+      apiTokens: { authenticateToken },
+      fetchImpl: fetchImpl as typeof fetch,
+      now: () => new Date(currentTimeMs),
+      tokenCacheTtlMs: 30_000,
+      sessionCacheTtlMs: 60_000,
+    });
+
+    // Establish a cookie session and warm its cache.
+    const started = await auth.beginGoogleLogin();
+    const state = beginState(started);
+    const completed = await auth.completeGoogleLogin({ code: "web-code", state: state.state }, state.cookie);
+    const sessionToken = cookieValue(completed.sessionCookie, "canvas_session");
+    expect(await auth.authenticate(`canvas_session=${sessionToken}`)).toEqual(completed.identity);
+    expect(getSessionSpy).toHaveBeenCalledTimes(0);
+
+    // Bearer Google access token lookup is cached for tokenCacheTtlMs and does NOT invalidate cookie sessions.
+    const bearerFirst = await auth.authenticateGoogleAccessToken!("Bearer cached-google-token");
+    const bearerSecond = await auth.authenticateGoogleAccessToken!("Bearer cached-google-token");
+    expect(bearerFirst).toBeDefined();
+    expect(bearerSecond).toEqual(bearerFirst);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    // Cookie session cache remains intact (no DB lookup triggered by bearer auth).
+    expect(await auth.authenticate(`canvas_session=${sessionToken}`)).toEqual(completed.identity);
+    expect(getSessionSpy).toHaveBeenCalledTimes(0);
+
+    // API token lookup is also cached within TTL.
+    const patFirst = await auth.authenticateApiToken(`Bearer ${secret}`);
+    const patSecond = await auth.authenticateApiToken(`Bearer ${secret}`);
+    expect(patFirst).toEqual(patSecond);
+    expect(authenticateToken).toHaveBeenCalledTimes(1);
+
+    // After TTL elapses, both token caches expire and re-query.
+    currentTimeMs += 31_000;
+    await auth.authenticateGoogleAccessToken!("Bearer cached-google-token");
+    await auth.authenticateApiToken(`Bearer ${secret}`);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(authenticateToken).toHaveBeenCalledTimes(2);
+  });
 });

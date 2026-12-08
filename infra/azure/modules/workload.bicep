@@ -40,6 +40,10 @@ param webhookSigningKeySecretName string
 param modelConnectionEncryptionKeySecretName string
 param browserRunnerTokenSecretName string
 param aerialApiKeySecretName string
+param copilotClientId string = ''
+param copilotClientSecretName string = 'github-copilot-client-secret'
+param copilotSessionPoolEndpoint string = ''
+param copilotManagedIdentityClientId string = ''
 
 var compactName = toLower('${resourcePrefix}${environmentName}')
 var containerRegistryName = take('${compactName}acr', 50)
@@ -99,7 +103,7 @@ resource postgresServer 'Microsoft.DBforPostgreSQL/flexibleServers@2024-08-01' =
       backupRetentionDays: postgresBackupRetentionDays
       geoRedundantBackup: 'Disabled'
     }
-    createMode: 'Create'
+    createMode: 'Default'
     highAvailability: {
       mode: 'Disabled'
     }
@@ -179,7 +183,13 @@ var productSecretReferences = concat([
     keyVaultUrl: '${keyVaultSecretBaseUrl}${aerialApiKeySecretName}'
     identity: runtimeIdentity.id
   }
-] : [])
+] : [], empty(copilotClientId) ? [] : [
+  {
+    name: 'github-copilot-client-secret'
+    keyVaultUrl: '${keyVaultSecretBaseUrl}${copilotClientSecretName}'
+    identity: runtimeIdentity.id
+  }
+])
 var productSecretFiles = concat([
   {
     secretRef: 'webhook-signing-root'
@@ -202,7 +212,12 @@ var productSecretFiles = concat([
     secretRef: 'aerial-api-key'
     path: 'aerial-api-key'
   }
-] : [])
+] : [], empty(copilotClientId) ? [] : [
+  {
+    secretRef: 'github-copilot-client-secret'
+    path: 'github-copilot-client-secret'
+  }
+])
 var productEnvironment = concat([
   {
     name: 'NODE_ENV'
@@ -343,7 +358,30 @@ var productEnvironment = concat([
     name: 'AERIAL_API_KEY_FILE'
     value: '/mnt/product-secrets/aerial-api-key'
   }
-] : [])
+] : [], empty(copilotClientId) ? [] : [
+  {
+    name: 'GITHUB_COPILOT_CLIENT_ID'
+    value: copilotClientId
+  }
+  {
+    name: 'GITHUB_COPILOT_CLIENT_SECRET_FILE'
+    value: '/mnt/product-secrets/github-copilot-client-secret'
+  }
+  {
+    name: 'GITHUB_COPILOT_REDIRECT_URI'
+    value: '${productBaseUrl}/api/auth/github-copilot/callback'
+  }
+], empty(copilotSessionPoolEndpoint) ? [] : [
+  {
+    name: 'CANVAS_COPILOT_SESSION_POOL_ENDPOINT'
+    value: copilotSessionPoolEndpoint
+  }
+], empty(copilotManagedIdentityClientId) ? [] : [
+  {
+    name: 'CANVAS_COPILOT_MANAGED_IDENTITY_CLIENT_ID'
+    value: copilotManagedIdentityClientId
+  }
+])
 
 resource productContainerApp 'Microsoft.App/containerApps@2024-03-01' = {
   name: productContainerAppName
@@ -358,7 +396,7 @@ resource productContainerApp 'Microsoft.App/containerApps@2024-03-01' = {
   properties: {
     environmentId: containerAppsEnvironment.id
     configuration: {
-      activeRevisionsMode: 'Multiple'
+      activeRevisionsMode: 'Single'
       ingress: {
         allowInsecure: false
         customDomains: empty(customDomain) ? [] : [
@@ -370,12 +408,6 @@ resource productContainerApp 'Microsoft.App/containerApps@2024-03-01' = {
         ]
         external: true
         targetPort: 3000
-        traffic: [
-          {
-            latestRevision: true
-            weight: 100
-          }
-        ]
         transport: 'auto'
       }
       registries: [

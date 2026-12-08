@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import type {
   BlobDescriptor,
@@ -89,17 +90,17 @@ function rowDescriptor(row: SqlRow): BlobDescriptor {
   return descriptor;
 }
 
-async function loadDescriptor(
+async function loadDescriptorMetadata(
   tx: SqlExecutor,
   projectId: string,
   hash: string,
   blobClass: string,
   scope: BlobDescriptor["scope"],
   lock: boolean,
-): Promise<{ descriptor: BlobDescriptor; bytes: Uint8Array } | undefined> {
+): Promise<BlobDescriptor | undefined> {
   const result = await tx.query(
     `SELECT b.project_id, b.content_hash, b.blob_class, b.media_type, b.size_bytes,
-            b.bytes, b.created_at, d.scope, d.retention
+            b.created_at, d.scope, d.retention
      FROM content_blob b
      JOIN content_blob_descriptor d
        ON d.project_id = b.project_id
@@ -110,18 +111,44 @@ async function loadDescriptor(
     [projectId, hash, blobClass, scopeKey(scope)],
   );
   const row = result.rows[0];
+  return row === undefined ? undefined : rowDescriptor(row);
+}
+
+async function loadWithBytes(
+  tx: SqlExecutor,
+  projectId: string,
+  hash: string,
+  blobClass: string,
+  scope: BlobDescriptor["scope"],
+): Promise<{ descriptor: BlobDescriptor; bytes: Uint8Array } | undefined> {
+  const result = await tx.query(
+    `SELECT b.project_id, b.content_hash, b.blob_class, b.media_type, b.size_bytes,
+            b.bytes, b.created_at, d.scope, d.retention
+     FROM content_blob b
+     JOIN content_blob_descriptor d
+       ON d.project_id = b.project_id
+      AND d.content_hash = b.content_hash
+      AND d.blob_class = b.blob_class
+     WHERE b.project_id = $1 AND b.content_hash = $2 AND b.blob_class = $3
+       AND d.scope_key = $4`,
+    [projectId, hash, blobClass, scopeKey(scope)],
+  );
+  const row = result.rows[0];
   if (row === undefined) return undefined;
   if (!(row.bytes instanceof Uint8Array)) throw new A26BlobStoreError("blob_corrupt", "stored bytes are invalid");
-  return { descriptor: rowDescriptor(row), bytes: new Uint8Array(row.bytes) };
+  const bytes = new Uint8Array(row.bytes.buffer, row.bytes.byteOffset, row.bytes.byteLength);
+  return { descriptor: rowDescriptor(row), bytes };
 }
 
 export class PostgresA26BlobStore implements BlobStorePort {
   constructor(private readonly client: SqlClient) {}
 
-  async put(request: BlobPutRequest): Promise<BlobDescriptor> {
+  async put(request: BlobPutRequest, options?: { preverifiedHash?: string }): Promise<BlobDescriptor> {
     validateBlobPutRequest(request);
     requireCapability(request, "write");
-    const verifiedHash = `sha256:${createHash("sha256").update(request.bytes).digest("hex")}`;
+    const verifiedHash = options?.preverifiedHash === request.expectedHash
+      ? options.preverifiedHash
+      : `sha256:${createHash("sha256").update(request.bytes).digest("hex")}`;
     if (verifiedHash !== request.expectedHash) {
       throw new A26BlobStoreError("blob_conflict", "bytes do not match expected hash");
     }
@@ -136,6 +163,9 @@ export class PostgresA26BlobStore implements BlobStorePort {
       retention: request.retention,
       createdAt,
     };
+    const payloadBuffer = Buffer.isBuffer(request.bytes)
+      ? request.bytes
+      : Buffer.from(request.bytes.buffer, request.bytes.byteOffset, request.bytes.byteLength);
     let durable = descriptor;
     await this.client.transaction(async (tx) => {
       const inserted = await tx.query(
@@ -143,7 +173,7 @@ export class PostgresA26BlobStore implements BlobStorePort {
          (project_id, content_hash, blob_class, media_type, size_bytes, bytes, created_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7)
          ON CONFLICT DO NOTHING RETURNING content_hash`,
-        [descriptor.projectId, descriptor.hash, descriptor.class, descriptor.mediaType, descriptor.sizeBytes, Buffer.from(request.bytes), descriptor.createdAt],
+        [descriptor.projectId, descriptor.hash, descriptor.class, descriptor.mediaType, descriptor.sizeBytes, payloadBuffer, descriptor.createdAt],
       );
       if (inserted.rowCount === 0) {
         const existing = await tx.query(
@@ -164,11 +194,11 @@ export class PostgresA26BlobStore implements BlobStorePort {
         [descriptor.projectId, descriptor.hash, descriptor.class, scopeKey(descriptor.scope), descriptor.scope, descriptor.retention, descriptor.createdAt],
       );
       if (stored.rowCount === 0) {
-        const existing = await loadDescriptor(tx, descriptor.projectId, descriptor.hash, descriptor.class, descriptor.scope, true);
-        if (existing === undefined || !samePutDescriptor(existing.descriptor, descriptor)) {
+        const existing = await loadDescriptorMetadata(tx, descriptor.projectId, descriptor.hash, descriptor.class, descriptor.scope, true);
+        if (existing === undefined || !samePutDescriptor(existing, descriptor)) {
           throw new A26BlobStoreError("blob_conflict", "blob scope has conflicting descriptor metadata");
         }
-        durable = existing.descriptor;
+        durable = existing;
       }
     });
     return durable;
@@ -177,7 +207,7 @@ export class PostgresA26BlobStore implements BlobStorePort {
   async read(request: BlobReadRequest): Promise<BlobReadResult | undefined> {
     validateBlobReadRequest(request);
     requireCapability(request, "read");
-    const stored = await loadDescriptor(this.client, request.access.projectId, request.hash, request.expectedClass, request.expectedScope, false);
+    const stored = await loadWithBytes(this.client, request.access.projectId, request.hash, request.expectedClass, request.expectedScope);
     if (stored === undefined) return undefined;
     const result: BlobReadResult = { descriptor: stored.descriptor, bytes: stored.bytes, verifiedHash: `sha256:${createHash("sha256").update(stored.bytes).digest("hex")}` };
     assertBlobReadResult(request, result);
@@ -188,15 +218,15 @@ export class PostgresA26BlobStore implements BlobStorePort {
     validateBlobRetentionUpdateRequest(request);
     requireCapability(request, "retain");
     return this.client.transaction(async (tx) => {
-      const stored = await loadDescriptor(tx, request.access.projectId, request.hash, request.expectedClass, request.expectedScope, true);
-      if (stored === undefined) throw new A26BlobStoreError("blob_conflict", "blob descriptor does not exist");
-      assertBlobRetentionTransition(stored.descriptor, request.retention);
+      const descriptor = await loadDescriptorMetadata(tx, request.access.projectId, request.hash, request.expectedClass, request.expectedScope, true);
+      if (descriptor === undefined) throw new A26BlobStoreError("blob_conflict", "blob descriptor does not exist");
+      assertBlobRetentionTransition(descriptor, request.retention);
       await tx.query(
         `UPDATE content_blob_descriptor SET retention = $5
          WHERE project_id = $1 AND content_hash = $2 AND blob_class = $3 AND scope_key = $4`,
         [request.access.projectId, request.hash, request.expectedClass, scopeKey(request.expectedScope), request.retention],
       );
-      return { ...stored.descriptor, retention: request.retention };
+      return { ...descriptor, retention: request.retention };
     });
   }
 
@@ -204,9 +234,9 @@ export class PostgresA26BlobStore implements BlobStorePort {
     validateBlobGcRequest(request);
     requireCapability(request, "gc");
     return this.client.transaction(async (tx) => {
-      const stored = await loadDescriptor(tx, request.access.projectId, request.hash, request.expectedClass, request.expectedScope, true);
-      if (stored === undefined) return false;
-      if (!isBlobGcEligible(stored.descriptor, stored.descriptor.retention.kind === "referenced", request.observedAt)) return false;
+      const descriptor = await loadDescriptorMetadata(tx, request.access.projectId, request.hash, request.expectedClass, request.expectedScope, true);
+      if (descriptor === undefined) return false;
+      if (!isBlobGcEligible(descriptor, descriptor.retention.kind === "referenced", request.observedAt)) return false;
       await tx.query(
         `DELETE FROM content_blob_descriptor
          WHERE project_id = $1 AND content_hash = $2 AND blob_class = $3 AND scope_key = $4`,

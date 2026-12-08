@@ -562,4 +562,72 @@ for (const protocol of ["openai-responses", "openai-chat-completions"] as const)
     assert.equal(result.document.kind, "html");
     await assert.rejects(provider.generate({ ...input, onCheckpoint: async () => { throw new Error("Save failed"); } }));
   });
+
+  test(`${protocol} sets redirect: error on every OpenAiPrototypeGenerationProvider transport request`, async () => {
+    const redirects: Array<RequestRedirect | undefined> = [];
+    const provider = new OpenAiPrototypeGenerationProvider({
+      baseUrl: "http://model.test/v1",
+      model: "test",
+      protocol,
+      timeoutMs: 1000,
+      fetchImpl: async (_url, init) => {
+        redirects.push(init?.redirect);
+        return response(protocol, isHtmlDesignRequest(JSON.parse(String(init?.body))) ? htmlDesignBriefFixture() : htmlAppResponse());
+      },
+    });
+    await provider.generate(input);
+    assert.ok(redirects.length >= 2);
+    assert.ok(redirects.every((value) => value === "error"));
+  });
 }
+
+test("OpenAiPrototypeGenerationProvider rejects HTTP redirects instead of following them (SSRF protection)", async () => {
+  const { createServer } = await import("node:http");
+  let requests = 0;
+  const server = createServer((_request, reply) => {
+    requests += 1;
+    reply.writeHead(307, { location: "http://169.254.169.254/latest/meta-data/" });
+    reply.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const provider = new OpenAiPrototypeGenerationProvider({
+      baseUrl: `http://127.0.0.1:${address.port}/v1`,
+      model: "test-model",
+      protocol: "openai-responses",
+      timeoutMs: 2_000,
+    });
+    await assert.rejects(provider.generate({ kind: "diagram", prototypeId: "ssrf-redirect", intent: "Redirect test", now: input.now }));
+    assert.equal(requests, 1, "provider must not follow 307 redirect");
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+});
+
+test("OpenAiPrototypeGenerationProvider with requirePublicAddress blocks private IPs at connect time", async () => {
+  const { createServer } = await import("node:http");
+  let requests = 0;
+  const server = createServer((_request, reply) => {
+    requests += 1;
+    reply.writeHead(200, { "content-type": "application/json" });
+    reply.end("{}");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const provider = new OpenAiPrototypeGenerationProvider({
+      baseUrl: `http://127.0.0.1:${address.port}/v1`,
+      model: "test-model",
+      protocol: "openai-responses",
+      timeoutMs: 2_000,
+      requirePublicAddress: true,
+    });
+    await assert.rejects(provider.generate({ kind: "diagram", prototypeId: "ssrf-private", intent: "Private IP test", now: input.now }));
+    assert.equal(requests, 0, "private loopback target must be rejected before connect");
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+});

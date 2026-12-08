@@ -24,7 +24,7 @@ export function CapacityPanel({ session, host, title, pageId, blocked, onImporte
       <dl aria-label="文档容量">
         <div><dt>当前图片与字体</dt><dd>{mib(budget.currentAssetBytes)}</dd></div>
         <div><dt>资源与保留历史</dt><dd>{mib(budget.retainedAssetBytes)} / {mib(budget.maxRetainedAssetBytes)}</dd></div>
-        <div><dt>{budget.draftBytesExact ? '本地草稿包' : '草稿解压后内容（ZIP 不可写）'}</dt><dd>{mib(budget.draftBytes)}{budget.draftBytesExact ? ` / ${mib(budget.maxDraftBytes)}` : ''}</dd></div>
+        <div><dt>{budget.draftBytesExact ? '本地草稿包' : budget.draftBudgetError ? '草稿解压后内容（ZIP 不可写）' : '本地草稿（估算）'}</dt><dd>{mib(budget.draftBytes)}{budget.draftBudgetError ? '' : ` / ${mib(budget.maxDraftBytes)}`}</dd></div>
         <div><dt>预计正式版本</dt><dd>{mib(budget.snapshotBytes)} / {mib(budget.maxSnapshotBytes)}</dd></div>
         <div><dt>单次下载上限</dt><dd>16 MiB</dd></div>
       </dl>

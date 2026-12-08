@@ -37,7 +37,7 @@ export function pagePreviewKey(scene: PosterDraftScene, bytes: LocalAssetBytes, 
 }
 
 /** A detached stage keeps previews identical to export without adding interactive canvases to the editor. */
-export function PagePreview({ scene, pageId = scene.pageOrder[0], bytes = EMPTY_BYTES, width = 140, templateId, retryKey }: PagePreviewProps) {
+export const PagePreview = React.memo(function PagePreview({ scene, pageId = scene.pageOrder[0], bytes = EMPTY_BYTES, width = 140, templateId, retryKey }: PagePreviewProps) {
   const [preview, setPreview] = useState(''), [error, setError] = useState('');
   const containerRef = useRef<HTMLSpanElement>(null), [visible, setVisible] = useState(false);
   const retry = useRef({ value: retryKey, pending: false });
@@ -105,4 +105,4 @@ export function PagePreview({ scene, pageId = scene.pageOrder[0], bytes = EMPTY_
   return <span ref={containerRef} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', maxWidth: '100%' }}>{preview
     ? <img className="page-preview" src={preview} width={width} height={height} alt={`${name}缩略图`} style={{ display: 'block', maxWidth: '100%', height: 'auto' }}/>
     : <span className={`page-preview ${error ? 'page-preview-error' : 'page-preview-loading'}`} title={error || undefined} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width, height, maxWidth: '100%', fontSize: 11, color: '#666', background: typeof scene.pages[pageId]?.background === 'string' ? scene.pages[pageId].background as string : '#f2f2f2' }}>{error ? (templateId ? '预览失败 · 点击重试' : '缩略图加载失败') : '加载预览…'}</span>}</span>;
-}
+});

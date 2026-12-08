@@ -21,7 +21,13 @@ export function createArtifactMutationHandler(port: ArtifactMutationPort, contex
     let url: URL;
     try { url = new URL(request["path"] as string, "http://canvas.invalid"); }
     catch { return rejection(400, "invalid_request", "Invalid artifact mutation URL."); }
-    if (url.pathname !== `/api/projects/${encodeURIComponent(context.projectId)}/artifact-mutations`) return rejection(404, "resource_not_found", "Project was not found.");
+    const match = /^\/api\/projects\/([^/]+)\/artifact-mutations$/u.exec(url.pathname);
+    let projectId: string | undefined;
+    if (match !== null) {
+      try { projectId = decodeURIComponent(match[1]!); }
+      catch { return rejection(400, "invalid_request", "Invalid artifact mutation URL."); }
+    }
+    if (projectId !== context.projectId) return rejection(404, "resource_not_found", "Project was not found.");
     if (request["method"] !== "POST") return rejection(405, "method_not_allowed", "Artifact mutations require POST.");
     const boardScope = canvasBoardScope(raw, context.boardId);
     if (boardScope === undefined || !boardScope.explicit || boardScope.boardId !== context.boardId || [...url.searchParams.keys()].some(key => key !== "boardId")) {

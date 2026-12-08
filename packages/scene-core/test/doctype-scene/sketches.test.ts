@@ -39,7 +39,14 @@ describe('Source-only sketch and extrusion geometry', () => {
     expect(geometry.maxChordError * 1e6).toBeCloseTo(5e3 * (1 - Math.cos(Math.PI / 256)), 8);
     const independent = oracle(geometry); expect(independent.volume).toBeCloseTo(geometry.volume, 15);
     expect([...independent.edges.values()].every(edge => edge.count === 2 && edge.sum === 0)).toBe(true);
-    expect(evaluateSceneGeometry(document)).toEqual(evaluateSceneGeometry(document));
+    expect(evaluateSceneGeometry(document)).toBe(evaluateSceneGeometry(document));
+    const mutated = cloneDocument(document) as SketchDocument;
+    const beforeEval = evaluateSceneGeometry(mutated);
+    expect(evaluateSceneGeometry(mutated)).toBe(beforeEval);
+    const ext = mutated.scene.nodes[sid(200)]!;
+    if (ext.kind !== 'extrusion') throw new Error('expected extrusion');
+    ext.height = length(8);
+    expect(evaluateSceneGeometry(mutated)).not.toBe(beforeEval);
     expect(geometry.bounds).toEqual({ min: [0, 0, 0], max: [0.08, 0.04, 0.005] });
     expect(resolveNodeGeometry(document, sid(200))).toEqual(geometry);
     expect(nodeBounds(document, sid(200))!.max[2]).toBeCloseTo(0.005, 8);

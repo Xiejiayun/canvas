@@ -2,6 +2,22 @@ import { createServer } from "node:http";
 
 const LEASE_DURATION_MS = 15 * 60 * 1_000;
 const LEASE_ID = /^[a-z0-9-]{1,80}$/u;
+export const DEFAULT_GENERATION_CONTROL_PORT = 3001;
+
+export function parseGenerationControlPort(
+  env: Readonly<Record<string, string | undefined>>,
+  appPort: number,
+): number {
+  const raw = env["GENERATION_CONTROL_PORT"]?.trim();
+  const port = raw === undefined || raw.length === 0 ? DEFAULT_GENERATION_CONTROL_PORT : Number(raw);
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
+    throw new Error("GENERATION_CONTROL_PORT must be an integer from 1 through 65535.");
+  }
+  if (port === appPort) {
+    throw new Error(`GENERATION_CONTROL_PORT (${port}) must not match PORT (${appPort}).`);
+  }
+  return port;
+}
 
 /** Tracks only interactive HTTP generations owned by this Product process. */
 export class GenerationDeploymentGate {

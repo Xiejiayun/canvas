@@ -142,7 +142,8 @@ class ManualClock implements WorkerClock {
     this.cadences.push(entry);
     return { cancel: () => (entry.canceled = true) };
   }
-  async sleep(): Promise<void> {
+  async sleep(_ms: number): Promise<void> {
+    void _ms;
     // resolve on next microtask
   }
 }
@@ -492,4 +493,87 @@ test("stop before run is terminal and prevents any claim", async () => {
   assert.equal(worker.stopping, true);
   await assert.rejects(worker.run(), /run\(\) is already active/);
   assert.equal(lifecycle.claims.length, 0);
+});
+
+test("transient poll errors back off exponentially when onPollError is configured instead of crashing run()", async () => {
+  let attempts = 0;
+  class FlakyLifecycle extends ScriptedLifecycle {
+    override async claimOrReclaim(input: ClaimInput): Promise<ClaimOutcome> {
+      attempts += 1;
+      if (attempts <= 2) throw new Error("ECONNRESET");
+      return super.claimOrReclaim(input);
+    }
+  }
+  const sleeps: number[] = [];
+  class RecordingClock extends ManualClock {
+    override async sleep(ms: number): Promise<void> {
+      sleeps.push(ms);
+    }
+  }
+  const lifecycle = new FlakyLifecycle([{ claimed: true, taskAttempt: claimedTaskAttempt() }]);
+  const clock = new RecordingClock();
+  const heartbeat = new RecordingHeartbeat();
+  const observed: Array<{ message: string; backoffMs: number }> = [];
+  const provider: AgentProviderPort = {
+    async generate() {
+      void worker.stop();
+      return { outputManifestHash: "out", completeness: "complete", generated: {} };
+    },
+  };
+  const worker = new AgentLifecycleWorker(
+    service(lifecycle, provider),
+    deps(clock, heartbeat, {
+      idleBackoffMs: 100,
+      maxBackoffMs: 5_000,
+      onPollError: (error, backoffMs) => {
+        observed.push({ message: error instanceof Error ? error.message : String(error), backoffMs });
+      },
+    }),
+  );
+
+  await worker.run();
+  await worker.stop();
+
+  assert.equal(attempts, 3);
+  assert.equal(lifecycle.completeCount, 1);
+  assert.deepEqual(observed, [
+    { message: "ECONNRESET", backoffMs: 100 },
+    { message: "ECONNRESET", backoffMs: 200 },
+  ]);
+  assert.deepEqual(sleeps, [100, 200]);
+});
+
+test("stop() fires stopSignal and bounds in-flight drain when stopDrainTimeoutMs is configured", async () => {
+  const lifecycle = new ScriptedLifecycle([{ claimed: true, taskAttempt: claimedTaskAttempt() }]);
+  const clock = new ManualClock();
+  const heartbeat = new RecordingHeartbeat();
+  let aborted = false;
+  let releaseProvider!: () => void;
+  const hungProvider = new Promise<void>((resolve) => { releaseProvider = resolve; });
+  const provider: AgentProviderPort = {
+    async generate() {
+      await hungProvider;
+      return { outputManifestHash: "out", completeness: "complete", generated: {} };
+    },
+  };
+  const worker = new AgentLifecycleWorker(
+    service(lifecycle, provider),
+    deps(clock, heartbeat, {
+      stopDrainTimeoutMs: 30,
+      onStopAbort: (signal) => { aborted = signal.aborted; },
+    }),
+  );
+
+  const runPromise = worker.run();
+  await Promise.resolve();
+  const startedAt = Date.now();
+  await worker.stop();
+  const elapsedMs = Date.now() - startedAt;
+
+  assert.equal(aborted, true);
+  assert.equal(worker.stopSignal.aborted, true);
+  assert.ok(elapsedMs < 1_000, `stop() should finish within bounded drain timeout, took ${elapsedMs}ms`);
+
+  releaseProvider();
+  await runPromise;
 });

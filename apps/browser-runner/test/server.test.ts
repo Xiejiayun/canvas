@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 import type {
@@ -9,7 +12,7 @@ import type {
   UiRenderResponse,
 } from "@societas/browser-protocol";
 
-import { createBrowserRunnerServer } from "../src/server.js";
+import { createBrowserRunnerServer, createRotatingTokenFileReader } from "../src/server.js";
 import type { BrowserSessionManager } from "../src/session-manager.js";
 import type { UiRenderer } from "../src/ui-renderer.js";
 
@@ -107,4 +110,63 @@ test("Browser runner authenticates and validates every boundary request", async 
   assert.ok(inspectionSignal instanceof AbortSignal);
   await app.close();
   assert.equal(rendererClosed, true);
+});
+
+test("Browser runner supports /ready transitions, Fastify timeouts, and rotating token files on mtime change", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "canvas-runner-token-"));
+  const tokenFile = join(dir, "token");
+  const initialToken = "initial-runner-token-0123456789";
+  const rotatedToken = "rotated-runner-token-9876543210";
+  writeFileSync(tokenFile, `${initialToken}\n`, "utf8");
+  let ready = true;
+  const manager: BrowserSessionManager = {
+    create: async () => snapshot,
+    execute: async () => snapshot,
+    close: async () => true,
+    closeAll: async () => undefined,
+  };
+  const renderer: UiRenderer = {
+    render: async () => { throw new Error("unused"); },
+    close: async () => undefined,
+  };
+  const app = createBrowserRunnerServer({
+    getToken: createRotatingTokenFileReader(tokenFile),
+    isReady: () => ready,
+    manager,
+    renderer,
+  });
+  try {
+    assert.ok(app.server.requestTimeout >= 60_000);
+    assert.ok(app.server.headersTimeout > app.server.keepAliveTimeout);
+    assert.ok(app.server.keepAliveTimeout >= 60_000);
+    assert.equal((await app.inject({ method: "GET", url: "/ready" })).statusCode, 200);
+    ready = false;
+    assert.equal((await app.inject({ method: "GET", url: "/ready" })).statusCode, 503);
+    ready = true;
+
+    assert.equal((await app.inject({
+      method: "DELETE",
+      url: "/v1/browser-sessions/session-1",
+      headers: { authorization: `Bearer ${initialToken}` },
+    })).statusCode, 204);
+
+    // Rotate the token file and advance mtime to guarantee cache invalidation.
+    writeFileSync(tokenFile, `${rotatedToken}\n`, "utf8");
+    const future = new Date(Date.now() + 5_000);
+    utimesSync(tokenFile, future, future);
+
+    assert.equal((await app.inject({
+      method: "DELETE",
+      url: "/v1/browser-sessions/session-1",
+      headers: { authorization: `Bearer ${initialToken}` },
+    })).statusCode, 401);
+    assert.equal((await app.inject({
+      method: "DELETE",
+      url: "/v1/browser-sessions/session-1",
+      headers: { authorization: `Bearer ${rotatedToken}` },
+    })).statusCode, 204);
+  } finally {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

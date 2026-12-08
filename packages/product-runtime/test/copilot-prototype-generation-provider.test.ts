@@ -1953,7 +1953,9 @@ test("HTML Copilot sends real image evidence and warns when submitted source cha
   sdk.onSend = async (prompt) => {
     if (prompt.includes("Task kind: review")) {
       await sdk.invoke("validate_canvas_artifact", { path: "artifact.json" });
-      assert.equal((await sdk.invoke("complete_canvas_task", { taskId: "task-2", summary: "Source checks passed." }) as { resultType: string }).resultType, "failure");
+      const uninspected = await sdk.invoke("complete_canvas_task", { taskId: "task-2", summary: "Source checks passed." }) as { resultType: string; textResultForLlm: string };
+      assert.equal(uninspected.resultType, "failure");
+      assert.equal(uninspected.textResultForLlm, "Run inspect_canvas_app on the candidate before completing the review task.");
       await inspect(false);
       const actionOnly = await sdk.invoke("complete_canvas_task", { taskId: "task-2", summary: "The booking button was clicked." }) as { resultType: string; textResultForLlm: string };
       assert.equal(actionOnly.resultType, "failure");

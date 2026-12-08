@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readCachedTokenFile } from "./token-file-cache.js";
 
 import {
   parseUiRenderResponse,
@@ -87,18 +87,18 @@ export class HttpUiDeliverableRenderer implements UiDeliverableRenderer {
   readonly #tokenFile: string;
   readonly #timeoutMs: number;
   readonly #fetch: typeof fetch;
-  readonly #readToken: (path: string) => Promise<string>;
+  readonly #readToken: ((path: string) => Promise<string>) | undefined;
 
   constructor(options: HttpUiDeliverableRendererOptions) {
     this.#baseUrl = options.baseUrl.replace(/\/$/u, "");
     this.#tokenFile = options.tokenFile;
     this.#timeoutMs = options.timeoutMs;
     this.#fetch = options.fetchImpl ?? fetch;
-    this.#readToken = options.readToken ?? ((path) => readFile(path, "utf8"));
+    this.#readToken = options.readToken;
   }
 
   async renderDiagram(input: { renderId: string; document: DiagramRenderDocument; signal?: AbortSignal }): Promise<UiRenderedFile> {
-    const token = (await this.#readToken(this.#tokenFile)).trim();
+    const token = await readCachedTokenFile(this.#tokenFile, this.#readToken);
     if (token.length < 24) throw new Error("Browser runner token file is empty or invalid");
     const svg = Buffer.from(input.document.svg);
     const maximumOutputBytes = 20_000_000;
@@ -132,7 +132,7 @@ export class HttpUiDeliverableRenderer implements UiDeliverableRenderer {
     document: UiRenderDocument;
     signal?: AbortSignal;
   }): Promise<UiRenderedFile> {
-    const token = (await this.#readToken(this.#tokenFile)).trim();
+    const token = await readCachedTokenFile(this.#tokenFile, this.#readToken);
     if (token.length < 24) throw new Error("Browser runner token file is empty or invalid");
     const htmlBytes = Buffer.from(input.document.html);
     const maximumOutputBytes = 20_000_000;

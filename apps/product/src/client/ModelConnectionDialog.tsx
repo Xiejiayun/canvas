@@ -67,18 +67,17 @@ function ModelConnectionSession({
   const [loadedModels, setLoadedModels] = useState<ModelConnectionApi>();
   const requestVersion = useRef(0);
   const operationPending = useRef(false);
-  const webDialog = useRef<HTMLDialogElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (desktop) return;
-    const dialog = webDialog.current, previousFocus = document.activeElement;
-    dialog?.showModal();
+    const dialog = dialogRef.current, previousFocus = document.activeElement;
+    if (dialog !== null && !dialog.open && typeof dialog.showModal === "function") dialog.showModal();
     closeButton.current?.focus();
     return () => {
-      dialog?.close();
+      if (dialog?.open && typeof dialog.close === "function") dialog.close();
       if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
     };
-  }, [desktop]);
+  }, []);
   useLayoutEffect(() => {
     requestVersion.current += 1;
     operationPending.current = false;
@@ -128,13 +127,6 @@ function ModelConnectionSession({
     });
     return () => { active = false; };
   }, [accountAvailable, models, open]);
-
-  useEffect(() => {
-    if (!open || !desktop) return;
-    const close = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, [desktop, onClose, open]);
 
   if (!open) return null;
 
@@ -248,7 +240,8 @@ function ModelConnectionSession({
 
   const busy = loadedModels !== models || status !== "idle";
   const currentSignature = signature(draft());
-  const content = <section className="desktop-settings-dialog model-connection-dialog" role={desktop ? "dialog" : undefined} aria-modal={desktop || undefined} aria-labelledby="model-connection-title">
+  const needsVerification = !busy && settings.baseUrl.trim() !== "" && settings.model.trim() !== "" && verified !== currentSignature;
+  const content = <section className="desktop-settings-dialog model-connection-dialog">
       <header><div><span><PlugZap size={18} /></span><div><h2 id="model-connection-title">Model connection</h2><p>Choose the model Canvas uses to create.</p></div></div><button ref={closeButton} type="button" onClick={onClose} aria-label="Close model settings"><X size={17} /></button></header>
       {copilot === undefined ? null : <div className="desktop-account-content model-connection-provider"><label><span>Provider</span><select value={provider} disabled={busy} onChange={(event) => setProvider(event.target.value as typeof provider)}><option value="openai">OpenAI-compatible API</option><option value="github-copilot">GitHub Copilot</option></select></label></div>}
       {provider === "github-copilot" && copilot !== undefined ? <GitHubCopilotConnection key={accountId ?? "anonymous"} api={copilot} accountAvailable={accountAvailable} accountId={accountId} accountEmail={accountEmail} desktop={desktop} onSignIn={onConnectAccount} initialState={copilotState} callback={copilotCallback} onChanged={updateCopilotConnection} /> : <form onSubmit={save}>
@@ -261,6 +254,7 @@ function ModelConnectionSession({
         <div className="desktop-security-note"><ShieldCheck size={16} /><span>The key is never shown after saving and is not included in Canvas documents.</span></div>
         {error === undefined ? null : <p className="desktop-settings-error" role="alert">{error}</p>}
         {message === undefined ? null : <p className="desktop-settings-success" role="status"><CheckCircle2 size={15} />{message}</p>}
+        {needsVerification ? <p className="copilot-connection-description" role="status">Run Test connection to verify these settings before saving.</p> : null}
         {status === "saving" ? <p className="copilot-connection-description" role="status">Closing this window does not cancel a submitted change. Reopen settings to check its saved state.</p> : null}
         <footer>
           {accountAvailable && accountSettings !== undefined && models.removeAccountSettings !== undefined ? <button type="button" className="secondary" disabled={busy} onClick={removeFromAccount}>{accountOnly ? "Remove account connection" : "Remove account copy"}</button> : null}
@@ -270,8 +264,6 @@ function ModelConnectionSession({
         </footer>
       </form>}
     </section>;
-  return desktop
-    ? <div className="desktop-settings-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>{content}</div>
-    : <dialog ref={webDialog} className="desktop-settings-backdrop model-connection-web-backdrop" aria-labelledby="model-connection-title"
-      onCancel={event => { event.preventDefault(); onClose(); }} onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>{content}</dialog>;
+  return <dialog ref={dialogRef} className="desktop-settings-backdrop model-connection-web-backdrop" aria-labelledby="model-connection-title"
+    onCancel={event => { event.preventDefault(); onClose(); }} onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>{content}</dialog>;
 }

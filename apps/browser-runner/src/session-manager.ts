@@ -15,6 +15,8 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 
 import { BrowserNetworkPolicyError, createControlledBrowserProxy, type ControlledBrowserProxy } from "./network-policy.js";
 
+const MAX_AUDIT_EVENTS = 500;
+
 interface BrowserSession {
   request: BrowserSessionCreateRequest;
   browser: Browser;
@@ -24,8 +26,12 @@ interface BrowserSession {
   createdAt: number;
   totalBytes: number;
   audit: BrowserAuditEvent[];
+  auditTruncated: boolean;
+  budgetError?: string;
   visitedUrls: string[];
   pendingAction?: BrowserPendingAction;
+  expiryTimer?: ReturnType<typeof setTimeout>;
+  executeQueue: Promise<unknown>;
 }
 
 export interface BrowserSessionManager {
@@ -204,19 +210,56 @@ export class PlaywrightBrowserSessionManager implements BrowserSessionManager {
   }
 
   #audit(session: BrowserSession, action: BrowserAuditEvent["action"], status: BrowserAuditEvent["status"], detail: string, startedAt: number): void {
+    if (session.audit.length >= MAX_AUDIT_EVENTS) {
+      session.auditTruncated = true;
+      session.budgetError ??= "Browser session exceeded its audit event budget.";
+      return;
+    }
+    let currentUrl = "";
+    try {
+      currentUrl = session.page.url().slice(0, 2_048);
+    } catch {
+      currentUrl = "";
+    }
     session.audit.push({
       sequence: session.audit.length + 1,
       at: new Date(this.#now()).toISOString(),
       action,
       status,
-      url: session.page.url().slice(0, 2_048),
+      url: currentUrl,
       detail: safeDetail(detail),
       durationMs: Math.max(0, this.#now() - startedAt),
     });
-    if (session.audit.length > 500) throw new Error("Browser session exceeded its audit event budget.");
+  }
+
+  async #sweepExpired(): Promise<void> {
+    const nowMs = this.#now();
+    const expiredIds: string[] = [];
+    for (const [sessionId, session] of this.#sessions) {
+      if (nowMs - session.createdAt > session.request.timeoutMs) {
+        expiredIds.push(sessionId);
+      }
+    }
+    if (expiredIds.length > 0) {
+      await Promise.allSettled(expiredIds.map((sessionId) => this.close(sessionId)));
+    }
+  }
+
+  #scheduleExpiry(session: BrowserSession): void {
+    const remainingMs = Math.max(1, session.request.timeoutMs - Math.max(0, this.#now() - session.createdAt));
+    const timer = setTimeout(() => {
+      void this.close(session.request.sessionId).catch(() => undefined);
+    }, remainingMs);
+    timer.unref();
+    session.expiryTimer = timer;
   }
 
   async #screenshot(session: BrowserSession): Promise<BrowserSessionSnapshot> {
+    if (session.budgetError !== undefined) {
+      const message = session.budgetError;
+      await this.close(session.request.sessionId);
+      throw new Error(message);
+    }
     const bytes = await session.page.screenshot({ type: "jpeg", quality: 70, animations: "disabled", caret: "hide" });
     if (bytes.byteLength > session.request.maxScreenshotBytes) throw new Error("Browser screenshot exceeded maxScreenshotBytes.");
     session.totalBytes += bytes.byteLength;
@@ -240,12 +283,26 @@ export class PlaywrightBrowserSessionManager implements BrowserSessionManager {
     };
   }
 
-  #assertLive(session: BrowserSession): void {
-    if (this.#now() - session.createdAt > session.request.timeoutMs) throw new Error("Browser session exceeded timeoutMs.");
-    if (session.pendingAction !== undefined) throw new Error("Browser session is awaiting confirmation and cannot execute more actions.");
+  async #assertLive(session: BrowserSession): Promise<void> {
+    if (this.#sessions.get(session.request.sessionId) !== session) {
+      throw new Error("Browser session was closed.");
+    }
+    if (this.#now() - session.createdAt > session.request.timeoutMs) {
+      await this.close(session.request.sessionId);
+      throw new Error("Browser session exceeded timeoutMs.");
+    }
+    if (session.budgetError !== undefined) {
+      const message = session.budgetError;
+      await this.close(session.request.sessionId);
+      throw new Error(message);
+    }
+    if (session.pendingAction !== undefined) {
+      throw new Error("Browser session is awaiting confirmation and cannot execute more actions.");
+    }
   }
 
   async create(input: BrowserSessionCreateRequest): Promise<BrowserSessionSnapshot> {
+    await this.#sweepExpired();
     if (this.#sessions.has(input.sessionId)) throw new Error("Browser session already exists.");
     if (this.#sessions.size >= this.#options.maximumSessions) throw new Error("Browser runner is at its session limit.");
     const sessionRef: { current?: BrowserSession } = {};
@@ -299,10 +356,16 @@ export class PlaywrightBrowserSessionManager implements BrowserSessionManager {
       createdAt: this.#now(),
       totalBytes: 0,
       audit: [],
+      auditTruncated: false,
       visitedUrls: [],
+      executeQueue: Promise.resolve(),
     };
     sessionRef.current = session;
     this.#sessions.set(input.sessionId, session);
+    this.#scheduleExpiry(session);
+    browser.on("disconnected", () => {
+      void this.close(input.sessionId).catch(() => undefined);
+    });
     page.on("framenavigated", (frame) => {
       if (frame !== page.mainFrame()) return;
       const url = frame.url();
@@ -344,6 +407,7 @@ export class PlaywrightBrowserSessionManager implements BrowserSessionManager {
     try {
       await page.goto(input.startUrl, { waitUntil: "domcontentloaded" });
       this.#audit(session, "navigation", "executed", `Opened ${new URL(input.startUrl).hostname}.`, startedAt);
+      await this.#assertLive(session);
       return await this.#screenshot(session);
     } catch (error) {
       await this.close(input.sessionId);
@@ -355,7 +419,15 @@ export class PlaywrightBrowserSessionManager implements BrowserSessionManager {
   async execute(sessionId: string, input: BrowserActionBatchRequest): Promise<BrowserSessionSnapshot> {
     const session = this.#sessions.get(sessionId);
     if (session === undefined) throw new Error("Browser session was not found.");
-    this.#assertLive(session);
+    const run = session.executeQueue
+      .catch(() => undefined)
+      .then(() => this.#executeSerialized(session, input));
+    session.executeQueue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  async #executeSerialized(session: BrowserSession, input: BrowserActionBatchRequest): Promise<BrowserSessionSnapshot> {
+    await this.#assertLive(session);
     for (const action of input.actions) {
       if (!BROWSER_ACTION_TYPES.includes(action.type) || !session.request.allowedActions.includes(action.type as BrowserActionType)) {
         this.#audit(session, action.type, "blocked", "Action is outside the block allowlist.", this.#now());
@@ -370,7 +442,7 @@ export class PlaywrightBrowserSessionManager implements BrowserSessionManager {
       }
       await perform(session.page, action);
       this.#audit(session, action.type, "executed", actionDetail(action), startedAt);
-      this.#assertLive(session);
+      await this.#assertLive(session);
     }
     return this.#screenshot(session);
   }
@@ -379,6 +451,10 @@ export class PlaywrightBrowserSessionManager implements BrowserSessionManager {
     const session = this.#sessions.get(sessionId);
     if (session === undefined) return false;
     this.#sessions.delete(sessionId);
+    if (session.expiryTimer !== undefined) {
+      clearTimeout(session.expiryTimer);
+      session.expiryTimer = undefined;
+    }
     await Promise.allSettled([session.context.close(), session.browser.close(), session.proxy.close()]);
     return true;
   }

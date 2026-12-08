@@ -4,8 +4,8 @@
   "private": true,
   "description": "Workspace verification commands for the Societas Canvas Python SDK",
   "scripts": {
-    "build": "python -c \"import sys; sys.path.insert(0, 'src'); import societas_canvas\"",
-    "test": "python -m unittest discover -s tests -p \"test_*.py\"",
-    "typecheck": "python -m compileall -q src tests examples"
+    "build": "node ./run-python.mjs -c \"import sys; sys.path.insert(0, 'src'); import societas_canvas\"",
+    "test": "node ./run-python.mjs -m unittest discover -s tests -p \"test_*.py\"",
+    "typecheck": "node ./run-python.mjs -m compileall -q src tests examples"
   }
 }

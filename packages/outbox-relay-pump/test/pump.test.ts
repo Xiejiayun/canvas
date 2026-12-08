@@ -354,3 +354,29 @@ test("non-monotonic new events fail without moving the cursor", async () => {
   assert.ok(result.error instanceof OutboxRelayPumpRejected);
   assert.deepEqual(result.cursor, { eventId: "event-1", sequence: 1 });
 });
+
+test("recover scales linearly across large histories and bounds retained event history", async () => {
+  const port = new InMemoryPersistenceAdapter();
+  const events: OutboxEvent[] = [];
+  for (let seq = 1; seq <= 250; seq += 1) {
+    const draft = event(seq);
+    const tx = (draft.payload as Record<string, unknown>)["transaction"] as BoardTransaction;
+    tx.acceptedAt = `2026-07-16T14:00:${String(seq % 60).padStart(2, "0")}.000Z`;
+    draft.createdAt = tx.acceptedAt;
+    events.push({ ...draft, sequence: seq });
+  }
+  const subject = new OutboxRelayProjectionPump({
+    port,
+    clock: () => "2026-07-16T15:00:00.000Z",
+    boardProjectionOptions: { readModelOptions: { baseDocument: baseDocument() } },
+    maxRetainedEventHistory: 50,
+  });
+  await subject.recover(events);
+  const snap = subject.snapshot();
+  assert.equal(snap.boardReadModel.boardRevision, 250);
+  assert.equal(Object.keys(snap.boardReadModel.document.elements).length, 250);
+  assert.equal(snap.collectedEventIds.length, 50);
+  assert.equal(snap.collectedEventIds[0], "event-201");
+  assert.equal(snap.collectedEventIds[49], "event-250");
+  assert.deepEqual(snap.cursor, { eventId: "event-250", sequence: 250 });
+});

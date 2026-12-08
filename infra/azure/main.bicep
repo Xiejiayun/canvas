@@ -27,8 +27,8 @@ param monthlyBudgetUsd int = 75
 @description('Email recipients for Azure Cost Management notifications.')
 param budgetAlertEmails array
 
-@description('Budget start date. Override only when redeploying an existing budget with a different time period.')
-param budgetStartDate string = utcNow('yyyy-MM-01')
+@description('Stable budget start date in yyyy-MM-01 format. Keep fixed across redeployments so Azure Cost Management does not reject startDate mutations; pass empty string to skip deploying the budget module.')
+param budgetStartDate string = '2026-01-01'
 
 @description('Budget end date in UTC.')
 param budgetEndDate string = '2035-12-31'
@@ -97,7 +97,7 @@ module foundation './modules/foundation.bicep' = {
   }
 }
 
-module budget './modules/budget.bicep' = {
+module budget './modules/budget.bicep' = if (!empty(budgetStartDate)) {
   name: 'canvas-budget-${normalizedEnvironment}'
   scope: resourceGroup
   params: {

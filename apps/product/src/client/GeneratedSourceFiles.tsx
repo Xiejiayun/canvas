@@ -1,6 +1,6 @@
 import { Download } from "lucide-react";
 import type { GeneratedSourceFile } from "@societas/prototype-artifacts";
-import { sourceArchiveFiles, sourceFilesZip } from "./html-source-export";
+import { sourceArchiveFiles, sourceFilesZip } from "./source-files-zip";
 
 function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);

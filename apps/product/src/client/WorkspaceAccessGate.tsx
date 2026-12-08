@@ -135,6 +135,7 @@ function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAcce
   const [message, setMessage] = useState<string>();
   const mounted = useRef(true);
   const inFlightRefresh = useRef<Promise<void> | undefined>(undefined);
+  const lastRefreshAt = useRef(0);
 
   useEffect(() => {
     mounted.current = true;
@@ -152,12 +153,18 @@ function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAcce
     });
   }, []);
 
-  const refresh = useCallback(async (failureMode: "screen" | "message" = "message") => {
-    if (inFlightRefresh.current !== undefined && failureMode === "message") return inFlightRefresh.current;
+  const refresh = useCallback(async (failureMode: "screen" | "message" = "message"): Promise<boolean> => {
+    if (inFlightRefresh.current !== undefined && failureMode === "message") {
+      await inFlightRefresh.current;
+      return true;
+    }
+    let succeeded = false;
     const operation = (async () => {
       try {
         const access = await loadWorkspaceEntryAccess();
+        lastRefreshAt.current = Date.now();
         if (!mounted.current) return;
+        succeeded = true;
         applyReadyAccess(access);
         setMessage((current) => (current === undefined ? current : undefined));
       } catch (error) {
@@ -170,7 +177,8 @@ function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAcce
       if (inFlightRefresh.current === operation) inFlightRefresh.current = undefined;
     });
     inFlightRefresh.current = operation;
-    return operation;
+    await operation;
+    return succeeded;
   }, [applyReadyAccess]);
 
   useEffect(() => {
@@ -196,68 +204,59 @@ function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAcce
   const pending = state.status === "ready"
     && state.access.membership === undefined
     && state.access.accessRequests.some((request) => request.status === "pending");
-  useEffect(() => {
-    if (!pending) return;
-    let timer: number | undefined;
-    const startPolling = () => {
-      if (timer !== undefined || document.hidden) return;
-      timer = window.setInterval(() => {
-        if (!document.hidden) void refresh();
-      }, 10_000);
-    };
-    const stopPolling = () => {
-      if (timer !== undefined) {
-        window.clearInterval(timer);
-        timer = undefined;
-      }
-    };
-    const onVisibility = () => {
-      if (document.hidden) {
-        stopPolling();
-      } else {
-        void refresh();
-        startPolling();
-      }
-    };
-    startPolling();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      stopPolling();
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [pending, refresh]);
-
   const admitted = state.status === "ready" && state.access.membership !== undefined;
+  const pollIntervalMs = pending ? 10_000 : admitted ? 30_000 : undefined;
   useEffect(() => {
-    if (!admitted) return;
+    if (pollIntervalMs === undefined) return;
+    const FOCUS_COOLDOWN_MS = 5_000;
+    let active = true;
     let timer: number | undefined;
-    const startPolling = () => {
-      if (timer !== undefined || document.hidden) return;
-      timer = window.setInterval(() => {
-        if (!document.hidden) void refresh();
-      }, 30_000);
-    };
-    const stopPolling = () => {
-      if (timer !== undefined) {
-        window.clearInterval(timer);
+    let failures = 0;
+    const schedule = (delayMs: number) => {
+      if (!active || document.hidden) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
         timer = undefined;
+        void runRefresh();
+      }, delayMs);
+    };
+    const runRefresh = async () => {
+      if (!active || document.hidden) return;
+      const ok = await refresh();
+      if (!active) return;
+      if (ok) {
+        failures = 0;
+        schedule(pollIntervalMs);
+      } else {
+        const delay = Math.min(pollIntervalMs * 2 ** failures, 120_000);
+        failures = Math.min(failures + 1, 4);
+        schedule(delay);
       }
     };
     const onVisibility = () => {
+      if (!active) return;
       if (document.hidden) {
-        stopPolling();
-      } else {
-        void refresh();
-        startPolling();
+        if (timer !== undefined) {
+          window.clearTimeout(timer);
+          timer = undefined;
+        }
+        return;
+      }
+      const elapsed = Date.now() - lastRefreshAt.current;
+      if (elapsed >= FOCUS_COOLDOWN_MS) {
+        void runRefresh();
+      } else if (timer === undefined) {
+        schedule(Math.max(1_000, pollIntervalMs - elapsed));
       }
     };
-    startPolling();
+    if (!document.hidden) schedule(pollIntervalMs);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      stopPolling();
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [admitted, refresh]);
+  }, [pollIntervalMs, refresh]);
 
   const submit = () => {
     if (state.status !== "ready" || busy) return;

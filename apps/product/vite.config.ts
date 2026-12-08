@@ -1,9 +1,10 @@
 import { GENERATION_REQUEST_BODY_LIMIT } from "./src/generation-request-limits";
 import { version as canvasVersion } from "../../package.json";
 
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
-import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { brotliCompress as brotliCompressCallback, constants as zlibConstants, gzip as gzipCallback } from "node:zlib";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { tsImport } from "tsx/esm/api";
@@ -113,6 +114,10 @@ function llmPrototypeDevelopmentApi(): Plugin {
 
 const PRECOMPRESS_EXTENSIONS = new Set([".js", ".css", ".html", ".svg", ".json", ".wasm"]);
 const PRECOMPRESS_MIN_BYTES = 1024;
+const PRECOMPRESS_SKIP_MODES = new Set(["desktop", "renderer-acceptance"]);
+const PRECOMPRESS_CONCURRENCY = 8;
+const brotliCompressAsync = promisify(brotliCompressCallback);
+const gzipAsync = promisify(gzipCallback);
 
 /**
  * Eliminates the dead 809.7 kB duplicate `woff2-codec/wasm/codec.wasm` asset emitted
@@ -140,11 +145,13 @@ function deduplicateWoff2CodecWasm(): Plugin {
 /**
  * Precompress static client assets into `.br` (Brotli quality 11) and `.gz` (gzip level 9)
  * sidecars using Node's built-in `node:zlib` so `@fastify/static` serves them at zero CPU cost.
+ * Skipped for desktop (Electron reads local files directly) and renderer-acceptance benchmark builds.
  */
-function precompressClientAssets(): Plugin {
+function precompressClientAssets(mode: string): Plugin {
   let rootDir = process.cwd();
   let outDir = "dist/client";
   let shouldWrite = true;
+  const enabled = !PRECOMPRESS_SKIP_MODES.has(mode);
   return {
     name: "canvas-precompress-assets",
     apply: "build",
@@ -153,45 +160,61 @@ function precompressClientAssets(): Plugin {
       outDir = config.build.outDir;
       shouldWrite = config.build.write !== false;
     },
-    closeBundle() {
-      if (!shouldWrite) return;
+    async closeBundle() {
+      if (!enabled || !shouldWrite) return;
       const targetRoot = resolve(rootDir, outDir);
-      const walk = (directory: string) => {
+      const files: Array<{ fullPath: string; ext: string }> = [];
+      const collect = async (directory: string) => {
         let entries;
         try {
-          entries = readdirSync(directory, { withFileTypes: true });
+          entries = await readdir(directory, { withFileTypes: true });
         } catch {
           return;
         }
         for (const entry of entries) {
           const fullPath = join(directory, entry.name);
           if (entry.isDirectory()) {
-            walk(fullPath);
+            await collect(fullPath);
             continue;
           }
           if (!entry.isFile()) continue;
           const ext = extname(entry.name).toLowerCase();
           if (!PRECOMPRESS_EXTENSIONS.has(ext)) continue;
-          const size = statSync(fullPath).size;
+          const { size } = await stat(fullPath);
           if (size < PRECOMPRESS_MIN_BYTES) continue;
-          const source = readFileSync(fullPath);
-          const brotli = brotliCompressSync(source, {
-            params: {
-              [zlibConstants.BROTLI_PARAM_QUALITY]: 11,
-              [zlibConstants.BROTLI_PARAM_MODE]: ext === ".wasm" ? zlibConstants.BROTLI_MODE_GENERIC : zlibConstants.BROTLI_MODE_TEXT,
-              [zlibConstants.BROTLI_PARAM_SIZE_HINT]: source.byteLength,
-            },
-          });
-          if (brotli.byteLength < source.byteLength) {
-            writeFileSync(`${fullPath}.br`, brotli);
-          }
-          const gzipped = gzipSync(source, { level: 9 });
-          if (gzipped.byteLength < source.byteLength) {
-            writeFileSync(`${fullPath}.gz`, gzipped);
-          }
+          files.push({ fullPath, ext });
         }
       };
-      walk(targetRoot);
+      await collect(targetRoot);
+      let cursor = 0;
+      const workerCount = Math.min(PRECOMPRESS_CONCURRENCY, files.length);
+      await Promise.all(Array.from({ length: workerCount }, async () => {
+        while (cursor < files.length) {
+          const current = files[cursor++];
+          if (current === undefined) break;
+          const source = await readFile(current.fullPath);
+          const [brotli, gzipped] = await Promise.all([
+            brotliCompressAsync(source, {
+              params: {
+                [zlibConstants.BROTLI_PARAM_QUALITY]: 11,
+                [zlibConstants.BROTLI_PARAM_MODE]: current.ext === ".wasm"
+                  ? zlibConstants.BROTLI_MODE_GENERIC
+                  : zlibConstants.BROTLI_MODE_TEXT,
+                [zlibConstants.BROTLI_PARAM_SIZE_HINT]: source.byteLength,
+              },
+            }),
+            gzipAsync(source, { level: 9 }),
+          ]);
+          const writes: Array<Promise<void>> = [];
+          if (brotli.byteLength < source.byteLength) {
+            writes.push(writeFile(`${current.fullPath}.br`, brotli));
+          }
+          if (gzipped.byteLength < source.byteLength) {
+            writes.push(writeFile(`${current.fullPath}.gz`, gzipped));
+          }
+          if (writes.length > 0) await Promise.all(writes);
+        }
+      }));
     },
   };
 }
@@ -234,7 +257,7 @@ export default defineConfig(({ mode }) => ({
       name: "canvas-product-version",
       transformIndexHtml: () => [{ tag: "meta", attrs: { name: "canvas-version", content: canvasVersion }, injectTo: "head" }],
     },
-    precompressClientAssets(),
+    precompressClientAssets(mode),
   ],
   build: {
     outDir: "dist/client",

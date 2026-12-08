@@ -160,4 +160,15 @@ describe('Canvas placement session boundary', () => {
     }
     expect(session.baseRevisionId).toBe('revision-newer'); expect(session.scene.pages['page-1'].name).toBe('newer'); expect(session.loading).toBe(false);
   });
+  it('defers exact ZIP encoding until flushDraft and supplies direct scene/resources for projection', async () => {
+    const f = fixture(), session = f.create();
+    rename(session, 'Deferred Zip');
+    expect(session.budgetUsage.draftBytesExact).toBe(false);
+    await session.flushDraft();
+    expect(session.budgetUsage.draftBytesExact).toBe(true);
+    const saved = vi.mocked(f.host.saveDraft).mock.calls.at(-1)?.[0];
+    expect(saved?.scene?.pages['page-1']?.name).toBe('Deferred Zip');
+    expect(saved?.resources).toBeDefined();
+    expect(decodeDraft(new Uint8Array(saved!.bytes)).state.scene.pages['page-1'].name).toBe('Deferred Zip');
+  });
 });

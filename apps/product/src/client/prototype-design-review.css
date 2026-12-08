@@ -1,4 +1,4 @@
-.prototype-design-review { position: absolute; z-index: 35; top: 76px; right: 20px; bottom: 22px; display: flex; width: min(390px, calc(100vw - 24px)); flex-direction: column; overflow: hidden; border: 1px solid #cad5e2; border-radius: 16px; background: #fff; color: #172033; box-shadow: 0 24px 64px #0003; }
+.prototype-design-review { position: absolute; z-index: var(--z-drawer, 60); top: 76px; right: 20px; bottom: 22px; display: flex; width: min(390px, calc(100vw - 24px)); flex-direction: column; overflow: hidden; border: 1px solid #cad5e2; border-radius: 16px; background: #fff; color: #172033; box-shadow: 0 24px 64px #0003; }
 .prototype-design-review > header { display: flex; flex: none; align-items: start; justify-content: space-between; gap: 12px; padding: 20px; border-bottom: 1px solid #dbe3ec; }
 .prototype-design-review header small { color: #526175; font-size: 12px; }
 .prototype-design-review h2 { margin: 7px 0 0; font-size: 18px; line-height: 1.35; }

@@ -83,11 +83,48 @@ test("ARTIFACT_PREPARE_PACKAGES and expectedArtifactOutputs match the three comp
     "packages/poster-editor/dist/index.d.ts",
     "packages/poster-editor/dist/index.css",
     "packages/poster-editor/dist/entry.js",
+    "packages/poster-editor/dist/snapshot-entry.js",
+    "packages/poster-editor/dist/snapshot-entry.d.ts",
+    "packages/poster-editor/dist/preview-entry.js",
+    "packages/poster-editor/dist/preview-entry.d.ts",
     "packages/scene-editor/dist/index.js",
     "packages/scene-editor/dist/index.d.ts",
     "packages/scene-editor/dist/index.css",
     "packages/scene-editor/dist/entry.js",
+    "packages/scene-editor/dist/snapshot-entry.js",
+    "packages/scene-editor/dist/snapshot-entry.d.ts",
+    "packages/scene-editor/dist/preview-entry.js",
+    "packages/scene-editor/dist/preview-entry.d.ts",
   ]);
+});
+
+test("expectedArtifactOutputs covers every compiled dist target in the prepared packages' exports", () => {
+  const repoRoot = new URL("../..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/u, "$1");
+  const expectedSet = new Set(
+    expectedArtifactOutputs(repoRoot).map((path) => relative(repoRoot, path).replaceAll("\\", "/")),
+  );
+  const collectDistTargets = (value, targets) => {
+    if (typeof value === "string") {
+      if (value.startsWith("./dist/") && !value.includes("*")) targets.push(value.slice(2));
+      return;
+    }
+    if (value && typeof value === "object") {
+      for (const nested of Object.values(value)) collectDistTargets(nested, targets);
+    }
+  };
+  for (const pkgRel of ARTIFACT_PREPARE_PACKAGES) {
+    const manifest = JSON.parse(readFileSync(join(repoRoot, pkgRel, "package.json"), "utf8"));
+    const targets = [];
+    collectDistTargets(manifest.exports, targets);
+    collectDistTargets(manifest.imports, targets);
+    if (typeof manifest.main === "string" && manifest.main.startsWith("./dist/")) targets.push(manifest.main.slice(2));
+    if (typeof manifest.types === "string" && manifest.types.startsWith("./dist/")) targets.push(manifest.types.slice(2));
+    assert.ok(targets.length > 0, `Expected ${pkgRel}/package.json to declare dist outputs`);
+    for (const relTarget of new Set(targets)) {
+      const fullRel = `${pkgRel}/${relTarget}`;
+      assert.ok(expectedSet.has(fullRel), `Missing ${fullRel} from EXPECTED_ARTIFACT_OUTPUT_RELATIVE_PATHS`);
+    }
+  }
 });
 
 test("computeArtifactInputsHash detects source and config edits while ignoring generated directories", (t) => {
@@ -143,7 +180,7 @@ test("prepareArtifacts builds on cold cache, hits cache on repeat, invalidates o
   assert.equal(savedStamp.inputsSha256, first.inputsSha256);
   assert.equal(savedStamp.distSha256, first.distSha256);
   assert.deepEqual(savedStamp.packages, [...ARTIFACT_PREPARE_PACKAGES]);
-  assert.equal(savedStamp.outputs.length, 16);
+  assert.equal(savedStamp.outputs.length, 24);
 
   // Warm cache -> cached without calling runBuild
   const second = await prepareArtifacts({ root, runBuild });

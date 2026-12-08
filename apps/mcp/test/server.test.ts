@@ -26,7 +26,7 @@ function config(overrides: Partial<McpRuntimeConfig> = {}): McpRuntimeConfig {
   };
 }
 
-function client(listGraphs: () => Promise<unknown> = async () => ({ schemaVersion: 1, graphs: [] })): CanvasClientPort {
+function client(listGraphs: (projectId?: string, options?: { signal?: AbortSignal }) => Promise<unknown> = async () => ({ schemaVersion: 1, graphs: [] })): CanvasClientPort {
   return new Proxy({}, {
     get(_target, property) {
       if (property === "listGraphs") return listGraphs;
@@ -153,6 +153,113 @@ test("serves health and executes tools through independent authenticated request
     assert.equal(called.statusCode, 200);
     const body = JSON.parse(called.body) as { result: { content: Array<{ text: string }> } };
     assert.deepEqual(JSON.parse(body.result.content[0]!.text), { schemaVersion: 1, graphs: [], read: 2 });
+  } finally {
+    await close(server);
+  }
+});
+
+test("returns 503 on /ready when stopping, accepts missing/mixed-case Accept header, skips redundant probes on ping/tools/list after verified auth, and aborts upstream on client disconnect", async () => {
+  let stopping = false;
+  let nowMs = 1_000;
+  let probeCalls = 0;
+  let observedSignal: AbortSignal | undefined;
+  let releaseUpstream!: () => void;
+  let upstreamStartedResolve!: () => void;
+  const upstreamStarted = new Promise<void>((resolve) => { upstreamStartedResolve = resolve; });
+  const server = createMcpHttpServer(config(), {
+    isStopping: () => stopping,
+    now: () => nowMs,
+    createCanvasClient: () => client(async (_projectId?: string, opts?: { signal?: AbortSignal }) => {
+      probeCalls += 1;
+      if (probeCalls === 999) return { schemaVersion: 1, graphs: [] };
+      if (opts?.signal !== undefined && probeCalls >= 3) {
+        observedSignal = opts.signal;
+        upstreamStartedResolve();
+        return new Promise((resolve, reject) => {
+          releaseUpstream = () => resolve({ schemaVersion: 1, graphs: [] });
+          opts.signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      }
+      return { schemaVersion: 1, graphs: [] };
+    }),
+  });
+  const port = await listen(server);
+  try {
+    // /ready reflects stopping state
+    assert.equal((await send(port, "", { authorization: "" }, "/ready", "GET")).statusCode, 200);
+    stopping = true;
+    const notReady = await send(port, "", { authorization: "" }, "/ready", "GET");
+    assert.equal(notReady.statusCode, 503);
+    assert.deepEqual(JSON.parse(notReady.body), { status: "not_ready" });
+    stopping = false;
+
+    // Missing Accept header defaults to application/json; mixed-case media type is accepted
+    const noAccept = await new Promise<HttpResult>((resolve, reject) => {
+      const req = httpRequest({
+        host: "127.0.0.1",
+        port,
+        path: "/mcp/projects/project-1",
+        method: "POST",
+        headers: {
+          host: `127.0.0.1:${port}`,
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(initialize),
+          authorization: `Bearer ${TOKEN}`,
+        },
+      }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => resolve({ statusCode: res.statusCode!, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
+      });
+      req.once("error", reject);
+      req.end(initialize);
+    });
+    assert.equal(noAccept.statusCode, 200);
+    assert.equal(probeCalls, 1);
+
+    // Subsequent lightweight methods (ping, tools/list) with mixed-case Accept reuse cached verification
+    const pingResp = await send(port, JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" }), { accept: "Application/JSON" });
+    assert.equal(pingResp.statusCode, 200);
+    const listResp = await send(port, JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list" }), { accept: "TEXT/HTML, Application/Json;Q=0.9" });
+    assert.equal(listResp.statusCode, 200);
+    assert.equal(probeCalls, 1);
+
+    // Explicitly non-JSON Accept is still rejected with 406
+    const badAccept = await send(port, JSON.stringify({ jsonrpc: "2.0", id: 4, method: "ping" }), { accept: "text/plain" });
+    assert.equal(badAccept.statusCode, 406);
+
+    // After cache TTL expires, probe runs again
+    nowMs += 31_000;
+    const afterTtl = await send(port, JSON.stringify({ jsonrpc: "2.0", id: 5, method: "ping" }));
+    assert.equal(afterTtl.statusCode, 200);
+    assert.equal(probeCalls, 2);
+
+    // Client disconnect aborts upstream fetch signal
+    nowMs += 31_000;
+    const req = httpRequest({
+      host: "127.0.0.1",
+      port,
+      path: "/mcp/projects/project-1",
+      method: "POST",
+      headers: {
+        host: `127.0.0.1:${port}`,
+        "content-type": "application/json",
+        accept: "application/json",
+        authorization: `Bearer ${TOKEN}`,
+      },
+    });
+    req.on("error", () => undefined);
+    req.end(JSON.stringify({ jsonrpc: "2.0", id: 6, method: "ping" }));
+    await upstreamStarted;
+    assert.equal(observedSignal?.aborted, false);
+    req.destroy();
+    await new Promise<void>((resolve, reject) => {
+      const deadline = setTimeout(() => reject(new Error("Signal was not aborted on client disconnect")), 2_000);
+      if (observedSignal?.aborted) { clearTimeout(deadline); resolve(); return; }
+      observedSignal?.addEventListener("abort", () => { clearTimeout(deadline); resolve(); }, { once: true });
+    });
+    assert.equal(observedSignal?.aborted, true);
+    releaseUpstream?.();
   } finally {
     await close(server);
   }

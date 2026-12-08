@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto";
+
 import {
   BOARD_TRANSACTION_ACCEPTED,
   projectBoardReadModelFromOutbox,
   type BoardReadModel,
+  type ProjectBoardReadModelOptions,
 } from "@societas/outbox-projection";
 import { OutboxRelay } from "@societas/outbox-relay";
 import type { OutboxEvent } from "@societas/persistence-ports";
@@ -16,8 +19,14 @@ import type {
   OutboxRelayPumpSnapshot,
 } from "./types.js";
 
+const DEFAULT_MAX_RETAINED_EVENT_HISTORY = 10_000;
+
 function clone<T>(value: T): T {
   return structuredClone(value);
+}
+
+function fingerprintOf(event: OutboxEvent): string {
+  return createHash("sha256").update(JSON.stringify(event)).digest("hex");
 }
 
 function cloneBoardReadModel(model: BoardReadModel): BoardReadModel {
@@ -55,7 +64,8 @@ export class OutboxRelayProjectionPump {
     | OutboxRelayProjectionPumpOptions["boardProjectionOptions"]
     | undefined;
   readonly #lineageStore;
-  readonly #events: OutboxEvent[] = [];
+  readonly #maxRetainedHistory: number;
+  readonly #collectedEventIds: string[] = [];
   readonly #fingerprints = new Map<string, string>();
   readonly #allPublishedEventIds: string[] = [];
   readonly #boardReadModels = new Map<string, BoardReadModel>();
@@ -67,6 +77,12 @@ export class OutboxRelayProjectionPump {
   constructor(options: OutboxRelayProjectionPumpOptions) {
     this.#boardProjectionOptions = options.boardProjectionOptions;
     this.#lineageStore = options.lineageStore ?? new InMemoryUndoLineageStore();
+    this.#maxRetainedHistory =
+      options.maxRetainedEventHistory !== undefined
+      && Number.isSafeInteger(options.maxRetainedEventHistory)
+      && options.maxRetainedEventHistory >= 1
+        ? options.maxRetainedEventHistory
+        : DEFAULT_MAX_RETAINED_EVENT_HISTORY;
     this.#emptyBoardReadModel = projectBoardReadModelFromOutbox(
       [],
       this.#boardProjectionOptions,
@@ -79,6 +95,7 @@ export class OutboxRelayProjectionPump {
       publish: (event) => this.#publish(event),
       ...(options.maxAttempts === undefined ? {} : { maxAttempts: options.maxAttempts }),
       ...(options.backoff === undefined ? {} : { backoff: options.backoff }),
+      ...(options.batchSize === undefined ? {} : { batchSize: options.batchSize }),
     });
   }
 
@@ -98,7 +115,7 @@ export class OutboxRelayProjectionPump {
     if (boardReadModel === undefined) throw new Error(`Unknown board: ${boardId}`);
     return withCursor(
       {
-        collectedEventIds: this.#events.map((event) => event.eventId),
+        collectedEventIds: [...this.#collectedEventIds],
         boardReadModel: cloneBoardReadModel(boardReadModel),
         boardReadModels: new Map([...this.#boardReadModels].map(([id, model]) => [id, cloneBoardReadModel(model)])),
         lineageStore: {
@@ -113,8 +130,100 @@ export class OutboxRelayProjectionPump {
   }
 
   async recover(events: readonly OutboxEvent[]): Promise<void> {
-    for (const event of events) {
-      await this.#publish(event);
+    if (events.length === 0) return;
+
+    // Single-pass validation, deduplication, and per-board bucketing so recovery
+    // runs in O(N) instead of O(N^2) full-history replays per event.
+    const pending: Array<{ event: OutboxEvent; fingerprint: string; boardId: string | undefined }> = [];
+    const seenInBatch = new Map<string, string>();
+    let simulatedCursorSequence = this.#cursor?.sequence;
+
+    for (let i = 0; i < events.length; i++) {
+      const event = events[i]!;
+      const fingerprint = fingerprintOf(event);
+      const previous = this.#fingerprints.get(event.eventId) ?? seenInBatch.get(event.eventId);
+      if (previous !== undefined) {
+        if (previous !== fingerprint) {
+          rejectOutboxRelayPump(
+            "duplicate_event",
+            "outbox event id was redelivered with a different body",
+            { eventId: event.eventId },
+          );
+        }
+        continue;
+      }
+      if (simulatedCursorSequence !== undefined && event.sequence <= simulatedCursorSequence) {
+        rejectOutboxRelayPump(
+          "non_monotonic_sequence",
+          "new outbox event sequence must advance the projection cursor",
+          {
+            eventId: event.eventId,
+            sequence: event.sequence,
+            cursorSequence: simulatedCursorSequence,
+          },
+        );
+      }
+      seenInBatch.set(event.eventId, fingerprint);
+      simulatedCursorSequence = event.sequence;
+      pending.push({ event, fingerprint, boardId: transactionBoardId(event) });
+    }
+
+    if (pending.length === 0) return;
+
+    // Validate all non-board / board-envelope events and group board-transaction
+    // events per board so each board reduces its recovered batch in one O(K) pass.
+    let nextOptionsBoardId = this.#optionsBoardId;
+    const perBoardEvents = new Map<string, OutboxEvent[]>();
+    const nonBoardOrMalformed: OutboxEvent[] = [];
+
+    for (let i = 0; i < pending.length; i++) {
+      const item = pending[i]!;
+      const { event, boardId } = item;
+      if (boardId !== undefined && event.boardId !== undefined && event.boardId !== boardId) {
+        throw new Error("Outbox event boardId must match its transaction boardId.");
+      }
+      if (boardId === undefined) {
+        nonBoardOrMalformed.push(event);
+        continue;
+      }
+      nextOptionsBoardId ??= boardId;
+      let bucket = perBoardEvents.get(boardId);
+      if (bucket === undefined) {
+        bucket = [];
+        perBoardEvents.set(boardId, bucket);
+      }
+      bucket.push(event);
+    }
+
+    if (nonBoardOrMalformed.length > 0) {
+      // Preserves exact OutboxProjectionRejected semantics for malformed events.
+      projectBoardReadModelFromOutbox(nonBoardOrMalformed, undefined);
+    }
+
+    const updatedBoardModels = new Map<string, BoardReadModel>();
+    for (const [boardId, boardEvents] of perBoardEvents) {
+      const options = this.#incrementalBoardProjectionOptions(boardId, nextOptionsBoardId);
+      const projection = projectBoardReadModelFromOutbox(boardEvents, options);
+      updatedBoardModels.set(boardId, projection.readModel);
+    }
+
+    await projectUndoLineageFromOutbox(
+      pending.map((item) => item.event),
+      { store: this.#lineageStore },
+    );
+
+    // Commit all validated state atomically after projections succeed.
+    this.#optionsBoardId = nextOptionsBoardId;
+    for (const [boardId, model] of updatedBoardModels) {
+      this.#boardReadModels.set(boardId, model);
+    }
+    for (let i = 0; i < pending.length; i++) {
+      const item = pending[i]!;
+      this.#recordEvent(item.event.eventId, item.fingerprint);
+      this.#cursor = { eventId: item.event.eventId, sequence: item.event.sequence };
+      if (item.boardId !== undefined) {
+        this.#lastBoardId = item.boardId;
+      }
     }
   }
 
@@ -123,7 +232,7 @@ export class OutboxRelayProjectionPump {
     while (true) {
       const result = await this.#relay.runOnce();
       publishedEventIds.push(...result.publishedEventIds);
-      this.#allPublishedEventIds.push(...result.publishedEventIds);
+      this.#appendPublishedIds(result.publishedEventIds);
       const base = {
         publishedEventIds: [...publishedEventIds],
         allPublishedEventIds: [...this.#allPublishedEventIds],
@@ -149,8 +258,49 @@ export class OutboxRelayProjectionPump {
     }
   }
 
+  #incrementalBoardProjectionOptions(
+    boardId: string,
+    effectiveOptionsBoardId: string | undefined,
+  ): ProjectBoardReadModelOptions | undefined {
+    const existing = this.#boardReadModels.get(boardId);
+    const appliesConfigured =
+      effectiveOptionsBoardId === undefined || effectiveOptionsBoardId === boardId;
+    const configuredEntityStates = appliesConfigured
+      ? this.#boardProjectionOptions?.readModelOptions?.entityStates
+      : undefined;
+    if (existing !== undefined) {
+      return {
+        readModelOptions: {
+          baseDocument: existing.document,
+          ...(configuredEntityStates === undefined ? {} : { entityStates: configuredEntityStates }),
+        },
+      };
+    }
+    return appliesConfigured ? this.#boardProjectionOptions : undefined;
+  }
+
+  #recordEvent(eventId: string, fingerprint: string): void {
+    this.#collectedEventIds.push(eventId);
+    this.#fingerprints.set(eventId, fingerprint);
+    while (this.#collectedEventIds.length > this.#maxRetainedHistory) {
+      const evicted = this.#collectedEventIds.shift();
+      if (evicted !== undefined) {
+        this.#fingerprints.delete(evicted);
+      }
+    }
+  }
+
+  #appendPublishedIds(ids: readonly string[]): void {
+    if (ids.length === 0) return;
+    this.#allPublishedEventIds.push(...ids);
+    const overflow = this.#allPublishedEventIds.length - this.#maxRetainedHistory;
+    if (overflow > 0) {
+      this.#allPublishedEventIds.splice(0, overflow);
+    }
+  }
+
   async #publish(event: OutboxEvent): Promise<void> {
-    const fingerprint = JSON.stringify(event);
+    const fingerprint = fingerprintOf(event);
     const previous = this.#fingerprints.get(event.eventId);
     if (previous !== undefined) {
       if (previous !== fingerprint) {
@@ -174,21 +324,20 @@ export class OutboxRelayProjectionPump {
       );
     }
 
-    const stored = clone(event);
-    const candidate = [...this.#events, stored];
-    const boardId = transactionBoardId(stored);
-    const boardProjection = projectBoardReadModelFromOutbox(
-      candidate.filter((item) => item.eventType !== BOARD_TRANSACTION_ACCEPTED || transactionBoardId(item) === boardId),
-      this.#optionsBoardId === undefined || this.#optionsBoardId === boardId ? this.#boardProjectionOptions : undefined,
-    );
-    if (boardId !== undefined && stored.boardId !== undefined && stored.boardId !== boardId) {
+    const boardId = transactionBoardId(event);
+    if (boardId !== undefined && event.boardId !== undefined && event.boardId !== boardId) {
       throw new Error("Outbox event boardId must match its transaction boardId.");
     }
-    await projectUndoLineageFromOutbox(candidate, { store: this.#lineageStore });
+    const boardProjection = projectBoardReadModelFromOutbox(
+      [event],
+      boardId === undefined
+        ? undefined
+        : this.#incrementalBoardProjectionOptions(boardId, this.#optionsBoardId),
+    );
+    await projectUndoLineageFromOutbox([event], { store: this.#lineageStore });
 
-    this.#events.push(stored);
-    this.#fingerprints.set(stored.eventId, fingerprint);
-    this.#cursor = { eventId: stored.eventId, sequence: stored.sequence };
+    this.#recordEvent(event.eventId, fingerprint);
+    this.#cursor = { eventId: event.eventId, sequence: event.sequence };
     if (boardId !== undefined) {
       this.#optionsBoardId ??= boardId;
       this.#boardReadModels.set(boardId, boardProjection.readModel);

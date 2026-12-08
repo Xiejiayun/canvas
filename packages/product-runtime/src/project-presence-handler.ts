@@ -210,19 +210,38 @@ function cloneSelection(value: PresenceSelection): PresenceSelection {
   return { ...(value.prototypeId === undefined ? {} : { prototypeId: value.prototypeId }), nodeIds: [...value.nodeIds] };
 }
 
+function samePoint(left: PresencePoint | undefined, right: PresencePoint | undefined): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  return left.x === right.x && left.y === right.y;
+}
+
+function sameSelection(left: PresenceSelection, right: PresenceSelection): boolean {
+  if (left.prototypeId !== right.prototypeId || left.nodeIds.length !== right.nodeIds.length) return false;
+  for (let index = 0; index < left.nodeIds.length; index += 1) {
+    if (left.nodeIds[index] !== right.nodeIds[index]) return false;
+  }
+  return true;
+}
+
+function sameViewport(left: PresenceViewport, right: PresenceViewport): boolean {
+  return left.x === right.x && left.y === right.y && left.zoom === right.zoom;
+}
+
 function sameSession(left: PresenceSession, right: PresenceSession): boolean {
-  return left.activity === right.activity
-    && JSON.stringify(left.cursor) === JSON.stringify(right.cursor)
-    && JSON.stringify(left.selection) === JSON.stringify(right.selection)
-    && JSON.stringify(left.viewport) === JSON.stringify(right.viewport);
+  return left.boardId === right.boardId
+    && left.activity === right.activity
+    && samePoint(left.cursor, right.cursor)
+    && sameSelection(left.selection, right.selection)
+    && sameViewport(left.viewport, right.viewport);
 }
 
 export class ProjectPresenceCoordinator {
   readonly #sessions = new Map<string, PresenceSession>();
-  readonly #listeners = new Set<() => void>();
+  readonly #boardRevisions = new Map<string, number>();
+  readonly #boardListeners = new Map<string, Set<() => void>>();
   readonly #now: () => number;
   readonly #ttlMs: number;
-  #revision = 0;
 
   constructor(options: { now?: () => number; ttlMs?: number } = {}) {
     this.#now = options.now ?? Date.now;
@@ -234,31 +253,54 @@ export class ProjectPresenceCoordinator {
     return `${projectId}\u0000${sessionId}`;
   }
 
-  #changed(): void {
-    this.#revision += 1;
-    for (const listener of [...this.#listeners]) listener();
+  #boardKey(projectId: string, boardId: string): string {
+    return `${projectId}\u0000${boardId}`;
   }
 
-  #sweep(): void {
+  #revisionFor(projectId: string, boardId: string): number {
+    return this.#boardRevisions.get(this.#boardKey(projectId, boardId)) ?? 0;
+  }
+
+  #changed(projectId: string, boardId: string): number {
+    const scopeKey = this.#boardKey(projectId, boardId);
+    const nextRevision = (this.#boardRevisions.get(scopeKey) ?? 0) + 1;
+    this.#boardRevisions.set(scopeKey, nextRevision);
+    const listeners = this.#boardListeners.get(scopeKey);
+    if (listeners !== undefined) {
+      for (const listener of [...listeners]) listener();
+    }
+    return nextRevision;
+  }
+
+  #sweep(projectId?: string, boardId?: string): void {
     const cutoff = this.#now() - this.#ttlMs;
-    let removed = false;
+    const changedBoards = new Map<string, { projectId: string; boardId: string }>();
     for (const [key, session] of this.#sessions) {
+      if (projectId !== undefined && session.projectId !== projectId) continue;
+      if (boardId !== undefined && session.boardId !== boardId) continue;
       if (session.updatedAtMs <= cutoff) {
         this.#sessions.delete(key);
-        removed = true;
+        const scopeKey = this.#boardKey(session.projectId, session.boardId);
+        if (!changedBoards.has(scopeKey)) {
+          changedBoards.set(scopeKey, { projectId: session.projectId, boardId: session.boardId });
+        }
       }
     }
-    if (removed) this.#changed();
+    for (const scope of changedBoards.values()) {
+      this.#changed(scope.projectId, scope.boardId);
+    }
   }
 
   upsert(update: PresenceUpdate, identity: ProductRequestIdentity, access: ProjectAccess): { accepted: boolean; revision: number } {
-    this.#sweep();
+    this.#sweep(update.projectId, update.boardId);
     const key = this.#key(update.projectId, update.sessionId);
     const current = this.#sessions.get(key);
     if (current !== undefined && current.actorId !== identity.actorId) {
       throw new ProjectPresenceError("presence_session_conflict", "Presence session belongs to another member.");
     }
-    if (current !== undefined && update.sequence < current.sequence) return { accepted: false, revision: this.#revision };
+    if (current !== undefined && update.sequence < current.sequence) {
+      return { accepted: false, revision: this.#revisionFor(update.projectId, update.boardId) };
+    }
     const next: PresenceSession = {
       ...update,
       actorId: identity.actorId,
@@ -269,26 +311,35 @@ export class ProjectPresenceCoordinator {
       viewport: { ...update.viewport },
       updatedAtMs: this.#now(),
     };
+    const previousBoardId = current !== undefined && current.boardId !== next.boardId ? current.boardId : undefined;
     const semanticChange = current === undefined || !sameSession(current, next);
     this.#sessions.set(key, next);
-    if (semanticChange) this.#changed();
-    return { accepted: true, revision: this.#revision };
+    if (previousBoardId !== undefined) this.#changed(update.projectId, previousBoardId);
+    const revision = semanticChange
+      ? this.#changed(update.projectId, update.boardId)
+      : this.#revisionFor(update.projectId, update.boardId);
+    return { accepted: true, revision };
   }
 
-  leave(projectId: string, sessionId: string, actorId: string, sequence: number): { left: boolean; revision: number } {
-    this.#sweep();
+  leave(projectId: string, sessionId: string, actorId: string, sequence: number, boardId?: string): { left: boolean; revision: number } {
     const key = this.#key(projectId, sessionId);
+    const existing = this.#sessions.get(key);
+    const scopeBoardId = existing?.boardId ?? boardId;
+    if (scopeBoardId !== undefined) this.#sweep(projectId, scopeBoardId);
+    else this.#sweep(projectId);
     const current = this.#sessions.get(key);
-    if (current === undefined) return { left: false, revision: this.#revision };
+    if (current === undefined) {
+      return { left: false, revision: scopeBoardId === undefined ? 0 : this.#revisionFor(projectId, scopeBoardId) };
+    }
     if (current.actorId !== actorId) throw new ProjectPresenceError("presence_session_conflict", "Presence session belongs to another member.");
-    if (sequence < current.sequence) return { left: false, revision: this.#revision };
+    if (sequence < current.sequence) return { left: false, revision: this.#revisionFor(projectId, current.boardId) };
     this.#sessions.delete(key);
-    this.#changed();
-    return { left: true, revision: this.#revision };
+    const revision = this.#changed(projectId, current.boardId);
+    return { left: true, revision };
   }
 
   snapshot(projectId: string, boardId: string, selfActorId: string): ProjectPresenceSnapshot {
-    this.#sweep();
+    this.#sweep(projectId, boardId);
     const grouped = new Map<string, PresenceSession[]>();
     for (const session of this.#sessions.values()) {
       if (session.projectId !== projectId || session.boardId !== boardId) continue;
@@ -317,29 +368,50 @@ export class ProjectPresenceCoordinator {
       const activity = Number(right.activity === "active") - Number(left.activity === "active");
       return activity || right.updatedAt.localeCompare(left.updatedAt) || left.actorId.localeCompare(right.actorId);
     });
-    return { revision: this.#revision, selfActorId, members };
+    return { revision: this.#revisionFor(projectId, boardId), selfActorId, members };
   }
 
-  async waitForRevision(after: number, waitMs: number): Promise<void> {
-    this.#sweep();
-    if (this.#revision > after || waitMs === 0) return;
+  async waitForRevision(
+    projectId: string,
+    boardId: string,
+    after: number,
+    waitMs: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    this.#sweep(projectId, boardId);
+    if (this.#revisionFor(projectId, boardId) > after || waitMs === 0 || signal?.aborted) return;
+    const scopeKey = this.#boardKey(projectId, boardId);
+    let nextExpiry = waitMs;
+    const currentNow = this.#now();
+    for (const session of this.#sessions.values()) {
+      if (session.projectId !== projectId || session.boardId !== boardId) continue;
+      nextExpiry = Math.min(nextExpiry, session.updatedAtMs + this.#ttlMs - currentNow);
+    }
     await new Promise<void>((resolve) => {
       let settled = false;
       const finish = () => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        this.#listeners.delete(finish);
+        signal?.removeEventListener("abort", finish);
+        const listeners = this.#boardListeners.get(scopeKey);
+        if (listeners !== undefined) {
+          listeners.delete(finish);
+          if (listeners.size === 0) this.#boardListeners.delete(scopeKey);
+        }
         resolve();
       };
-      const nextExpiry = [...this.#sessions.values()].reduce(
-        (minimum, session) => Math.min(minimum, session.updatedAtMs + this.#ttlMs - this.#now()),
-        waitMs,
-      );
+      let listeners = this.#boardListeners.get(scopeKey);
+      if (listeners === undefined) {
+        listeners = new Set();
+        this.#boardListeners.set(scopeKey, listeners);
+      }
+      listeners.add(finish);
+      signal?.addEventListener("abort", finish, { once: true });
       const timer = setTimeout(finish, Math.max(0, Math.min(waitMs, nextExpiry)));
-      this.#listeners.add(finish);
+      if (signal?.aborted) finish();
     });
-    this.#sweep();
+    this.#sweep(projectId, boardId);
   }
 }
 
@@ -355,25 +427,30 @@ export function createProjectPresenceHandler(
   coordinator: ProjectPresenceCoordinator,
   config: { projectId: string; boardId: string },
 ) {
-  return async (raw: unknown, identity: ProductRequestIdentity, access: ProjectAccess): Promise<HandlerResponse> => {
+  return async (
+    raw: unknown,
+    identity: ProductRequestIdentity,
+    access: ProjectAccess,
+    signal?: AbortSignal,
+  ): Promise<HandlerResponse> => {
     try {
       const input = request(raw);
       const url = query(input.path);
       const listMatch = MEMBER_PRESENCE_PATH.exec(url.pathname);
       if (input.method === "GET" && listMatch !== null) {
-        const projectId = listMatch[1]!;
+        const projectId = pathSegment(listMatch[1]!, "$.path.projectId");
         if (projectId !== config.projectId || access.projectId !== projectId) return { statusCode: 404, body: { rejection: { code: "resource_not_found", message: "Resource not found." } }, headers: NO_STORE };
         const boardId = text(url.searchParams.get("boardId"), "$.path.boardId");
         if (boardId !== config.boardId) return { statusCode: 404, body: { rejection: { code: "resource_not_found", message: "Resource not found." } }, headers: NO_STORE };
         const after = queryInteger(url, "after", Number.MAX_SAFE_INTEGER);
         const waitMs = queryInteger(url, "waitMs", MAX_WAIT_MS) ?? 0;
-        if (after !== undefined) await coordinator.waitForRevision(after, waitMs);
+        if (after !== undefined) await coordinator.waitForRevision(projectId, boardId, after, waitMs, signal);
         return { statusCode: 200, body: { presence: coordinator.snapshot(projectId, boardId, identity.actorId) }, headers: NO_STORE };
       }
 
       const upsertMatch = UPSERT_SESSION_PATH.exec(url.pathname);
       if (input.method === "POST" && upsertMatch !== null) {
-        const projectId = upsertMatch[1]!;
+        const projectId = pathSegment(upsertMatch[1]!, "$.path.projectId");
         if (projectId !== config.projectId || access.projectId !== projectId) return { statusCode: 404, body: { rejection: { code: "resource_not_found", message: "Resource not found." } }, headers: NO_STORE };
         const update = updateBody(input.body, projectId);
         if (update.boardId !== config.boardId) return { statusCode: 404, body: { rejection: { code: "resource_not_found", message: "Resource not found." } }, headers: NO_STORE };
@@ -382,13 +459,13 @@ export function createProjectPresenceHandler(
 
       const leaveMatch = LEAVE_SESSION_PATH.exec(url.pathname);
       if (input.method === "POST" && leaveMatch !== null) {
-        const projectId = leaveMatch[1]!;
+        const projectId = pathSegment(leaveMatch[1]!, "$.path.projectId");
         const sessionId = pathSegment(leaveMatch[2]!, "$.path.sessionId");
         if (projectId !== config.projectId || access.projectId !== projectId) return { statusCode: 404, body: { rejection: { code: "resource_not_found", message: "Resource not found." } }, headers: NO_STORE };
         const body = record(input.body, "$.body");
         closed(body, ["sequence"], "$.body");
         const sequence = safeInteger(body["sequence"], "$.body.sequence");
-        return { statusCode: 200, body: { presence: coordinator.leave(projectId, sessionId, identity.actorId, sequence) }, headers: NO_STORE };
+        return { statusCode: 200, body: { presence: coordinator.leave(projectId, sessionId, identity.actorId, sequence, config.boardId) }, headers: NO_STORE };
       }
       return { statusCode: 400, body: { rejection: { code: "invalid_request", message: "Unsupported Project presence route." } }, headers: NO_STORE };
     } catch (error: unknown) {

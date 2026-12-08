@@ -36,7 +36,7 @@ test("resource exact reads preserve native and unknown documents and expose only
   for (const document of documents) {
     const row = { artifact_id: "artifact", project_id: "project", kind: document.kind, current_revision_id: "revision", artifact_created_at: now,
       revision_id: "revision", revision_number: 1, status: "kept", document, created_at: now, created_by: "owner", content_hash: "hash" };
-    const reader = new PostgresArtifactLibraryReader({ async query(sql) { return sql.includes("FROM board_head") ? { rows: [], rowCount: 0 } : { rows: [row], rowCount: 1 }; } }, { tenantId: "tenant", projectId: "project", legacyBoardId: "board", canWrite: true });
+    const reader = new PostgresArtifactLibraryReader({ async query(sql) { return sql.includes("board_head") ? { rows: [], rowCount: 0 } : { rows: [row], rowCount: 1 }; } }, { tenantId: "tenant", projectId: "project", legacyBoardId: "board", canWrite: true });
     const result = await reader.getRevision("artifact", "revision");
     assert.deepEqual(result.revision.document, document);
     assert.notEqual(result.revision.document, document);

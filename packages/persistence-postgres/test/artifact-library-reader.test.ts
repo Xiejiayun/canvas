@@ -156,6 +156,7 @@ test("PostgresCanvasStore.list returns optional categoryCounts from the single s
   const items = await store.list("tenant-1", "project-1");
   assert.equal(queries.length, 1);
   assert.match(queries[0]!, /WITH active_canvas AS/i);
+  assert.match(queries[0]!, /JOIN board_head bh ON bh\.board_id = ac\.canvas_id/i);
   assert.equal(items.length, 1);
   assert.equal(items[0]?.prototypeCount, 3);
   assert.deepEqual(items[0]?.categoryCounts, {
@@ -165,4 +166,52 @@ test("PostgresCanvasStore.list returns optional categoryCounts from the single s
     poster: 1,
     scene: 0,
   });
+});
+
+test("PostgresArtifactLibraryReader.list scopes board references via canvas CTE instead of full board_head scan", async () => {
+  const queries: string[] = [];
+  const executor: SqlExecutor = {
+    async query(text): Promise<SqlResult> {
+      queries.push(text.replace(/\s+/g, " ").trim());
+      if (queries.length === 1) {
+        return {
+          rowCount: 1,
+          rows: [{
+            artifact_id: "art-1",
+            project_id: "project-1",
+            kind: "ui",
+            current_revision_id: "rev-1",
+            artifact_created_at: NOW,
+            page_created_at: "2026-07-31T08:30:00.000000Z",
+            revision_id: "rev-1",
+            revision_number: 1,
+            status: "kept",
+            document: uiDoc("art-1", "App"),
+            created_at: NOW,
+          }],
+        };
+      }
+      return {
+        rowCount: 1,
+        rows: [{
+          board_id: "board-1",
+          placement_id: "elem-1",
+          artifact_id: "art-1",
+          revision_id: "rev-1",
+        }],
+      };
+    },
+  };
+  const reader = new PostgresArtifactLibraryReader(executor, {
+    tenantId: "tenant-1",
+    projectId: "project-1",
+    legacyBoardId: "board-1",
+    canWrite: true,
+  });
+  const page = await reader.list({ limit: 10 });
+  assert.equal(page.items.length, 1);
+  assert.deepEqual(page.items[0]?.placements, [{ boardId: "board-1", placementId: "elem-1", revisionId: "rev-1" }]);
+  assert.equal(queries.length, 2);
+  assert.match(queries[1]!, /WITH scoped_boards AS/i);
+  assert.match(queries[1]!, /FROM scoped_boards scoped JOIN board_head head ON head\.board_id = scoped\.board_id/i);
 });

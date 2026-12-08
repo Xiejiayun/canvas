@@ -23,8 +23,8 @@ export function MeasurementLine({ a, b, viewport, element }: { a: Vec3; b: Vec3;
 }
 
 /** Temporary world points or bounds references; no save/undo entry is produced. */
-export function PrecisionPanel({ document, selected, viewport, element, close }: {
-  document: SceneDocument; selected: string[]; viewport: SceneViewport | null; element: RefObject<HTMLDivElement | null>; close(): void;
+export function PrecisionPanel({ document, selected, viewport, element, topOffset, close }: {
+  document: SceneDocument; selected: string[]; viewport: SceneViewport | null; element: RefObject<HTMLDivElement | null>; topOffset?: number; close(): void;
 }) {
   const [points, setPoints] = useState<Points>([null, null]);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -36,7 +36,7 @@ export function PrecisionPanel({ document, selected, viewport, element, close }:
   const setPoint = (index: number, point: MeasurementPoint) => setPoints(previous => previous.map((entry, i) => i === index ? point : entry) as Points);
   return <>
     {a && b && result && <MeasurementLine a={a} b={b} viewport={viewport} element={element}/>}
-    <section className="precision-panel" aria-label="临时测量" onKeyDown={event => { if (!event.nativeEvent.isComposing && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }}>
+    <section className="precision-panel" style={topOffset !== undefined ? { top: `${topOffset}px`, maxHeight: `calc(100% - ${topOffset + 64}px)` } : undefined} aria-label="临时测量" onKeyDown={event => { if (!event.nativeEvent.isComposing && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }}>
       <div className="precision-heading"><h2>测量 · 世界坐标（米）</h2><button ref={closeButton} aria-label="关闭测量" onClick={close}>关闭</button></div>
       <p className="muted">包围盒为世界轴向范围，曲面及旋转模型可能有余量。虚线可穿过物体，不代表可见边。</p>
       <div className="measure-actions">{axes.map((axis, index) => <button key={axis} disabled={!canSample} onClick={() => setPoints(boundsMeasurement(selectedId!, index as 0 | 1 | 2))}>测量 {axis} 尺寸</button>)}</div>

@@ -44,10 +44,18 @@ const EXPECTED_ARTIFACT_OUTPUT_RELATIVE_PATHS = Object.freeze([
   "packages/poster-editor/dist/index.d.ts",
   "packages/poster-editor/dist/index.css",
   "packages/poster-editor/dist/entry.js",
+  "packages/poster-editor/dist/snapshot-entry.js",
+  "packages/poster-editor/dist/snapshot-entry.d.ts",
+  "packages/poster-editor/dist/preview-entry.js",
+  "packages/poster-editor/dist/preview-entry.d.ts",
   "packages/scene-editor/dist/index.js",
   "packages/scene-editor/dist/index.d.ts",
   "packages/scene-editor/dist/index.css",
   "packages/scene-editor/dist/entry.js",
+  "packages/scene-editor/dist/snapshot-entry.js",
+  "packages/scene-editor/dist/snapshot-entry.d.ts",
+  "packages/scene-editor/dist/preview-entry.js",
+  "packages/scene-editor/dist/preview-entry.d.ts",
 ]);
 
 const SUPPORTED_RECEIPT_SCHEMAS = new Set([

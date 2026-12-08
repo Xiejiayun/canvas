@@ -2,6 +2,7 @@ import { selectNativeExportDiagnostics } from "@societas/editable-artifact-contr
 import { NativeExportStoreError, type NativeExportClaim, type PostgresNativeExportStore } from "@societas/persistence-postgres";
 import { NativeExportRenderError, type NativeExportRenderer } from "./native-export-renderer.js";
 import type { RuntimeWorker } from "./runtime.js";
+import { logRuntimeLoopError, nextBackoffMs } from "./runtime-logging.js";
 
 /** Shared across project workers, before loading any native resource bytes. */
 export class NativeExportConcurrency {
@@ -20,13 +21,41 @@ export class NativeExportWorker implements RuntimeWorker {
   private backoffMs = 0;
   constructor(private readonly store: PostgresNativeExportStore, private readonly renderer: NativeExportRenderer,
     private readonly scope: { tenantId: string; projectId: string }, private readonly concurrency: NativeExportConcurrency,
-    private readonly pollMs = 250, private readonly timeoutMs = 120_000) {}
+    private readonly pollMs = 250, private readonly timeoutMs = 120_000, private readonly maxBackoffMs = 5_000) {}
   async run(): Promise<void> {
+    const baseDelayMs = Math.max(100, this.pollMs);
+    const maxDelayMs = Math.max(baseDelayMs, this.maxBackoffMs);
+    let idleDelayMs = this.pollMs;
+    let errorDelayMs = 100;
     while (!this.stopped) {
-      const worked = await this.runOnce();
+      let waitMs = 0;
+      try {
+        const worked = await this.runOnce();
+        errorDelayMs = 100;
+        if (this.stopped) break;
+        if (worked) {
+          idleDelayMs = this.pollMs;
+          this.backoffMs = 0;
+          continue;
+        }
+        waitMs = this.backoffMs || idleDelayMs;
+        idleDelayMs = nextBackoffMs(idleDelayMs, baseDelayMs, maxDelayMs);
+        this.backoffMs = 0;
+      } catch (error) {
+        if (this.stopped) break;
+        waitMs = Math.min(errorDelayMs, maxDelayMs);
+        errorDelayMs = nextBackoffMs(errorDelayMs, 100, maxDelayMs);
+        logRuntimeLoopError("native-export-worker", error, {
+          projectId: this.scope.projectId,
+          backoffMs: waitMs,
+        });
+      }
       if (this.stopped) break;
-      if (!worked) await new Promise<void>(resolve => { const timer = setTimeout(resolve, this.backoffMs || this.pollMs); this.wake = () => { clearTimeout(timer); resolve(); }; });
-      this.backoffMs = 0;
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, waitMs);
+        timer.unref?.();
+        this.wake = () => { clearTimeout(timer); resolve(); };
+      });
       this.wake = undefined;
     }
   }

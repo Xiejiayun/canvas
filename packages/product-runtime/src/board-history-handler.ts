@@ -18,10 +18,14 @@ export function createBoardHistoryHandler(port: BoardHistoryPort, context: Omit<
     let url: URL;
     try { url = new URL(request["path"] as string, "http://canvas.invalid"); }
     catch { return rejection(400, "invalid_request", "Invalid Board history URL."); }
-    const prefix = `/api/projects/${encodeURIComponent(context.projectId)}/board-history`;
-    if (url.pathname !== prefix && !url.pathname.startsWith(`${prefix}/`)) return rejection(404, "resource_not_found", "Project was not found.");
-    const listing = url.pathname === prefix;
-    const action = url.pathname.slice(prefix.length + 1);
+    const match = /^\/api\/projects\/([^/]+)\/board-history(?:\/([^/]+))?$/u.exec(url.pathname);
+    if (match === null) return rejection(404, "route_not_found", "Board history route was not found.");
+    let projectId: string;
+    try { projectId = decodeURIComponent(match[1]!); }
+    catch { return rejection(400, "invalid_request", "Invalid Board history URL."); }
+    if (projectId !== context.projectId) return rejection(404, "resource_not_found", "Project was not found.");
+    const listing = match[2] === undefined;
+    const action = match[2] ?? "";
     if (!listing && action !== "undo" && action !== "redo") return rejection(404, "route_not_found", "Board history route was not found.");
     if (request["method"] !== (listing ? "GET" : "POST")) return rejection(405, "method_not_allowed", "History uses GET for listing and POST for mutations.");
     const scope = canvasBoardScope(raw, context.boardId);

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ImageOff, LayoutDashboard, LoaderCircle, PenLine } from "lucide-react";
 import { diagramToSvg } from "./diagram-export";
+import { subscribeFrameChannel } from "./frame-message-bus";
 import { htmlDesignPages } from "./html-design-pages";
 import { htmlAppFrameState } from "./html-app-frame-state";
 import { prototypeDocumentForContext } from "./product-adapter";
@@ -125,7 +126,7 @@ function observeThumbnailSize(element: Element, onResize: SizeListener): () => v
 }
 
 /** A read-only cover, using the same source and renderers as the open Canvas. */
-export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKind, prototypes, workspaceIdentity, nativeThumbnailSource, onNativePreviewRetry, loadSessionPreview, locale = "en", activityLabel }: {
+export const CanvasThumbnail = memo(function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKind, prototypes, workspaceIdentity, nativeThumbnailSource, onNativePreviewRetry, loadSessionPreview, locale = "en", activityLabel }: {
   sessionId: string;
   title: string;
   prototypeCount: number;
@@ -168,7 +169,8 @@ export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKin
     return () => { cancelled = true; };
   }, [visible, sessionId, prototypeCount, prototypes, loadSessionPreview]);
   const content = prototypes ?? loaded?.snapshot?.prototypes;
-  const identity = prototypes === undefined ? loaded?.snapshot : workspaceIdentity;
+  const identityProjectId = prototypes === undefined ? loaded?.snapshot?.projectId : workspaceIdentity?.projectId;
+  const identityBoardId = prototypes === undefined ? loaded?.snapshot?.boardId : workspaceIdentity?.boardId;
   const selected = content?.find(item => (prototypeKind === undefined || item.kind === prototypeKind) && (item.status === "draft" || item.status === "kept") && (item.kind !== "blank" || item.nodes.length > 0));
   const requiresRenderer = visible && needsLazyRenderer(selected);
   useEffect(() => {
@@ -180,8 +182,8 @@ export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKin
     );
     return () => { cancelled = true; };
   }, [requiresRenderer, renderers]);
-  const nativeSource = useMemo(() => !visible || !isNativePrototype(selected) || selected.artifactRevisionId === undefined || identity === undefined
-    ? undefined : nativeThumbnailSource?.(sessionId, identity), [visible, selected, identity, nativeThumbnailSource, sessionId]);
+  const nativeSource = useMemo(() => !visible || !isNativePrototype(selected) || selected.artifactRevisionId === undefined || identityProjectId === undefined
+    ? undefined : nativeThumbnailSource?.(sessionId, { projectId: identityProjectId, boardId: identityBoardId }), [visible, selected, identityProjectId, identityBoardId, nativeThumbnailSource, sessionId]);
   const preview = useMemo(() => {
     if (!visible || content === undefined) return { pages: [] };
     if (needsLazyRenderer(selected) && renderers === undefined) return { pages: [] };
@@ -191,13 +193,17 @@ export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKin
   const { pages } = preview;
   const nativeKind = isNativePrototype(selected) ? selected.kind : undefined;
   useEffect(() => {
-    const receive = (event: MessageEvent) => {
-      for (const page of pages) {
-        if (page.channel !== undefined && htmlAppFrameState(event, frames.current.get(page.id)?.contentWindow ?? null, page.channel)?.status === "error") setFailedPages(pages);
-      }
-    };
-    window.addEventListener("message", receive);
-    return () => window.removeEventListener("message", receive);
+    const cleanups: Array<() => void> = [];
+    for (const page of pages) {
+      if (page.channel === undefined) continue;
+      const pageChannel = page.channel;
+      cleanups.push(subscribeFrameChannel(pageChannel, (event) => {
+        if (htmlAppFrameState(event, frames.current.get(page.id)?.contentWindow ?? null, pageChannel)?.status === "error") {
+          setFailedPages(pages);
+        }
+      }));
+    }
+    return () => { for (const cleanup of cleanups) cleanup(); };
   }, [pages]);
   const mobile = pages[0]?.kind === "mobile";
   const stackOffset = mobile ? 52 : 0;
@@ -231,4 +237,4 @@ export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKin
         </span>
       </span>}
   </span>;
-}
+});

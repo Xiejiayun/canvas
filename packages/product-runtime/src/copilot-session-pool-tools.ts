@@ -22,7 +22,44 @@ function endpoint(value: string | undefined): URL {
   return url;
 }
 
-export async function getSessionPoolIdentityToken(environment: NodeJS.ProcessEnv = process.env, request: typeof fetch = fetch): Promise<string> {
+const TOKEN_REFRESH_LEAD_MS = 60_000;
+const cachedIdentityTokens = new Map<string, { token: string; refreshAtMs: number }>();
+
+export function clearSessionPoolIdentityTokenCache(): void {
+  cachedIdentityTokens.clear();
+}
+
+function parseTokenExpiryMs(payload: Record<string, unknown>, nowMs: number): number | undefined {
+  const rawExpiresOn = payload["expires_on"];
+  if (typeof rawExpiresOn === "number" && Number.isFinite(rawExpiresOn)) {
+    return rawExpiresOn > 1_000_000_000_000 ? rawExpiresOn : rawExpiresOn * 1_000;
+  }
+  if (typeof rawExpiresOn === "string" && rawExpiresOn.trim().length > 0) {
+    const trimmed = rawExpiresOn.trim();
+    if (/^\d+(?:\.\d+)?$/u.test(trimmed)) {
+      const numeric = Number(trimmed);
+      if (Number.isFinite(numeric)) return numeric > 1_000_000_000_000 ? numeric : numeric * 1_000;
+    }
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const rawExpiresIn = payload["expires_in"];
+  const expiresInSeconds = typeof rawExpiresIn === "number"
+    ? rawExpiresIn
+    : typeof rawExpiresIn === "string" && /^\d+(?:\.\d+)?$/u.test(rawExpiresIn.trim())
+      ? Number(rawExpiresIn.trim())
+      : undefined;
+  if (expiresInSeconds !== undefined && Number.isFinite(expiresInSeconds) && expiresInSeconds > 0) {
+    return nowMs + expiresInSeconds * 1_000;
+  }
+  return undefined;
+}
+
+export async function getSessionPoolIdentityToken(
+  environment: NodeJS.ProcessEnv = process.env,
+  request: typeof fetch = fetch,
+  now: () => number = Date.now,
+): Promise<string> {
   const address = environment["IDENTITY_ENDPOINT"], header = environment["IDENTITY_HEADER"];
   if (!address || !header) throw new Error("Azure session execution requires the Product's managed identity endpoint.");
   const url = new URL(address);
@@ -30,11 +67,28 @@ export async function getSessionPoolIdentityToken(environment: NodeJS.ProcessEnv
   url.searchParams.set("api-version", "2019-08-01"); url.searchParams.set("resource", AUDIENCE);
   const clientId = environment["CANVAS_COPILOT_MANAGED_IDENTITY_CLIENT_ID"];
   if (clientId) { if (!/^[a-f0-9-]{36}$/iu.test(clientId)) throw new Error("Managed identity client ID is invalid."); url.searchParams.set("client_id", clientId); }
+  const cacheKey = `${url.toString()}\0${header}`;
+  const currentMs = now();
+  const cached = cachedIdentityTokens.get(cacheKey);
+  if (cached !== undefined && currentMs < cached.refreshAtMs) {
+    return cached.token;
+  }
   const response = await request(url, { headers: { "X-IDENTITY-HEADER": header }, signal: AbortSignal.timeout(10000), redirect: "error" });
   if (!response.ok) throw new Error("Managed identity could not authorize Azure session execution.");
   const value: unknown = await response.json();
-  const token = typeof value === "object" && value !== null ? (value as Record<string, unknown>)["access_token"] : undefined;
+  const payload = typeof value === "object" && value !== null ? value as Record<string, unknown> : undefined;
+  const token = payload?.["access_token"];
   if (typeof token !== "string" || token.length < 16 || token.length > 32768 || /[\r\n]/u.test(token)) throw new Error("Managed identity returned an invalid session token.");
+  const expiresAtMs = payload === undefined ? undefined : parseTokenExpiryMs(payload, currentMs);
+  if (expiresAtMs !== undefined) {
+    const refreshAtMs = expiresAtMs - TOKEN_REFRESH_LEAD_MS;
+    if (refreshAtMs > currentMs) {
+      if (cachedIdentityTokens.size >= 16) cachedIdentityTokens.clear();
+      cachedIdentityTokens.set(cacheKey, { token, refreshAtMs });
+    } else {
+      cachedIdentityTokens.delete(cacheKey);
+    }
+  }
   return token;
 }
 
