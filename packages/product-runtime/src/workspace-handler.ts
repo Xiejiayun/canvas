@@ -58,9 +58,20 @@ import type { GenerationCommitFence } from "./generation-run-store.js";
 import { emptyNativeGenerationDocument, generateNativeArtifact, validateNativeGeneration, nativeGenerationResources, nativeGenerationVariant, type NativeGenerationInput } from "./native-artifact-generation.js";
 import type { NativeGenerationReviewer } from "./native-generation-review.js";
 
+export interface WorkspacePlacementReadRequest {
+  artifactId: string;
+  revisionId?: string;
+}
+
+export interface WorkspacePlacementReadResult {
+  artifactHeadRevisionId: string;
+  revision: ArtifactLibraryRevisionRecord;
+}
+
 export interface WorkspaceReadPort {
   getLatestBoardSnapshot(boardId: ID): Promise<BoardSnapshotRecord | undefined>;
-  readArtifactPlacement?(projectId: string, artifactId: string, revisionId: string): Promise<{ artifactHeadRevisionId: string; revision: ArtifactLibraryRevisionRecord } | undefined>;
+  readArtifactPlacement?(projectId: string, artifactId: string, revisionId: string): Promise<WorkspacePlacementReadResult | undefined>;
+  readArtifactPlacementsBatch?(projectId: string, requests: ReadonlyArray<WorkspacePlacementReadRequest>): Promise<Array<WorkspacePlacementReadResult | undefined>>;
 }
 
 export interface WorkspaceProductPort extends WorkspaceReadPort {
@@ -292,7 +303,7 @@ function framePlacement(document: BoardDocument, element: Extract<BoardElement, 
     locked: element.locked,
     collapsed: element.collapsed === true,
     bookmarked: element.bookmarked === true,
-    childElementIds: structuredClone(document.orderByParent[element.id] ?? []),
+    childElementIds: (document.orderByParent[element.id] ?? []).slice(),
   };
 }
 
@@ -594,23 +605,6 @@ function artifactElement(
   };
 }
 
-async function placementWithRevision(
-  port: WorkspaceReadPort,
-  element: BoardElement,
-  projectId: string,
-): Promise<Record<string, unknown> | undefined> {
-  if (!isEditablePlacement(element)) return undefined;
-  const placement = prototypePlacement(element);
-  if (placement === undefined) return undefined;
-  if (port.readArtifactPlacement !== undefined) return { ...placement, ...await port.readArtifactPlacement(projectId, element.artifactId, element.artifactRevisionId) };
-  if (element.type === "poster" || element.type === "model3d") return placement;
-  const products = productPort(port);
-  if (products === undefined) return placement;
-  const revision = await products.getRevision(element.artifactRevisionId);
-  const artifact = await products.getArtifact(element.artifactId);
-  return { ...placement, ...(artifact === undefined ? {} : { artifactHeadRevisionId: artifact.currentRevisionId }), ...(revision === undefined ? {} : { revision }) };
-}
-
 export async function buildWorkspaceProjection(
   port: WorkspaceReadPort,
   snapshot: BoardSnapshotRecord,
@@ -619,15 +613,73 @@ export async function buildWorkspaceProjection(
   actorId?: ID,
   tenantId = "tenant-demo",
 ): Promise<Record<string, unknown>> {
-  const prototypes: Record<string, unknown>[] = [];
-  // The port can share an in-flight write transaction; one PG client cannot run parallel queries.
-  for (const element of Object.values(snapshot.document.elements)) {
-    const placement = await placementWithRevision(port, element, projectId);
-    if (placement !== undefined) prototypes.push(placement);
+  const elements = Object.values(snapshot.document.elements);
+  const editableElements: Array<Extract<BoardElement, { type: "ui" | "diagram" | "poster" | "model3d" }>> = [];
+  const frames: Record<string, unknown>[] = [];
+  for (let i = 0; i < elements.length; i++) {
+    const element = elements[i]!;
+    if (isEditablePlacement(element)) editableElements.push(element);
+    else if (element.type === "frame") frames.push(framePlacement(snapshot.document, element));
   }
-  const frames = Object.values(snapshot.document.elements)
-    .filter((element): element is Extract<BoardElement, { type: "frame" }> => element.type === "frame")
-    .map((element) => framePlacement(snapshot.document, element));
+
+  let prototypes: Record<string, unknown>[];
+  if (editableElements.length === 0) {
+    prototypes = [];
+  } else if (port.readArtifactPlacementsBatch !== undefined) {
+    // Fast path: 1 batched SQL query for all placements on the board (collapses N round-trips to 1).
+    const requests = editableElements.map((element) => ({
+      artifactId: element.artifactId,
+      revisionId: element.artifactRevisionId,
+    }));
+    const resolved = await port.readArtifactPlacementsBatch(projectId, requests);
+    prototypes = editableElements.map((element, index) => {
+      const placement = prototypePlacement(element)!;
+      const item = resolved[index];
+      return item === undefined ? placement : { ...placement, ...item };
+    });
+  } else if (port.readArtifactPlacement !== undefined) {
+    // Legacy single-placement port (may share a single PG transaction client; keep sequential).
+    prototypes = [];
+    for (let i = 0; i < editableElements.length; i++) {
+      const element = editableElements[i]!;
+      const placement = prototypePlacement(element)!;
+      const item = await port.readArtifactPlacement(projectId, element.artifactId, element.artifactRevisionId);
+      prototypes.push(item === undefined ? placement : { ...placement, ...item });
+    }
+  } else {
+    const products = productPort(port);
+    if (products === undefined) {
+      prototypes = editableElements.map((element) => prototypePlacement(element)!);
+    } else {
+      // Deduplicate & fetch artifacts/revisions in parallel for mock/in-memory ports.
+      const revisionIds = new Set<string>();
+      const artifactIds = new Set<string>();
+      for (let i = 0; i < editableElements.length; i++) {
+        const element = editableElements[i]!;
+        if (element.type === "poster" || element.type === "model3d") continue;
+        revisionIds.add(element.artifactRevisionId);
+        artifactIds.add(element.artifactId);
+      }
+      const [revisionEntries, artifactEntries] = await Promise.all([
+        Promise.all([...revisionIds].map(async (id) => [id, await products.getRevision(id)] as const)),
+        Promise.all([...artifactIds].map(async (id) => [id, await products.getArtifact(id)] as const)),
+      ]);
+      const revisionsById = new Map(revisionEntries);
+      const artifactsById = new Map(artifactEntries);
+      prototypes = editableElements.map((element) => {
+        const placement = prototypePlacement(element)!;
+        if (element.type === "poster" || element.type === "model3d") return placement;
+        const revision = revisionsById.get(element.artifactRevisionId);
+        const artifact = artifactsById.get(element.artifactId);
+        return {
+          ...placement,
+          ...(artifact === undefined ? {} : { artifactHeadRevisionId: artifact.currentRevisionId }),
+          ...(revision === undefined ? {} : { revision }),
+        };
+      });
+    }
+  }
+
   return {
     schemaVersion: 1,
     projectId,

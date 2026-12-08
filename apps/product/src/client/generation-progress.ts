@@ -1,7 +1,7 @@
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 import { isGenerationFailureCode } from "@societas/product-runtime/generation-failure";
 import { generationWarningMessage } from "@societas/product-runtime/generation-warning";
-import { validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
+import { validatePrototypeArtifactDocumentLight } from "@societas/prototype-artifacts/light";
 
 export type { PrototypeGenerationProgress };
 export type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
@@ -104,7 +104,7 @@ export function parseGenerationProgress(value: unknown): PrototypeGenerationProg
     const pageId = preview["pageId"], document = preview["document"];
     const page = pages?.find((candidate) => candidate.id === pageId);
     if (typeof pageId !== "string" || page?.status !== "complete") throw new Error("Generation page preview must reference a completed page.");
-    validatePrototypeArtifactDocument(document);
+    validatePrototypeArtifactDocumentLight(document);
     if (document.kind !== "html" || document.entrypoint !== page.entrypoint) throw new Error("Generation page preview does not match its page.");
     pagePreview = { pageId, document };
   }

@@ -53,9 +53,11 @@ function drivers(document: AssemblySource): Map<string, [string, MechanismJoint]
 }
 
 /** Double-precision analytic evaluation, with no global gl-matrix precision changes. */
-export function evaluateAssembly(document: AssemblySource): AssemblyEvaluation {
-  validateSchema(document, document.version === 10 ? spaceDocumentSchema : document.version === 9 ? mechanismDocumentSchema : assemblyDocumentSchema);
-  if (document.version === 10) validateSpaceMetadata(document);
+export function evaluateAssembly(document: AssemblySource, skipSchemaValidation = false): AssemblyEvaluation {
+  if (!skipSchemaValidation) {
+    validateSchema(document, document.version === 10 ? spaceDocumentSchema : document.version === 9 ? mechanismDocumentSchema : assemblyDocumentSchema);
+    if (document.version === 10) validateSpaceMetadata(document);
+  }
   const { nodes, componentFrames, fixedInstances, joints } = document.scene;
   const frameNames = new Map<string, Set<string>>(), retiredFrames = new Set(document.scene.retiredFrameIds);
   for (const [id, frame] of Object.entries(componentFrames)) {

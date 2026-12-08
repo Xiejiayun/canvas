@@ -1,13 +1,13 @@
-import { DIAGRAM_TYPE_LABELS, diagramSvgNodeShape, diagramSvgNodeStyle, generateDemoPrototype, getDeviceFrame, type DiagramNode as ArtifactDiagramNode, type DiagramType, type UiAction, type UiExperience, type UiInputNode, type UiPage as ArtifactUiPage, type UiPresentation, type UiVisibility } from "@societas/prototype-artifacts";
+import { DIAGRAM_TYPE_LABELS, buildDemoDiagramDocument, diagramSvgNodeShape, diagramSvgNodeStyle, getDeviceFrame, type DiagramNode as ArtifactDiagramNode, type DiagramType, type UiAction, type UiExperience, type UiInputNode, type UiPage as ArtifactUiPage, type UiPresentation, type UiVisibility } from "@societas/prototype-artifacts/light";
 import type { ArtifactReferencePin } from "@societas/project-context";
 import type { GenerationInteraction } from "@societas/product-runtime/generation-interaction";
 import type { PrototypeGenerationProgress } from "./generation-progress";
 import { generationCompletion } from "./generation-completion";
 import { deviceFrameSize } from "./device-frame-geometry";
-import type { ArtifactDocumentRead, PosterArtifactDocument, SceneArtifactDocument } from "@societas/editable-artifact-contracts";
+import type { ArtifactDocumentRead, PosterArtifactDocument, SceneArtifactDocument } from "@societas/editable-artifact-contracts/browser";
 import { nativeGenerationSize } from "@societas/editable-artifact-contracts/metadata";
 
-export type { DiagramType } from "@societas/prototype-artifacts";
+export type { DiagramType } from "@societas/prototype-artifacts/light";
 
 export type EntryPreset = "mobile" | "web" | "custom";
 export type CustomOutput = "software-diagram" | "blank-canvas" | "custom-size";
@@ -505,8 +505,8 @@ export function createDiagramPrototype(
   nodeCount?: number,
   edgeCount?: number,
 ): DiagramPrototype {
-  const template = generateDemoPrototype({
-    kind: diagramType,
+  const template = buildDemoDiagramDocument({
+    diagramType,
     prototypeId: id,
     intent,
     now: "1970-01-01T00:00:00.000Z",

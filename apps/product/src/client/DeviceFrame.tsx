@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { DEVICE_FRAMES, getDeviceFrame } from "@societas/prototype-artifacts";
+import { DEVICE_FRAMES, getDeviceFrame } from "@societas/prototype-artifacts/light";
 import type { Size } from "./model";
 import { deviceFrameInsets, deviceFrameSize } from "./device-frame-geometry";
 import "./device-frames.css";

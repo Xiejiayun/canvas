@@ -393,6 +393,73 @@ test("workspace handler rejects malformed and unavailable routes", async () => {
   assert.deepEqual(adapter.calls, []);
 });
 
+test("workspace handler uses readArtifactPlacementsBatch to collapse N placement reads into 1 batch call", async () => {
+  const batchCalls: Array<{ projectId: string; requests: ReadonlyArray<{ artifactId: string; revisionId?: string }> }> = [];
+  let singleCalls = 0;
+  const twoElementBoard: BoardDocument = {
+    ...board,
+    elements: {
+      "prototype-1": board.elements["prototype-1"]!,
+      "prototype-2": {
+        ...structuredClone(board.elements["prototype-1"]!),
+        id: "prototype-2",
+        artifactId: "artifact-2",
+        artifactRevisionId: "artifact-revision-20",
+      } as BoardElement,
+      "shape-1": board.elements["shape-1"]!,
+    },
+    orderByParent: { root: ["prototype-1", "prototype-2", "shape-1"] },
+  };
+  const batchPort: WorkspaceReadPort = {
+    async getLatestBoardSnapshot() {
+      return { ...snapshot, document: twoElementBoard };
+    },
+    async readArtifactPlacement() {
+      singleCalls += 1;
+      return undefined;
+    },
+    async readArtifactPlacementsBatch(projectId, requests) {
+      batchCalls.push({ projectId, requests });
+      return requests.map((req, idx) => ({
+        artifactHeadRevisionId: `${req.artifactId}-head`,
+        revision: {
+          revisionId: req.revisionId ?? `${req.artifactId}-head`,
+          revisionNumber: idx + 1,
+          status: "kept",
+          createdAt: SAVED_AT,
+          documentSupport: "editable",
+          capabilities: { read: true, place: false, fork: false, pin: false },
+          artifactId: req.artifactId,
+          projectId,
+          createdBy: "human-demo",
+          contentHash: "a".repeat(64),
+          document: { ...uiDocument(), prototypeId: req.artifactId },
+        },
+      }));
+    },
+  };
+  const handler = createWorkspaceReadHandler(batchPort, {
+    projectId: "project-demo",
+    boardId: "board-demo",
+  });
+  const response = await handler({ method: "GET", path: "/api/projects/project-demo/workspace" });
+  assert.equal(response.statusCode, 200);
+  assert.equal(singleCalls, 0);
+  assert.equal(batchCalls.length, 1);
+  assert.deepEqual(batchCalls[0], {
+    projectId: "project-demo",
+    requests: [
+      { artifactId: "artifact-1", revisionId: "artifact-revision-2" },
+      { artifactId: "artifact-2", revisionId: "artifact-revision-20" },
+    ],
+  });
+  const body = response.body as { prototypes: Array<{ elementId: string; artifactHeadRevisionId: string; revision: { revisionId: string } }> };
+  assert.equal(body.prototypes.length, 2);
+  assert.equal(body.prototypes[0]?.artifactHeadRevisionId, "artifact-1-head");
+  assert.equal(body.prototypes[1]?.artifactHeadRevisionId, "artifact-2-head");
+  assert.equal(body.prototypes[1]?.revision.revisionId, "artifact-revision-20");
+});
+
 test("workspace handler hides unknown projects before persistence", async () => {
   const adapter = port(snapshot);
   const handler = createWorkspaceReadHandler(adapter, {

@@ -129,6 +129,36 @@ class PostgresArtifactStore<A extends EditableArtifactRecord, R extends Editable
     };
   }
 
+  async getArtifactsBatch(artifactIds: readonly string[]): Promise<Map<string, A>> {
+    const out = new Map<string, A>();
+    if (artifactIds.length === 0) return out;
+    const unique = [...new Set(artifactIds)];
+    const result = await this.#client.query(
+      `SELECT ${ARTIFACT_COLUMNS} FROM prototype_artifact WHERE artifact_id = ANY($1::text[])`,
+      [unique],
+    );
+    for (let i = 0; i < result.rows.length; i++) {
+      const artifact = artifactFromRow(result.rows[i]!, this.codec);
+      out.set(artifact.artifactId, artifact);
+    }
+    return out;
+  }
+
+  async getRevisionsBatch(revisionIds: readonly string[]): Promise<Map<string, R>> {
+    const out = new Map<string, R>();
+    if (revisionIds.length === 0) return out;
+    const unique = [...new Set(revisionIds)];
+    const result = await this.#client.query(
+      `SELECT ${REVISION_COLUMNS} FROM prototype_artifact_revision WHERE revision_id = ANY($1::text[])`,
+      [unique],
+    );
+    for (let i = 0; i < result.rows.length; i++) {
+      const revision = revisionFromRow(result.rows[i]!, this.codec);
+      out.set(revision.revisionId, revision);
+    }
+    return out;
+  }
+
   async getRevision(revisionId: string): Promise<R | undefined> {
     const result = await this.#client.query(
       `SELECT ${REVISION_COLUMNS} FROM prototype_artifact_revision WHERE revision_id = $1`,

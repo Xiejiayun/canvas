@@ -225,59 +225,316 @@ const spaceOperationVariants = [...mechanismOperationVariants.map(variant => (va
 export const spaceOperationsSchema: Schema = array({ oneOf: spaceOperationVariants }, 1, SCENE_LIMITS.operations);
 export const allSpaceOperationsSchema: Schema = array({ oneOf: [...spaceOperationVariants, operation('importAsset', { assetId: id, asset: draftAssetSchema, nodes: map(nodeSchema) })] }, 0, SCENE_LIMITS.operations);
 
-/** Small, non-code-generating interpreter for the exact schema subset above; safe in Workers. */
-export function validateSchema(value: unknown, schema: Schema, path = '$'): void {
-  const fail = (message: string): never => { throw new SceneError('invalid_document', message, path); };
+const compiledPatterns = new Map<string, RegExp>();
+function getPattern(pattern: string): RegExp {
+  let compiled = compiledPatterns.get(pattern);
+  if (compiled === undefined) {
+    compiled = new RegExp(pattern);
+    compiledPatterns.set(pattern, compiled);
+  }
+  return compiled;
+}
+
+const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
+const COLOR_PATTERN = '^#[0-9a-fA-F]{6}$';
+
+function isHexLower(code: number): boolean {
+  return (code >= 48 && code <= 57) || (code >= 97 && code <= 102);
+}
+
+function isHexAny(code: number): boolean {
+  return (code >= 48 && code <= 57) || (code >= 97 && code <= 102) || (code >= 65 && code <= 70);
+}
+
+function isValidUuid(s: string): boolean {
+  if (s.length !== 36) return false;
+  if (s.charCodeAt(8) !== 45 || s.charCodeAt(13) !== 45 || s.charCodeAt(18) !== 45 || s.charCodeAt(23) !== 45) return false;
+  const ver = s.charCodeAt(14);
+  if (ver < 49 || ver > 56) return false; // '1'-'8'
+  const variant = s.charCodeAt(19);
+  if (variant !== 56 && variant !== 57 && variant !== 97 && variant !== 98) return false; // '8','9','a','b'
+  for (let i = 0; i < 8; i++) if (!isHexLower(s.charCodeAt(i))) return false;
+  for (let i = 9; i < 13; i++) if (!isHexLower(s.charCodeAt(i))) return false;
+  for (let i = 15; i < 18; i++) if (!isHexLower(s.charCodeAt(i))) return false;
+  for (let i = 20; i < 23; i++) if (!isHexLower(s.charCodeAt(i))) return false;
+  for (let i = 24; i < 36; i++) if (!isHexLower(s.charCodeAt(i))) return false;
+  return true;
+}
+
+function isValidColor(s: string): boolean {
+  if (s.length !== 7 || s.charCodeAt(0) !== 35) return false;
+  for (let i = 1; i < 7; i++) if (!isHexAny(s.charCodeAt(i))) return false;
+  return true;
+}
+
+interface CompiledObjectPlan {
+  required: string[] | undefined;
+  props: Record<string, Schema> | undefined;
+  propNames: Schema | undefined;
+  addlFalse: boolean;
+  addlSchema: Schema | undefined;
+  minProperties: number | undefined;
+  maxProperties: number | undefined;
+  /** When required covers every allowed property and addlFalse is true, check fast exact-key count. */
+  exactKeys: string[] | undefined;
+}
+
+interface CompiledVariantPlan {
+  discriminatorKey?: string | undefined;
+  byTag?: Map<unknown, Schema[]> | undefined;
+  nullableSchema?: Schema | undefined;
+}
+
+const variantPlanCache = new WeakMap<Schema[], CompiledVariantPlan>();
+const objectPlanCache = new WeakMap<Schema, CompiledObjectPlan>();
+
+function getObjectPlan(schema: Schema): CompiledObjectPlan {
+  const existing = objectPlanCache.get(schema);
+  if (existing !== undefined) return existing;
+  const props = schema.properties as Record<string, Schema> | undefined;
+  const required = schema.required as string[] | undefined;
+  const addl = schema.additionalProperties;
+  const addlFalse = addl === false;
+  const addlSchema = addl && typeof addl === 'object' ? addl as Schema : undefined;
+  const propNames = schema.propertyNames as Schema | undefined;
+  const propKeys = props ? Object.keys(props) : undefined;
+  const exactKeys = addlFalse && !propNames && props && required && propKeys && required.length === propKeys.length
+    ? required
+    : undefined;
+  const plan: CompiledObjectPlan = {
+    required,
+    props,
+    propNames,
+    addlFalse,
+    addlSchema,
+    minProperties: typeof schema.minProperties === 'number' ? schema.minProperties : undefined,
+    maxProperties: typeof schema.maxProperties === 'number' ? schema.maxProperties : undefined,
+    exactKeys,
+  };
+  objectPlanCache.set(schema, plan);
+  return plan;
+}
+
+function getVariantPlan(variants: Schema[]): CompiledVariantPlan {
+  let plan = variantPlanCache.get(variants);
+  if (plan !== undefined) return plan;
+  if (variants.length === 2) {
+    if (variants[1]!.type === 'null') {
+      plan = { nullableSchema: variants[0]! };
+      variantPlanCache.set(variants, plan);
+      return plan;
+    }
+    if (variants[0]!.type === 'null') {
+      plan = { nullableSchema: variants[1]! };
+      variantPlanCache.set(variants, plan);
+      return plan;
+    }
+  }
+  // Detect a common required discriminator field (e.g. `kind` or `type`) whose values are const/enum across every variant.
+  const first = variants[0];
+  if (first && first.type === 'object' && first.properties && Array.isArray(first.required)) {
+    for (const key of first.required as string[]) {
+      const byTag = new Map<unknown, Schema[]>();
+      let coversAll = true;
+      for (let i = 0; i < variants.length; i++) {
+        const variant = variants[i]!;
+        if (variant.type !== 'object' || !variant.properties || !Array.isArray(variant.required)) { coversAll = false; break; }
+        const props = variant.properties as Record<string, Schema>;
+        const prop = props[key];
+        if (!prop || !(variant.required as string[]).includes(key)) { coversAll = false; break; }
+        if ('const' in prop) {
+          let list = byTag.get(prop.const);
+          if (list === undefined) { list = []; byTag.set(prop.const, list); }
+          list.push(variant);
+        } else if (Array.isArray(prop.enum)) {
+          for (const tag of prop.enum) {
+            let list = byTag.get(tag);
+            if (list === undefined) { list = []; byTag.set(tag, list); }
+            list.push(variant);
+          }
+        } else {
+          coversAll = false;
+          break;
+        }
+      }
+      if (coversAll && byTag.size > 0) {
+        plan = { discriminatorKey: key, byTag };
+        variantPlanCache.set(variants, plan);
+        return plan;
+      }
+    }
+  }
+  plan = {};
+  variantPlanCache.set(variants, plan);
+  return plan;
+}
+
+function codePointLength(value: string): number {
+  const len = value.length;
+  let count = len;
+  for (let i = 0; i < len; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        count--;
+        i++;
+      }
+    }
+  }
+  return count;
+}
+
+function validateSchemaInternal(value: unknown, schema: Schema, path: string | undefined): void {
+  const fail = (message: string): never => { throw new SceneError('invalid_document', message, path ?? '$'); };
   if ('const' in schema && value !== schema.const) fail(`Expected ${String(schema.const)}`);
   if (Array.isArray(schema.enum) && !schema.enum.includes(value)) fail('Value is not supported');
   const variants = (schema.oneOf ?? schema.anyOf) as Schema[] | undefined;
   if (variants) {
+    const plan = getVariantPlan(variants);
+    if (plan.nullableSchema !== undefined) {
+      if (value === null) return;
+      validateSchemaInternal(value, plan.nullableSchema, path);
+      return;
+    }
     let matches = 0; let reason = '';
-    // Large parameter graphs contain thousands of small tagged expressions.
-    // Avoid throwaway errors for variants whose required tags contradict the
-    // input. All remaining variants still participate in exact oneOf matching.
-    const possible = value !== null && typeof value === 'object' && !Array.isArray(value) ? variants.filter(variant => {
-      if (variant.type !== 'object') return true;
-      const properties = (variant.properties ?? {}) as Record<string, Schema>;
-      return ((variant.required ?? []) as string[]).every(key => {
-        const property = properties[key]; if (!property) return true;
-        const actual = (value as Record<string, unknown>)[key];
-        return (!('const' in property) || actual === property.const) && (!Array.isArray(property.enum) || property.enum.includes(actual));
-      });
-    }) : variants;
-    for (const variant of possible.length ? possible : variants) try { validateSchema(value, variant, path); matches++; } catch (e) { if (e instanceof SceneError) reason = e.message; else throw e; }
+    const isPlainObj = value !== null && typeof value === 'object' && !Array.isArray(value);
+    let candidates: Schema[] = variants;
+    if (isPlainObj && plan.discriminatorKey !== undefined && plan.byTag !== undefined) {
+      const matched = plan.byTag.get((value as Record<string, unknown>)[plan.discriminatorKey]);
+      if (matched !== undefined) {
+        candidates = matched;
+      } else {
+        fail(`Unsupported structure (Expected ${plan.discriminatorKey})`);
+      }
+    }
+    if (candidates.length === 1) {
+      validateSchemaInternal(value, candidates[0]!, path);
+      matches = 1;
+    } else {
+      for (let i = 0; i < candidates.length; i++) {
+        try { validateSchemaInternal(value, candidates[i]!, path); matches++; } catch (e) { if (e instanceof SceneError) reason = e.message; else throw e; }
+      }
+    }
     if (schema.oneOf ? matches !== 1 : matches === 0) fail(`Unsupported structure (${reason})`);
   }
-  if (schema.type === 'null') { if (value !== null) fail('Expected null'); }
-  if (schema.type === 'boolean') { if (typeof value !== 'boolean') fail('Expected boolean'); }
-  if (schema.type === 'number' || schema.type === 'integer') {
+  const type = schema.type;
+  if (type === 'null') { if (value !== null) fail('Expected null'); return; }
+  if (type === 'boolean') { if (typeof value !== 'boolean') fail('Expected boolean'); return; }
+  if (type === 'number' || type === 'integer') {
     if (typeof value !== 'number' || !Number.isFinite(value)) fail('Expected finite number');
     const n = value as number;
-    if (schema.type === 'integer' && !Number.isSafeInteger(n)) fail('Expected safe integer');
-    for (const [key, bad] of [['minimum', (b: number) => n < b], ['maximum', (b: number) => n > b], ['exclusiveMinimum', (b: number) => n <= b], ['exclusiveMaximum', (b: number) => n >= b]] as const) if (typeof schema[key] === 'number' && bad(schema[key])) fail(`Number violates ${key} ${schema[key]}`);
+    if (type === 'integer' && !Number.isSafeInteger(n)) fail('Expected safe integer');
+    if (typeof schema.minimum === 'number' && n < schema.minimum) fail(`Number violates minimum ${schema.minimum}`);
+    if (typeof schema.maximum === 'number' && n > schema.maximum) fail(`Number violates maximum ${schema.maximum}`);
+    if (typeof schema.exclusiveMinimum === 'number' && n <= schema.exclusiveMinimum) fail(`Number violates exclusiveMinimum ${schema.exclusiveMinimum}`);
+    if (typeof schema.exclusiveMaximum === 'number' && n >= schema.exclusiveMaximum) fail(`Number violates exclusiveMaximum ${schema.exclusiveMaximum}`);
+    return;
   }
-  if (schema.type === 'string') {
+  if (type === 'string') {
     if (typeof value !== 'string') fail('Expected string'); const s = value as string;
-    if (typeof schema.minLength === 'number' && [...s].length < schema.minLength || typeof schema.maxLength === 'number' && [...s].length > schema.maxLength) fail('String length is out of bounds');
-    if (typeof schema.pattern === 'string' && !new RegExp(schema.pattern).test(s)) fail('String format is invalid');
+    const minLen = schema.minLength;
+    const maxLen = schema.maxLength;
+    if (typeof minLen === 'number' || typeof maxLen === 'number') {
+      // UTF-16 length is always >= codePointLength (and <= 2 * codePointLength)
+      const needsExact = (typeof minLen === 'number' && s.length >= minLen && s.length < minLen * 2)
+        || (typeof maxLen === 'number' && s.length > maxLen);
+      const len = needsExact ? codePointLength(s) : s.length;
+      if (typeof minLen === 'number' && len < minLen || typeof maxLen === 'number' && len > maxLen) fail('String length is out of bounds');
+    }
+    const pattern = schema.pattern;
+    if (typeof pattern === 'string') {
+      if (pattern === UUID_PATTERN) { if (!isValidUuid(s)) fail('String format is invalid'); }
+      else if (pattern === COLOR_PATTERN) { if (!isValidColor(s)) fail('String format is invalid'); }
+      else if (!getPattern(pattern).test(s)) fail('String format is invalid');
+    }
+    return;
   }
-  if (schema.type === 'array') {
+  if (type === 'array') {
     if (!Array.isArray(value)) fail('Expected array'); const a = value as unknown[];
     if (typeof schema.minItems === 'number' && a.length < schema.minItems || typeof schema.maxItems === 'number' && a.length > schema.maxItems) fail('Array length is out of bounds');
-    if (schema.uniqueItems && new Set(a.map(v => JSON.stringify(v))).size !== a.length) fail('Array contains duplicates');
-    a.forEach((v, i) => validateSchema(v, schema.items as Schema, `${path}[${i}]`));
+    if (schema.uniqueItems && a.length > 1) {
+      let allPrimitives = true;
+      const seen = new Set<unknown>();
+      for (let i = 0; i < a.length; i++) {
+        const item = a[i];
+        if (item !== null && typeof item === 'object') { allPrimitives = false; break; }
+        if (seen.has(item)) fail('Array contains duplicates');
+        seen.add(item);
+      }
+      if (!allPrimitives) {
+        const seenJson = new Set<string>();
+        for (let i = 0; i < a.length; i++) {
+          const serialized = JSON.stringify(a[i]);
+          if (seenJson.has(serialized)) fail('Array contains duplicates');
+          seenJson.add(serialized);
+        }
+      }
+    }
+    const itemSchema = schema.items as Schema;
+    for (let i = 0; i < a.length; i++) if (i in a) validateSchemaInternal(a[i], itemSchema, path === undefined ? undefined : `${path}[${i}]`);
+    return;
   }
-  if (schema.type === 'object') {
+  if (type === 'object') {
     if (!value || typeof value !== 'object' || Array.isArray(value)) fail('Expected object');
     const proto = Object.getPrototypeOf(value); if (proto !== Object.prototype && proto !== null) fail('Expected plain object');
-    const obj = value as Record<string, unknown>, keys = Object.keys(obj), props = (schema.properties ?? {}) as Record<string, Schema>;
-    if (typeof schema.maxProperties === 'number' && keys.length > schema.maxProperties || typeof schema.minProperties === 'number' && keys.length < schema.minProperties) fail('Object property count is out of bounds');
-    for (const key of (schema.required ?? []) as string[]) if (!Object.hasOwn(obj, key)) fail(`Missing ${key}`);
-    for (const key of keys) {
-      if (schema.propertyNames) validateSchema(key, schema.propertyNames as Schema, `${path}.[key]`);
-      if (Object.hasOwn(props, key)) validateSchema(obj[key], props[key]!, `${path}.${key}`);
-      else if (schema.additionalProperties === false) fail(`Unknown field ${key}`);
-      else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') validateSchema(obj[key], schema.additionalProperties as Schema, `${path}.${key}`);
+    const obj = value as Record<string, unknown>;
+    const plan = getObjectPlan(schema);
+    if (plan.exactKeys !== undefined && path === undefined) {
+      // Fast path for closed fixed-shape objects: verify every required key exists and count keys without allocating Object.keys().
+      const req = plan.exactKeys;
+      const props = plan.props!;
+      let ownCount = 0;
+      for (const _k in obj) {
+        if (Object.hasOwn(obj, _k)) ownCount++;
+      }
+      if (plan.maxProperties !== undefined && ownCount > plan.maxProperties || plan.minProperties !== undefined && ownCount < plan.minProperties) {
+        fail('Object property count is out of bounds');
+      }
+      for (let i = 0; i < req.length; i++) {
+        const key = req[i]!;
+        if (!Object.hasOwn(obj, key)) fail(`Missing ${key}`);
+      }
+      if (ownCount !== req.length) {
+        // There is an unknown key; find it and fail.
+        for (const k in obj) {
+          if (Object.hasOwn(obj, k) && !Object.hasOwn(props, k)) fail(`Unknown field ${k}`);
+        }
+      }
+      for (let i = 0; i < req.length; i++) {
+        const key = req[i]!;
+        validateSchemaInternal(obj[key], props[key]!, undefined);
+      }
+      return;
     }
+    const keys = Object.keys(obj);
+    if (plan.maxProperties !== undefined && keys.length > plan.maxProperties || plan.minProperties !== undefined && keys.length < plan.minProperties) fail('Object property count is out of bounds');
+    if (plan.required) {
+      for (let i = 0; i < plan.required.length; i++) if (!Object.hasOwn(obj, plan.required[i]!)) fail(`Missing ${plan.required[i]}`);
+    }
+    const props = plan.props;
+    const propNames = plan.propNames;
+    const addlFalse = plan.addlFalse;
+    const addlSchema = plan.addlSchema;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]!;
+      if (propNames) validateSchemaInternal(key, propNames, path === undefined ? undefined : `${path}.[key]`);
+      if (props && Object.hasOwn(props, key)) validateSchemaInternal(obj[key], props[key]!, path === undefined ? undefined : `${path}.${key}`);
+      else if (addlFalse) fail(`Unknown field ${key}`);
+      else if (addlSchema) validateSchemaInternal(obj[key], addlSchema, path === undefined ? undefined : `${path}.${key}`);
+    }
+  }
+}
+
+/** Small, non-code-generating interpreter for the exact schema subset above; safe in Workers. */
+export function validateSchema(value: unknown, schema: Schema, path = '$'): void {
+  try {
+    validateSchemaInternal(value, schema, undefined);
+  } catch (error) {
+    if (error instanceof SceneError) {
+      // Re-run with full JSON path tracking on error to report the exact failing path.
+      validateSchemaInternal(value, schema, path);
+    }
+    throw error;
   }
 }

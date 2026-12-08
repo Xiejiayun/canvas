@@ -32,7 +32,10 @@ export function createArtifactResourceHandler(resources: Pick<PostgresArtifactRe
         else if (keys.length === 2 && keys.includes("artifactId") && keys.includes("revisionId")) context = { kind: "revision", artifactId: url.searchParams.get("artifactId")!, revisionId: url.searchParams.get("revisionId")! };
         else return rejection(400, "artifact_resource_context_required", "Resource bytes require exactly one upload, revision or private draft context.");
         const result = await resources.read(itemId, context, actor);
-        return { statusCode: 200, body: Buffer.from(result.bytes), headers: {
+        const body = Buffer.isBuffer(result.bytes)
+          ? result.bytes
+          : Buffer.from(result.bytes.buffer, result.bytes.byteOffset, result.bytes.byteLength);
+        return { statusCode: 200, body, headers: {
           "cache-control": "no-store", "content-type": result.resource.mediaType, "content-length": String(result.bytes.length),
           "content-disposition": "attachment", "x-content-type-options": "nosniff", "x-canvas-content-hash": result.resource.hash,
         } };

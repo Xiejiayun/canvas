@@ -1,4 +1,4 @@
-import { ArtifactValidationError, plainRecord } from "./registry.js";
+import { ArtifactValidationError, plainRecord } from "./validation-primitives.js";
 
 export type SavedUserReviewDecision = "ready" | "needs_changes" | "withdrawn";
 export interface SavedUserReviewRequest {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { canonicalNativeExportJson, parseNativeExportSelection, type NativeArtifactDocument, type NativeExportFormat, type NativeExportJob, type NativeExportRequest, type NativeExportSelection } from "@societas/editable-artifact-contracts";
+import { canonicalNativeExportJson, parseNativeExportSelection, type NativeArtifactDocument, type NativeExportFormat, type NativeExportJob, type NativeExportRequest, type NativeExportSelection } from "@societas/editable-artifact-contracts/browser";
 import { nextClientId } from "./client-id";
 import { ProductApiError } from "./product-adapter";
 import { createNativeExportApi, nativeExportDownloadUrl, type NativeExportApi, type NativeExportSource } from "./native-export-api";

@@ -7,7 +7,7 @@ import {
   type WorkflowGraphDocument,
 } from "@societas/workflow-graph/client";
 import { BROWSER_ACTION_TYPES, type BrowserActionType } from "@societas/browser-protocol";
-import { NATIVE_EXPORT_MAX_OUTPUT_BYTES } from "@societas/editable-artifact-contracts";
+import { NATIVE_EXPORT_MAX_OUTPUT_BYTES } from "@societas/editable-artifact-contracts/browser";
 
 const BLOCK_LABELS: Readonly<Record<WorkflowBlockKind, string>> = {
   input: "Input",

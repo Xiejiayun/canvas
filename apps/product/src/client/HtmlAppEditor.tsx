@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown, ChevronUp, Code2, Download, MessageSquareText, Play, Save } from "lucide-react";
 import type { UiPrototype, Size } from "./model";
 import { GeneratedSourceFiles, downloadGeneratedSourceFile } from "./GeneratedSourceFiles";
@@ -43,12 +43,13 @@ export function HtmlAppEditor({ prototype, readOnly, saveStatus, projectId, visi
   const editor = useRef<HTMLElement>(null);
   const [error, setError] = useState<string>();
   const draft = edit?.html ?? prototype.html;
-  const canonical = JSON.stringify(prototype.html);
+  const canonical = useMemo(() => JSON.stringify(prototype.html), [prototype.html]);
   const setDraft = (html: NonNullable<UiPrototype["html"]>, contentOnly = false) => {
     setEdit({ html, base: edit?.base ?? canonical, contentOnly: contentOnly && edit?.contentOnly !== false });
   };
   const file = draft.files.find((item) => item.path === selectedPath) ?? draft.files[0]!;
-  const dirty = JSON.stringify(draft) !== canonical;
+  const draftSerialized = useMemo(() => draft === prototype.html ? canonical : JSON.stringify(draft), [canonical, draft, prototype.html]);
+  const dirty = draftSerialized !== canonical;
   // Pending actions must see committed editor changes before they resume.
   useLayoutEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => {

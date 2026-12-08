@@ -283,16 +283,27 @@ export function validateBooleanMesh(positions: number[], indices: number[], cons
     components.push({ faces, volume: signedVolume.value, depth: 0 });
   }
   const volume = sum();
-  for (const component of components) {
+  for (let ci = 0; ci < components.length; ci++) {
+    const component = components[ci]!;
     const point = vertices[triangles[component.faces[0]!]!.ids[0]]!;
-    for (const other of components) {
+    const px = point[0], py = point[1], pz = point[2];
+    for (let oi = 0; oi < components.length; oi++) {
+      const other = components[oi]!;
       consume(1, 'shell containment pair'); if (component === other) continue;
       const angle = sum();
-      for (const face of other.faces) {
+      for (let fi = 0; fi < other.faces.length; fi++) {
         consume(64, 'shell solid angle');
-        const directions = triangles[face]!.ids.map(id => { const vector = subtract3(vertices[id]!, point), length = Math.hypot(...vector); return vector.map(value => value / length) as Vec3; });
-        const [a, b, c] = directions as [Vec3, Vec3, Vec3];
-        angle.add(2 * Math.atan2(dot3(a, cross3(b, c)), 1 + dot3(a, b) + dot3(b, c) + dot3(c, a)));
+        const ids = triangles[other.faces[fi]!]!.ids;
+        const v0 = vertices[ids[0]]!, v1 = vertices[ids[1]]!, v2 = vertices[ids[2]]!;
+        let ax = v0[0] - px, ay = v0[1] - py, az = v0[2] - pz;
+        const al = 1 / Math.hypot(ax, ay, az); ax *= al; ay *= al; az *= al;
+        let bx = v1[0] - px, by = v1[1] - py, bz = v1[2] - pz;
+        const bl = 1 / Math.hypot(bx, by, bz); bx *= bl; by *= bl; bz *= bl;
+        let cx = v2[0] - px, cy = v2[1] - py, cz = v2[2] - pz;
+        const cl = 1 / Math.hypot(cx, cy, cz); cx *= cl; cy *= cl; cz *= cl;
+        const num = ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+        const den = 1 + (ax * bx + ay * by + az * bz) + (bx * cx + by * cy + bz * cz) + (cx * ax + cy * ay + cz * az);
+        angle.add(2 * Math.atan2(num, den));
       }
       const winding = Math.abs(angle.value) / (4 * Math.PI);
       if (Math.abs(winding - 1) <= 1e-7) component.depth++;

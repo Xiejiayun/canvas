@@ -189,27 +189,38 @@ export function sketchDependents(document: SceneDocument, ids: readonly string[]
 export function evaluateSceneGeometry(document: PrototypeDocument | SketchDocument | RevolveDocument | ConstraintDocument, booleanBudget?: BooleanBudget): SceneGeometryEvaluation<MeshGeometry>;
 export function evaluateSceneGeometry(document: PrototypeDocument | SketchDocument | RevolveDocument | ConstraintDocument | BooleanDocument | ComponentDocument | AssemblyDocument | MechanismDocument | SpaceDocument, booleanBudget?: BooleanBudget): SceneGeometryEvaluation;
 export function evaluateSceneGeometry(document: PrototypeDocument | SketchDocument | RevolveDocument | ConstraintDocument | BooleanDocument | ComponentDocument | AssemblyDocument | MechanismDocument | SpaceDocument, booleanBudget?: BooleanBudget): SceneGeometryEvaluation {
-  if (document.version === 10) return evaluateSceneGeometry(spaceGeometrySource(document), booleanBudget);
+  return evaluateSceneGeometryInternal(document, booleanBudget, false);
+}
+function evaluateSceneGeometryInternal(document: PrototypeDocument | SketchDocument | RevolveDocument | ConstraintDocument | BooleanDocument | ComponentDocument | AssemblyDocument | MechanismDocument | SpaceDocument, booleanBudget: BooleanBudget | undefined, skipSchemaValidation: boolean): SceneGeometryEvaluation {
+  if (document.version === 10) return evaluateSceneGeometryInternal(spaceGeometrySource(document), booleanBudget, true);
   if (document.version === 8 || document.version === 9) {
-    const assembly = evaluateAssembly(document);
+    const assembly = evaluateAssembly(document, skipSchemaValidation);
     const { componentFrames, retiredFrameIds, fixedInstances, joints, retiredJointIds, ...scene } = document.scene;
     void componentFrames; void retiredFrameIds; void fixedInstances; void joints; void retiredJointIds;
-    const result = evaluateSceneGeometry({ ...document, version: 7, scene }, booleanBudget); result.assembly = assembly; return result;
+    const result = evaluateSceneGeometryInternal({ ...document, version: 7, scene }, booleanBudget, true); result.assembly = assembly; return result;
   }
   if (document.version === 7) {
-    validateSchema(document, componentDocumentSchema);
+    if (!skipSchemaValidation) validateSchema(document, componentDocumentSchema);
     const { components, retiredComponentIds, ...scene } = document.scene;
     void components; void retiredComponentIds;
-    const source: BooleanDocument = { ...document, version: 6, scene: { ...scene, nodes: Object.fromEntries(Object.entries(scene.nodes).filter(([, node]) => node.kind !== 'component-instance')) } };
-    const result = evaluateSceneGeometry(source, booleanBudget); evaluateComponents(document, result); return result;
+    const hasComponentInstance = Object.values(scene.nodes).some(node => node.kind === 'component-instance');
+    const nodesForV6 = hasComponentInstance
+      ? Object.fromEntries(Object.entries(scene.nodes).filter(([, node]) => node.kind !== 'component-instance'))
+      : scene.nodes;
+    const source: BooleanDocument = { ...document, version: 6, scene: { ...scene, nodes: nodesForV6 as BooleanDocument['scene']['nodes'] } };
+    const result = evaluateSceneGeometryInternal(source, booleanBudget, true); evaluateComponents(document, result); return result;
   }
   if (document.version === 6) {
-    validateSchema(document, booleanDocumentSchema);
-    const source: ConstraintDocument = { ...document, version: 5, scene: { ...document.scene, nodes: Object.fromEntries(Object.entries(document.scene.nodes).filter(([, node]) => node.kind !== 'boolean')) } };
-    const result = evaluateSceneGeometry(source, booleanBudget); evaluateBooleans(document, result, booleanBudget); return result;
+    if (!skipSchemaValidation) validateSchema(document, booleanDocumentSchema);
+    const hasBoolean = Object.values(document.scene.nodes).some(node => node.kind === 'boolean');
+    const nodesForV5 = hasBoolean
+      ? Object.fromEntries(Object.entries(document.scene.nodes).filter(([, node]) => node.kind !== 'boolean'))
+      : document.scene.nodes;
+    const source: ConstraintDocument = { ...document, version: 5, scene: { ...document.scene, nodes: nodesForV5 as ConstraintDocument['scene']['nodes'] } };
+    const result = evaluateSceneGeometryInternal(source, booleanBudget, true); evaluateBooleans(document, result, booleanBudget); return result;
   }
-  if (document.version === 2) return evaluatePrototype(document);
-  validateSchema(document, document.version === 5 ? constraintDocumentSchema : document.version === 4 ? revolveDocumentSchema : sketchDocumentSchema);
+  if (document.version === 2) return evaluatePrototype(document, skipSchemaValidation);
+  if (!skipSchemaValidation) validateSchema(document, document.version === 5 ? constraintDocumentSchema : document.version === 4 ? revolveDocumentSchema : sketchDocumentSchema);
   const { sketches, retiredSketchIds, nodes } = document.scene, retired = new Set(retiredSketchIds);
   const legacyScene = { unit: document.scene.unit, upAxis: document.scene.upAxis, materials: document.scene.materials, assets: document.scene.assets, views: document.scene.views, environment: document.scene.environment, retiredNodeIds: document.scene.retiredNodeIds, parameters: document.scene.parameters, retiredParameterIds: document.scene.retiredParameterIds };
   const systems = document.version === 5 ? document.scene.sketchConstraints : {};
@@ -245,7 +256,11 @@ export function evaluateSceneGeometry(document: PrototypeDocument | SketchDocume
     meshTriangles += allocation.triangles; meshVertices += allocation.vertices; limit('meshTriangles', meshTriangles);
   }
   if ((document.version === 4 || document.version === 5) && meshVertices > SCENE_REVOLVE_LIMITS.meshVertices) failure('budget_exceeded', `meshVertices: ${meshVertices} exceeds ${SCENE_REVOLVE_LIMITS.meshVertices}`);
-  const result: SceneGeometryEvaluation = evaluatePrototype({ format: document.format, version: 2, algorithmVersion: 1, scene: { ...legacyScene, nodes: Object.fromEntries(Object.entries(nodes).filter((entry): entry is [string, PrototypeDocument['scene']['nodes'][string]] => entry[1].kind !== 'extrusion' && entry[1].kind !== 'revolve')) } });
+  const hasSketchNodes = extrusions.length > 0 || revolves.length > 0;
+  const nodesForV2 = hasSketchNodes
+    ? Object.fromEntries(Object.entries(nodes).filter((entry): entry is [string, PrototypeDocument['scene']['nodes'][string]] => entry[1].kind !== 'extrusion' && entry[1].kind !== 'revolve'))
+    : nodes as PrototypeDocument['scene']['nodes'];
+  const result: SceneGeometryEvaluation = evaluatePrototype({ format: document.format, version: 2, algorithmVersion: 1, scene: { ...legacyScene, nodes: nodesForV2 } }, true);
   const budget = { work: 0 }, solvedSketches = { ...sketches };
   if (document.version === 5) result.constraintDiagnostics = {};
   for (const [id, system] of Object.entries(systems).sort(([a], [b]) => a.localeCompare(b))) {

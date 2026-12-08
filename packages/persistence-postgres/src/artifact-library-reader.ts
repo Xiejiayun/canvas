@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import {
-  readArtifactDocument,
+  inspectTrustedArtifactDocument,
   type ArtifactLibraryCapabilities, type ArtifactLibraryDocumentSupport, type ArtifactLibraryItem,
   type ArtifactLibraryPage, type ArtifactLibraryPageRequest, type ArtifactLibraryPlacement,
   type ArtifactLibraryReadPort, type ArtifactLibraryRevisionPage, type ArtifactLibraryRevisionRead,
@@ -21,6 +21,16 @@ export interface ArtifactLibraryReadScope {
   canWrite: boolean;
 }
 
+export interface ArtifactPlacementReadRequest {
+  artifactId: string;
+  revisionId?: string;
+}
+
+export interface ArtifactPlacementReadResult {
+  artifactHeadRevisionId: string;
+  revision: ArtifactLibraryRevisionRecord;
+}
+
 function unreadable(): never { throw new ArtifactLibraryReadError(409, "artifact_document_unreadable", "The stored artifact cannot be read safely."); }
 function missing(): never { throw new ArtifactLibraryReadError(404, "resource_not_found", "Resource not found."); }
 function required(value: unknown): string { if (typeof value !== "string" || value.length === 0) unreadable(); return value; }
@@ -32,8 +42,8 @@ function timestamp(value: unknown): string {
 function revisionNumber(value: unknown): number { const number = Number(value); if (!Number.isSafeInteger(number) || number < 1) unreadable(); return number; }
 
 function inspect(row: SqlRow, canWrite: boolean) {
-  let result: ReturnType<typeof readArtifactDocument>;
-  try { result = readArtifactDocument(row["document"]); } catch { return unreadable(); }
+  let result: ReturnType<typeof inspectTrustedArtifactDocument>;
+  try { result = inspectTrustedArtifactDocument(row["document"]); } catch { return unreadable(); }
   const document = result.status === "supported" ? result.document : result.raw;
   if (document["prototypeId"] !== row["artifact_id"] || document["kind"] !== row["kind"]) unreadable();
   const support: ArtifactLibraryDocumentSupport = result.status === "unsupported" ? "unsupported" : "editable";
@@ -42,14 +52,41 @@ function inspect(row: SqlRow, canWrite: boolean) {
   return { document, name: required(document["name"]), documentSupport: support, capabilities };
 }
 
-function summary(row: SqlRow, canWrite: boolean): ArtifactLibraryRevisionSummary {
-  const { documentSupport, capabilities } = inspect(row, canWrite);
+function summaryFromInspected(
+  row: SqlRow,
+  inspected: ReturnType<typeof inspect>,
+): ArtifactLibraryRevisionSummary {
   return {
     revisionId: required(row["revision_id"]), revisionNumber: revisionNumber(row["revision_number"]),
     status: required(row["status"]), createdAt: timestamp(row["created_at"]),
     ...(row["parent_revision_id"] == null ? {} : { parentRevisionId: required(row["parent_revision_id"]) }),
     ...(row["restored_from_revision_id"] == null ? {} : { restoredFromRevisionId: required(row["restored_from_revision_id"]) }),
-    documentSupport, capabilities,
+    documentSupport: inspected.documentSupport, capabilities: inspected.capabilities,
+  };
+}
+
+function summary(row: SqlRow, canWrite: boolean): ArtifactLibraryRevisionSummary {
+  return summaryFromInspected(row, inspect(row, canWrite));
+}
+
+function placementRecordFromRow(
+  row: SqlRow,
+  projectId: string,
+  canWrite: boolean,
+): ArtifactPlacementReadResult {
+  const inspected = inspect(row, canWrite);
+  const artifactId = required(row["artifact_id"]);
+  return {
+    artifactHeadRevisionId: required(row["current_revision_id"]),
+    revision: {
+      ...summaryFromInspected(row, inspected),
+      artifactId,
+      projectId,
+      createdBy: required(row["created_by"]),
+      contentHash: required(row["content_hash"]),
+      ...(row["variant_lineage"] == null ? {} : { variant: structuredClone(row["variant_lineage"]) }),
+      document: inspected.document,
+    },
   };
 }
 
@@ -88,17 +125,67 @@ export class PostgresArtifactLibraryReader implements ArtifactLibraryReadPort {
   constructor(private readonly sql: SqlExecutor, private readonly scope: ArtifactLibraryReadScope) {}
 
   /** Read-only Board projection: preserves future JSON without widening any mutation codec. */
-  async readPlacement(artifactId: string, revisionId: string): Promise<{ artifactHeadRevisionId: string; revision: ArtifactLibraryRevisionRecord } | undefined> {
+  async readPlacement(artifactId: string, revisionId: string): Promise<ArtifactPlacementReadResult | undefined> {
     const result = await this.sql.query(`SELECT r.*, a.kind, a.current_revision_id FROM prototype_artifact_revision r
       JOIN prototype_artifact a ON a.artifact_id=r.artifact_id AND a.project_id=r.project_id
       WHERE a.project_id=$1 AND a.artifact_id=$2 AND r.revision_id=$3 AND a.deleted_at IS NULL`, [this.scope.projectId, artifactId, revisionId]);
     const row = result.rows[0]; if (row === undefined) return undefined;
-    return { artifactHeadRevisionId: required(row["current_revision_id"]), revision: {
-      ...summary(row, this.scope.canWrite), artifactId, projectId: this.scope.projectId,
-      createdBy: required(row["created_by"]), contentHash: required(row["content_hash"]),
-      ...(row["variant_lineage"] == null ? {} : { variant: structuredClone(row["variant_lineage"]) }),
-      document: inspect(row, this.scope.canWrite).document,
-    } };
+    return placementRecordFromRow(row, this.scope.projectId, this.scope.canWrite);
+  }
+
+  /**
+   * Batch read-only Board projection executing a single parameterized SQL query via
+   * `unnest($2::text[], $3::text[])`. Returns results aligned 1:1 with `requests`
+   * (with `undefined` when an artifact/revision is missing or deleted). Supports
+   * both explicit `revisionId` and latest-revision fallback when `revisionId` is omitted.
+   */
+  async readPlacementsBatch(
+    requests: ReadonlyArray<ArtifactPlacementReadRequest>,
+  ): Promise<Array<ArtifactPlacementReadResult | undefined>> {
+    if (requests.length === 0) return [];
+    // Deduplicate identical (artifactId, revisionId) lookups before hitting Postgres
+    // while mapping every requested index cleanly back to its result.
+    const uniqueKeyToPos = new Map<string, number>();
+    const artifactIds: string[] = [];
+    const revisionIds: Array<string | null> = [];
+    const requestToUnique = new Array<number>(requests.length);
+    for (let i = 0; i < requests.length; i++) {
+      const req = requests[i]!;
+      const rev = req.revisionId ?? null;
+      const key = `${req.artifactId}\u0000${rev ?? ""}`;
+      let pos = uniqueKeyToPos.get(key);
+      if (pos === undefined) {
+        pos = artifactIds.length;
+        uniqueKeyToPos.set(key, pos);
+        artifactIds.push(req.artifactId);
+        revisionIds.push(rev);
+      }
+      requestToUnique[i] = pos;
+    }
+    const result = await this.sql.query(
+      `SELECT req.req_idx, r.*, a.kind, a.current_revision_id
+       FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS req(artifact_id, revision_id, req_idx)
+       JOIN prototype_artifact a
+         ON a.project_id = $1 AND a.artifact_id = req.artifact_id AND a.deleted_at IS NULL
+       JOIN prototype_artifact_revision r
+         ON r.project_id = a.project_id
+        AND r.artifact_id = a.artifact_id
+        AND r.revision_id = COALESCE(req.revision_id, a.current_revision_id)`,
+      [this.scope.projectId, artifactIds, revisionIds],
+    );
+    const byUnique = new Array<ArtifactPlacementReadResult | undefined>(artifactIds.length);
+    for (let i = 0; i < result.rows.length; i++) {
+      const row = result.rows[i]!;
+      const idx = Number(row["req_idx"]) - 1;
+      if (idx >= 0 && idx < byUnique.length) {
+        byUnique[idx] = placementRecordFromRow(row, this.scope.projectId, this.scope.canWrite);
+      }
+    }
+    const output = new Array<ArtifactPlacementReadResult | undefined>(requests.length);
+    for (let i = 0; i < requests.length; i++) {
+      output[i] = byUnique[requestToUnique[i]!];
+    }
+    return output;
   }
 
   async list(page: ArtifactLibraryPageRequest): Promise<ArtifactLibraryPage> {
@@ -139,11 +226,12 @@ export class PostgresArtifactLibraryReader implements ArtifactLibraryReadPort {
       JOIN prototype_artifact a ON a.artifact_id = r.artifact_id AND a.project_id = r.project_id
       WHERE a.project_id = $1 AND a.artifact_id = $2 AND r.revision_id = $3 AND a.deleted_at IS NULL`, [this.scope.projectId, artifactId, revisionId]);
     const row = result.rows[0]; if (row === undefined) missing();
+    const inspected = inspect(row, this.scope.canWrite);
     const revision: ArtifactLibraryRevisionRecord = {
-      ...summary(row, this.scope.canWrite), artifactId, projectId: this.scope.projectId,
+      ...summaryFromInspected(row, inspected), artifactId, projectId: this.scope.projectId,
       createdBy: required(row["created_by"]), contentHash: required(row["content_hash"]),
       ...(row["variant_lineage"] == null ? {} : { variant: structuredClone(row["variant_lineage"]) }),
-      document: inspect(row, this.scope.canWrite).document,
+      document: structuredClone(inspected.document),
     };
     return { schemaVersion: 1, artifact: this.item(head, await this.references([artifactId])), revision };
   }

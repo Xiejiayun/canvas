@@ -51,7 +51,8 @@ async function openWorkflowFixture(code: string) {
   await Promise.all(optimizer?.metadata.depInfoList.map(dependency => dependency.processing) ?? []);
   const address = vite.httpServer?.address();
   if (!address || typeof address === "string") throw new Error("Workflow fixture did not start");
-  const browser = await chromium.launch({ headless: true });
+  const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   onTestFinished(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
   page.setDefaultTimeout(10_000);
@@ -259,5 +260,75 @@ it("keeps selected branch history isolated from late reads and restores a failed
   await page.evaluate("window.fixture.releaseComparison()");
   await page.waitForFunction("window.fixture.comparisonSettled");
   await expect.poll(() => branchA.isDisabled()).toBe(false);
+  expect(errors).toEqual([]);
+}, 60_000);
+
+it("does not overlap slow family polls and stops immediately once runs are terminal", async () => {
+  const now = "2026-11-04T00:00:00.000Z";
+  const graph: WorkflowGraphDocument = { projectId: "project", boardId: "board", graphId: "graph", version: 1,
+    blocks: [{ blockId: "input", kind: "input", label: "Brief", position: { x: 0, y: 0 }, config: { text: "Release" } }], edges: [],
+    createdBy: "owner", updatedBy: "owner", createdAt: now, updatedAt: now };
+  const baseRun: WorkflowRun = { projectId: "project", graphId: "graph", runId: "base", graphVersion: 1,
+    policy: { maxParallelism: 1, maxAttemptsPerBlock: 1 }, createdBy: "owner", createdAt: now };
+  const branchRun: WorkflowRun = { ...baseRun, runId: "branch-1", branch: { branchId: "branch-1", baseRunId: "base", rootBlockId: "input", rerunMode: "local", reusedBlocks: [] } };
+  const runningEvents = [createWorkflowRunEvent("branch-1", 1, { type: "run_started", eventId: "b-1", observedAt: now })];
+  const succeededEvents = [
+    ...runningEvents,
+    createWorkflowRunEvent("branch-1", 2, { type: "block_started", eventId: "b-2", observedAt: now, blockId: "input", attemptNumber: 1 }),
+    createWorkflowRunEvent("branch-1", 3, { type: "block_succeeded", eventId: "b-3", observedAt: now, blockId: "input", attemptNumber: 1, outputs: [{ portId: "value", context: { kind: "text", value: "Release" } }] }),
+    createWorkflowRunEvent("branch-1", 4, { type: "run_succeeded", eventId: "b-4", observedAt: now }),
+  ];
+  const baseEvents = [
+    createWorkflowRunEvent("base", 1, { type: "run_started", eventId: "a-1", observedAt: now }),
+    createWorkflowRunEvent("base", 2, { type: "block_started", eventId: "a-2", observedAt: now, blockId: "input", attemptNumber: 1 }),
+    createWorkflowRunEvent("base", 3, { type: "block_succeeded", eventId: "a-3", observedAt: now, blockId: "input", attemptNumber: 1, outputs: [{ portId: "value", context: { kind: "text", value: "Release" } }] }),
+    createWorkflowRunEvent("base", 4, { type: "run_succeeded", eventId: "a-4", observedAt: now }),
+  ];
+  const baseSnapshot = reconstructWorkflowRunSnapshot(baseRun, graph, baseEvents);
+  const runningBranch = reconstructWorkflowRunSnapshot(branchRun, graph, runningEvents);
+  const terminalBranch = reconstructWorkflowRunSnapshot(branchRun, graph, succeededEvents);
+
+  const code = `import React from 'react';import { createRoot } from 'react-dom/client';import { WorkflowStudio } from '/src/client/WorkflowStudio.tsx';import { workflowRunStorageKey } from '/src/client/workspace-browser-cache.ts';import '/src/client/workflow.css';
+    const graph = ${JSON.stringify(graph)};
+    const baseSnapshot = ${JSON.stringify(baseSnapshot)};
+    const runningBranch = ${JSON.stringify(runningBranch)};
+    const terminalBranch = ${JSON.stringify(terminalBranch)};
+    const baseEvents = ${JSON.stringify(baseEvents)};
+    const fixture = window.fixture = { inFlightBranchReads: 0, maxConcurrentBranchReads: 0, branchReads: 0, baseReads: 0, terminal: false, releaseBranchRead: null };
+    const api = {
+      async listGraphs() { return [graph]; },
+      async listModels() { return { models: [], capabilities: { imageGeneration: { enabled: false } } }; },
+      async listResearchSources() { return []; },
+      async listBranchRuns() { return [structuredClone(fixture.terminal ? terminalBranch : runningBranch)]; },
+      async getRun(_projectId, runId) {
+        if (runId === 'base') { fixture.baseReads++; return structuredClone(baseSnapshot); }
+        fixture.branchReads++;
+        fixture.inFlightBranchReads++;
+        fixture.maxConcurrentBranchReads = Math.max(fixture.maxConcurrentBranchReads, fixture.inFlightBranchReads);
+        try {
+          if (!fixture.terminal) {
+            await new Promise((resolve) => { fixture.releaseBranchRead = resolve; });
+          }
+          return structuredClone(fixture.terminal ? terminalBranch : runningBranch);
+        } finally {
+          fixture.inFlightBranchReads--;
+        }
+      },
+      async listRunEvents() { return structuredClone(baseEvents); },
+    };
+    localStorage.setItem(workflowRunStorageKey('project', 'graph'), 'base');
+    createRoot(document.getElementById('root')).render(<WorkflowStudio projectId="project" api={api} />);`;
+  const { page, errors } = await openWorkflowFixture(code);
+  await page.waitForFunction("window.fixture.branchReads >= 1");
+  // Wait longer than 2x poll interval while the first family read is still pending.
+  await page.waitForTimeout(900);
+  expect(await page.evaluate("window.fixture.maxConcurrentBranchReads")).toBe(1);
+  // Already-terminal base run is not redundantly re-fetched during family polling.
+  expect(await page.evaluate("window.fixture.baseReads")).toBeLessThanOrEqual(2);
+  await page.evaluate("window.fixture.terminal = true; window.fixture.releaseBranchRead?.()");
+  await page.waitForTimeout(700);
+  const readsAfterTerminal = await page.evaluate("window.fixture.branchReads") as number;
+  await page.waitForTimeout(700);
+  expect(await page.evaluate("window.fixture.branchReads")).toBe(readsAfterTerminal);
   expect(errors).toEqual([]);
 }, 60_000);

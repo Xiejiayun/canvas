@@ -36,4 +36,33 @@ describe("Canvas content search", () => {
     expect(matches[0]).toMatchObject({ kind: "frame", bookmarked: true });
     expect(matches.some((match) => match.prototypeId === "web-1")).toBe(true);
   });
+
+  it("matches exact ranking across large indexes with bookmarks, prefix, includes, body-only and diacritics", () => {
+    const prototypes = Array.from({ length: 150 }, (_, index) => {
+      const proto = createWebPrototype(`web-${index}`, index === 7 ? "Café Launch" : `Workspace ${index}`, { x: index * 100, y: 0 });
+      proto.title = index === 7 ? "Café Launch" : `Workspace ${index}`;
+      proto.bookmarked = index === 50;
+      proto.pages[0]!.name = `Overview ${index}`;
+      proto.pages[0]!.nodes[0]!.text = index === 42 ? "Revenue forecast KPI target" : `Item ${index} metric`;
+      return proto;
+    });
+    const frames: CanvasFrame[] = [{
+      id: "frame-bm", name: "Workspace 5", x: 0, y: 0, width: 600, height: 800,
+      locked: false, collapsed: false, bookmarked: true, childElementIds: [],
+    }];
+    const index = buildCanvasSearchIndex(prototypes, frames);
+
+    const exactBookmarked = searchCanvas(index, "workspace 5", 10);
+    // Exact matches: frame:frame-bm (exact + bookmarked = -0.25), surface:web-5 (exact = 0)
+    // Prefix matches: surface:web-50 (prefix + bookmarked = 0.75)
+    expect(exactBookmarked.map((r) => r.id).slice(0, 3)).toEqual(["frame:frame-bm", "surface:web-5", "surface:web-50"]);
+
+    const accentMatch = searchCanvas(index, "cafe launch", 5);
+    expect(accentMatch[0]).toMatchObject({ id: "surface:web-7" });
+
+    const bodyMatch = searchCanvas(index, "revenue forecast", 5);
+    expect(bodyMatch[0]).toMatchObject({ kind: "object", prototypeId: "web-42" });
+
+    expect(searchCanvas(index, "nonexistent-zzz-token", 5)).toEqual([]);
+  });
 });

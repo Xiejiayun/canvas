@@ -74,6 +74,55 @@ function callbackMessage(): string | undefined {
   return "Google sign-in could not be completed. Please try again or ask an administrator to check access policy.";
 }
 
+function authUserEqual(left: AuthUser, right: AuthUser): boolean {
+  return left.actorId === right.actorId
+    && left.email === right.email
+    && left.displayName === right.displayName
+    && left.authMethod === right.authMethod;
+}
+
+function authConfigEqual(left: AuthConfig, right: AuthConfig): boolean {
+  return left.googleEnabled === right.googleEnabled
+    && left.developmentAuth === right.developmentAuth
+    && left.accessRestricted === right.accessRestricted;
+}
+
+function authStateEqual(left: AuthState, right: AuthState): boolean {
+  if (left.status !== right.status) return false;
+  if (left.status === "authenticated" && right.status === "authenticated") return authUserEqual(left.user, right.user);
+  if (left.status === "anonymous" && right.status === "anonymous") return authConfigEqual(left.config, right.config) && left.message === right.message;
+  if (left.status === "error" && right.status === "error") return left.message === right.message;
+  return true;
+}
+
+const SESSION_REFRESH_COOLDOWN_MS = 1_500;
+let cachedAuthConfig: AuthConfig | undefined;
+let inFlightAuthConfig: Promise<AuthConfig> | undefined;
+
+async function loadAuthConfig(forceRefresh = false): Promise<AuthConfig> {
+  if (!forceRefresh && cachedAuthConfig !== undefined) return cachedAuthConfig;
+  if (!forceRefresh && inFlightAuthConfig !== undefined) return inFlightAuthConfig;
+  const request = fetch("/api/auth/config", { cache: "no-store", credentials: "same-origin" })
+    .then(async (response) => {
+      const config = authConfig(await json(response));
+      if (config === undefined) throw new Error("Authentication configuration is invalid");
+      cachedAuthConfig = config;
+      return config;
+    })
+    .finally(() => {
+      if (inFlightAuthConfig === request) inFlightAuthConfig = undefined;
+    });
+  inFlightAuthConfig = request;
+  return request;
+}
+
+/** Reset cached auth configuration between isolated test cases. */
+// eslint-disable-next-line react-refresh/only-export-components -- test helper resets module-scoped auth config cache
+export function resetAuthConfigCache(): void {
+  cachedAuthConfig = undefined;
+  inFlightAuthConfig = undefined;
+}
+
 export function AuthGate({ children, anonymous }: {
   children(user: AuthUser, signOut: () => Promise<void>): ReactNode;
   anonymous?: (signIn?: () => void) => ReactNode;
@@ -81,6 +130,8 @@ export function AuthGate({ children, anonymous }: {
   const [state, setState] = useState<AuthState>({ status: "loading" });
   const latestRequest = useRef(0);
   const currentActorId = useRef<string | undefined>(undefined);
+  const inFlightRefresh = useRef<Promise<void> | undefined>(undefined);
+  const lastRefreshAt = useRef<number>(-Infinity);
   const updateAccountNavigation = useCallback((actorId: string | undefined) => {
     const current = new URL(window.location.href);
     const next = workspaceUrlAfterAccountChange(current, currentActorId.current, actorId);
@@ -88,38 +139,54 @@ export function AuthGate({ children, anonymous }: {
     currentActorId.current = actorId;
   }, []);
 
-  const refreshSession = useCallback(async () => {
+  const refreshSession = useCallback(async (options?: { force?: boolean }) => {
+    const force = options?.force === true;
+    if (!force) {
+      if (inFlightRefresh.current !== undefined) return inFlightRefresh.current;
+      if (Date.now() - lastRefreshAt.current < SESSION_REFRESH_COOLDOWN_MS) return;
+    }
     const request = ++latestRequest.current;
-    await Promise.all([
-      fetch("/api/auth/config", { cache: "no-store", credentials: "same-origin" }),
+    const operation = Promise.all([
+      loadAuthConfig(),
       fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin" }),
-    ]).then(async ([configResponse, meResponse]) => {
-      const config = authConfig(await json(configResponse));
-      if (config === undefined) throw new Error("Authentication configuration is invalid");
+    ]).then(async ([config, meResponse]) => {
       const user = meResponse.status === 401 ? undefined : authUser(await json(meResponse));
       if (meResponse.status !== 401 && user === undefined) throw new Error("Authenticated user response is invalid");
       if (request !== latestRequest.current) return;
+      lastRefreshAt.current = Date.now();
       updateAccountNavigation(user?.actorId);
-      setState(user === undefined
+      const nextState: AuthState = user === undefined
         ? { status: "anonymous", config, message: callbackMessage() }
-        : { status: "authenticated", user });
+        : { status: "authenticated", user };
+      setState((previous) => (authStateEqual(previous, nextState) ? previous : nextState));
     }).catch((error: unknown) => {
-      if (request === latestRequest.current) setState({
-        status: "error",
-        message: error instanceof Error ? error.message : "Authentication is unavailable.",
-      });
+      if (request === latestRequest.current) {
+        const nextState: AuthState = {
+          status: "error",
+          message: error instanceof Error ? error.message : "Authentication is unavailable.",
+        };
+        setState((previous) => (authStateEqual(previous, nextState) ? previous : nextState));
+      }
+    }).finally(() => {
+      if (inFlightRefresh.current === operation) inFlightRefresh.current = undefined;
     });
+    inFlightRefresh.current = operation;
+    return operation;
   }, [updateAccountNavigation]);
 
   useEffect(() => {
-    void refreshSession();
-    const refresh = () => { void refreshSession(); };
+    void refreshSession({ force: true });
+    const refresh = () => {
+      if (document.visibilityState === "hidden") return;
+      void refreshSession();
+    };
     const visible = () => { if (document.visibilityState === "visible") refresh(); };
     window.addEventListener("focus", refresh);
     window.addEventListener("pageshow", refresh);
     document.addEventListener("visibilitychange", visible);
     return () => {
       latestRequest.current += 1;
+      inFlightRefresh.current = undefined;
       window.removeEventListener("focus", refresh);
       window.removeEventListener("pageshow", refresh);
       document.removeEventListener("visibilitychange", visible);
@@ -128,6 +195,8 @@ export function AuthGate({ children, anonymous }: {
 
   const signOut = async () => {
     latestRequest.current += 1;
+    inFlightRefresh.current = undefined;
+    lastRefreshAt.current = -Infinity;
     const response = await fetch("/api/auth/logout", {
       method: "POST",
       credentials: "same-origin",
@@ -137,9 +206,7 @@ export function AuthGate({ children, anonymous }: {
     const request = ++latestRequest.current;
     updateAccountNavigation(undefined);
     setState({ status: "loading" });
-    const configResponse = await fetch("/api/auth/config", { cache: "no-store", credentials: "same-origin" });
-    const config = authConfig(await json(configResponse));
-    if (config === undefined) throw new Error("Authentication configuration is invalid");
+    const config = await loadAuthConfig();
     if (request === latestRequest.current) setState({ status: "anonymous", config });
   };
 

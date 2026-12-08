@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ImageOff, LayoutDashboard, LoaderCircle, PenLine } from "lucide-react";
-import { renderHtmlPrototypeHtml, renderUiPrototypeHtml } from "@societas/prototype-artifacts";
 import { diagramToSvg } from "./diagram-export";
 import { htmlDesignPages } from "./html-design-pages";
 import { htmlAppFrameState } from "./html-app-frame-state";
 import { prototypeDocumentForContext } from "./product-adapter";
-import { prototypePreviewHtml } from "./preview-html";
 import { isNativePrototype, type Prototype, type Size, type WorkspaceSnapshot } from "./model";
 import type { HomeNativeThumbnailResolver, HomePreviewIdentity } from "./native-home-preview";
 import { NativeCanvasThumbnail, type NativePreviewRetryListener } from "./NativeCanvasThumbnail";
@@ -19,10 +17,45 @@ interface ThumbnailPage extends Size {
   channel?: string;
 }
 
-function previewPages(prototype: Prototype | undefined, channel: string): ThumbnailPage[] {
+interface ThumbnailRenderers {
+  renderHtmlPrototypeHtml: typeof import("@societas/prototype-artifacts").renderHtmlPrototypeHtml;
+  renderUiPrototypeHtml: typeof import("@societas/prototype-artifacts").renderUiPrototypeHtml;
+  prototypePreviewHtml: typeof import("./preview-html").prototypePreviewHtml;
+}
+
+let cachedRenderers: ThumbnailRenderers | undefined;
+let renderersPromise: Promise<ThumbnailRenderers> | undefined;
+
+function loadThumbnailRenderers(): Promise<ThumbnailRenderers> {
+  if (cachedRenderers !== undefined) return Promise.resolve(cachedRenderers);
+  if (renderersPromise === undefined) {
+    renderersPromise = Promise.all([
+      import("@societas/prototype-artifacts"),
+      import("./preview-html"),
+    ]).then(([artifacts, preview]) => {
+      cachedRenderers = {
+        renderHtmlPrototypeHtml: artifacts.renderHtmlPrototypeHtml,
+        renderUiPrototypeHtml: artifacts.renderUiPrototypeHtml,
+        prototypePreviewHtml: preview.prototypePreviewHtml,
+      };
+      return cachedRenderers;
+    }, (error: unknown) => {
+      renderersPromise = undefined;
+      throw error;
+    });
+  }
+  return renderersPromise;
+}
+
+function needsLazyRenderer(prototype: Prototype | undefined): boolean {
+  return prototype !== undefined && (prototype.kind === "mobile" || prototype.kind === "web" || prototype.kind === "blank");
+}
+
+function previewPages(prototype: Prototype | undefined, channel: string, renderers: ThumbnailRenderers | undefined): ThumbnailPage[] {
   if (prototype === undefined) return [];
   if (prototype.kind === "diagram") return [{ id: prototype.id, kind: prototype.kind, width: prototype.width, height: prototype.height, image: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(diagramToSvg(prototype))}` }];
-  if (prototype.kind === "blank") return [{ id: prototype.id, kind: prototype.kind, width: prototype.width, height: prototype.height, html: prototypePreviewHtml(prototype) }];
+  if (renderers === undefined) return [];
+  if (prototype.kind === "blank") return [{ id: prototype.id, kind: prototype.kind, width: prototype.width, height: prototype.height, html: renderers.prototypePreviewHtml(prototype) }];
   if (prototype.kind !== "mobile" && prototype.kind !== "web") return [];
   const document = prototypeDocumentForContext(prototype);
   const limit = prototype.kind === "mobile" ? 3 : 1;
@@ -30,15 +63,65 @@ function previewPages(prototype: Prototype | undefined, channel: string): Thumbn
     const paths = document.purpose === "design" ? htmlDesignPages(document).slice(0, limit) : [document.entrypoint];
     return paths.map((path, index) => {
       const pageChannel = `${channel}:${prototype.kind}:${index}`;
-      return { id: path, kind: prototype.kind, ...document.defaultViewport, channel: pageChannel, html: renderHtmlPrototypeHtml({ ...document, entrypoint: path }, { runtimeChannel: pageChannel }) };
+      return { id: path, kind: prototype.kind, ...document.defaultViewport, channel: pageChannel, html: renderers.renderHtmlPrototypeHtml({ ...document, entrypoint: path }, { runtimeChannel: pageChannel }) };
     });
   }
   if (document.kind !== "ui") return [];
   const firstPageId = document.pages[prototype.activePageId] === undefined ? document.pageOrder[0]! : prototype.activePageId;
   return [firstPageId, ...document.pageOrder.filter((id) => id !== firstPageId)].slice(0, limit).map((id) => {
     const page = document.pages[id]!;
-    return { id, kind: prototype.kind, width: page.width, height: page.height, html: renderUiPrototypeHtml(document, { embedded: true, initialPageId: id }) };
+    return { id, kind: prototype.kind, width: page.width, height: page.height, html: renderers.renderUiPrototypeHtml(document, { embedded: true, initialPageId: id }) };
   });
+}
+
+type VisibilityListener = () => void;
+type SizeListener = (size: Size) => void;
+
+const visibilityCallbacks = new WeakMap<Element, VisibilityListener>();
+let sharedVisibilityObserver: IntersectionObserver | undefined;
+
+function observeThumbnailVisibility(element: Element, onVisible: VisibilityListener): () => void {
+  if (typeof IntersectionObserver === "undefined") {
+    onVisible();
+    return () => {};
+  }
+  if (sharedVisibilityObserver === undefined) {
+    sharedVisibilityObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const callback = visibilityCallbacks.get(entry.target);
+        visibilityCallbacks.delete(entry.target);
+        sharedVisibilityObserver?.unobserve(entry.target);
+        callback?.();
+      }
+    }, { rootMargin: "160px" });
+  }
+  visibilityCallbacks.set(element, onVisible);
+  sharedVisibilityObserver.observe(element);
+  return () => {
+    visibilityCallbacks.delete(element);
+    sharedVisibilityObserver?.unobserve(element);
+  };
+}
+
+const sizeCallbacks = new WeakMap<Element, SizeListener>();
+let sharedResizeObserver: ResizeObserver | undefined;
+
+function observeThumbnailSize(element: Element, onResize: SizeListener): () => void {
+  if (typeof ResizeObserver === "undefined") return () => {};
+  if (sharedResizeObserver === undefined) {
+    sharedResizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        sizeCallbacks.get(entry.target)?.({ width: entry.contentRect.width, height: entry.contentRect.height });
+      }
+    });
+  }
+  sizeCallbacks.set(element, onResize);
+  sharedResizeObserver.observe(element);
+  return () => {
+    sizeCallbacks.delete(element);
+    sharedResizeObserver?.unobserve(element);
+  };
 }
 
 /** A read-only cover, using the same source and renderers as the open Canvas. */
@@ -62,18 +145,19 @@ export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKin
   const [visible, setVisible] = useState(false);
   const [available, setAvailable] = useState<Size>({ width: 300, height: 212 });
   const [loaded, setLoaded] = useState<{ snapshot?: WorkspaceSnapshot; failed?: boolean }>();
+  const [renderers, setRenderers] = useState<ThumbnailRenderers | undefined>(() => cachedRenderers);
+  const [rendererFailed, setRendererFailed] = useState(false);
   useEffect(() => {
     const element = container.current;
     if (element === null) return;
-    const resize = new ResizeObserver(([entry]) => {
-      if (entry) setAvailable({ width: entry.contentRect.width, height: entry.contentRect.height });
+    const stopResize = observeThumbnailSize(element, (next) => {
+      setAvailable((previous) => (previous.width === next.width && previous.height === next.height ? previous : next));
     });
-    resize.observe(element);
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) { setVisible(true); observer.disconnect(); }
-    }, { rootMargin: "160px" });
-    observer.observe(element);
-    return () => { resize.disconnect(); observer.disconnect(); };
+    const stopVisibility = observeThumbnailVisibility(element, () => setVisible(true));
+    return () => {
+      stopResize();
+      stopVisibility();
+    };
   }, []);
   useEffect(() => {
     if (!visible || prototypes !== undefined || prototypeCount === 0 || loadSessionPreview === undefined) return;
@@ -86,13 +170,24 @@ export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKin
   const content = prototypes ?? loaded?.snapshot?.prototypes;
   const identity = prototypes === undefined ? loaded?.snapshot : workspaceIdentity;
   const selected = content?.find(item => (prototypeKind === undefined || item.kind === prototypeKind) && (item.status === "draft" || item.status === "kept") && (item.kind !== "blank" || item.nodes.length > 0));
+  const requiresRenderer = visible && needsLazyRenderer(selected);
+  useEffect(() => {
+    if (!requiresRenderer || renderers !== undefined) return;
+    let cancelled = false;
+    void loadThumbnailRenderers().then(
+      (loadedRenderers) => { if (!cancelled) setRenderers(loadedRenderers); },
+      () => { if (!cancelled) setRendererFailed(true); },
+    );
+    return () => { cancelled = true; };
+  }, [requiresRenderer, renderers]);
   const nativeSource = useMemo(() => !visible || !isNativePrototype(selected) || selected.artifactRevisionId === undefined || identity === undefined
     ? undefined : nativeThumbnailSource?.(sessionId, identity), [visible, selected, identity, nativeThumbnailSource, sessionId]);
   const preview = useMemo(() => {
     if (!visible || content === undefined) return { pages: [] };
-    try { return { pages: previewPages(selected, channel) }; }
+    if (needsLazyRenderer(selected) && renderers === undefined) return { pages: [] };
+    try { return { pages: previewPages(selected, channel, renderers) }; }
     catch { return { pages: [], failed: true }; }
-  }, [visible, content, channel, selected]);
+  }, [visible, content, channel, selected, renderers]);
   const { pages } = preview;
   const nativeKind = isNativePrototype(selected) ? selected.kind : undefined;
   useEffect(() => {
@@ -113,12 +208,12 @@ export function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKin
   const scale = Math.max(0, mobile
     ? Math.min(1, 188 / Math.max(1, pages[0]!.width), (available.width - 52) / width)
     : Math.min(1, (available.width - 28) / width, (available.height - 24) / height));
-  const status = loaded?.failed || preview.failed || failedPages === pages || content === undefined && loadSessionPreview === undefined && prototypeCount > 0
+  const status = loaded?.failed || rendererFailed || preview.failed || failedPages === pages || content === undefined && loadSessionPreview === undefined && prototypeCount > 0
     ? "unavailable"
     : activityLabel !== undefined ? "activity"
       : prototypeCount === 0 ? "empty"
       : nativeKind !== undefined ? "native"
-      : content === undefined || !visible ? "loading" : "pending";
+      : content === undefined || !visible || (requiresRenderer && renderers === undefined) ? "loading" : "pending";
   const messages = locale === "zh"
     ? { unavailable: "预览暂不可用", empty: "尚未生成 · 继续创作", loading: "正在加载预览…", pending: "预览准备中", activity: `${activityLabel} · 打开查看`, native: `${nativeKind === "poster" ? "海报" : "3D 场景"} · 打开查看` }
     : { unavailable: "Preview unavailable", empty: "Empty canvas", loading: "Loading preview…", pending: "No preview yet", activity: `${activityLabel} · Open to review`, native: `${nativeKind === "poster" ? "Poster" : "3D scene"} · Open to view` };

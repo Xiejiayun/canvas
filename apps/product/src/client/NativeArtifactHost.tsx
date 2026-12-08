@@ -1,6 +1,6 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { recoverableLazy } from "./recoverable-lazy";
-import type { NativeArtifactDocument, ArtifactPlacementMutationResult, NewPlacement, PlacementMutationTarget } from "@societas/editable-artifact-contracts";
+import type { NativeArtifactDocument, ArtifactPlacementMutationResult, NewPlacement, PlacementMutationTarget } from "@societas/editable-artifact-contracts/browser";
 import type { PosterEditorDraft, PosterEditorHandle } from "@societas/poster-editor";
 import type { SceneEditorDraft, SceneEditorHandle } from "@societas/scene-editor";
 import type { NativeArtifactPort } from "./native-artifact-api";

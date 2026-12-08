@@ -1,6 +1,9 @@
 import { GENERATION_REQUEST_BODY_LIMIT } from "./src/generation-request-limits";
 import { version as canvasVersion } from "../../package.json";
 
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { extname, join, resolve } from "node:path";
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { tsImport } from "tsx/esm/api";
@@ -108,15 +111,139 @@ function llmPrototypeDevelopmentApi(): Plugin {
   };
 }
 
+const PRECOMPRESS_EXTENSIONS = new Set([".js", ".css", ".html", ".svg", ".json", ".wasm"]);
+const PRECOMPRESS_MIN_BYTES = 1024;
+
+/**
+ * Eliminates the dead 809.7 kB duplicate `woff2-codec/wasm/codec.wasm` asset emitted
+ * because Vite's asset-URL plugin transforms `new URL("../wasm/codec.wasm", import.meta.url)`
+ * before Rollup tree-shakes unused `wasmUrl` / `createWoff2Codec`.
+ * Poster text layout exclusively calls `createWoff2CodecFromSource(verifiedModule, ...)`
+ * using `@societas/poster-core/assets/text-runtime/codec.wasm?url`.
+ */
+function deduplicateWoff2CodecWasm(): Plugin {
+  return {
+    name: "canvas-dedupe-woff2-codec-wasm",
+    enforce: "pre",
+    transform(code, id) {
+      if (!/[\\/]woff2-codec[\\/]dist[\\/]index\.js(?:\?|$)/.test(id)) return null;
+      const target = 'const wasmUrl = new URL("../wasm/codec.wasm", import.meta.url);';
+      if (!code.includes(target)) return null;
+      return {
+        code: code.replace(target, "const wasmUrl = undefined;"),
+        map: null,
+      };
+    },
+  };
+}
+
+/**
+ * Precompress static client assets into `.br` (Brotli quality 11) and `.gz` (gzip level 9)
+ * sidecars using Node's built-in `node:zlib` so `@fastify/static` serves them at zero CPU cost.
+ */
+function precompressClientAssets(): Plugin {
+  let rootDir = process.cwd();
+  let outDir = "dist/client";
+  let shouldWrite = true;
+  return {
+    name: "canvas-precompress-assets",
+    apply: "build",
+    configResolved(config) {
+      rootDir = config.root;
+      outDir = config.build.outDir;
+      shouldWrite = config.build.write !== false;
+    },
+    closeBundle() {
+      if (!shouldWrite) return;
+      const targetRoot = resolve(rootDir, outDir);
+      const walk = (directory: string) => {
+        let entries;
+        try {
+          entries = readdirSync(directory, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          const fullPath = join(directory, entry.name);
+          if (entry.isDirectory()) {
+            walk(fullPath);
+            continue;
+          }
+          if (!entry.isFile()) continue;
+          const ext = extname(entry.name).toLowerCase();
+          if (!PRECOMPRESS_EXTENSIONS.has(ext)) continue;
+          const size = statSync(fullPath).size;
+          if (size < PRECOMPRESS_MIN_BYTES) continue;
+          const source = readFileSync(fullPath);
+          const brotli = brotliCompressSync(source, {
+            params: {
+              [zlibConstants.BROTLI_PARAM_QUALITY]: 11,
+              [zlibConstants.BROTLI_PARAM_MODE]: ext === ".wasm" ? zlibConstants.BROTLI_MODE_GENERIC : zlibConstants.BROTLI_MODE_TEXT,
+              [zlibConstants.BROTLI_PARAM_SIZE_HINT]: source.byteLength,
+            },
+          });
+          if (brotli.byteLength < source.byteLength) {
+            writeFileSync(`${fullPath}.br`, brotli);
+          }
+          const gzipped = gzipSync(source, { level: 9 });
+          if (gzipped.byteLength < source.byteLength) {
+            writeFileSync(`${fullPath}.gz`, gzipped);
+          }
+        }
+      };
+      walk(targetRoot);
+    },
+  };
+}
+
+function resolveManualChunk(id: string): string | undefined {
+  const normalized = id.replaceAll("\\", "/");
+  if (!normalized.includes("/node_modules/")) {
+    if (normalized.includes("/packages/blob-store-contracts/")) return "blob-contracts";
+    if (normalized.includes("/packages/poster-core/")) return "poster-core";
+    if (normalized.includes("/packages/scene-core/")) return "scene-core";
+    if (/\/packages\/prototype-artifacts\/src\/(?:light|light-validation|device-frames|diagram-types|diagram-svg|ui-presentation|ui-quality)\.ts$/.test(normalized)) {
+      return "prototype-light";
+    }
+    if (/\/packages\/prototype-artifacts\/src\/(?:validation|html-sources|html-renderer|html-content-edit|html-script-references|html-live-content-bridge|html-runtime-assets|html-demo|generator|ui-reference-prototypes)\.ts$/.test(normalized)) {
+      return "prototype-html-engine";
+    }
+    return undefined;
+  }
+  if (/\/node_modules\/(?:react|react-dom|scheduler)\//.test(normalized)) return "react-vendor";
+  if (/\/node_modules\/(?:@xyflow\/|d3-|internmap|robust-predicates)/.test(normalized)) return "xyflow-vendor";
+  if (/\/node_modules\/lucide-react\//.test(normalized)) return "lucide-vendor";
+  if (/\/node_modules\/(?:three|@types\/three)\//.test(normalized)) return "three-vendor";
+  if (/\/node_modules\/konva\//.test(normalized)) return "konva-vendor";
+  if (/\/node_modules\/konsta\//.test(normalized)) return "konsta-vendor";
+  if (/\/node_modules\/@radix-ui\//.test(normalized)) return "radix-vendor";
+  if (/\/node_modules\/(?:acorn|parse5|postcss|postcss-value-parser|nanoid|source-map-js|picocolors)\//.test(normalized)) return "html-parsers";
+  if (/\/node_modules\/(?:@jscad\/|earcut|gl-matrix|cborg)\//.test(normalized)) return "scene-core-vendor";
+  if (/\/node_modules\/(?:@unidocs\/|woff2-codec|web-font-codecs-core|bidi-js|linebreak|unicode-segmenter|@noble\/hashes|fflate)\//.test(normalized)) return "poster-core-vendor";
+  return undefined;
+}
+
 export default defineConfig(({ mode }) => ({
   base: mode === "desktop" ? "./" : "/",
-  plugins: [react(), tailwindcss(), llmPrototypeDevelopmentApi(), {
-    name: "canvas-product-version",
-    transformIndexHtml: () => [{ tag: "meta", attrs: { name: "canvas-version", content: canvasVersion }, injectTo: "head" }],
-  }],
+  plugins: [
+    deduplicateWoff2CodecWasm(),
+    react(),
+    tailwindcss(),
+    llmPrototypeDevelopmentApi(),
+    {
+      name: "canvas-product-version",
+      transformIndexHtml: () => [{ tag: "meta", attrs: { name: "canvas-version", content: canvasVersion }, injectTo: "head" }],
+    },
+    precompressClientAssets(),
+  ],
   build: {
     outDir: "dist/client",
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: resolveManualChunk,
+      },
+    },
   },
   server: {
     host: "0.0.0.0",

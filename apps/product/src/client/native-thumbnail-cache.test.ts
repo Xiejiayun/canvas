@@ -95,6 +95,23 @@ describe("immutable native thumbnail cache", () => {
       await vi.waitFor(() => expect(invalid.get(invalid.key(native())!)).toMatchObject({ status: "error" }));
     } finally { queue.dispose(); invalid.dispose(); }
   });
+  it("notifies only keyed subscribers for the updated thumbnail key", async () => {
+    const { store, blobs } = memory(), render = vi.fn(async () => png);
+    const first = native("r1", "A"), second = native("r2", "B");
+    blobs.set(nativeThumbnailKey(scope, first)!, new Blob([png], { type: "image/png" }));
+    const queue = new NativeThumbnailQueue(scope, port, store, render);
+    const firstListener = vi.fn(), secondListener = vi.fn(), globalListener = vi.fn();
+    const unsubFirst = queue.subscribe(firstListener, queue.key(first));
+    const unsubSecond = queue.subscribe(secondListener, queue.key(second));
+    const unsubGlobal = queue.subscribe(globalListener);
+    try {
+      queue.request(first);
+      await vi.waitFor(() => expect(queue.get(queue.key(first)!).status).toBe("ready"));
+      expect(firstListener).toHaveBeenCalledTimes(2); // loading -> ready
+      expect(secondListener).not.toHaveBeenCalled();
+      expect(globalListener).toHaveBeenCalledTimes(2);
+    } finally { unsubFirst(); unsubSecond(); unsubGlobal(); queue.dispose(); }
+  });
 });
 
 const sharedMaxPng = new Uint8Array(2 * 1024 * 1024);

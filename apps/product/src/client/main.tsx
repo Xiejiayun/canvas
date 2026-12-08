@@ -2,14 +2,11 @@ import { StrictMode, Suspense } from "react";
 import { recoverableLazy } from "./recoverable-lazy";
 import { createRoot } from "react-dom/client";
 
-import "@fontsource-variable/inter";
 import { App, rendererAcceptanceWorkspaceAccess } from "./App";
 import { AuthGate } from "./auth-client";
 import { WorkspaceAccessGate } from "./WorkspaceAccessGate";
 import { isCanvasDesktop } from "./desktop-runtime";
 import "./styles.css";
-import "./workspace.css";
-import "./workspace-theme.css";
 
 const root = document.getElementById("root");
 const SharedLinkPage = recoverableLazy(() => import("./share-links").then((module) => ({ default: module.SharedLinkPage })), { title: "分享页面" });

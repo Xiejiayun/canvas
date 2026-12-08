@@ -17,12 +17,14 @@ const bool = (v: unknown): boolean => typeof v === "boolean";
 const unit = (v: unknown): boolean => num(v) && (v as number) >= 0 && (v as number) <= 1;
 
 function isTransform(v: unknown): boolean {
-  if (typeof v !== "object" || v === null) return false;
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
   const t = v as Record<string, unknown>;
-  const keys = Object.keys(t);
-  const expected = ["x", "y", "scaleX", "scaleY", "rotation"];
-  if (keys.length !== expected.length) return false;
-  return expected.every((k) => num(t[k]));
+  let count = 0;
+  for (const key in t) {
+    if (Object.hasOwn(t, key)) count++;
+  }
+  if (count !== 5) return false;
+  return num(t["x"]) && num(t["y"]) && num(t["scaleX"]) && num(t["scaleY"]) && num(t["rotation"]);
 }
 
 // Base fields present on every element variant. `id`/`type` are handled by the
@@ -104,6 +106,25 @@ const TYPE_SPEC: Record<string, Record<string, FieldSpec>> = {
   },
 };
 
+// Precomputed merged schemas per known element type to avoid per-call object spread allocations.
+const MERGED_TYPE_SPEC: Record<string, Record<string, FieldSpec>> = {};
+const MERGED_TYPE_ENTRIES: Record<string, readonly [string, FieldSpec][]> = {};
+for (const [typeName, typeSpec] of Object.entries(TYPE_SPEC)) {
+  const merged = { ...BASE_SPEC, ...typeSpec };
+  MERGED_TYPE_SPEC[typeName] = merged;
+  MERGED_TYPE_ENTRIES[typeName] = Object.entries(merged);
+}
+
+const UNKNOWN_ENVELOPE_SPEC: Record<string, FieldSpec> = {
+  ...BASE_SPEC,
+  unknownType: { required: true, check: str },
+  raw: {
+    required: true,
+    check: (v) => typeof v === "object" && v !== null && !Array.isArray(v),
+  },
+};
+const UNKNOWN_ENVELOPE_ENTRIES: readonly [string, FieldSpec][] = Object.entries(UNKNOWN_ENVELOPE_SPEC);
+
 // Known discriminants. An input `type` outside this set is NOT silently accepted:
 // forward-compatible payloads must arrive as the explicit `unknown` envelope.
 const KNOWN_TYPES = new Set([...Object.keys(TYPE_SPEC), "unknown"]);
@@ -135,17 +156,18 @@ export function validateNewElement(input: Record<string, unknown>): void {
     return;
   }
 
-  const typeSpec = TYPE_SPEC[type as string]!;
-  const spec: Record<string, FieldSpec> = { ...BASE_SPEC, ...typeSpec };
+  const spec = MERGED_TYPE_SPEC[type as string]!;
+  const entries = MERGED_TYPE_ENTRIES[type as string]!;
 
   // Reject any key outside the closed schema (no smuggled artifactId, etc.).
-  for (const key of Object.keys(input)) {
-    if (spec[key] === undefined) {
+  for (const key in input) {
+    if (Object.hasOwn(input, key) && spec[key] === undefined) {
       fail(id, "field not in element schema", { field: key, type });
     }
   }
   // Required present + every present value well-typed.
-  for (const [field, fieldSpec] of Object.entries(spec)) {
+  for (let i = 0; i < entries.length; i++) {
+    const [field, fieldSpec] = entries[i]!;
     const value = input[field];
     if (value === undefined) {
       if (fieldSpec.required) {
@@ -164,20 +186,13 @@ export function validateNewElement(input: Record<string, unknown>): void {
 // The opaque envelope: fixed set of structural fields; `raw` carries the
 // original foreign payload verbatim and is intentionally not key-restricted.
 function validateUnknownEnvelope(id: unknown, input: Record<string, unknown>): void {
-  const envelopeSpec: Record<string, FieldSpec> = {
-    ...BASE_SPEC,
-    unknownType: { required: true, check: str },
-    raw: {
-      required: true,
-      check: (v) => typeof v === "object" && v !== null && !Array.isArray(v),
-    },
-  };
-  for (const key of Object.keys(input)) {
-    if (envelopeSpec[key] === undefined) {
+  for (const key in input) {
+    if (Object.hasOwn(input, key) && UNKNOWN_ENVELOPE_SPEC[key] === undefined) {
       fail(id, "field not in unknown envelope schema", { field: key });
     }
   }
-  for (const [field, fieldSpec] of Object.entries(envelopeSpec)) {
+  for (let i = 0; i < UNKNOWN_ENVELOPE_ENTRIES.length; i++) {
+    const [field, fieldSpec] = UNKNOWN_ENVELOPE_ENTRIES[i]!;
     const value = input[field];
     if (value === undefined) {
       if (fieldSpec.required) fail(id, "missing required envelope field", { field });

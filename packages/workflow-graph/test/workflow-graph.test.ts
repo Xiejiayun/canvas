@@ -450,3 +450,26 @@ test("prototype blocks preserve optional purpose and reject Auto or purpose on d
   for (const purpose of ["auto", null, 1]) assert.throws(() => validateWorkflowGraphDocument({ ...original, blocks: [{ ...prototype, config: { intent: "Pages", purpose } }], edges: [] }));
   assert.throws(() => validateWorkflowGraphDocument({ ...original, blocks: [{ ...prototype, kind: "diagram", config: { intent: "Architecture", purpose: "design" } }], edges: [] }));
 });
+
+test("min-heap topological sort preserves exact lexicographic tie-breaking across diamond/branching DAGs", () => {
+  const blocks: WorkflowBlock[] = [
+    block("z-root", "input", 0),
+    block("a-root", "input", 0),
+    block("m-mid", "prompt", 100),
+    block("b-mid", "prompt", 100),
+    block("c-sink", "prompt", 200),
+  ];
+  const edges: WorkflowEdge[] = [
+    edge("e1", "a-root", "value", "m-mid", "context"),
+    edge("e2", "z-root", "value", "b-mid", "context"),
+    edge("e3", "m-mid", "prompt", "c-sink", "context"),
+    edge("e4", "b-mid", "prompt", "c-sink", "context"),
+  ];
+  // Expected lexicographic Kahn order:
+  // ready={a-root, z-root} -> pop a-root -> m-mid becomes ready -> ready={m-mid, z-root}
+  // -> pop m-mid -> ready={z-root} -> pop z-root -> b-mid ready -> pop b-mid -> c-sink ready -> pop c-sink.
+  assert.deepEqual(
+    topologicalWorkflowBlockIds(graph({ blocks, edges })),
+    ["a-root", "m-mid", "z-root", "b-mid", "c-sink"],
+  );
+});

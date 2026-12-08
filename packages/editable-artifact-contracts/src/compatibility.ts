@@ -1,36 +1,34 @@
 import type { ArtifactClientCapabilities, ArtifactDocumentRead } from "./contracts.js";
+import { assertJson } from "./envelope-read.js";
 import { isArtifactKind } from "./metadata.js";
 import { ArtifactValidationError, plainRecord, validateEditableArtifactDocument } from "./registry.js";
 
-/** Validate before cloning so getters, non-JSON values and cycles cannot change a payload. */
-function assertJson(value: unknown, path: string, ancestors = new Set<object>(), depth = 0): void {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return;
-  if (typeof value === "number" && Number.isFinite(value)) return;
-  if (typeof value !== "object" || value === null || depth > 64 || ancestors.has(value)) {
-    throw new ArtifactValidationError(path, "must be finite, acyclic JSON with at most 64 nesting levels");
-  }
-  ancestors.add(value);
-  if (Array.isArray(value)) {
-    if (![Array.prototype, null].includes(Object.getPrototypeOf(value))) {
-      throw new ArtifactValidationError(path, "must be a plain JSON array");
-    }
-    if (Reflect.ownKeys(value).length !== value.length + 1) throw new ArtifactValidationError(path, "must be a dense JSON array without extra fields");
-    for (let i = 0; i < value.length; i++) {
-      const property = Object.getOwnPropertyDescriptor(value, String(i));
-      if (property === undefined || !property.enumerable || !("value" in property)) throw new ArtifactValidationError(path, "must contain data values");
-      assertJson(property.value, `${path}[${i}]`, ancestors, depth + 1);
-    }
-  } else {
-    for (const [key, child] of Object.entries(plainRecord(value, path))) assertJson(child, `${path}.${key}`, ancestors, depth + 1);
-  }
-  ancestors.delete(value);
+export interface ReadArtifactDocumentOptions {
+  /**
+   * Set to true only when reading freshly parsed JSONB objects from trusted
+   * persistence (e.g. Postgres `pg` query results) where the object is already
+   * an unaliased plain JSON tree within the database storage limit. Skips the
+   * redundant `assertJson` getter/cycle walk, `JSON.stringify` + `TextEncoder`
+   * byte-size check, and defensive `structuredClone` while still performing the
+   * exact same domain schema validation and returning the exact same shape.
+   */
+  trustedSource?: boolean;
 }
 
-export function readArtifactDocument(value: unknown): ArtifactDocumentRead {
-  assertJson(value, "document");
-  const record = plainRecord(value, "document");
-  if (new TextEncoder().encode(JSON.stringify(record)).byteLength > 32 * 1024 * 1024) {
-    throw new ArtifactValidationError("document", "exceeds the 32 MiB read envelope");
+export function readArtifactDocument(value: unknown, options?: ReadArtifactDocumentOptions): ArtifactDocumentRead {
+  const trusted = options?.trustedSource === true;
+  let record: Record<string, unknown>;
+  if (trusted) {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      throw new ArtifactValidationError("document", "must be a plain object");
+    }
+    record = value as Record<string, unknown>;
+  } else {
+    assertJson(value, "document");
+    record = plainRecord(value, "document");
+    if (new TextEncoder().encode(JSON.stringify(record)).byteLength > 32 * 1024 * 1024) {
+      throw new ArtifactValidationError("document", "exceeds the 32 MiB read envelope");
+    }
   }
   const kind = record["kind"], schemaVersion = record["schemaVersion"];
   if (typeof kind !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(kind)
@@ -39,14 +37,19 @@ export function readArtifactDocument(value: unknown): ArtifactDocumentRead {
   }
   if (isArtifactKind(kind) && schemaVersion === 1) {
     validateEditableArtifactDocument(record);
-    return { status: "supported", document: structuredClone(record) };
+    return { status: "supported", document: trusted ? record : structuredClone(record) };
   }
   const artifactId = record["prototypeId"], name = record["name"];
   if (typeof artifactId !== "string" || artifactId.length === 0 || artifactId.length > 1024
     || typeof name !== "string" || name.length === 0 || name.length > 1024) {
     throw new ArtifactValidationError("document", "requires an artifact identity and name");
   }
-  return { status: "unsupported", kind, schemaVersion, artifactId, name, raw: structuredClone(record) };
+  return { status: "unsupported", kind, schemaVersion, artifactId, name, raw: trusted ? record : structuredClone(record) };
+}
+
+/** Convenience wrapper for trusted Postgres JSONB reads (skips redundant JSON re-serialization & deep clone). */
+export function inspectTrustedArtifactDocument(value: unknown): ArtifactDocumentRead {
+  return readArtifactDocument(value, { trustedSource: true });
 }
 
 export function validateArtifactClientCapabilities(value: unknown): asserts value is ArtifactClientCapabilities {

@@ -7,7 +7,7 @@ import { createSceneToPosterAttempt } from "./scene-to-poster";
 import { NativeArtifactSession } from "./native-artifact-session";
 
 const render = vi.hoisted(() => vi.fn());
-vi.mock("@societas/scene-editor", () => ({ renderSceneSnapshot: render }));
+vi.mock("@societas/scene-editor/snapshot", () => ({ renderSceneSnapshot: render }));
 const now = "2026-10-30T00:00:00.000Z";
 const png = new Uint8Array(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAmElEQVR4nO3QMREAIBDAsDeEIZTgHmRkoEP2Xmftc382OkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAO0Bok3h0p/m5GwAAAAASUVORK5CYII=", "base64"));
 function source(): EditableArtifactRevisionRecord { return { artifactId: "scene", revisionId: "scene-r1", projectId: "project", revisionNumber: 1, status: "kept", contentHash: "hash", createdBy: "actor", createdAt: now,

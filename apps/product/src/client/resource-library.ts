@@ -2,7 +2,7 @@ import { nextClientId } from "./client-id";
 import { isNativePrototype, prototypeSize, type Point, type Prototype } from "./model";
 import { ProductApiError, prototypeFromRevisionResponse } from "./product-adapter";
 import { NATIVE_ARTIFACT_HEADERS } from "./native-artifact-capabilities";
-import { parseArtifactPlacementMutation, validateEditableArtifactRevisionRecord, type EditableArtifactRevisionRecord } from "@societas/editable-artifact-contracts";
+import type { EditableArtifactRevisionRecord } from "@societas/editable-artifact-contracts/browser";
 import type { LocalArtifactStorageApi } from "../../../desktop/src/shared/artifact-storage";
 
 export const RESOURCE_DRAG_TYPE = "application/x-canvas-artifact-revision";
@@ -93,6 +93,7 @@ export function createDesktopResourceLibraryApi(projectId: string, sessionId: st
     read: source => api.getRevision({ sessionId, ...source }),
     mutate: async (body, native) => {
       if (!native) throw new Error("This local resource is not supported by the native artifact store.");
+      const { parseArtifactPlacementMutation } = await import("@societas/editable-artifact-contracts");
       return api.mutate({ sessionId, mutation: parseArtifactPlacementMutation(body) });
     },
   });
@@ -131,7 +132,9 @@ function createResourceLibraryClient(projectId: string, transport: ResourceLibra
       if (!result.capabilities.read || result.support !== "editable") throw new Error("This saved resource cannot be read with the current access or Canvas version.");
       const revision = { ...result.selected };
       delete revision["documentSupport"]; delete revision["capabilities"];
-      validateEditableArtifactRevisionRecord(revision);
+      const contracts = await import("@societas/editable-artifact-contracts");
+      const validateRevision: (value: unknown) => asserts value is EditableArtifactRevisionRecord = contracts.validateEditableArtifactRevisionRecord;
+      validateRevision(revision);
       return revision;
     },
     completeMutation(mutationId) { for (const [key, attempt] of attempts) if (attempt.body["mutationId"] === mutationId) attempts.delete(key); },

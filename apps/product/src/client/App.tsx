@@ -1,6 +1,6 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
 import { recoverableLazy } from "./recoverable-lazy";
-import { diagramTypeForIntent } from "@societas/prototype-artifacts";
+import { diagramTypeForIntent } from "@societas/prototype-artifacts/light";
 import { nativeKindForIntent, nativeGenerationSize, isNativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
 import { persistDesktopNativeGeneration } from "./desktop-native-generation";
 import { desktopSessionSnapshot } from "./desktop-session-snapshot";
@@ -34,7 +34,7 @@ import { createNativeArtifactHttpPort } from "./native-artifact-api";
 import { createHomeNativeThumbnailResolver } from "./native-home-preview";
 import { createBrowserNativeDraftStore, createDesktopNativeDraftStore } from "./native-artifact-drafts";
 import { createDesktopNativeArtifactPort, type NativeArtifactWorkspace } from "./native-artifact-workspace";
-import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, NativeArtifactDocument } from "@societas/editable-artifact-contracts";
+import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, NativeArtifactDocument } from "@societas/editable-artifact-contracts/browser";
 import type { SceneToPosterAttempt } from "./scene-to-poster";
 import { nativeEditSubmission, type NativeEditRequest } from "./native-edit-request";
 import { createCandidateApplyAttempt } from "./candidate-apply-attempt";
@@ -189,19 +189,52 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     manualLoad: false,
   }));
   const canvasSessions = useMemo(() => createCanvasSessionsClient(webProjectId), [webProjectId]);
+  const previewInFlight = useRef(new Map<string, Promise<WorkspaceSnapshot | undefined>>());
+  const previewCache = useRef(new Map<string, { snapshot: WorkspaceSnapshot; storedAt: number }>());
+  useEffect(() => {
+    previewInFlight.current.clear();
+    previewCache.current.clear();
+  }, [webProjectId, usesWebCanvases]);
   const loadSessionPreview = useCallback(async (sessionId: string): Promise<WorkspaceSnapshot | undefined> => {
-    if (isCanvasDesktop()) {
-      const record = await window.canvasDesktop!.sessions.read(sessionId);
-      if (record === undefined) return undefined;
-      if (record.sessionId !== sessionId || record.snapshot.projectId !== record.projectId) throw new Error("预览响应属于另一画布。");
-      return normalizeWorkspaceSnapshot(record.snapshot);
+    const cacheKey = `${isCanvasDesktop() ? "desktop" : webProjectId}:${sessionId}`;
+    const existing = previewInFlight.current.get(cacheKey);
+    if (existing !== undefined) return existing;
+    const cached = previewCache.current.get(cacheKey);
+    if (cached !== undefined) {
+      if (Date.now() - cached.storedAt < 30_000) {
+        previewCache.current.delete(cacheKey);
+        previewCache.current.set(cacheKey, cached);
+        return cached.snapshot;
+      }
+      previewCache.current.delete(cacheKey);
     }
-    if (usesWebCanvases) {
-      const snapshot = await createHttpProductAdapter({ projectId: webProjectId, boardId: sessionId }).loadWorkspace();
-      if (snapshot !== undefined && (snapshot.projectId !== webProjectId || snapshot.boardId !== sessionId)) throw new Error("预览响应属于另一画布。");
+    const operation = (async (): Promise<WorkspaceSnapshot | undefined> => {
+      if (isCanvasDesktop()) {
+        const record = await window.canvasDesktop!.sessions.read(sessionId);
+        if (record === undefined) return undefined;
+        if (record.sessionId !== sessionId || record.snapshot.projectId !== record.projectId) throw new Error("预览响应属于另一画布。");
+        return normalizeWorkspaceSnapshot(record.snapshot);
+      }
+      if (usesWebCanvases) {
+        const snapshot = await createHttpProductAdapter({ projectId: webProjectId, boardId: sessionId }).loadWorkspace();
+        if (snapshot !== undefined && (snapshot.projectId !== webProjectId || snapshot.boardId !== sessionId)) throw new Error("预览响应属于另一画布。");
+        return snapshot;
+      }
+      return undefined;
+    })().then((snapshot) => {
+      if (snapshot !== undefined) {
+        if (previewCache.current.size >= 48) {
+          const oldest = previewCache.current.keys().next().value;
+          if (oldest !== undefined) previewCache.current.delete(oldest);
+        }
+        previewCache.current.set(cacheKey, { snapshot, storedAt: Date.now() });
+      }
       return snapshot;
-    }
-    return undefined;
+    }).finally(() => {
+      if (previewInFlight.current.get(cacheKey) === operation) previewInFlight.current.delete(cacheKey);
+    });
+    previewInFlight.current.set(cacheKey, operation);
+    return operation;
   }, [usesWebCanvases, webProjectId]);
   const [webSessions, setWebSessions] = useState<CanvasSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(usesWebCanvases);
@@ -282,6 +315,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     const request = ++canvasListRequest.current;
     return canvasSessions.list().then((sessions) => {
       if (request === canvasListRequest.current) {
+        previewCache.current.clear();
         setWebSessions(sessions);
         setSessionsMessage(undefined);
       }
@@ -300,14 +334,42 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   useEffect(() => {
     if (!usesWebCanvases || state.stage !== "entry") return;
     let pending = false;
-    const refresh = () => {
-      if (pending || document.visibilityState === "hidden") return;
+    let lastRefreshAt = Date.now();
+    const refresh = (force = false) => {
+      if (pending || document.hidden) return;
+      if (!force && Date.now() - lastRefreshAt < 2_000) return;
       pending = true;
+      lastRefreshAt = Date.now();
       void reloadCanvasSessions().finally(() => { pending = false; });
     };
-    const timer = hasRunningCanvas ? window.setInterval(refresh, 5_000) : undefined;
-    window.addEventListener("focus", refresh);
-    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+    let timer: number | undefined;
+    const startPolling = () => {
+      if (!hasRunningCanvas || timer !== undefined || document.hidden) return;
+      timer = window.setInterval(() => refresh(true), 5_000);
+    };
+    const stopPolling = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const onFocus = () => refresh();
+    const onVisibility = () => {
+      if (document.hidden) {
+        stopPolling();
+      } else {
+        refresh();
+        startPolling();
+      }
+    };
+    startPolling();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stopPolling();
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [usesWebCanvases, state.stage, hasRunningCanvas, reloadCanvasSessions]);
   const [operator, dispatchOperator] = useReducer(operatorReducer, initialOperatorState);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(initialWorkspaceView);
@@ -371,9 +433,9 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const [modelConfigured, setModelConfigured] = useState<boolean>();
   const modelSettingsRequest = useRef(0);
   const effectiveModelConfigured = copilotSelected || modelConfigured;
-  const onCopilotChanged = useCallback((value: GitHubCopilotState | undefined) => {
+  const onCopilotChanged = useCallback((value: GitHubCopilotState | undefined, refreshDesktopModels = true) => {
     setCopilotState(value);
-    if (!isCanvasDesktop()) return;
+    if (!refreshDesktopModels || !isCanvasDesktop()) return;
     const request = ++modelSettingsRequest.current;
     void window.canvasDesktop!.models.getSettings().then((settings) => { if (request === modelSettingsRequest.current) setModelConfigured(settings.model.trim() !== "" && settings.baseUrl.trim() !== ""); }, () => { if (request === modelSettingsRequest.current) setModelConfigured(false); });
   }, [setCopilotState]);
@@ -497,18 +559,15 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   useEffect(() => {
     let active = true;
     const request = ++modelSettingsRequest.current;
-    void modelApi.getSettings().then((settings) => {
+    const modelPromise = modelApi.getSettings().then((settings) => {
       if (active && request === modelSettingsRequest.current) setModelConfigured(settings.model.trim() !== "" && settings.baseUrl.trim() !== "");
     }, () => { if (active && request === modelSettingsRequest.current) setModelConfigured(false); });
+    const copilotPromise = effectiveAuthUser === undefined
+      ? Promise.resolve()
+      : copilotApi.getConnection().then((value) => { if (active) onCopilotChanged(value, false); }, () => { if (active) onCopilotChanged(undefined, false); });
+    void Promise.allSettled([modelPromise, copilotPromise]);
     return () => { active = false; modelSettingsRequest.current += 1; };
-  }, [effectiveAuthUser, modelApi]);
-
-  useEffect(() => {
-    if (effectiveAuthUser === undefined) return;
-    let active = true;
-    void copilotApi.getConnection().then((value) => { if (active) onCopilotChanged(value); }, () => { if (active) onCopilotChanged(undefined); });
-    return () => { active = false; };
-  }, [effectiveAuthUser, copilotApi, onCopilotChanged]);
+  }, [effectiveAuthUser, modelApi, copilotApi, onCopilotChanged]);
 
   useEffect(() => {
     if (typeof window === "undefined" || isCanvasDesktop() || copilotCallback === undefined) return;
@@ -610,18 +669,46 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   useEffect(() => {
     if (!hasSavedGeneration || adapter.resumeGeneration === undefined || state.stage !== "workspace" || state.boardId === undefined || state.busyGenerationIds.length > 0) return;
     let active = true;
-    let timer: ReturnType<typeof setTimeout>;
+    let inFlight = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const navigation = canvasNavigationRequest.current;
+    const schedule = () => {
+      if (!active || document.hidden) return;
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        void refresh();
+      }, 5_000);
+    };
     const refresh = async () => {
+      if (!active || document.hidden || inFlight) return;
+      inFlight = true;
       const basePrototypes = recoveryWorkspace.current.prototypes;
       try {
         const snapshot = await adapter.loadWorkspace();
         if (active && navigation === canvasNavigationRequest.current) dispatch({ type: "workspaceReconciled", snapshot, basePrototypes });
       } catch { /* Retain saved pages while the server is unavailable; retry after it returns. */ }
-      if (active) timer = setTimeout(() => { void refresh(); }, 5_000);
+      finally { inFlight = false; }
+      schedule();
     };
-    void refresh();
-    return () => { active = false; clearTimeout(timer); };
+    const onVisibility = () => {
+      if (!active) return;
+      if (document.hidden) {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+      } else if (!inFlight && timer === undefined) {
+        void refresh();
+      }
+    };
+    if (!document.hidden) void refresh();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      active = false;
+      if (timer !== undefined) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [adapter, hasSavedGeneration, state.boardId, state.busyGenerationIds.length, state.stage]);
 
   useEffect(() => {
@@ -1966,7 +2053,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   /> : null}</>;
 
   const content = state.stage === "entry"
-    ? <IntentEntry preparingSubmission={homeRecovery.preparing} submissionRecovery={homeRecoveryPanel} nativeThumbnailSource={homeNativeThumbnails} libraryScope={isCanvasDesktop() ? "desktop" : webProjectId} loadSessionPreview={isCanvasDesktop() || usesWebCanvases ? loadSessionPreview : undefined} purpose={entryPurpose} onPurposeChange={setEntryPurpose} images={entryImages} onImagesChange={setEntryImages} onImagesBusyChange={setEntryImagesBusy} imagesBusy={entryImagesBusy} imageUpload={usesWebCanvases ? uploadGenerationImage : undefined} state={{ ...state, intent: entryIntent }} dispatch={dispatchEntry} authUser={effectiveAuthUser} onSignOut={effectiveSignOut} sessions={isCanvasDesktop() ? desktopSessions : usesWebCanvases ? webSessions.map((session) => ({ sessionId: session.canvasId, title: session.title, updatedAt: session.updatedAt, prototypeCount: session.prototypeCount, generationActivity: session.generationActivity })) : undefined} activeSessionId={isCanvasDesktop() ? activeDesktopSessionId : state.boardId} sessionsLoading={usesWebCanvases && sessionsLoading} sessionsMessage={navigationMessage ?? sessionsMessage} onReloadSessions={usesWebCanvases ? () => { setSessionsLoading(true); setSessionsMessage(undefined); setNavigationMessage(undefined); void reloadCanvasSessions(); } : undefined} openingSession={openingSession} modelConfigured={effectiveModelConfigured} onConnectGoogle={isCanvasDesktop() ? openDesktopAccount : onConnectGoogle} onCreate={createWorkspace} onNewSession={newSession} onOpenSettings={openModelSettings} onOpenSession={openSession} onDeleteSession={isCanvasDesktop() || usesWebCanvases && workspaceAccess?.projectId === webProjectId && workspaceAccess.capabilities.edit ? deleteSession : undefined} />
+    ? <IntentEntry preparingSubmission={homeRecovery.preparing} submissionRecovery={homeRecoveryPanel} nativeThumbnailSource={homeNativeThumbnails} libraryScope={isCanvasDesktop() ? "desktop" : webProjectId} loadSessionPreview={isCanvasDesktop() || usesWebCanvases ? loadSessionPreview : undefined} purpose={entryPurpose} onPurposeChange={setEntryPurpose} images={entryImages} onImagesChange={setEntryImages} onImagesBusyChange={setEntryImagesBusy} imagesBusy={entryImagesBusy} imageUpload={usesWebCanvases ? uploadGenerationImage : undefined} state={{ ...state, intent: entryIntent }} dispatch={dispatchEntry} authUser={effectiveAuthUser} onSignOut={effectiveSignOut} sessions={isCanvasDesktop() ? desktopSessions : usesWebCanvases ? webSessions.map((session) => ({ sessionId: session.canvasId, title: session.title, updatedAt: session.updatedAt, prototypeCount: session.prototypeCount, generationActivity: session.generationActivity, ...(session.categoryCounts === undefined ? {} : { categoryCounts: session.categoryCounts }) })) : undefined} activeSessionId={isCanvasDesktop() ? activeDesktopSessionId : state.boardId} sessionsLoading={usesWebCanvases && sessionsLoading} sessionsMessage={navigationMessage ?? sessionsMessage} onReloadSessions={usesWebCanvases ? () => { setSessionsLoading(true); setSessionsMessage(undefined); setNavigationMessage(undefined); void reloadCanvasSessions(); } : undefined} openingSession={openingSession} modelConfigured={effectiveModelConfigured} onConnectGoogle={isCanvasDesktop() ? openDesktopAccount : onConnectGoogle} onCreate={createWorkspace} onNewSession={newSession} onOpenSettings={openModelSettings} onOpenSession={openSession} onDeleteSession={isCanvasDesktop() || usesWebCanvases && workspaceAccess?.projectId === webProjectId && workspaceAccess.capabilities.edit ? deleteSession : undefined} />
     : <Suspense fallback={<div className="session-loading">Opening Canvas…</div>}><WorkspaceShell submissionRecovery={workspaceRecoveryPanel} key={state.sessionId} nativeArtifacts={nativeArtifacts} boardHistory={boardHistory} onBoardHistoryAction={boardHistory === undefined ? undefined : mutateBoardHistory} resourceLibrary={resourceLibrary} resourceMutationPending={resourceMutationPending} onResourceAction={resourceLibrary === undefined ? undefined : mutateResource} generationImageUpload={usesWebCanvases ? uploadGenerationImage : undefined} generationInteractions={generationInteractions} onGenerationInteractionResponse={respondToGenerationInteraction} onResumeGeneration={adapter.resumeGeneration === undefined ? undefined : resumeGeneration} onTakeOverGeneration={adapter.takeOverGeneration === undefined ? undefined : takeOverGeneration} state={state} operator={operator} view={workspaceView} authUser={effectiveAuthUser} workspaceAccess={effectiveWorkspaceAccess} workspaceAccessMessage={workspaceAccessMessage} onSignOut={effectiveSignOut} onOpenDesktopAccount={isCanvasDesktop() ? openDesktopAccount : undefined} onOpenDesktopSettings={isCanvasDesktop() ? openModelSettings : undefined} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} canvasOrganizationPending={canvasOrganizationPending} canvasOrganizationMessage={canvasOrganizationMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={returnHome} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onOrganizeCanvas={organizeCanvas} onLoadArtifactHistory={adapter.loadArtifactHistory} onRestoreArtifactRevision={restoreArtifactRevision} variantGenerationMessage={variantGenerationSession === state.sessionId ? "Generating variants…" : variantWorkPending ? "Wait for the current Canvas operation before creating variants." : undefined} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense>;
   return <>{content}{!modelSettingsOpen ? null : <Suspense fallback={null}><ModelConnectionDialog key={effectiveAuthUser?.actorId ?? "anonymous"} open models={modelApi} accountAvailable={effectiveAuthUser !== undefined} accountOnly={!isCanvasDesktop() && authUser !== undefined} copilot={copilotApi} desktop={isCanvasDesktop()} accountId={effectiveAuthUser?.actorId} accountEmail={effectiveAuthUser?.email} onConnectAccount={isCanvasDesktop() ? openDesktopAccount : onConnectGoogle} copilotState={copilotState} copilotCallback={copilotCallback} onCopilotChanged={onCopilotChanged} onSaved={(settings) => { modelSettingsRequest.current += 1; setModelConfigured(settings.model.trim() !== "" && settings.baseUrl.trim() !== ""); }} onClose={() => { setModelSettingsOpen(false); if (!isCanvasDesktop()) { try { preserveGitHubCopilotSettingsIntent(window.sessionStorage, false); } catch { /* Storage can be disabled. */ } } }} /></Suspense>}{!isCanvasDesktop() || !desktopAccountOpen ? null : <Suspense fallback={null}><DesktopAccountDialog open onState={setDesktopAccountState} onClose={() => setDesktopAccountOpen(false)} /></Suspense>}</>;
 }

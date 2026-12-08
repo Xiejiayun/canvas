@@ -13,9 +13,18 @@ export interface CanvasRecord {
   deletedAt?: string;
 }
 
+export interface CanvasCategoryCounts {
+  app: number;
+  web: number;
+  diagram: number;
+  poster: number;
+  scene: number;
+}
+
 export interface CanvasSummary extends CanvasRecord {
   updatedAt: string;
   prototypeCount: number;
+  categoryCounts?: CanvasCategoryCounts;
   generationActivity?: { running: number; interrupted: number; failed: number };
 }
 
@@ -27,8 +36,27 @@ const activityColumns = `MAX(updated_at) AS generation_updated_at,
   COUNT(*) FILTER (WHERE status = 'failed')::int AS failed`;
 
 function activity(row: SqlRow): CanvasSummary["generationActivity"] {
-  const counts = { running: Number(row.running), interrupted: Number(row.interrupted), failed: Number(row.failed) };
+  const counts = { running: Number(row.running ?? 0), interrupted: Number(row.interrupted ?? 0), failed: Number(row.failed ?? 0) };
   return counts.running + counts.interrupted + counts.failed === 0 ? undefined : counts;
+}
+
+function categoryCounts(row: SqlRow): CanvasCategoryCounts | undefined {
+  if (
+    row.app_count === undefined &&
+    row.web_count === undefined &&
+    row.diagram_count === undefined &&
+    row.poster_count === undefined &&
+    row.scene_count === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    app: Number(row.app_count ?? 0),
+    web: Number(row.web_count ?? 0),
+    diagram: Number(row.diagram_count ?? 0),
+    poster: Number(row.poster_count ?? 0),
+    scene: Number(row.scene_count ?? 0),
+  };
 }
 
 export class CanvasStoreError extends Error {
@@ -80,28 +108,81 @@ export class PostgresCanvasStore {
   }
 
   async list(tenantId: string, projectId: string): Promise<CanvasSummary[]> {
+    // Use set-based CTEs instead of per-row correlated LATERAL subqueries:
+    // 1) Resolve latest board_snapshot per canvas via board_head (index lookup on (board_id, board_sequence))
+    //    with fallback to DISTINCT ON (board_id) for any legacy board missing a board_head row.
+    // 2) Aggregate generation_run activity in a single grouped pass filtered by (tenant_id, project_id).
+    // 3) Compute prototype_count and lightweight per-category counts (`app`, `web`, `diagram`, `poster`, `scene`)
+    //    in one grouped join against prototype_artifact_revision so HomePage category tabs need 0 `/workspace` calls.
     const result = await this.sql.query(
-      `SELECT c.*, GREATEST(c.created_at, snapshot.created_at, generation.generation_updated_at) AS updated_at,
-              generation.running, generation.interrupted, generation.failed,
-              (SELECT COUNT(*)::int FROM jsonb_each(COALESCE(snapshot.document->'elements', '{}'::jsonb)) AS element
-               WHERE element.value->>'type' IN ('ui', 'diagram', 'poster', 'model3d') AND COALESCE(element.value->>'artifactId', '') <> '') AS prototype_count
-       FROM canvas c
-       LEFT JOIN LATERAL (
-         SELECT document, created_at FROM board_snapshot
-         WHERE board_id = c.canvas_id AND document->>'projectId' = c.project_id
-         ORDER BY board_sequence DESC LIMIT 1
-       ) snapshot ON TRUE
-       LEFT JOIN LATERAL (
-         SELECT ${activityColumns} FROM canvas_generation_run
-         WHERE tenant_id = c.tenant_id AND project_id = c.project_id AND board_id = c.canvas_id
-       ) generation ON TRUE
-       WHERE c.tenant_id = $1 AND c.project_id = $2 AND c.deleted_at IS NULL
+      `WITH active_canvas AS (
+         SELECT * FROM canvas
+         WHERE tenant_id = $1 AND project_id = $2 AND deleted_at IS NULL
+       ),
+       latest_snapshot AS (
+         SELECT DISTINCT ON (s.board_id) s.board_id, s.document, s.created_at
+         FROM board_snapshot s
+         JOIN active_canvas ac ON ac.canvas_id = s.board_id
+         WHERE s.document->>'projectId' = $2
+         ORDER BY s.board_id, s.board_sequence DESC
+       ),
+       element_stats AS (
+         SELECT
+           ls.board_id,
+           COUNT(*)::int AS prototype_count,
+           COUNT(*) FILTER (WHERE art.artifact_id IS NOT NULL AND elem.value->>'type' = 'ui' AND rev.document->>'kind' IN ('ui', 'html') AND rev.document->>'preset' = 'mobile' AND COALESCE(rev.document->>'schemaVersion', '1') = '1')::int AS app_count,
+           COUNT(*) FILTER (WHERE art.artifact_id IS NOT NULL AND elem.value->>'type' = 'ui' AND rev.document->>'kind' IN ('ui', 'html') AND COALESCE(rev.document->>'preset', 'web') <> 'mobile' AND COALESCE(rev.document->>'schemaVersion', '1') = '1')::int AS web_count,
+           COUNT(*) FILTER (WHERE art.artifact_id IS NOT NULL AND elem.value->>'type' = 'diagram' AND rev.document->>'kind' = 'diagram' AND COALESCE(rev.document->>'schemaVersion', '1') = '1')::int AS diagram_count,
+           COUNT(*) FILTER (WHERE art.artifact_id IS NOT NULL AND elem.value->>'type' = 'poster' AND rev.document->>'kind' = 'poster' AND COALESCE(rev.document->>'schemaVersion', '1') = '1')::int AS poster_count,
+           COUNT(*) FILTER (WHERE art.artifact_id IS NOT NULL AND elem.value->>'type' = 'model3d' AND rev.document->>'kind' = 'scene' AND COALESCE(rev.document->>'schemaVersion', '1') = '1')::int AS scene_count
+         FROM latest_snapshot ls
+         CROSS JOIN LATERAL jsonb_each(COALESCE(ls.document->'elements', '{}'::jsonb)) AS elem
+         LEFT JOIN prototype_artifact_revision rev
+           ON rev.project_id = $2
+          AND rev.artifact_id = elem.value->>'artifactId'
+          AND rev.revision_id = elem.value->>'artifactRevisionId'
+         LEFT JOIN prototype_artifact art
+           ON art.project_id = rev.project_id
+          AND art.artifact_id = rev.artifact_id
+          AND art.deleted_at IS NULL
+         WHERE elem.value->>'type' IN ('ui', 'diagram', 'poster', 'model3d')
+           AND COALESCE(elem.value->>'artifactId', '') <> ''
+         GROUP BY ls.board_id
+       ),
+       generation_stats AS (
+         SELECT board_id, ${activityColumns}
+         FROM canvas_generation_run
+         WHERE tenant_id = $1 AND project_id = $2
+         GROUP BY board_id
+       )
+       SELECT c.*,
+              GREATEST(c.created_at, ls.created_at, g.generation_updated_at) AS updated_at,
+              COALESCE(g.running, 0)::int AS running,
+              COALESCE(g.interrupted, 0)::int AS interrupted,
+              COALESCE(g.failed, 0)::int AS failed,
+              COALESCE(es.prototype_count, 0)::int AS prototype_count,
+              COALESCE(es.app_count, 0)::int AS app_count,
+              COALESCE(es.web_count, 0)::int AS web_count,
+              COALESCE(es.diagram_count, 0)::int AS diagram_count,
+              COALESCE(es.poster_count, 0)::int AS poster_count,
+              COALESCE(es.scene_count, 0)::int AS scene_count
+       FROM active_canvas c
+       LEFT JOIN latest_snapshot ls ON ls.board_id = c.canvas_id
+       LEFT JOIN element_stats es ON es.board_id = c.canvas_id
+       LEFT JOIN generation_stats g ON g.board_id = c.canvas_id
        ORDER BY updated_at DESC, c.canvas_id ASC`,
       [text(tenantId, "tenantId"), text(projectId, "projectId")],
     );
     return result.rows.map((row) => {
       const generationActivity = activity(row);
-      return { ...fromRow(row), updatedAt: timestamp(row.updated_at), prototypeCount: Number(row.prototype_count), ...(generationActivity === undefined ? {} : { generationActivity }) };
+      const counts = categoryCounts(row);
+      return {
+        ...fromRow(row),
+        updatedAt: timestamp(row.updated_at),
+        prototypeCount: Number(row.prototype_count),
+        ...(counts === undefined ? {} : { categoryCounts: counts }),
+        ...(generationActivity === undefined ? {} : { generationActivity }),
+      };
     });
   }
 

@@ -1,7 +1,7 @@
 import {
   parseAppUserReviewRequest, parseAppUserReviewResult, parseAppUserReviewState,
   type AppUserReviewPort,
-} from "@societas/editable-artifact-contracts";
+} from "@societas/editable-artifact-contracts/browser";
 import { ProductApiError } from "./product-adapter";
 
 export interface AppUserReviewTarget {

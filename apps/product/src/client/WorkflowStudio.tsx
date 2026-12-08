@@ -1,7 +1,9 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
 } from "react";
@@ -884,58 +886,173 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   const runNeedsUpdates = activeRun(run) || eventCursor < runEventSequence;
   const visibleRunUpdateError = runUpdateError?.source === runUpdateSource
     ? runUpdateError.message : undefined;
+  const eventCursorRef = useRef(eventCursor);
+  const runEventSequenceRef = useRef(runEventSequence);
+  useLayoutEffect(() => {
+    eventCursorRef.current = eventCursor;
+    runEventSequenceRef.current = runEventSequence;
+  }, [eventCursor, runEventSequence]);
+
   useEffect(() => {
     if (!runNeedsUpdates || monitoredRunId === undefined) return;
-    let disposed = false;
+    const controller = new AbortController();
     let timer: number | undefined;
+    let inFlight = false;
     let failures = 0;
+
+    const schedule = (delayMs: number) => {
+      if (controller.signal.aborted || document.hidden) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        void poll();
+      }, delayMs);
+    };
+
     const poll = async (): Promise<void> => {
+      if (controller.signal.aborted || document.hidden || inFlight) return;
+      inFlight = true;
+      const cursor = eventCursorRef.current;
       try {
         const [nextRun, nextEvents] = await Promise.all([
           api.getRun(projectId, monitoredRunId),
-          api.listRunEvents(projectId, monitoredRunId, eventCursor),
+          api.listRunEvents(projectId, monitoredRunId, cursor),
         ]);
-        if (disposed) return;
+        if (controller.signal.aborted) return;
         setRun((current) => current?.run.runId === nextRun.run.runId && current.highWaterSequence > nextRun.highWaterSequence ? current : nextRun);
-        setEvents((current) => [
-          ...current,
-          ...nextEvents.filter(
-            (event) => !current.some((candidate) => candidate.eventId === event.eventId),
-          ),
-        ]);
+        if (nextEvents.length > 0) {
+          setEvents((current) => {
+            const seen = new Set(current.map((candidate) => candidate.eventId));
+            const appended = nextEvents.filter((event) => !seen.has(event.eventId));
+            return appended.length === 0 ? current : [...current, ...appended];
+          });
+        }
         failures = 0;
-        setRunUpdateError(undefined);
-        const nextCursor = nextEvents.at(-1)?.sequence ?? eventCursor;
-        if (activeRun(nextRun) || nextCursor < Math.max(nextRun.highWaterSequence, runEventSequence)) timer = window.setTimeout(() => void poll(), 300);
+        setRunUpdateError((current) => (current === undefined ? current : undefined));
+        const nextCursor = Math.max(eventCursorRef.current, nextEvents.at(-1)?.sequence ?? cursor);
+        eventCursorRef.current = nextCursor;
+        const targetSequence = Math.max(nextRun.highWaterSequence, runEventSequenceRef.current);
+        if (activeRun(nextRun) || nextCursor < targetSequence) {
+          schedule(nextEvents.length > 0 ? 300 : 500);
+        }
       } catch (reason) {
-        if (disposed) return;
+        if (controller.signal.aborted) return;
         setRunUpdateError({ source: runUpdateSource, message: errorMessage(reason) });
         // A temporary read failure must not permanently stop live history.
-        timer = window.setTimeout(() => void poll(), Math.min(1_000 * 2 ** failures++, 5_000));
+        schedule(Math.min(1_000 * 2 ** failures++, 5_000));
+      } finally {
+        inFlight = false;
       }
     };
-    timer = window.setTimeout(() => void poll(), 100);
-    return () => {
-      disposed = true;
-      if (timer !== undefined) window.clearTimeout(timer);
+
+    const onVisibility = () => {
+      if (controller.signal.aborted) return;
+      if (document.hidden) {
+        if (timer !== undefined) {
+          window.clearTimeout(timer);
+          timer = undefined;
+        }
+      } else if (!inFlight && timer === undefined) {
+        void poll();
+      }
     };
-  }, [api, eventCursor, monitoredRunId, projectId, runEventSequence, runNeedsUpdates, runUpdateSource]);
+
+    if (!document.hidden) schedule(100);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      controller.abort();
+      if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [api, monitoredRunId, projectId, runNeedsUpdates, runUpdateSource]);
+
+  const runFamilyRef = useRef(runFamily);
+  useLayoutEffect(() => { runFamilyRef.current = runFamily; }, [runFamily]);
+  const activeRunFamilyKey = useMemo(
+    () => (runFamily.some(activeRun) ? runFamily.map((member) => member.run.runId).join("\0") : ""),
+    [runFamily],
+  );
 
   useEffect(() => {
-    if (!runFamily.some(activeRun)) return;
-    let disposed = false;
-    const timer = window.setInterval(() => {
-      void Promise.all(runFamily.map((member) => api.getRun(projectId, member.run.runId))).then((latest) => {
-        if (disposed) return;
+    if (activeRunFamilyKey === "") return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    let inFlight = false;
+    let idleTicks = 0;
+    let failures = 0;
+
+    const schedule = (delayMs: number) => {
+      if (controller.signal.aborted || document.hidden) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        void pollFamily();
+      }, delayMs);
+    };
+
+    const pollFamily = async (): Promise<void> => {
+      if (controller.signal.aborted || document.hidden || inFlight) return;
+      const members = runFamilyRef.current;
+      if (!members.some(activeRun)) return;
+      inFlight = true;
+      try {
+        const latest = await Promise.all(
+          members.map((member) => (activeRun(member) ? api.getRun(projectId, member.run.runId) : Promise.resolve(member))),
+        );
+        if (controller.signal.aborted) return;
+        let progressed = false;
+        for (let index = 0; index < latest.length; index += 1) {
+          const previous = members[index];
+          const next = latest[index]!;
+          if (previous === undefined || previous.status !== next.status || previous.highWaterSequence !== next.highWaterSequence) {
+            progressed = true;
+            break;
+          }
+        }
+        runFamilyRef.current = latest;
         setRunFamily(latest);
         setRun((current) => {
           const candidate = latest.find((member) => member.run.runId === current?.run.runId);
-          return candidate !== undefined && (current === undefined || candidate.highWaterSequence >= current.highWaterSequence) ? candidate : current;
+          const next = candidate !== undefined && (current === undefined || candidate.highWaterSequence >= current.highWaterSequence) ? candidate : current;
+          if (next !== undefined && next.highWaterSequence > runEventSequenceRef.current) {
+            runEventSequenceRef.current = next.highWaterSequence;
+          }
+          return next;
         });
-      }, (reason: unknown) => { if (!disposed) setError(errorMessage(reason)); });
-    }, 350);
-    return () => { disposed = true; window.clearInterval(timer); };
-  }, [api, projectId, runFamily]);
+        failures = 0;
+        if (latest.some(activeRun)) {
+          idleTicks = progressed ? 0 : Math.min(idleTicks + 1, 4);
+          schedule(Math.min(500 + idleTicks * 250, 1_500));
+        }
+      } catch (reason: unknown) {
+        if (controller.signal.aborted) return;
+        setError(errorMessage(reason));
+        schedule(Math.min(1_000 * 2 ** failures++, 5_000));
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const onVisibility = () => {
+      if (controller.signal.aborted) return;
+      if (document.hidden) {
+        if (timer !== undefined) {
+          window.clearTimeout(timer);
+          timer = undefined;
+        }
+      } else if (!inFlight && timer === undefined && runFamilyRef.current.some(activeRun)) {
+        void pollFamily();
+      }
+    };
+
+    if (!document.hidden) schedule(500);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      controller.abort();
+      if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [api, projectId, activeRunFamilyKey]);
 
   const selectedBlock = graph?.blocks.find((block) => block.blockId === selectedBlockId);
   const editingDisabled = readOnly || busy !== undefined || recoveryBlocked || activeRun(run);

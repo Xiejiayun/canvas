@@ -25,6 +25,8 @@ const SESSION_COOKIE = "canvas_session";
 const STATE_COOKIE = "canvas_oauth_state";
 const LOGIN_ATTEMPT_TTL_MS = 10 * 60 * 1_000;
 const JWT_CLOCK_TOLERANCE_SECONDS = 60;
+const DEFAULT_SESSION_CACHE_TTL_MS = 5_000;
+const DEFAULT_SESSION_CACHE_MAX_ENTRIES = 1_000;
 
 export interface PublicAuthConfig {
   googleEnabled: boolean;
@@ -62,6 +64,8 @@ export interface GoogleAuthServiceOptions {
   cookieSecure: boolean;
   developmentAuth: boolean;
   developmentActorId: string;
+  sessionCacheTtlMs?: number;
+  sessionCacheMaxEntries?: number;
   fetchImpl?: typeof fetch;
   now?: () => Date;
   exchangeCode?: (input: {
@@ -272,9 +276,67 @@ class GoogleIdTokenVerifier {
   }
 }
 
+class BoundedSessionCache {
+  readonly #entries = new Map<string, { identity: ProductRequestIdentity; expiresAtMs: number }>();
+  readonly #ttlMs: number;
+  readonly #maxEntries: number;
+
+  constructor(ttlMs: number, maxEntries: number) {
+    this.#ttlMs = Math.max(0, ttlMs);
+    this.#maxEntries = Math.max(0, maxEntries);
+  }
+
+  get(tokenHash: string, nowMs: number): ProductRequestIdentity | undefined {
+    if (this.#ttlMs === 0 || this.#maxEntries === 0) return undefined;
+    const entry = this.#entries.get(tokenHash);
+    if (entry === undefined) return undefined;
+    if (entry.expiresAtMs <= nowMs) {
+      this.#entries.delete(tokenHash);
+      return undefined;
+    }
+    this.#entries.delete(tokenHash);
+    this.#entries.set(tokenHash, entry);
+    return { ...entry.identity };
+  }
+
+  set(tokenHash: string, identity: ProductRequestIdentity, sessionExpiresAtIso: string, nowMs: number): void {
+    if (this.#ttlMs === 0 || this.#maxEntries === 0) return;
+    const sessionExpiresAtMs = Date.parse(sessionExpiresAtIso);
+    if (!Number.isFinite(sessionExpiresAtMs)) return;
+    const expiresAtMs = Math.min(nowMs + this.#ttlMs, sessionExpiresAtMs);
+    if (expiresAtMs <= nowMs) {
+      this.#entries.delete(tokenHash);
+      return;
+    }
+    if (this.#entries.has(tokenHash)) {
+      this.#entries.delete(tokenHash);
+    } else if (this.#entries.size >= this.#maxEntries) {
+      const oldestKey = this.#entries.keys().next().value;
+      if (oldestKey !== undefined) this.#entries.delete(oldestKey);
+    }
+    this.#entries.set(tokenHash, { identity: { ...identity }, expiresAtMs });
+  }
+
+  delete(tokenHash: string): void {
+    this.#entries.delete(tokenHash);
+  }
+
+  deleteByActorId(actorId: string): void {
+    for (const [tokenHash, entry] of this.#entries) {
+      if (entry.identity.actorId === actorId) this.#entries.delete(tokenHash);
+    }
+  }
+}
+
 export function createGoogleAuthService(options: GoogleAuthServiceOptions): ProductAuthService {
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? (() => new Date());
+  const sessionCache = new BoundedSessionCache(
+    options.sessionCacheTtlMs ?? DEFAULT_SESSION_CACHE_TTL_MS,
+    options.sessionCacheMaxEntries ?? DEFAULT_SESSION_CACHE_MAX_ENTRIES,
+  );
+  const revocationEpochs = new Map<string, number>();
+  let authMutationEpoch = 0;
   const verifier = new GoogleIdTokenVerifier(fetchImpl);
   const exchangeCode = options.exchangeCode ?? (async (input): Promise<GoogleTokenExchange> => {
     const response = await fetchImpl(GOOGLE_TOKEN_ENDPOINT, {
@@ -333,13 +395,28 @@ export function createGoogleAuthService(options: GoogleAuthServiceOptions): Prod
       }
       const sessionToken = cookieValue(cookieHeader, SESSION_COOKIE);
       if (sessionToken === undefined) return undefined;
-      const session = await options.store.getSession(hashToken(sessionToken), now().toISOString());
-      return session === undefined ? undefined : {
+      const tokenHash = hashToken(sessionToken);
+      const at = now();
+      const nowMs = at.getTime();
+      const cached = sessionCache.get(tokenHash, nowMs);
+      if (cached !== undefined) return cached;
+      const lookupEpoch = authMutationEpoch;
+      const tokenEpoch = revocationEpochs.get(tokenHash) ?? 0;
+      const session = await options.store.getSession(tokenHash, at.toISOString());
+      if (session === undefined) {
+        sessionCache.delete(tokenHash);
+        return undefined;
+      }
+      const identity: ProductRequestIdentity = {
         actorId: session.actorId,
         email: session.email,
         displayName: session.displayName,
         authMethod: "google",
       };
+      if (lookupEpoch === authMutationEpoch && (revocationEpochs.get(tokenHash) ?? 0) === tokenEpoch) {
+        sessionCache.set(tokenHash, identity, session.expiresAt, nowMs);
+      }
+      return identity;
     },
 
     async authenticateApiToken(authorizationHeader) {
@@ -391,6 +468,8 @@ export function createGoogleAuthService(options: GoogleAuthServiceOptions): Prod
         displayName: (rawName || email.slice(0, email.indexOf("@"))).slice(0, 160),
         loginAt: now().toISOString(),
       });
+      authMutationEpoch += 1;
+      sessionCache.deleteByActorId(identity.actorId);
       return {
         actorId: identity.actorId,
         email: identity.email,
@@ -468,20 +547,26 @@ export function createGoogleAuthService(options: GoogleAuthServiceOptions): Prod
         displayName: google.displayName,
         loginAt: loggedInAt.toISOString(),
       });
+      authMutationEpoch += 1;
+      sessionCache.deleteByActorId(identity.actorId);
       const sessionToken = token();
+      const tokenHash = hashToken(sessionToken);
+      const sessionExpiresAt = addMilliseconds(loggedInAt, options.sessionTtlMs).toISOString();
       await options.store.createSession({
-        tokenHash: hashToken(sessionToken),
+        tokenHash,
         actorId: identity.actorId,
         createdAt: loggedInAt.toISOString(),
-        expiresAt: addMilliseconds(loggedInAt, options.sessionTtlMs).toISOString(),
+        expiresAt: sessionExpiresAt,
       });
+      const principal: ProductRequestIdentity = {
+        actorId: identity.actorId,
+        email: identity.email,
+        displayName: identity.displayName,
+        authMethod: "google",
+      };
+      sessionCache.set(tokenHash, principal, sessionExpiresAt, loggedInAt.getTime());
       return {
-        identity: {
-          actorId: identity.actorId,
-          email: identity.email,
-          displayName: identity.displayName,
-          authMethod: "google",
-        },
+        identity: principal,
         returnTo: attempt.returnTo,
         sessionCookie: serializeCookie(SESSION_COOKIE, sessionToken, {
           maxAgeSeconds: Math.floor(options.sessionTtlMs / 1_000),
@@ -494,7 +579,15 @@ export function createGoogleAuthService(options: GoogleAuthServiceOptions): Prod
 
     async logout(cookieHeader) {
       const sessionToken = cookieValue(cookieHeader, SESSION_COOKIE);
-      if (sessionToken !== undefined) await options.store.revokeSession(hashToken(sessionToken));
+      if (sessionToken !== undefined) {
+        const tokenHash = hashToken(sessionToken);
+        authMutationEpoch += 1;
+        revocationEpochs.set(tokenHash, (revocationEpochs.get(tokenHash) ?? 0) + 1);
+        if (revocationEpochs.size > 4_096) revocationEpochs.clear();
+        sessionCache.delete(tokenHash);
+        await options.store.revokeSession(tokenHash);
+        sessionCache.delete(tokenHash);
+      }
       return expiredCookie(SESSION_COOKIE, options.cookieSecure);
     },
 

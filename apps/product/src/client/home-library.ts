@@ -1,5 +1,5 @@
 import type { Prototype } from "./model";
-import type { CanvasGenerationActivity } from "./canvas-sessions";
+import type { CanvasCategoryCounts, CanvasGenerationActivity } from "./canvas-sessions";
 
 export type HomeCategory = "all" | "app" | "web" | "diagram" | "poster" | "scene";
 
@@ -9,6 +9,7 @@ export interface HomeSession {
   updatedAt: string;
   prototypeCount: number;
   generationActivity?: CanvasGenerationActivity;
+  categoryCounts?: CanvasCategoryCounts;
 }
 
 export function canvasActivityLabel(activity: CanvasGenerationActivity | undefined, locale: "en" | "zh" = "zh"): string | undefined {
@@ -34,6 +35,9 @@ export function compactCanvasTitle(title: string): string {
   return name || "未命名画布";
 }
 
+const DATE_FORMATTER = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium" });
+const RELATIVE_TIME_FORMATTER = new Intl.RelativeTimeFormat("zh-CN", { numeric: "auto" });
+
 export function canvasUpdatedLabel(value: string, now = Date.now()): string {
   const timestamp = Date.parse(value);
   if (!Number.isFinite(timestamp) || !Number.isFinite(now)) return "";
@@ -41,12 +45,11 @@ export function canvasUpdatedLabel(value: string, now = Date.now()): string {
   const minute = 60_000;
   const hour = minute * 60;
   const day = hour * 24;
-  if (elapsed >= 7 * day) return new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium" }).format(timestamp);
-  const relative = new Intl.RelativeTimeFormat("zh-CN", { numeric: "auto" });
-  if (elapsed < minute) return relative.format(-Math.floor(elapsed / 1_000), "second");
-  if (elapsed < hour) return relative.format(-Math.floor(elapsed / minute), "minute");
-  if (elapsed < day) return relative.format(-Math.floor(elapsed / hour), "hour");
-  return relative.format(-Math.floor(elapsed / day), "day");
+  if (elapsed >= 7 * day) return DATE_FORMATTER.format(timestamp);
+  if (elapsed < minute) return RELATIVE_TIME_FORMATTER.format(-Math.floor(elapsed / 1_000), "second");
+  if (elapsed < hour) return RELATIVE_TIME_FORMATTER.format(-Math.floor(elapsed / minute), "minute");
+  if (elapsed < day) return RELATIVE_TIME_FORMATTER.format(-Math.floor(elapsed / hour), "hour");
+  return RELATIVE_TIME_FORMATTER.format(-Math.floor(elapsed / day), "day");
 }
 
 function favoriteIds(value: unknown): string[] {

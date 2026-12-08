@@ -1,5 +1,5 @@
 import { validateArtifactResourceRef } from '@societas/blob-store-contracts';
-import { decodeSceneValue, encodeSceneValue, SCENE_SNAPSHOT_FORMAT } from './codec.js';
+import { clonePlainSceneValue, decodeSceneValue, encodedSceneByteLength, encodeSceneValue, SCENE_SNAPSHOT_FORMAT } from './codec.js';
 import { sceneDocumentSchema, sceneSnapshotSchema, prototypeSnapshotSchema, sketchSnapshotSchema, revolveSnapshotSchema, constraintSnapshotSchema, booleanSnapshotSchema, componentSnapshotSchema, assemblySnapshotSchema, mechanismSnapshotSchema, spaceSnapshotSchema, validateSchema, type Schema } from './schema.js';
 import { componentTriangleCount } from './components.js';
 import { evaluateSceneGeometry, type SceneGeometryEvaluation } from './sketches.js';
@@ -113,14 +113,32 @@ export function migrateLegacyToPrototype(document: SceneDocument): PrototypeDocu
   const result: PrototypeDocument = { format: 'scene-document', version: 2, algorithmVersion: 1, scene: { ...source.scene, parameters: {}, retiredParameterIds: [] } };
   validateDocument(result); return result;
 }
+function plainEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!plainEqual(a[i], b[i])) return false;
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const oa = a as Record<string, unknown>, ob = b as Record<string, unknown>;
+  const ka = Object.keys(oa), kb = Object.keys(ob);
+  if (ka.length !== kb.length) return false;
+  for (let i = 0; i < ka.length; i++) {
+    const key = ka[i]!;
+    if (!Object.hasOwn(ob, key) || !plainEqual(oa[key], ob[key])) return false;
+  }
+  return true;
+}
+
 /** Copies domain state without a Host SDK or mutable aliases to resource descriptors. */
 export function cloneDocument(doc: SceneDocument): SceneDocument {
-  return decodeSceneValue(encodeSceneValue(doc), SCENE_LIMITS.downloadBytes) as SceneDocument;
+  return clonePlainSceneValue(doc) as SceneDocument;
 }
 export function valuesEqual(a: unknown, b: unknown): boolean {
   if (a === undefined || b === undefined) return a === b;
-  const left = encodeSceneValue(a), right = encodeSceneValue(b);
-  return left.length === right.length && left.every((v, i) => v === right[i]);
+  return plainEqual(a, b);
 }
 export function validateTransform(t: Transform, path = '$'): void {
   const norm = Math.hypot(...t.rotation);
@@ -133,12 +151,39 @@ export function primitiveTriangleCount(g: Geometry): number {
   return GEOMETRY_SEGMENTS.cylinderRadial * (2 + Number(g.radiusTop > 0) + Number(g.radiusBottom > 0));
 }
 export function childrenOf(doc: SceneDocument, parentId: string | null): string[] {
-  return Object.keys(doc.scene.nodes).filter(id => doc.scene.nodes[id]!.parentId === parentId).sort((a, b) => doc.scene.nodes[a]!.order - doc.scene.nodes[b]!.order || a.localeCompare(b));
+  const nodes = doc.scene.nodes;
+  const result: string[] = [];
+  for (const id of Object.keys(nodes)) {
+    if (nodes[id]!.parentId === parentId) result.push(id);
+  }
+  return result.sort((a, b) => nodes[a]!.order - nodes[b]!.order || a.localeCompare(b));
 }
 export function descendantsOf(doc: SceneDocument, id: string, includeSelf = true): string[] {
+  const nodes = doc.scene.nodes;
+  const byParent = new Map<string, string[]>();
+  for (const nodeId of Object.keys(nodes)) {
+    const parentId = nodes[nodeId]!.parentId;
+    if (parentId === null) continue;
+    let list = byParent.get(parentId);
+    if (list === undefined) { list = []; byParent.set(parentId, list); }
+    list.push(nodeId);
+  }
+  const sortChildren = (list: string[]): string[] =>
+    list.length <= 1 ? list : list.sort((a, b) => nodes[a]!.order - nodes[b]!.order || a.localeCompare(b));
   const result: string[] = includeSelf ? [id] : [];
-  const queue = childrenOf(doc, id);
-  while (queue.length) { const next = queue.shift()!; result.push(next); queue.push(...childrenOf(doc, next)); }
+  const initial = byParent.get(id);
+  if (!initial) return result;
+  const queue = sortChildren(initial.slice());
+  let head = 0;
+  while (head < queue.length) {
+    const next = queue[head++]!;
+    result.push(next);
+    const children = byParent.get(next);
+    if (children) {
+      const sorted = sortChildren(children);
+      for (let i = 0; i < sorted.length; i++) queue.push(sorted[i]!);
+    }
+  }
   return result;
 }
 export function isNodeVisible(doc: SceneDocument, id: string): boolean {
@@ -154,7 +199,7 @@ export function isNodeLocked(doc: SceneDocument, id: string): boolean {
 export function measureScene(doc: SceneDocument): SceneBudget {
   return measureSceneWithEvaluation(doc, doc.version !== 1 ? evaluateSceneGeometry(doc) : undefined);
 }
-function measureSceneWithEvaluation(doc: SceneDocument, evaluation?: SceneGeometryEvaluation): SceneBudget {
+function measureSceneWithEvaluation(doc: SceneDocument, evaluation?: SceneGeometryEvaluation, snapshotBytes?: number): SceneBudget {
   let triangles = 0, lights = 0, shadowLights = 0;
   for (const [id, node] of Object.entries(doc.scene.nodes)) {
     if (!isNodeVisible(doc, id)) continue;
@@ -169,11 +214,15 @@ function measureSceneWithEvaluation(doc: SceneDocument, evaluation?: SceneGeomet
     }
   }
   const uniqueAssets = new Map(Object.values(doc.scene.assets).map(a => [a.sha256, a]));
-  return { nodes: Object.keys(doc.scene.nodes).length, triangles, lights, shadowLights, assetBytes: [...uniqueAssets.values()].reduce((n, a) => n + a.byteLength, 0), textureBytes: [...uniqueAssets.values()].reduce((n, a) => n + a.metadata.textureBytes, 0), snapshotBytes: encodeSceneValue(doc).byteLength };
+  return { nodes: Object.keys(doc.scene.nodes).length, triangles, lights, shadowLights, assetBytes: [...uniqueAssets.values()].reduce((n, a) => n + a.byteLength, 0), textureBytes: [...uniqueAssets.values()].reduce((n, a) => n + a.metadata.textureBytes, 0), snapshotBytes: snapshotBytes ?? encodedSceneByteLength(doc, false) };
 }
 export function validateDocument(value: unknown): SceneDocument { return validateDocumentGeometry(value).document; }
 /** One trusted validation path; callers may share a budget, never supply derived geometry. */
 export function validateDocumentGeometry(value: unknown, booleanBudget?: BooleanBudget): { document: SceneDocument; evaluation?: SceneGeometryEvaluation } {
+  return validateDocumentGeometryWithBudget(value, booleanBudget).result;
+}
+/** Internal variant returning the computed canonical CBOR byte length to avoid re-encoding in applyOperations. */
+export function validateDocumentGeometryWithBudget(value: unknown, booleanBudget?: BooleanBudget, precomputedSnapshotBytes?: number): { result: { document: SceneDocument; evaluation?: SceneGeometryEvaluation }; snapshotBytes: number } {
   let evaluation: SceneGeometryEvaluation | undefined;
   if (value && typeof value === 'object' && [2, 3, 4, 5, 6, 7, 8, 9, 10].includes((value as SceneDocument).version)) evaluation = evaluateSceneGeometry(value as Exclude<SceneDocument, { version: 1 }>, booleanBudget);
   else validateSchema(value, sceneDocumentSchema);
@@ -231,9 +280,9 @@ export function validateDocumentGeometry(value: unknown, booleanBudget?: Boolean
     }
   }
   for (const view of Object.values(doc.scene.views)) if (view.projection === 'perspective' && view.position.every((n, i) => n === view.target[i])) throw new SceneError('invalid_camera', 'Camera position and target must differ');
-  const budget = measureSceneWithEvaluation(doc, evaluation);
+  const budget = measureSceneWithEvaluation(doc, evaluation, precomputedSnapshotBytes);
   for (const key of ['nodes', 'triangles', 'assetBytes', 'textureBytes', 'lights', 'shadowLights', 'snapshotBytes'] as const) if (budget[key] > SCENE_LIMITS[key]) throw new SceneBudgetError(key, budget[key]);
-  return { document: doc, ...(evaluation === undefined ? {} : { evaluation }) };
+  return { result: { document: doc, ...(evaluation === undefined ? {} : { evaluation }) }, snapshotBytes: budget.snapshotBytes };
 }
 export function snapshotToValue(doc: SceneDocument): SceneDocument {
   validateDocument(doc);

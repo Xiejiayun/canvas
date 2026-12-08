@@ -37,7 +37,7 @@ export function createSceneToPosterAttempt(options: SceneToPosterOptions): Scene
     if (receipt) return receipt;
     options.signal?.throwIfAborted();
     if (!prepared) {
-      const { renderSceneSnapshot } = await import("@societas/scene-editor");
+      const { renderSceneSnapshot } = await import("@societas/scene-editor/snapshot");
       const bytes = await renderSceneSnapshot(scene.content, resource => options.port.read(resource, { kind: "revision", artifactId: source.artifactId, revisionId: source.revisionId }), { width: recipe.width, height: recipe.height, viewId, ...(options.signal === undefined ? {} : { signal: options.signal }) });
       options.signal?.throwIfAborted();
       const poster = initialPosterScene();

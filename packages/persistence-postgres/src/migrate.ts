@@ -2329,6 +2329,20 @@ const MIGRATIONS: readonly Migration[] = [
       `ALTER TABLE native_user_review ADD CONSTRAINT native_user_review_kind_check CHECK (kind IN ('poster','scene','html'))`,
     ],
   },
+  {
+    version: 46,
+    name: "canvas_and_artifact_read_indexes",
+    statements: [
+      `CREATE INDEX IF NOT EXISTS prototype_artifact_project_id_active_idx
+         ON prototype_artifact (project_id, artifact_id)
+         WHERE deleted_at IS NULL`,
+      `CREATE INDEX IF NOT EXISTS canvas_active_project_idx
+         ON canvas (tenant_id, project_id, canvas_id)
+         WHERE deleted_at IS NULL`,
+      `CREATE INDEX IF NOT EXISTS canvas_generation_run_project_board_idx
+         ON canvas_generation_run (tenant_id, project_id, board_id, status)`,
+    ],
+  },
 ];
 
 function checksumOf(migration: Migration): string {

@@ -82,18 +82,34 @@ function object(value: unknown, path: string): JsonRecord {
   return value as JsonRecord;
 }
 
-function closed(value: JsonRecord, fields: readonly string[], path: string): void {
-  const allowed = new Set(fields);
-  const unexpected = Reflect.ownKeys(value).find(
-    (field) => typeof field !== "string" || !allowed.has(field),
-  );
-  if (unexpected !== undefined) {
-    fail(
-      "unexpected_field",
-      `${path}.${typeof unexpected === "symbol" ? unexpected.toString() : unexpected}`,
-      "is not allowed",
-    );
+function closed(value: JsonRecord, fields: ReadonlySet<string> | readonly string[], path: string): void {
+  const allowed = fields instanceof Set ? fields : new Set(fields);
+  for (const field of Reflect.ownKeys(value)) {
+    if (typeof field !== "string" || !allowed.has(field)) {
+      fail(
+        "unexpected_field",
+        `${path}.${typeof field === "symbol" ? field.toString() : field}`,
+        "is not allowed",
+      );
+    }
   }
+}
+
+const CONTEXT_FIELDS = new Set(["kind", "value"]);
+const OUTPUT_FIELDS = new Set(["portId", "context"]);
+const RUN_ERROR_FIELDS = new Set(["code", "message", "retryable"]);
+const RUN_FIELDS = new Set(["runId", "projectId", "graphId", "graphVersion", "policy", "branch", "createdBy", "createdAt"]);
+const POLICY_FIELDS = new Set(["maxParallelism", "maxAttemptsPerBlock"]);
+const BRANCH_FIELDS = new Set(["branchId", "baseRunId", "rootBlockId", "rerunMode", "reusedBlocks", "modelRoute"]);
+const REUSED_BLOCK_FIELDS = new Set(["blockId", "sourceRunId", "sourceAttemptNumber", "outputs"]);
+const MODEL_ROUTE_FIELDS = new Set(["providerId", "modelId", "displayName"]);
+
+const EVENT_FULL_FIELDS = new Map<string, ReadonlySet<string>>();
+const EVENT_INPUT_FIELDS = new Map<string, ReadonlySet<string>>();
+for (const type of EVENT_TYPES) {
+  const specific = eventSpecificFields(type);
+  EVENT_FULL_FIELDS.set(type, new Set(["eventId", "runId", "sequence", "type", "observedAt", "eventHash", ...specific]));
+  EVENT_INPUT_FIELDS.set(type, new Set(["eventId", "type", "observedAt", ...specific]));
 }
 
 function string(value: JsonRecord, field: string, path: string): string {
@@ -157,30 +173,39 @@ function jsonValue(
   if (traversal.seen.has(value)) fail("invalid_value", path, "must not contain cycles");
   traversal.seen.add(value);
   if (Array.isArray(value)) {
-    const items = array(value, path).map(
-      (item, index) => jsonValue(item, `${path}[${index}]`, traversal, depth + 1),
-    );
+    const items = array(value, path);
+    for (let index = 0; index < items.length; index++) {
+      jsonValue(items[index], `${path}[${index}]`, traversal, depth + 1);
+    }
     traversal.seen.delete(value);
-    return items;
+    return items as WorkflowJsonValue;
   }
   const record = object(value, path);
-  const result: Record<string, WorkflowJsonValue> = {};
-  for (const key of Reflect.ownKeys(record)) {
+  const keys = Reflect.ownKeys(record);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
     if (typeof key !== "string") fail("unexpected_field", `${path}.${key.toString()}`, "is not allowed");
-    result[key] = jsonValue(record[key], `${path}.${key}`, traversal, depth + 1);
+    jsonValue(record[key], `${path}.${key}`, traversal, depth + 1);
   }
   traversal.seen.delete(value);
-  return result;
+  return record as WorkflowJsonValue;
 }
 
 function context(value: unknown, path: string): WorkflowContextValue {
   const item = object(value, path);
-  closed(item, ["kind", "value"], path);
+  closed(item, CONTEXT_FIELDS, path);
   const kind = string(item, "kind", path);
   if (!WORKFLOW_CONTEXT_KINDS.includes(kind as never)) {
     fail("invalid_value", `${path}.kind`, "is unsupported");
   }
-  const data = jsonValue(item["value"], `${path}.value`);
+  const rawVal = item["value"];
+  if (typeof rawVal === "string") {
+    if (rawVal.length > 999_998 && JSON.stringify(rawVal).length > 1_000_000) {
+      fail("invalid_value", `${path}.value`, "must be at most 1000000 JSON characters");
+    }
+    return item as unknown as WorkflowContextValue;
+  }
+  const data = jsonValue(rawVal, `${path}.value`);
   if (JSON.stringify(data).length > 1_000_000) {
     fail("invalid_value", `${path}.value`, "must be at most 1000000 JSON characters");
   }
@@ -213,7 +238,7 @@ function outputs(value: unknown, path: string): WorkflowPortOutput[] {
   return array(value, path).map((raw, index) => {
     const itemPath = `${path}[${index}]`;
     const item = object(raw, itemPath);
-    closed(item, ["portId", "context"], itemPath);
+    closed(item, OUTPUT_FIELDS, itemPath);
     const portId = string(item, "portId", itemPath);
     if (portIds.has(portId)) fail("invalid_value", `${itemPath}.portId`, "must be unique");
     portIds.add(portId);
@@ -224,21 +249,33 @@ function outputs(value: unknown, path: string): WorkflowPortOutput[] {
 
 function runError(value: unknown, path: string): WorkflowBlockRunError {
   const item = object(value, path);
-  closed(item, ["code", "message", "retryable"], path);
+  closed(item, RUN_ERROR_FIELDS, path);
   string(item, "code", path);
   string(item, "message", path);
   if (typeof item["retryable"] !== "boolean") fail("invalid_type", `${path}.retryable`, "must be a boolean");
   return item as unknown as WorkflowBlockRunError;
 }
 
+function canonicalizeValidated(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    const parts = new Array<string>(value.length);
+    for (let i = 0; i < value.length; i++) parts[i] = canonicalizeValidated(value[i]);
+    return `[${parts.join(",")}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  const parts = new Array<string>(keys.length);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
+    parts[i] = `${JSON.stringify(key)}:${canonicalizeValidated(record[key])}`;
+  }
+  return `{${parts.join(",")}}`;
+}
+
 export function canonicalWorkflowValue(value: unknown): string {
   jsonValue(value, "$canonical");
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalWorkflowValue).join(",")}]`;
-  const record = value as Record<string, unknown>;
-  return `{${Object.keys(record).sort().map(
-    (key) => `${JSON.stringify(key)}:${canonicalWorkflowValue(record[key])}`,
-  ).join(",")}}`;
+  return canonicalizeValidated(value);
 }
 
 export function hashWorkflowValue(value: unknown): string {
@@ -247,18 +284,18 @@ export function hashWorkflowValue(value: unknown): string {
 
 export function validateWorkflowRun(value: unknown): asserts value is WorkflowRun {
   const run = object(value, "$");
-  closed(run, ["runId", "projectId", "graphId", "graphVersion", "policy", "branch", "createdBy", "createdAt"], "$");
+  closed(run, RUN_FIELDS, "$");
   string(run, "runId", "$");
   string(run, "projectId", "$");
   string(run, "graphId", "$");
   safeInteger(run, "graphVersion", "$", 1);
   const policy = object(run["policy"], "$.policy");
-  closed(policy, ["maxParallelism", "maxAttemptsPerBlock"], "$.policy");
+  closed(policy, POLICY_FIELDS, "$.policy");
   safeInteger(policy, "maxParallelism", "$.policy", 1, 32);
   safeInteger(policy, "maxAttemptsPerBlock", "$.policy", 1, 5);
   if (run["branch"] !== undefined) {
     const branch = object(run["branch"], "$.branch");
-    closed(branch, ["branchId", "baseRunId", "rootBlockId", "rerunMode", "reusedBlocks", "modelRoute"], "$.branch");
+    closed(branch, BRANCH_FIELDS, "$.branch");
     string(branch, "branchId", "$.branch");
     const baseRunId = string(branch, "baseRunId", "$.branch");
     if (baseRunId === run["runId"]) fail("invalid_value", "$.branch.baseRunId", "must differ from runId");
@@ -271,7 +308,7 @@ export function validateWorkflowRun(value: unknown): asserts value is WorkflowRu
     array(branch["reusedBlocks"], "$.branch.reusedBlocks").forEach((raw, index) => {
       const path = `$.branch.reusedBlocks[${index}]`;
       const reused = object(raw, path);
-      closed(reused, ["blockId", "sourceRunId", "sourceAttemptNumber", "outputs"], path);
+      closed(reused, REUSED_BLOCK_FIELDS, path);
       const blockId = string(reused, "blockId", path);
       if (blockId === rootBlockId) fail("invalid_value", `${path}.blockId`, "must not reuse the rerun root");
       if (reusedBlockIds.has(blockId)) fail("invalid_value", `${path}.blockId`, "must be unique");
@@ -286,7 +323,7 @@ export function validateWorkflowRun(value: unknown): asserts value is WorkflowRu
     });
     if (branch["modelRoute"] !== undefined) {
       const route = object(branch["modelRoute"], "$.branch.modelRoute");
-      closed(route, ["providerId", "modelId", "displayName"], "$.branch.modelRoute");
+      closed(route, MODEL_ROUTE_FIELDS, "$.branch.modelRoute");
       string(route, "providerId", "$.branch.modelRoute");
       string(route, "modelId", "$.branch.modelRoute");
       string(route, "displayName", "$.branch.modelRoute");
@@ -299,9 +336,9 @@ export function validateWorkflowRun(value: unknown): asserts value is WorkflowRu
 export function validateWorkflowRunEvent(value: unknown): asserts value is WorkflowRunEvent {
   const event = object(value, "$");
   const type = string(event, "type", "$");
-  if (!EVENT_TYPES.has(type)) fail("invalid_value", "$.type", "is unsupported");
-  const specific = eventSpecificFields(type);
-  closed(event, ["eventId", "runId", "sequence", "type", "observedAt", "eventHash", ...specific], "$");
+  const fields = EVENT_FULL_FIELDS.get(type);
+  if (fields === undefined) fail("invalid_value", "$.type", "is unsupported");
+  closed(event, fields, "$");
   string(event, "eventId", "$");
   string(event, "runId", "$");
   safeInteger(event, "sequence", "$", 1);
@@ -326,8 +363,9 @@ export function validateWorkflowRunEventInput(
 ): asserts value is WorkflowRunEventInput {
   const event = object(value, "$");
   const type = string(event, "type", "$");
-  if (!EVENT_TYPES.has(type)) fail("invalid_value", "$.type", "is unsupported");
-  closed(event, ["eventId", "type", "observedAt", ...eventSpecificFields(type)], "$");
+  const fields = EVENT_INPUT_FIELDS.get(type);
+  if (fields === undefined) fail("invalid_value", "$.type", "is unsupported");
+  closed(event, fields, "$");
   string(event, "eventId", "$");
   timestamp(event, "observedAt", "$");
   if (type.startsWith("block_")) {
@@ -340,6 +378,21 @@ export function validateWorkflowRunEventInput(
   if (type === "run_failed") string(event, "reason", "$");
 }
 
+function clonePlainWorkflow<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    const out = new Array<unknown>(value.length);
+    for (let i = 0; i < value.length; i++) out[i] = clonePlainWorkflow(value[i]);
+    return out as unknown as T;
+  }
+  const src = value as Record<string, unknown>;
+  const dst: Record<string, unknown> = {};
+  for (const key in src) {
+    if (Object.hasOwn(src, key)) dst[key] = clonePlainWorkflow(src[key]);
+  }
+  return dst as T;
+}
+
 export function createWorkflowRunEvent(
   runId: string,
   sequence: number,
@@ -348,11 +401,15 @@ export function createWorkflowRunEvent(
   if (!Number.isSafeInteger(sequence) || sequence < 1) {
     fail("invalid_value", "$.sequence", "must be a positive safe integer");
   }
+  if (typeof runId !== "string" || runId.length === 0) {
+    fail("invalid_type", "$.runId", "must be a non-empty string");
+  }
   validateWorkflowRunEventInput(input);
-  const hashable = structuredClone({ ...input, runId, sequence });
-  const event = { ...hashable, eventHash: hashWorkflowValue(hashable) } as WorkflowRunEvent;
-  validateWorkflowRunEvent(event);
-  return event;
+  const hashable = clonePlainWorkflow({ ...input, runId, sequence });
+  // `hashable` has already passed `validateWorkflowRunEventInput` (which validates all nested JSON),
+  // so hash the already-validated object directly without a redundant `jsonValue` traversal.
+  const eventHash = `sha256:${createHash("sha256").update(canonicalizeValidated(hashable)).digest("hex")}`;
+  return { ...hashable, eventHash } as WorkflowRunEvent;
 }
 
 export function assertWorkflowGraphRunnable(graph: unknown): asserts graph is WorkflowGraphDocument {
