@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
 
 import {
   BrowserProtocolError,
@@ -18,16 +19,62 @@ import { LibrsvgDiagramRenderer, type DiagramRenderer } from "./diagram-renderer
 import { NativeRendererError, type NativeRenderer } from "./native-renderer.js";
 
 export interface BrowserRunnerServerOptions {
-  token: string;
+  token?: string;
+  getToken?: () => Promise<string>;
+  isReady?: () => boolean;
   manager: BrowserSessionManager;
   renderer: UiRenderer;
   diagramRenderer?: DiagramRenderer;
   nativeRenderer?: NativeRenderer;
   maximumNativeRequests?: number;
+  requestTimeoutMs?: number;
+  headersTimeoutMs?: number;
+  keepAliveTimeoutMs?: number;
+  maxRequestsPerSocket?: number;
   logger?: boolean;
 }
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 330_000;
+const DEFAULT_HEADERS_TIMEOUT_MS = 66_000;
+const DEFAULT_KEEP_ALIVE_TIMEOUT_MS = 65_000;
+const DEFAULT_MAX_REQUESTS_PER_SOCKET = 1_000;
+
+export function createRotatingTokenFileReader(tokenFile: string): () => Promise<string> {
+  let cachedToken: string | undefined;
+  let cachedMtimeMs = Number.NaN;
+  let cachedSize = -1;
+  let pendingRead: Promise<string> | undefined;
+
+  return async () => {
+    const fileStats = await stat(tokenFile);
+    if (
+      cachedToken !== undefined
+      && fileStats.mtimeMs === cachedMtimeMs
+      && fileStats.size === cachedSize
+    ) {
+      return cachedToken;
+    }
+    if (pendingRead === undefined) {
+      pendingRead = (async () => {
+        const nextStats = await stat(tokenFile);
+        const token = (await readFile(tokenFile, "utf8")).trim();
+        if (token.length < 24) {
+          throw new Error("Browser runner token must contain at least 24 characters.");
+        }
+        cachedToken = token;
+        cachedMtimeMs = nextStats.mtimeMs;
+        cachedSize = nextStats.size;
+        return token;
+      })().finally(() => {
+        pendingRead = undefined;
+      });
+    }
+    return pendingRead;
+  };
+}
+
 function authorized(header: string | undefined, expected: string): boolean {
+  if (expected.length < 24) return false;
   if (header === undefined || !header.startsWith("Bearer ")) return false;
   const actual = Buffer.from(header.slice("Bearer ".length));
   const wanted = Buffer.from(expected);
@@ -39,16 +86,45 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 export function createBrowserRunnerServer(options: BrowserRunnerServerOptions): FastifyInstance {
-  if (options.token.length < 24) throw new Error("Browser runner token must contain at least 24 characters.");
-  const app = Fastify({ logger: options.logger ?? false, bodyLimit: 256 * 1024 });
+  if (options.getToken === undefined) {
+    if (options.token === undefined || options.token.length < 24) {
+      throw new Error("Browser runner token must contain at least 24 characters.");
+    }
+  }
+  const resolveToken = options.getToken ?? (async () => options.token!);
+  const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const keepAliveTimeoutMs = options.keepAliveTimeoutMs ?? DEFAULT_KEEP_ALIVE_TIMEOUT_MS;
+  const headersTimeoutMs = Math.max(options.headersTimeoutMs ?? DEFAULT_HEADERS_TIMEOUT_MS, keepAliveTimeoutMs + 1_000);
+  const maxRequestsPerSocket = options.maxRequestsPerSocket ?? DEFAULT_MAX_REQUESTS_PER_SOCKET;
+  const app = Fastify({
+    logger: options.logger ?? false,
+    bodyLimit: 256 * 1024,
+    requestTimeout: requestTimeoutMs,
+    keepAliveTimeout: keepAliveTimeoutMs,
+    maxRequestsPerSocket,
+  });
+  app.server.headersTimeout = headersTimeoutMs;
   const diagramRenderer = options.diagramRenderer ?? new LibrsvgDiagramRenderer();
   const maximumNativeRequests = options.maximumNativeRequests ?? 2;
   if (!Number.isSafeInteger(maximumNativeRequests) || maximumNativeRequests < 1 || maximumNativeRequests > 4) throw new Error("Native request capacity must be 1 through 4.");
   let nativeRequests = 0;
+  let shuttingDown = false;
   app.get("/health", async () => ({ status: "ok" }));
+  app.get("/ready", async (_request, reply) => {
+    const ready = !shuttingDown && (options.isReady?.() ?? true);
+    if (ready) return reply.code(200).send({ status: "ready" });
+    return reply.code(503).send({ status: "not_ready" });
+  });
   app.addHook("onRequest", async (request, reply) => {
-    if (request.url === "/health") return;
-    if (!authorized(request.headers.authorization, options.token)) {
+    const pathname = request.url.split("?", 1)[0];
+    if (pathname === "/health" || pathname === "/ready") return;
+    let expectedToken: string;
+    try {
+      expectedToken = await resolveToken();
+    } catch {
+      return reply.code(503).send({ error: { code: "authentication_unavailable", message: "Browser runner authentication is temporarily unavailable." } });
+    }
+    if (!authorized(request.headers.authorization, expectedToken)) {
       return reply.code(401).send({ error: { code: "unauthorized", message: "Browser runner authentication failed." } });
     }
   });
@@ -159,7 +235,11 @@ export function createBrowserRunnerServer(options: BrowserRunnerServerOptions): 
       reply.raw.removeListener("close", closed);
     }
   });
+  app.addHook("preClose", async () => {
+    shuttingDown = true;
+  });
   app.addHook("onClose", async () => {
+    shuttingDown = true;
     await Promise.all([options.manager.closeAll(), options.renderer.close(), diagramRenderer.close(), options.nativeRenderer?.close()]);
   });
   return app;

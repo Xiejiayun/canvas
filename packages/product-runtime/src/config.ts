@@ -62,6 +62,7 @@ export interface ProductRuntimeConfig {
   browserRunnerUrl?: string;
   browserRunnerTokenFile?: string;
   browserRunnerTimeoutMs: number;
+  copilotSessionPoolEndpoint?: string;
   imageGenerationEnabled: boolean;
   imageModelId?: string;
 }
@@ -193,6 +194,46 @@ function productPublicOrigin(value: string | undefined, redirectUri: string | un
     throw new Error("ProductRuntime config: PRODUCT_PUBLIC_ORIGIN must match GOOGLE_REDIRECT_URI origin");
   }
   return origin;
+}
+
+function databaseUrl(env: Env): string {
+  const raw = nonEmpty(env, "DATABASE_URL");
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error("ProductRuntime config: DATABASE_URL must be a valid postgres:// or postgresql:// URL");
+  }
+  if (
+    (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:")
+    || parsed.hostname.length === 0
+  ) {
+    throw new Error("ProductRuntime config: DATABASE_URL must use postgres:// or postgresql:// with a hostname");
+  }
+  return raw;
+}
+
+function copilotSessionPoolEndpoint(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error("ProductRuntime config: CANVAS_COPILOT_SESSION_POOL_ENDPOINT must be an absolute HTTPS URL");
+  }
+  if (
+    parsed.protocol !== "https:"
+    || !parsed.hostname.endsWith(".azurecontainerapps.io")
+    || (parsed.port !== "" && parsed.port !== "443")
+    || parsed.username !== ""
+    || parsed.password !== ""
+    || parsed.search !== ""
+    || parsed.hash !== ""
+    || parsed.pathname !== "/"
+  ) {
+    throw new Error("ProductRuntime config: CANVAS_COPILOT_SESSION_POOL_ENDPOINT must use its configured HTTPS management origin");
+  }
+  return parsed.origin;
 }
 
 function browserRunnerUrl(value: string | undefined): string | undefined {
@@ -331,6 +372,8 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
   }
   const runnerUrl = browserRunnerUrl(optional(env, "BROWSER_RUNNER_URL"));
   const browserRunnerTokenFile = optional(env, "BROWSER_RUNNER_TOKEN_FILE");
+  const sessionPoolEndpoint = copilotSessionPoolEndpoint(optional(env, "CANVAS_COPILOT_SESSION_POOL_ENDPOINT"));
+  const parsedDatabaseUrl = databaseUrl(env);
   if ((runnerUrl === undefined) !== (browserRunnerTokenFile === undefined)) {
     throw new Error("ProductRuntime config: Browser runner requires URL and token file together");
   }
@@ -352,12 +395,12 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     throw new Error("ProductRuntime config: HTTP_TRUST_PROXY_HOPS must be at least one in production");
   }
   const browserRunnerTimeoutMs = positiveIntegerAtMost(env, "BROWSER_RUNNER_TIMEOUT_MS", 300_000, 300_000);
-  const httpHeadersTimeoutMs = integerBetween(env, "HTTP_HEADERS_TIMEOUT_MS", 15_000, 1_000, 60_000);
+  const httpHeadersTimeoutMs = integerBetween(env, "HTTP_HEADERS_TIMEOUT_MS", 15_000, 1_000, 120_000);
   const httpRequestTimeoutMs = integerBetween(env, "HTTP_REQUEST_TIMEOUT_MS", 330_000, 1_000, 600_000);
   const httpHandlerExecutionTimeoutMs = integerBetween(env, "HTTP_HANDLER_EXECUTION_TIMEOUT_MS", 300_000, 10, 600_000);
-  const httpKeepAliveTimeoutMs = integerBetween(env, "HTTP_KEEP_ALIVE_TIMEOUT_MS", 5_000, 1_000, 60_000);
+  const httpKeepAliveTimeoutMs = integerBetween(env, "HTTP_KEEP_ALIVE_TIMEOUT_MS", 5_000, 1_000, 120_000);
   const httpMaxHeadersCount = integerBetween(env, "HTTP_MAX_HEADERS_COUNT", 64, 16, 256);
-  const httpMaxRequestsPerSocket = integerBetween(env, "HTTP_MAX_REQUESTS_PER_SOCKET", 100, 1, 1_000);
+  const httpMaxRequestsPerSocket = integerBetween(env, "HTTP_MAX_REQUESTS_PER_SOCKET", 100, 1, 10_000);
   const httpRateLimitWindowMs = integerBetween(env, "HTTP_RATE_LIMIT_WINDOW_MS", 60_000, 1_000, 3_600_000);
   const httpRateLimitAuthMax = integerBetween(env, "HTTP_RATE_LIMIT_AUTH_MAX", 30, 1, 10_000);
   const httpRateLimitReadMax = integerBetween(env, "HTTP_RATE_LIMIT_READ_MAX", 600, 1, 100_000);
@@ -370,7 +413,7 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     ...(githubCopilot === undefined ? {} : { githubCopilot }),
     host: nonEmpty(env, "HOST", "0.0.0.0"),
     port: port(env),
-    databaseUrl: nonEmpty(env, "DATABASE_URL"),
+    databaseUrl: parsedDatabaseUrl,
     databasePoolSize: positiveInteger(env, "DATABASE_POOL_SIZE", 10),
     tenantId: nonEmpty(env, "CANVAS_TENANT_ID", "tenant-demo"),
     projectId: nonEmpty(env, "CANVAS_PROJECT_ID", "project-demo"),
@@ -422,6 +465,7 @@ export function parseProductRuntimeConfig(env: Env): ProductRuntimeConfig {
     ...(runnerUrl === undefined ? {} : { browserRunnerUrl: runnerUrl }),
     ...(browserRunnerTokenFile === undefined ? {} : { browserRunnerTokenFile }),
     browserRunnerTimeoutMs,
+    ...(sessionPoolEndpoint === undefined ? {} : { copilotSessionPoolEndpoint: sessionPoolEndpoint }),
     imageGenerationEnabled: imageModelId !== undefined,
     ...(imageModelId === undefined ? {} : { imageModelId }),
   };

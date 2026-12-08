@@ -1,4 +1,4 @@
-import { Inflate, strToU8, zipSync } from 'fflate';
+import { Inflate, strToU8, zipSync, type Zippable } from 'fflate';
 import {
   assertPosterScene, clonePoster, collectResourceEntries, measurePosterSnapshotBudget, posterLimitsForVersion, sameResourceMetadata, validateAssetBytes,
   type DraftResourceEntry, type LocalAssetBytes, type PosterDraftScene, type PosterSchemaVersion, type PosterSnapshotBudget,
@@ -214,14 +214,32 @@ function unpack(bytes: Uint8Array, metadataName: string, transportLimit: number)
   }
   return { files, expandedBytes };
 }
+/** Already-compressed binary formats (JPEG, PNG, WebP, WOFF2) gain nothing from DEFLATE level 6. */
+function isAlreadyCompressedAsset(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 4) return false;
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return true;
+  // PNG: 89 50 4E 47
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return true;
+  // WOFF2: 'wOF2' (77 4F 46 32)
+  if (bytes[0] === 0x77 && bytes[1] === 0x4f && bytes[2] === 0x46 && bytes[3] === 0x32) return true;
+  // WebP: 'RIFF' .... 'WEBP'
+  if (bytes.byteLength >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return true;
+  return false;
+}
 function pack(metadataName: string, state: object, bytes: LocalAssetBytes, transportLimit: number, version: PosterSchemaVersion, serialize?: (assets: AssetEntry[]) => string): Uint8Array {
-  const files: Record<string, Uint8Array> = {};
-  const assets = Object.entries(bytes).map(([id, data], index) => { const path = `assets/${index}.bin`; files[path] = data; return { id, path, byteLength: data.byteLength }; });
+  const files: Zippable = {};
+  const assets = Object.entries(bytes).map(([id, data], index) => {
+    const path = `assets/${index}.bin`;
+    files[path] = isAlreadyCompressedAsset(data) ? [data, { level: 0 }] : [data, { level: 6 }];
+    return { id, path, byteLength: data.byteLength };
+  });
   const metadata = strToU8(serialize ? serialize(assets) : JSON.stringify({ ...state, assets }));
   const expanded = metadata.byteLength + Object.values(bytes).reduce((sum, data) => sum + data.byteLength, 0);
   if (metadata.byteLength > (version === 1 ? MAX_DRAFT_BYTES : MAX_DRAFT_EXPANDED_BYTES) || expanded > (version === 1 ? MAX_DRAFT_BYTES + posterLimitsForVersion(1).totalAssetBytes : MAX_DRAFT_EXPANDED_BYTES)) throw new RangeError('草稿编辑历史解压后超过本地保存上限。');
-  files[metadataName] = metadata;
-  const encoded = zipSync(files, { level: 6 });
+  files[metadataName] = [metadata, { level: 6 }];
+  const encoded = zipSync(files);
   if (encoded.byteLength > transportLimit) throw new RangeError('草稿超过本地保存上限。');
   return encoded;
 }
@@ -348,6 +366,30 @@ export class RetainedDraftCache {
   }
   collect(scenes: readonly PosterDraftScene[], bytes: LocalAssetBytes): LocalAssetBytes {
     return retainedBytes(scenes, bytes, new Set(), this.#validate);
+  }
+  validateDraftAdmission(state: DraftContent, bytes: LocalAssetBytes): { retained: LocalAssetBytes; expandedBytes: number } {
+    validateDraft({ ...state, assets: [] }, this.#validate, (a, b) => this.equal(a, b));
+    const retained = this.collect(draftScenes(state), bytes);
+    if (Object.keys(retained).length > resourceCountLimit(state.version)) throw new Error('草稿保留素材数量超过上限。');
+    const assetEntries = Object.values(retained);
+    const assetBytes = assetEntries.reduce((sum, data) => sum + data.byteLength, 0);
+    // Already-compressed assets are written with level 0 (STORE), so their byte length is a
+    // hard lower bound on the final ZIP archive size. Reject guaranteed transport overflows early.
+    const storedAssetBytes = assetEntries.reduce((sum, data) => sum + (isAlreadyCompressedAsset(data) ? data.byteLength : 0), 0);
+    if (storedAssetBytes > MAX_DRAFT_BYTES) {
+      throw new RangeError('草稿超过本地保存上限。');
+    }
+    const jsonBytes = strToU8(this.#node(state.scene).json).byteLength + strToU8(this.#node(state.savedScene).json).byteLength
+      + state.undo.reduce((sum, s) => sum + strToU8(this.#node(s).json).byteLength, 0)
+      + state.redo.reduce((sum, s) => sum + strToU8(this.#node(s).json).byteLength, 0)
+      + (state.migrationSource?.reduce((sum, s) => sum + strToU8(this.#node(s.savedScene).json).byteLength + 128, 0) ?? 0)
+      + Object.keys(retained).length * 96 + 256;
+    const expandedBytes = jsonBytes + assetBytes;
+    if (jsonBytes > (state.version === 1 ? MAX_DRAFT_BYTES : MAX_DRAFT_EXPANDED_BYTES)
+      || expandedBytes > (state.version === 1 ? MAX_DRAFT_BYTES + posterLimitsForVersion(1).totalAssetBytes : MAX_DRAFT_EXPANDED_BYTES)) {
+      throw new RangeError('草稿编辑历史解压后超过本地保存上限。');
+    }
+    return { retained, expandedBytes };
   }
   encode(state: DraftContent, bytes: LocalAssetBytes): Uint8Array {
     validateDraft({ ...state, assets: [] }, this.#validate, (a, b) => this.equal(a, b));

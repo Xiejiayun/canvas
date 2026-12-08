@@ -82,32 +82,72 @@ describe('conservative viewport updates', () => {
     expect(disposed).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['material', 'environment', 'hierarchy', 'order'] as const)('rebuilds when %s inputs change', async change => {
+  it.each(['hierarchy', 'order'] as const)('rebuilds when %s inputs change', async change => {
     const { viewport, internal } = harness(), document = legacy();
     await viewport.setDocument(document); const previous = internal.resources, next = cloneDocument(document);
-    if (change === 'material') next.scene.materials[id(9)]!.baseColor = '#ff0000';
-    if (change === 'environment') next.scene.environment.exposure = 1.5;
     if (change === 'hierarchy') next.scene.nodes[id(2)]!.parentId = null;
     if (change === 'order') next.scene.nodes[id(2)]!.order = 10;
     try {
       await viewport.setDocument(next); expect(internal.resources).not.toBe(previous);
-      if (change === 'material') {
-        const mesh = internal.resources.objects.get(id(2))!.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
-        expect(mesh.material.color.getHexString()).toBe('ff0000');
-      }
       if (change === 'hierarchy') expect(internal.resources.objects.get(id(2))!.parent).toBe(internal.resources.root);
     } finally { releaseSceneResources(internal.resources); }
   });
 
-  it('only reuses assembly resources for node metadata, never a changed source pose or joint', async () => {
-    const { viewport, internal } = harness(), document = assemblyFixture(.04);
-    await viewport.setDocument(document); const initial = internal.resources;
-    const metadata = cloneDocument(document); metadata.scene.nodes[assemblyIds.second]!.name = 'Renamed follower'; metadata.scene.nodes[assemblyIds.base]!.locked = true;
+  it('applies material and environment updates via the incremental fast-path without rebuilding', async () => {
+    const { viewport, internal } = harness(), document = legacy();
+    await viewport.setDocument(document); const previous = internal.resources, next = cloneDocument(document);
+    next.scene.materials[id(9)]!.baseColor = '#ff0000';
+    next.scene.materials[id(9)]!.roughness = 0.25;
+    next.scene.environment.exposure = 1.5;
+    next.scene.environment.ambientIntensity = 0.9;
     try {
-      await viewport.setDocument(metadata); expect(internal.resources).toBe(initial);
+      await viewport.setDocument(next);
+      expect(internal.resources).toBe(previous);
+      const mesh = internal.resources.objects.get(id(2))!.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      expect(mesh.material.color.getHexString()).toBe('ff0000');
+      expect(mesh.material.roughness).toBe(0.25);
+      expect(viewport.renderer.toneMappingExposure).toBe(1.5);
+    } finally { releaseSceneResources(internal.resources); }
+  });
+
+  it('reuses v8 assembly resources for free-node transforms, visibility, materials and environment while rebuilding on source pose or joint changes', async () => {
+    const { viewport, internal } = harness(), document = assemblyFixture(.04);
+    const freeId = id(200);
+    const matId = Object.keys(document.scene.materials)[0]!;
+    document.scene.nodes[freeId] = { kind: 'primitive', name: 'Free Box', parentId: null, order: 99, visible: true, locked: false, transform: identityTransform(), geometry: { type: 'box', width: 1, height: 1, depth: 1 }, materialId: matId };
+    await viewport.setDocument(document); const initial = internal.resources;
+    const fast = cloneDocument(document);
+    fast.scene.nodes[assemblyIds.second]!.name = 'Renamed follower';
+    fast.scene.nodes[assemblyIds.base]!.locked = true;
+    fast.scene.nodes[freeId]!.transform.position = [3, 4, 5];
+    fast.scene.nodes[freeId]!.visible = false;
+    fast.scene.materials[matId]!.baseColor = '#00aa55';
+    fast.scene.environment.exposure = 1.75;
+    try {
+      await viewport.setDocument(fast); expect(internal.resources).toBe(initial);
       expect(initial.objects.get(assemblyIds.second)!.position.x).toBe(.04);
-      const posed = cloneDocument(metadata); posed.scene.nodes[assemblyIds.base]!.transform.position[0] = .001;
-      await viewport.setDocument(posed); expect(internal.resources).not.toBe(initial); const second = internal.resources;
+      expect(initial.objects.get(freeId)!.position.toArray()).toEqual([3, 4, 5]);
+      expect(initial.objects.get(freeId)!.visible).toBe(false);
+      const freeMesh = initial.objects.get(freeId)!.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      expect(freeMesh.material.color.getHexString()).toBe('00aa55');
+      expect(viewport.renderer.toneMappingExposure).toBe(1.75);
+      // Changing a component source node's materialId must propagate to component-instance meshes on fast-path.
+      if (fast.version !== 8) throw Error('fixture');
+      const altMatId = id(201);
+      const sourceId = Object.values(fast.scene.components)[0]!.nodeIds[0]!;
+      const matSwitchBase = cloneDocument(fast);
+      matSwitchBase.scene.materials[altMatId] = { name: 'Alt', type: 'standard', baseColor: '#cc3399', roughness: 0.3, metalness: 0.1 };
+      await viewport.setDocument(matSwitchBase);
+      const afterMatAdd = internal.resources;
+      const matSwitched = cloneDocument(matSwitchBase);
+      const sourceNode = matSwitched.scene.nodes[sourceId]!;
+      if ('materialId' in sourceNode) sourceNode.materialId = altMatId;
+      await viewport.setDocument(matSwitched);
+      expect(internal.resources).toBe(afterMatAdd);
+      const instMesh = afterMatAdd.objects.get(assemblyIds.second)!.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      expect(instMesh.material.color.getHexString()).toBe('cc3399');
+      const posed = cloneDocument(matSwitched); posed.scene.nodes[assemblyIds.base]!.transform.position[0] = .001;
+      await viewport.setDocument(posed); expect(internal.resources).not.toBe(afterMatAdd); const second = internal.resources;
       const moved = cloneDocument(posed); if (moved.version !== 8) throw Error('fixture'); moved.scene.joints[assemblyIds.joint]!.q = .02;
       await viewport.setDocument(moved); expect(internal.resources).not.toBe(second);
       expect(internal.resources.objects.get(assemblyIds.second)!.position.x).toBe(.02);
@@ -117,7 +157,7 @@ describe('conservative viewport updates', () => {
   it('supersedes a pending rebuild with a compatible update and disposes the stale result once', async () => {
     const { viewport, internal, ready } = harness(), document = legacy();
     await viewport.setDocument(document); const original = internal.resources;
-    const candidate = cloneDocument(document); candidate.scene.environment.exposure = 2;
+    const candidate = cloneDocument(document); candidate.scene.nodes[id(2)]!.order = 99;
     const stale = await internal.build(candidate), disposed = vi.fn();
     for (const geometry of stale.geometries) geometry.addEventListener('dispose', disposed);
     let finish!: (resources: Resources) => void;
@@ -135,7 +175,7 @@ describe('conservative viewport updates', () => {
   it('keeps the previous scene after a failed rebuild and allows a later compatible update', async () => {
     const { viewport, internal, error } = harness(), document = legacy();
     await viewport.setDocument(document); const original = internal.resources;
-    const candidate = cloneDocument(document); candidate.scene.environment.exposure = 2;
+    const candidate = cloneDocument(document); candidate.scene.nodes[id(2)]!.order = 99;
     vi.spyOn(internal, 'build').mockRejectedValueOnce(new Error('asset unavailable'));
     try {
       await expect(viewport.setDocument(candidate)).rejects.toThrow('asset unavailable');

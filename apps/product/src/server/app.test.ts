@@ -997,14 +997,14 @@ describe("product server", { timeout: 10_000 }, () => {
     expect((await requestFrom("203.0.113.11")).statusCode).toBe(200);
   });
 
-  it("fails closed at rate-limit capacity and recovers in constant time at the next window", async () => {
+  it("evicts expired and oldest entries at rate-limit capacity instead of returning 503", async () => {
     let now = 0;
     const server = await createProductServer({
       apiHandlers: createHandlers(),
       serveStatic: false,
       httpBoundary: httpBoundary({
         trustProxyHops: 1,
-        rateLimit: { readMax: 1_000, maxEntries: 128, now: () => now },
+        rateLimit: { readMax: 2, maxEntries: 128, now: () => now },
       }),
     });
     servers.push(server);
@@ -1017,13 +1017,88 @@ describe("product server", { timeout: 10_000 }, () => {
     for (let index = 0; index < 128; index += 1) {
       expect((await requestFrom(`203.0.113.${index}`)).statusCode).toBe(200);
     }
-    const full = await requestFrom("198.51.100.1");
-    expect(full.statusCode).toBe(503);
-    expect(full.json()).toMatchObject({ error: { code: "rate_limit_capacity_exceeded" } });
-    expect((await requestFrom("203.0.113.0")).statusCode).toBe(200);
+    // New client triggers LRU eviction of the oldest entry instead of failing with 503.
+    const admitted = await requestFrom("198.51.100.1");
+    expect(admitted.statusCode).toBe(200);
+    // Most recent entry is still tracked and hits 429 after readMax (2) requests.
+    expect((await requestFrom("198.51.100.1")).statusCode).toBe(200);
+    expect((await requestFrom("198.51.100.1")).statusCode).toBe(429);
 
     now = 60_000;
     expect((await requestFrom("198.51.100.1")).statusCode).toBe(200);
+  });
+
+  it("blocks unauthenticated /api/local/* requests in production mode while allowing authenticated users", async () => {
+    const cookieIdentity = { actorId: "web-account", email: "web@example.test", displayName: "Web", authMethod: "google" as const };
+    const modelFetch = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ data: [] }), { status: 200 }));
+    const serverNoAuth = await createProductServer({
+      serveStatic: false,
+      modelFetch,
+      httpBoundary: httpBoundary({ production: true, publicOrigin: "https://canvas.example.test", trustProxyHops: 1 }),
+    });
+    servers.push(serverNoAuth);
+    for (const url of ["/api/local/model-connection/test", "/api/local/prototype-generation"]) {
+      const response = await serverNoAuth.inject({
+        method: "POST",
+        url,
+        headers: { origin: "https://canvas.example.test" },
+        payload: {},
+      });
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: "anonymous_model_route_disabled" } });
+    }
+    expect(modelFetch).not.toHaveBeenCalled();
+
+    const auth = authService({ cookieIdentity });
+    const serverWithAuth = await createProductServer({
+      serveStatic: false,
+      auth,
+      modelFetch,
+      httpBoundary: httpBoundary({ production: true, publicOrigin: "https://canvas.example.test", trustProxyHops: 1 }),
+    });
+    servers.push(serverWithAuth);
+    vi.mocked(auth.authenticate).mockResolvedValueOnce(undefined);
+    const unauthWithService = await serverWithAuth.inject({
+      method: "POST",
+      url: "/api/local/model-connection/test",
+      headers: { origin: "https://canvas.example.test" },
+      payload: {},
+    });
+    expect(unauthWithService.statusCode).toBe(401);
+    const unauthGen = await serverWithAuth.inject({
+      method: "POST",
+      url: "/api/local/prototype-generation",
+      headers: { origin: "https://canvas.example.test", authorization: "Bearer invalid-token" },
+      payload: {},
+    });
+    expect(unauthGen.statusCode).toBe(401);
+    // Authenticated user passes auth guard and reaches handler (non-object body hits requestRecord -> 400).
+    const authed = await serverWithAuth.inject({
+      method: "POST",
+      url: "/api/local/model-connection/test",
+      headers: { origin: "https://canvas.example.test", cookie: "canvas_session=valid" },
+      payload: [],
+    });
+    expect(authed.statusCode).toBe(400);
+    expect(modelFetch).not.toHaveBeenCalled();
+
+    // Production /api/local/model-connection/test rejects non-public IP endpoints before outbound fetch.
+    const privateIp = await serverWithAuth.inject({
+      method: "POST",
+      url: "/api/local/model-connection/test",
+      headers: { origin: "https://canvas.example.test", cookie: "canvas_session=valid" },
+      payload: {
+        connection: {
+          protocol: "openai-responses",
+          baseUrl: "https://127.0.0.1/v1",
+          model: "gpt-test",
+          timeoutMs: 30_000,
+        },
+      },
+    });
+    expect(privateIp.statusCode).toBe(502);
+    expect(privateIp.json().error.message).toMatch(/public network addresses/u);
+    expect(modelFetch).not.toHaveBeenCalled();
   });
 
   it("requires the exact production origin for cookie mutations but keeps PAT mutations origin-independent", async () => {
@@ -2447,6 +2522,52 @@ describe("HTTP edge performance optimizations", () => {
     expect(ndjsonResponse.headers["content-encoding"]).toBeUndefined();
     expect(ndjsonResponse.headers["vary"]).toBe("Accept");
     expect(ndjsonResponse.body).toContain('"type":"result"');
+
+    // Weakens strong ETags before dynamic compression (RFC 9110 §8.8.3.3) and falls back to gzip >256 KiB
+    const strongWorkspace: ApiHandler = vi.fn(async (raw: unknown): Promise<ApiHandlerResponse> => {
+      const { path } = raw as { path: string };
+      if (path.includes("/artifact-resources/")) {
+        return {
+          statusCode: 200,
+          body: JSON.stringify({ data: "compressible-json-resource-".repeat(200) }),
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "x-canvas-content-hash": "sha256:strongtag0123",
+          },
+        };
+      }
+      if (path.endsWith("/workspace")) {
+        return {
+          statusCode: 200,
+          body: { huge: "large-workspace-entry-".repeat(15_000) },
+          headers: { etag: '"strong-workspace-etag"' },
+        };
+      }
+      return { statusCode: 200, body: {} };
+    });
+    const etagServer = await createProductServer({
+      apiHandlers: createHandlers({ workspace: strongWorkspace }),
+      serveStatic: false,
+    });
+    servers.push(etagServer);
+    const compressedStrong = await etagServer.inject({
+      method: "GET",
+      url: "/api/projects/project-1/artifact-resources/sha256%3Astrongtag0123?artifactId=a&revisionId=r",
+      headers: { "accept-encoding": "br, gzip" },
+    });
+    expect(compressedStrong.statusCode).toBe(200);
+    expect(compressedStrong.headers["content-encoding"]).toBe("br");
+    expect(compressedStrong.headers["etag"]).toBe('W/"sha256:strongtag0123"');
+    expect(compressedStrong.headers["cache-control"]).toBe("private, max-age=31536000, immutable");
+
+    const largeFallback = await etagServer.inject({
+      method: "GET",
+      url: "/api/projects/project-1/workspace",
+      headers: { "accept-encoding": "br, gzip" },
+    });
+    expect(largeFallback.statusCode).toBe(200);
+    expect(largeFallback.headers["content-encoding"]).toBe("gzip");
+    expect(largeFallback.headers["etag"]).toBe('W/"strong-workspace-etag"');
   });
 
   it("serves precompressed static assets with immutable caching under /assets/* and no-cache on index.html and SPA fallback", async () => {
@@ -2641,7 +2762,7 @@ describe("HTTP edge performance optimizations", () => {
     expect(wsUpdated.headers["etag"]).not.toBe(wsEtag);
     expect(wsUpdated.json().version).toBe(2);
 
-    // Artifact resource uses content hash as strong ETag
+    // Artifact resource uses content hash as strong ETag and allows private immutable caching
     const resFirst = await server.inject({
       method: "GET",
       url: "/api/projects/project-1/artifact-resources/sha256%3Aabcdef0123456789?artifactId=a&revisionId=r",
@@ -2649,7 +2770,7 @@ describe("HTTP edge performance optimizations", () => {
     });
     expect(resFirst.statusCode).toBe(200);
     expect(resFirst.headers["etag"]).toBe('"sha256:abcdef0123456789"');
-    expect(resFirst.headers["cache-control"]).toBe("no-store");
+    expect(resFirst.headers["cache-control"]).toBe("private, max-age=31536000, immutable");
     const res304 = await server.inject({
       method: "GET",
       url: "/api/projects/project-1/artifact-resources/sha256%3Aabcdef0123456789?artifactId=a&revisionId=r",
@@ -2657,7 +2778,7 @@ describe("HTTP edge performance optimizations", () => {
     });
     expect(res304.statusCode).toBe(304);
     expect(res304.rawPayload.byteLength).toBe(0);
-    expect(res304.headers["cache-control"]).toBe("no-store");
+    expect(res304.headers["cache-control"]).toBe("private, max-age=31536000, immutable");
 
     // Image asset content preserves private, no-store and supports ETag / 304
     const imgFirst = await server.inject({
@@ -2676,6 +2797,38 @@ describe("HTTP edge performance optimizations", () => {
     expect(img304.statusCode).toBe(304);
     expect(img304.rawPayload.byteLength).toBe(0);
     expect(img304.headers["cache-control"]).toBe("private, no-store");
+
+    // Image asset content with x-canvas-content-hash upgrades to private immutable caching
+    const imgHashedWorkspace: ApiHandler = vi.fn(async () => ({
+      statusCode: 200,
+      body: pngBytes,
+      headers: {
+        "content-type": "image/png",
+        "cache-control": "private, no-store",
+        "x-canvas-content-hash": "sha256:img0123456789abcdef",
+      },
+    }));
+    const imgHashedServer = await createProductServer({
+      apiHandlers: createHandlers({ workspace: imgHashedWorkspace }),
+      auth: authService({ cookieIdentity: identity }),
+      serveStatic: false,
+    });
+    servers.push(imgHashedServer);
+    const imgHashed = await imgHashedServer.inject({
+      method: "GET",
+      url: "/api/projects/project-1/image-assets/rev-42/content",
+      headers: { cookie: "canvas_session=valid" },
+    });
+    expect(imgHashed.statusCode).toBe(200);
+    expect(imgHashed.headers["cache-control"]).toBe("private, max-age=31536000, immutable");
+    expect(imgHashed.headers["etag"]).toBe('"sha256:img0123456789abcdef"');
+    const imgHashed304 = await imgHashedServer.inject({
+      method: "GET",
+      url: "/api/projects/project-1/image-assets/rev-42/content",
+      headers: { cookie: "canvas_session=valid", "if-none-match": '"sha256:img0123456789abcdef"' },
+    });
+    expect(imgHashed304.statusCode).toBe(304);
+    expect(imgHashed304.headers["cache-control"]).toBe("private, max-age=31536000, immutable");
 
     // Canvases and artifact-library support ETag + wildcard If-None-Match -> 304
     for (const url of ["/api/projects/project-1/canvases", "/api/projects/project-1/artifact-library"]) {

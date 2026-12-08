@@ -13,14 +13,14 @@ start after activation; earlier log stream output cannot be recovered.
 ## Enable collection
 
 Use explicitly selected subscription, resource group, environment name, and
-environment region. The example below matches the existing production deployment:
+environment region. Replace the placeholders below with your deployment values:
 
 ```powershell
-$subscriptionId = 'a79d7fcd-8b10-426b-82e2-6a1655a9096e'
-$resourceGroupName = 'jiaxie_group'
-$environmentName = 'canvas-env'
-$location = 'japaneast'
-$workspaceName = 'canvas-law-production'
+$subscriptionId = '<subscription-id>'
+$resourceGroupName = '<resource-group>'
+$environmentName = '<container-app-env>'
+$location = '<azure-region>'
+$workspaceName = '<log-analytics-workspace>'
 
 az bicep build --file infra/azure/canvas-diagnostics.bicep --stdout | Out-Null
 az deployment group what-if `

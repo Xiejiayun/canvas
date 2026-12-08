@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GenerationDeploymentGate, startGenerationDeploymentControl } from "./generation-deployment.js";
+import { GenerationDeploymentGate, parseGenerationControlPort, startGenerationDeploymentControl } from "./generation-deployment.js";
 
 const LEASE_DURATION_MS = 15 * 60 * 1_000;
 
@@ -79,4 +79,13 @@ it("exposes bodyless deployment controls only through a loopback listener", asyn
     expect((await fetch(`${control.address}/unknown`)).status).toBe(404);
   } finally { await control.close(); }
   await expect(fetch(`${control.address}/status`)).rejects.toThrow();
+});
+
+it("validates GENERATION_CONTROL_PORT and forbids matching PORT", () => {
+  expect(parseGenerationControlPort({}, 3000)).toBe(3001);
+  expect(parseGenerationControlPort({ GENERATION_CONTROL_PORT: "3099" }, 3000)).toBe(3099);
+  expect(() => parseGenerationControlPort({}, 3001)).toThrow(/must not match PORT/u);
+  expect(() => parseGenerationControlPort({ GENERATION_CONTROL_PORT: "3000" }, 3000)).toThrow(/must not match PORT/u);
+  expect(() => parseGenerationControlPort({ GENERATION_CONTROL_PORT: "0" }, 3000)).toThrow(/1 through 65535/u);
+  expect(() => parseGenerationControlPort({ GENERATION_CONTROL_PORT: "70000" }, 3000)).toThrow(/1 through 65535/u);
 });

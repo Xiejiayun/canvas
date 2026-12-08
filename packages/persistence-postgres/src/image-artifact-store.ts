@@ -47,14 +47,14 @@ function canonical(value: unknown): string {
   return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`;
 }
 
-function requestHash(input: WriteImageArtifactRevisionInput): string {
+function requestHash(input: WriteImageArtifactRevisionInput, bytesHash: string): string {
   return `sha256:${createHash("sha256").update(canonical({
     artifact: input.artifact,
     revision: input.revision,
     mediaType: input.mediaType,
     width: input.width,
     height: input.height,
-    bytesHash: `sha256:${createHash("sha256").update(input.bytes).digest("hex")}`,
+    bytesHash,
     additionalBlobs: (input.additionalBlobs ?? []).map((blob) => ({ hash: blob.hash, mediaType: blob.mediaType })),
   })).digest("hex")}`;
 }
@@ -187,7 +187,7 @@ export class PostgresImageArtifactStore {
       ) throw new ImageArtifactStoreError("invalid_record", "additional image source blob is invalid");
       additionalHashes.add(hash);
     }
-    const hash = requestHash(input);
+    const hash = requestHash(input, actualHash);
     return this.sql.transaction(async (tx) => {
       await tx.query(
         "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
@@ -245,7 +245,8 @@ export class PostgresImageArtifactStore {
         throw new ImageArtifactStoreError("conflicting_record", "image revision does not extend the current head");
       }
 
-      await new PostgresA26BlobStore(bindSqlClientToTransaction(tx)).put({
+      const blobStore = new PostgresA26BlobStore(bindSqlClientToTransaction(tx));
+      await blobStore.put({
         access: { actorId: input.actorId, projectId: input.artifact.projectId, capabilities: ["write"] },
         expectedHash: actualHash,
         class: "source",
@@ -253,10 +254,10 @@ export class PostgresImageArtifactStore {
         mediaType: input.mediaType,
         retention: { kind: "referenced" },
         bytes: input.bytes,
-      });
+      }, { preverifiedHash: actualHash });
       for (const blob of additionalBlobs) {
         if (blob.hash === actualHash) continue;
-        await new PostgresA26BlobStore(bindSqlClientToTransaction(tx)).put({
+        await blobStore.put({
           access: { actorId: input.actorId, projectId: input.artifact.projectId, capabilities: ["write"] },
           expectedHash: blob.hash,
           class: "source",
@@ -264,7 +265,7 @@ export class PostgresImageArtifactStore {
           mediaType: blob.mediaType,
           retention: { kind: "referenced" },
           bytes: blob.bytes,
-        });
+        }, { preverifiedHash: blob.hash });
       }
       for (const sourceHash of input.revision.sourceBlobIds) {
         const source = await tx.query(

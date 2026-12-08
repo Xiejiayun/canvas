@@ -157,7 +157,7 @@
 }
 
 @media (max-width: 720px) {
-  .canvas-skill-shell .workspace-telemetry button { font-size: 0; }
+  .canvas-skill-shell .workspace-telemetry .workspace-share span { display: none; }
   .canvas-skill-shell .canvas-chatbox textarea { font-size: 16px; }
   .desktop-settings-dialog :is(input:not([type="checkbox"]), select) { font-size: 16px; }
 }

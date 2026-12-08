@@ -321,23 +321,29 @@ test("only current main releases acquire production access and their rollback ca
     assert.ok(step.if?.includes("steps.current.outputs.deploy == 'true'") || step.if?.includes("failure()"), `${step.name} must skip a superseded release`);
   }
   const rollbackDrain = steps.find((step) => step.id === "rollback-drain");
+  assert.ok(rollbackDrain.if.includes("env.CANVAS_RELEASE_RECOVERY_POLICY == 'template-rollback'"));
   assert.ok(rollbackDrain.if.includes("steps.release.outcome == 'success'"));
   assert.ok(rollbackDrain.if.includes("steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure'"));
   const rollbackConfirm = steps.find((step) => step.id === "rollback-confirm");
   const rollback = steps.find((step) => step.id === "rollback");
+  assert.ok(rollbackConfirm.if.includes("env.CANVAS_RELEASE_RECOVERY_POLICY == 'template-rollback'"));
   assert.ok(rollbackConfirm.if.includes("steps.rollback-drain.outcome == 'success'"));
+  assert.ok(rollback.if.includes("env.CANVAS_RELEASE_RECOVERY_POLICY == 'template-rollback'"));
   assert.ok(rollback.if.includes("steps.rollback-confirm.outcome == 'success'"));
   assert.match(rollback.run, /canvas-rollback\.json/u);
+  assert.equal(deploy.jobs.deploy.env.CANVAS_RELEASE_RECOVERY_POLICY, "${{ vars.CANVAS_RELEASE_RECOVERY_POLICY || 'manual-data-recovery' }}");
   const drain = steps.find((step) => step.id === "generation-drain");
   const confirm = steps.find((step) => step.name === "Confirm the generation lease before rollout");
   const cleanup = steps.find((step) => step.name === "Resume generation if the drained instance is still running");
   for (const currentRelease of ["true", "false"]) {
-    const context = { always: () => true, steps: { current: { outputs: { deploy: currentRelease } }, "generation-drain": { outcome: "success" } } };
+    const context = { always: () => true, failure: () => false, env: { CANVAS_RELEASE_RECOVERY_POLICY: "manual-data-recovery" }, steps: { current: { outputs: { deploy: currentRelease } }, "generation-drain": { outcome: "success" }, deploy: { outcome: "success" } } };
     for (const step of [drain, confirm, cleanup]) assert.equal(evaluate(step.if, context), currentRelease === "true");
   }
   for (const outcome of ["success", "failure", "cancelled", "skipped", ""]) {
-    assert.equal(evaluate(cleanup.if, { always: () => true, steps: { current: { outputs: { deploy: "true" } }, "generation-drain": { outcome } } }), !["skipped", ""].includes(outcome));
+    assert.equal(evaluate(cleanup.if, { always: () => true, failure: () => false, env: { CANVAS_RELEASE_RECOVERY_POLICY: "manual-data-recovery" }, steps: { current: { outputs: { deploy: "true" } }, "generation-drain": { outcome }, deploy: { outcome: "success" } } }), !["skipped", ""].includes(outcome));
   }
+  assert.equal(evaluate(cleanup.if, { always: () => true, failure: () => true, env: { CANVAS_RELEASE_RECOVERY_POLICY: "manual-data-recovery" }, steps: { current: { outputs: { deploy: "true" } }, "generation-drain": { outcome: "success" }, deploy: { outcome: "success" } } }), false, "Manual recovery must preserve the drain lease after candidate deploy failure");
+  assert.equal(evaluate(cleanup.if, { always: () => true, failure: () => true, env: { CANVAS_RELEASE_RECOVERY_POLICY: "template-rollback" }, steps: { current: { outputs: { deploy: "true" } }, "generation-drain": { outcome: "success" }, deploy: { outcome: "success" } } }), true);
   assert.equal(deploy.jobs.deploy["timeout-minutes"], 60, "Allow the drain and complete rollback while retaining per-step lease bounds");
   assert.doesNotMatch(runText(deploy.jobs.deploy), /pnpm (?:install|verify)|docker (?:build|pull|run)/u);
 });

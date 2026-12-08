@@ -40,6 +40,15 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
   const posterHandle = useRef<PosterEditorHandle | null>(null);
   const sceneHandle = useRef<SceneEditorHandle | null>(null);
   const sessionHandle = useRef<NativeArtifactSession | null>(null);
+  const hostRef = useRef<HTMLElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const previousFocus = globalThis.document?.activeElement ?? null;
+    closeButtonRef.current?.focus();
+    return () => {
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+    };
+  }, []);
   const editorHandle = () => props.document.kind === "poster" ? posterHandle.current : sceneHandle.current;
   const savePrevious = useRef<NewPlacement | undefined>(undefined);
   const checkpointState = useRef<{ revisionId: string; dirty: boolean } | undefined>(undefined);
@@ -178,18 +187,26 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
     }
     finally { setBusy(false); }
   };
-  return <section className="native-artifact-host nodrag nopan nowheel" role="dialog" aria-modal="true" aria-busy={busy} aria-label={`${document.kind === "poster" ? "海报" : "场景"}编辑器`} data-keyboard-owner={document.kind} onKeyDownCapture={event => { if (busy) { event.preventDefault(); event.stopPropagation(); } }} onKeyDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
+  return <section ref={hostRef} className="native-artifact-host nodrag nopan nowheel" role="dialog" aria-modal="true" aria-busy={busy} aria-label={`${document.kind === "poster" ? "海报" : "场景"}编辑器`} data-keyboard-owner={document.kind} onKeyDownCapture={event => { if (busy) { event.preventDefault(); event.stopPropagation(); } }} onKeyDown={event => {
+    event.stopPropagation();
+    if (event.key !== "Escape" || event.defaultPrevented || busy) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.matches("input,textarea,select,[contenteditable='true']")) return;
+    event.preventDefault();
+    if (exportOpen) setExportOpen(false);
+    else void close();
+  }} onWheel={event => event.stopPropagation()}>
     <header className="native-artifact-host__toolbar">
       <div><strong>{document.name}</strong><span>{session?.historical ? "历史版本 · 只读" : dirty ? "有未保存的修改" : "已保存版本"}{checkpointAt === undefined ? "" : " · 本机恢复点已更新"}</span></div>
       {!readOnly && <button type="button" disabled={busy || !session || session.recoveryConflict} onClick={() => void save(false)}>保存版本</button>}
       {!readOnly && props.previousPlacement && <button type="button" disabled={busy || !session || session.recoveryConflict} onClick={() => void save(true)}>保存并保留旧版</button>}
       {document.kind === "scene" && props.readOnly !== true && props.onCreatePosterFromScene && <button type="button" disabled={busy || !session || session.recoveryConflict} title="使用此实例已保存版本的默认视角；未提交编辑会保留为本机草稿。" onClick={() => void createPosterFromScene()}>{converting ? "正在创建海报…" : "从已保存版本创建海报"}</button>}
       {window.canvasDesktop === undefined && props.readOnly !== true && <button type="button" disabled={busy} aria-expanded={exportOpen} onClick={() => setExportOpen(value => !value)}>导出已保存版本</button>}
-      <button type="button" disabled={busy} onClick={() => void close()}>关闭</button>
+      <button ref={closeButtonRef} type="button" disabled={busy} onClick={() => void close()}>关闭</button>
     </header>
     {props.port.reviews && <NativeUserReviewPanel key={props.target.revisionId} artifactId={props.target.artifactId} revisionId={props.target.revisionId} port={props.port.reviews}
       local={window.canvasDesktop !== undefined} disabled={busy || !session || session.recoveryConflict} dirty={dirty} readOnly={props.readOnly === true} withSavedVersion={withSavedVersion} />}
-    {window.canvasDesktop === undefined && props.readOnly !== true && <div hidden={!exportOpen} className="native-artifact-host__export"><NativeArtifactExportPanel actorId={props.scope.actorId} source={exportSource} document={document} dirty={dirty} disabled={busy} /></div>}
+    {window.canvasDesktop === undefined && props.readOnly !== true && exportOpen && <div className="native-artifact-host__export"><NativeArtifactExportPanel actorId={props.scope.actorId} source={exportSource} document={document} dirty={dirty} disabled={busy} /></div>}
     {props.onNativeEdit !== undefined && props.readOnly !== true && <form className="native-artifact-host__ai" onSubmit={event => { event.preventDefault(); void submitNativeEdit(); }}>
       <label>AI 编辑范围<select aria-label="AI 编辑范围" value={effectiveAiScope} disabled={busy || readOnly} onChange={event => setAiScope(event.target.value as NativeEditRequest["scope"])}><option value="document">整个文档</option>{document.kind === "poster" && <option value="page">当前页面</option>}<option value="selection" disabled={editorSelection.objectIds.length === 0}>当前选区 ({editorSelection.objectIds.length})</option></select></label>
       <input aria-label="AI 编辑要求" placeholder="描述要修改的内容" value={aiGoal} maxLength={10000} disabled={busy || readOnly} onChange={event => setAiGoal(event.target.value)} />

@@ -7,14 +7,18 @@ export interface HtmlAppEditFrame {
   send(message: Record<string, unknown>): void;
   preserveSource(source: HtmlAppSource): void;
 }
-export const HtmlAppEditingContext = createContext<{
+export interface HtmlAppEditingActions {
   prototypeId?: string;
-  content?: HtmlAppContentState;
   register(prototypeId: string, frame: HtmlAppEditFrame): () => void;
   receive(prototypeId: string, content: HtmlAppContentState): void;
   send(message: Record<string, unknown>): void;
   preserveSource(source: HtmlAppSource): void;
-} | undefined>(undefined);
+}
+export const HtmlAppEditingActionsContext = createContext<HtmlAppEditingActions | undefined>(undefined);
+export const HtmlAppEditingContentContext = createContext<HtmlAppContentState | undefined>(undefined);
+export const HtmlAppEditingContext = createContext<(HtmlAppEditingActions & {
+  content?: HtmlAppContentState;
+}) | undefined>(undefined);
 
 export function htmlAppSourceKey(source: Pick<HtmlAppSource, "entrypoint" | "files">): string {
   return JSON.stringify([source.entrypoint, source.files]);

@@ -27,6 +27,8 @@ const LOGIN_ATTEMPT_TTL_MS = 10 * 60 * 1_000;
 const JWT_CLOCK_TOLERANCE_SECONDS = 60;
 const DEFAULT_SESSION_CACHE_TTL_MS = 5_000;
 const DEFAULT_SESSION_CACHE_MAX_ENTRIES = 1_000;
+const DEFAULT_TOKEN_CACHE_TTL_MS = 30_000;
+const DEFAULT_TOKEN_CACHE_MAX_ENTRIES = 1_000;
 
 export interface PublicAuthConfig {
   googleEnabled: boolean;
@@ -66,6 +68,8 @@ export interface GoogleAuthServiceOptions {
   developmentActorId: string;
   sessionCacheTtlMs?: number;
   sessionCacheMaxEntries?: number;
+  tokenCacheTtlMs?: number;
+  tokenCacheMaxEntries?: number;
   fetchImpl?: typeof fetch;
   now?: () => Date;
   exchangeCode?: (input: {
@@ -335,6 +339,14 @@ export function createGoogleAuthService(options: GoogleAuthServiceOptions): Prod
     options.sessionCacheTtlMs ?? DEFAULT_SESSION_CACHE_TTL_MS,
     options.sessionCacheMaxEntries ?? DEFAULT_SESSION_CACHE_MAX_ENTRIES,
   );
+  const apiTokenCache = new BoundedSessionCache(
+    options.tokenCacheTtlMs ?? DEFAULT_TOKEN_CACHE_TTL_MS,
+    options.tokenCacheMaxEntries ?? DEFAULT_TOKEN_CACHE_MAX_ENTRIES,
+  );
+  const googleAccessTokenCache = new BoundedSessionCache(
+    options.tokenCacheTtlMs ?? DEFAULT_TOKEN_CACHE_TTL_MS,
+    options.tokenCacheMaxEntries ?? DEFAULT_TOKEN_CACHE_MAX_ENTRIES,
+  );
   const revocationEpochs = new Map<string, number>();
   let authMutationEpoch = 0;
   const verifier = new GoogleIdTokenVerifier(fetchImpl);
@@ -423,11 +435,20 @@ export function createGoogleAuthService(options: GoogleAuthServiceOptions): Prod
       const match = /^Bearer ([^\s]+)$/u.exec(authorizationHeader ?? "");
       const secret = match?.[1];
       if (secret === undefined || !isProjectApiTokenSecret(secret)) return undefined;
+      const tokenHash = hashProjectApiTokenSecret(secret);
+      const at = now();
+      const nowMs = at.getTime();
+      const cached = apiTokenCache.get(tokenHash, nowMs);
+      if (cached !== undefined) return cached;
       const principal = await options.apiTokens?.authenticateToken(
-        hashProjectApiTokenSecret(secret),
-        now().toISOString(),
+        tokenHash,
+        at.toISOString(),
       );
-      return principal === undefined ? undefined : {
+      if (principal === undefined) {
+        apiTokenCache.delete(tokenHash);
+        return undefined;
+      }
+      const identity: ProductRequestIdentity = {
         actorId: principal.actorId,
         email: principal.email,
         displayName: principal.displayName,
@@ -436,12 +457,19 @@ export function createGoogleAuthService(options: GoogleAuthServiceOptions): Prod
         apiTokenProjectId: principal.projectId,
         apiTokenScope: principal.scope,
       };
+      apiTokenCache.set(tokenHash, identity, principal.expiresAt, nowMs);
+      return identity;
     },
 
     async authenticateGoogleAccessToken(authorizationHeader) {
       const match = /^Bearer ([^\s]+)$/u.exec(authorizationHeader ?? "");
       const accessToken = match?.[1];
       if (accessToken === undefined || accessToken.length > 8_192 || isProjectApiTokenSecret(accessToken)) return undefined;
+      const tokenHash = hashToken(accessToken);
+      const at = now();
+      const nowMs = at.getTime();
+      const cached = googleAccessTokenCache.get(tokenHash, nowMs);
+      if (cached !== undefined) return cached;
       const response = await fetchImpl(GOOGLE_USERINFO_ENDPOINT, {
         headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
         signal: AbortSignal.timeout(10_000),
@@ -466,16 +494,17 @@ export function createGoogleAuthService(options: GoogleAuthServiceOptions): Prod
         googleSubject: subject,
         email,
         displayName: (rawName || email.slice(0, email.indexOf("@"))).slice(0, 160),
-        loginAt: now().toISOString(),
+        loginAt: at.toISOString(),
       });
-      authMutationEpoch += 1;
-      sessionCache.deleteByActorId(identity.actorId);
-      return {
+      const resolved: ProductRequestIdentity = {
         actorId: identity.actorId,
         email: identity.email,
         displayName: identity.displayName,
         authMethod: "google",
       };
+      const cacheExpiresAt = addMilliseconds(at, options.tokenCacheTtlMs ?? DEFAULT_TOKEN_CACHE_TTL_MS).toISOString();
+      googleAccessTokenCache.set(tokenHash, resolved, cacheExpiresAt, nowMs);
+      return resolved;
     },
 
     async beginGoogleLogin(returnTo) {

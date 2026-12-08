@@ -37,7 +37,7 @@ function baseUrl(raw: string, production: boolean): string {
   } catch {
     throw new Error("CanvasMcp config: CANVAS_BASE_URL must be an absolute HTTP or HTTPS URL");
   }
-  const localHttp = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "::1");
+  const localHttp = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]");
   if (
     (url.protocol !== "https:" && !localHttp)
     || (production && url.protocol !== "https:")
@@ -77,7 +77,7 @@ function origins(raw: string | undefined, production: boolean): ReadonlySet<stri
     } catch {
       throw new Error("CanvasMcp config: MCP_ALLOWED_ORIGINS must contain absolute HTTP or HTTPS origins");
     }
-    const localHttp = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "::1");
+    const localHttp = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]");
     if (
       (url.protocol !== "https:" && !localHttp)
       || (production && url.protocol !== "https:")

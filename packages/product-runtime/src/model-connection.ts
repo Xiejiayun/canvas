@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { lookup } from "node:dns/promises";
+import { createGenerationFetch } from "./generation-fetch.js";
 import { isPublicResearchAddress } from "./research-url-importer.js";
 
 export type ModelConnectionProtocol = "openai-responses" | "openai-chat-completions";
@@ -127,49 +128,58 @@ export function modelCredentialAad(input: {
 export async function probeModelConnection(
   connection: Pick<ModelConnectionDraft, "protocol" | "baseUrl" | "model" | "timeoutMs" | "apiKey">,
   fetchImpl: typeof fetch = fetch,
+  options: { requirePublicAddress?: boolean } = {},
 ): Promise<ModelConnectionProbeResult> {
   const authorizationHeaders: Record<string, string> = connection.apiKey === undefined
     ? {}
     : { authorization: `Bearer ${connection.apiKey}` };
   const signal = () => AbortSignal.timeout(Math.min(connection.timeoutMs, 30_000));
-  const modelResponse = await fetchImpl(`${connection.baseUrl}/models`, {
-    headers: authorizationHeaders,
-    redirect: "error",
-    signal: signal(),
-  });
-  if (!modelResponse.ok) throw new Error(`Model endpoint returned HTTP ${modelResponse.status}.`);
-  const payload = record(await modelResponse.json(), "Model list response");
-  const values = Array.isArray(payload["data"]) ? payload["data"] : [];
-  const models = [...new Set(values.flatMap((value) => {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return [];
-    const id = (value as Record<string, unknown>)["id"];
-    return typeof id === "string" && id.trim() !== "" ? [id.trim()] : [];
-  }))].slice(0, 200);
-  const model = connection.model || models[0];
-  if (model === undefined) throw new Error("Model endpoint returned no models. Enter a model ID before testing generation.");
-  const responsesProtocol = connection.protocol === "openai-responses";
-  const generationResponse = await fetchImpl(`${connection.baseUrl}/${responsesProtocol ? "responses" : "chat/completions"}`, {
-    method: "POST",
-    headers: { ...authorizationHeaders, "content-type": "application/json" },
-    body: JSON.stringify(responsesProtocol ? {
+  const transport = options.requirePublicAddress
+    ? createGenerationFetch(fetchImpl, { requirePublicAddress: true })
+    : undefined;
+  const doFetch = transport?.fetch ?? fetchImpl;
+  try {
+    const modelResponse = await doFetch(`${connection.baseUrl}/models`, {
+      headers: authorizationHeaders,
+      redirect: "error",
+      signal: signal(),
+    });
+    if (!modelResponse.ok) throw new Error(`Model endpoint returned HTTP ${modelResponse.status}.`);
+    const payload = record(await modelResponse.json(), "Model list response");
+    const values = Array.isArray(payload["data"]) ? payload["data"] : [];
+    const models = [...new Set(values.flatMap((value) => {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) return [];
+      const id = (value as Record<string, unknown>)["id"];
+      return typeof id === "string" && id.trim() !== "" ? [id.trim()] : [];
+    }))].slice(0, 200);
+    const model = connection.model || models[0];
+    if (model === undefined) throw new Error("Model endpoint returned no models. Enter a model ID before testing generation.");
+    const responsesProtocol = connection.protocol === "openai-responses";
+    const generationResponse = await doFetch(`${connection.baseUrl}/${responsesProtocol ? "responses" : "chat/completions"}`, {
+      method: "POST",
+      headers: { ...authorizationHeaders, "content-type": "application/json" },
+      body: JSON.stringify(responsesProtocol ? {
+        model,
+        input: "Reply with OK.",
+        max_output_tokens: 32,
+        store: false,
+      } : {
+        model,
+        messages: [{ role: "user", content: "Reply with OK." }],
+        max_tokens: 32,
+      }),
+      redirect: "error",
+      signal: signal(),
+    });
+    if (!generationResponse.ok) throw new Error(`Model generation endpoint returned HTTP ${generationResponse.status}.`);
+    return {
+      models,
       model,
-      input: "Reply with OK.",
-      max_output_tokens: 32,
-      store: false,
-    } : {
-      model,
-      messages: [{ role: "user", content: "Reply with OK." }],
-      max_tokens: 32,
-    }),
-    redirect: "error",
-    signal: signal(),
-  });
-  if (!generationResponse.ok) throw new Error(`Model generation endpoint returned HTTP ${generationResponse.status}.`);
-  return {
-    models,
-    model,
-    message: `Connected. Verified ${responsesProtocol ? "Responses API" : "Chat Completions"} generation with ${model}.`,
-  };
+      message: `Connected. Verified ${responsesProtocol ? "Responses API" : "Chat Completions"} generation with ${model}.`,
+    };
+  } finally {
+    await transport?.close();
+  }
 }
 
 export async function assertPublicModelEndpoint(

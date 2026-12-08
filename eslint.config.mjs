@@ -7,6 +7,7 @@ import tseslint from "typescript-eslint";
 export default tseslint.config(
   {
     ignores: [
+      ".worktrees/**",
       "**/dist/**", "**/node_modules/**", "**/release/**", "coverage/**", "output/**",
       // These generated catalogs are checked by their provenance/regeneration tests.
       "packages/product-runtime/src/html-design-assets-data.ts",

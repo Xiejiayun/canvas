@@ -23,6 +23,6 @@ export function NativeArtifactPreview({ prototype, port }: { prototype: NativePr
     if (prototype.artifactRevisionId === undefined) return Promise.reject(new Error("Preview requires an immutable revision."));
     return port.read(reference, { kind: "revision", artifactId: prototype.artifactId, revisionId: prototype.artifactRevisionId });
   };
-  if (prototype.artifactRevisionId === undefined) return <p role="alert">Preview requires a saved version.</p>;
-  return <Suspense fallback={<p>Loading saved version…</p>}>{prototype.kind === "poster" ? <PosterPreview content={prototype.document.content} revisionId={prototype.artifactRevisionId} placementId={prototype.id} resolveResource={resolveResource} width={Math.min(prototype.width, 1200)} /> : <ScenePreview content={prototype.document.content} revisionId={prototype.artifactRevisionId} placementId={prototype.id} resolveResource={resolveResource} />}</Suspense>;
+  if (prototype.artifactRevisionId === undefined) return <div className="native-artifact-preview-status native-artifact-preview-status--error" role="alert"><strong>Preview unavailable</strong><p>Preview requires a saved version.</p></div>;
+  return <Suspense fallback={<div className="native-artifact-preview-status" role="status"><p>Loading saved version…</p></div>}>{prototype.kind === "poster" ? <PosterPreview content={prototype.document.content} revisionId={prototype.artifactRevisionId} placementId={prototype.id} resolveResource={resolveResource} width={Math.min(prototype.width, 1200)} /> : <ScenePreview content={prototype.document.content} revisionId={prototype.artifactRevisionId} placementId={prototype.id} resolveResource={resolveResource} />}</Suspense>;
 }

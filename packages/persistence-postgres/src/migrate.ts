@@ -2343,7 +2343,45 @@ const MIGRATIONS: readonly Migration[] = [
          ON canvas_generation_run (tenant_id, project_id, board_id, status)`,
     ],
   },
+  {
+    version: 47,
+    name: "hot_path_indexes_and_duplicate_cleanup",
+    statements: [
+      `CREATE INDEX IF NOT EXISTS workflow_run_claim_idx
+         ON workflow_run (project_id, status, created_at, run_id)`,
+      `CREATE INDEX IF NOT EXISTS outbox_event_project_seq_idx
+         ON outbox_event (project_id, sequence)`,
+      `CREATE INDEX IF NOT EXISTS outbox_event_correlation_seq_idx
+         ON outbox_event (correlation_id, sequence)`,
+      `CREATE INDEX IF NOT EXISTS project_webhook_delivery_pending_idx
+         ON project_webhook_delivery (tenant_id, project_id, next_attempt_at)
+         WHERE status = 'pending'`,
+      `CREATE INDEX IF NOT EXISTS project_webhook_delivery_subscription_created_idx
+         ON project_webhook_delivery (tenant_id, project_id, subscription_id, created_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS workflow_schedule_project_due_idx
+         ON workflow_schedule (tenant_id, project_id, next_run_at, schedule_id)
+         WHERE status = 'active'`,
+      `CREATE INDEX IF NOT EXISTS candidate_apply_idempotency_transaction_idx
+         ON candidate_apply_idempotency (applied_transaction_id)
+         WHERE applied_transaction_id IS NOT NULL`,
+      `CREATE INDEX IF NOT EXISTS artifact_export_job_active_actor_idx
+         ON artifact_export_job (tenant_id, project_id, actor_id)
+         WHERE status IN ('queued', 'running')`,
+      `CREATE INDEX IF NOT EXISTS google_auth_session_tenant_expiry_idx
+         ON google_auth_session (tenant_id, expires_at)`,
+      `CREATE INDEX IF NOT EXISTS google_auth_login_attempt_tenant_expiry_idx
+         ON google_auth_login_attempt (tenant_id, expires_at)`,
+      `CREATE INDEX IF NOT EXISTS canvas_generation_run_activity_idx
+         ON canvas_generation_run (tenant_id, project_id, board_id, lease_expires_at, updated_at DESC)`,
+      `DROP INDEX IF EXISTS prototype_artifact_revision_review_source`,
+    ],
+  },
 ];
+
+const MAX_MIGRATION_VERSION = MIGRATIONS.reduce(
+  (max, migration) => (migration.version > max ? migration.version : max),
+  0,
+);
 
 function checksumOf(migration: Migration): string {
   const hash = createHash("sha256");
@@ -2368,6 +2406,8 @@ async function ensureLedger(tx: SqlExecutor): Promise<void> {
 
 export async function migratePostgresPersistence(client: SqlClient): Promise<void> {
   await client.transaction(async (tx) => {
+    await tx.query("SET LOCAL lock_timeout = '10s'");
+    await tx.query("SET LOCAL statement_timeout = '120s'");
     await tx.query("SELECT pg_advisory_xact_lock($1)", [4_812_665_001]);
     await ensureLedger(tx);
 
@@ -2375,11 +2415,27 @@ export async function migratePostgresPersistence(client: SqlClient): Promise<voi
       "SELECT version, name, checksum FROM schema_migrations ORDER BY version ASC",
     );
     const byVersion = new Map<number, { name: string; checksum: string }>();
+    let maxRecordedVersion = 0;
+    let maxRecordedName = "";
     for (const row of recorded.rows) {
-      byVersion.set(Number(row.version), {
-        name: String(row.name),
+      const version = Number(row.version);
+      const name = String(row.name);
+      byVersion.set(version, {
+        name,
         checksum: String(row.checksum),
       });
+      if (version > maxRecordedVersion) {
+        maxRecordedVersion = version;
+        maxRecordedName = name;
+      }
+    }
+
+    if (maxRecordedVersion > MAX_MIGRATION_VERSION) {
+      throw new PostgresMigrationError(
+        `database schema version ${maxRecordedVersion} (${maxRecordedName}) is newer than this binary supports (max supported version ${MAX_MIGRATION_VERSION}); refusing to boot older binary against newer schema`,
+        maxRecordedVersion,
+        maxRecordedName,
+      );
     }
 
     for (const migration of MIGRATIONS) {

@@ -9,7 +9,7 @@
 .resource-library-list > button > div { display: grid; flex: 1; min-width: 0; gap: 4px; }
 .resource-library-list strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .resource-library-list small, .resource-library-detail small, .resource-selected-placement small { color: #64748b; font-size: 11px; }
-.resource-kind { padding: 6px; border: 1px solid #dfe5ef; border-radius: 6px; font-size: 10px; text-transform: uppercase; }
+.resource-kind { padding: 6px; border: 1px solid #dfe5ef; border-radius: 6px; font-size: 11px; text-transform: uppercase; }
 .resource-library-list p { display: flex; gap: 8px; margin: 8px; color: #64748b; font-size: 12px; }
 .resource-library-detail { padding: 16px; min-height: 0; overflow: auto; }
 .resource-library-detail > header { display: grid; gap: 4px; margin-bottom: 12px; }
@@ -23,7 +23,7 @@
 .resource-library-actions > button:first-child { background: #2563eb; border-color: #2563eb; color: white; }
 .resource-pin-action { width: 100%; margin-top: 8px; }
 .resource-selected-placement { display: grid; gap: 7px; margin-top: auto; padding: 14px 16px; border-top: 1px solid #e8edf5; }
-.resource-selected-placement code { color: #64748b; font-size: 10px; overflow-wrap: anywhere; }
+.resource-selected-placement code { color: #64748b; font-size: 11px; overflow-wrap: anywhere; }
 .resource-selected-placement p { margin: 0; }
 .resource-selected-placement button { justify-self: start; }
 .resource-library button:disabled { opacity: .5; cursor: default; }

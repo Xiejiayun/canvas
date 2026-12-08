@@ -60,6 +60,10 @@ export function prepareCanvasDeployment(resource, options) {
   const expectedResourceId = `/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}/providers/Microsoft.App/containerApps/${containerApp}`;
   if (resource.id.toLowerCase() !== expectedResourceId.toLowerCase() || resource.name?.toLowerCase() !== containerApp.toLowerCase()) throw new Error("Existing Container App does not match the configured subscription, resource group and app.");
   requireValue(options.revisionSuffix, "revision suffix", /^[a-z0-9][a-z0-9-]{0,39}$/u);
+  const rollbackRevisionName = `${containerApp}--rollback-${options.revisionSuffix}`;
+  if (rollbackRevisionName.length > 63) {
+    throw new Error(`Rollback revision name exceeds Azure Container Apps' 63-character limit (${rollbackRevisionName.length} characters).`);
+  }
   const productVersion = requireValue(options.productVersion, "PRODUCT_VERSION", RELEASE_VERSION);
   requireValue(options.copilotClientId, "COPILOT_CLIENT_ID", /^[A-Za-z0-9_.-]{1,128}$/u);
   if (resource.properties?.configuration?.activeRevisionsMode !== "Single") throw new Error("Existing Canvas deployment requires Single revision mode.");

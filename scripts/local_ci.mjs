@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -89,16 +89,101 @@ export function sourceSnapshot(directory) {
   };
 }
 
+function executableOnPath(name, env = process.env, platform = process.platform) {
+  const pathValue = env.PATH ?? env.Path ?? env.path;
+  if (typeof pathValue !== "string" || pathValue.trim() === "") return null;
+  const directories = pathValue.split(platform === "win32" ? ";" : delimiter).map((entry) => entry.trim().replace(/^"|"$/gu, "")).filter(Boolean);
+  const extensions = platform === "win32"
+    ? (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").map((ext) => ext.trim().toLowerCase()).filter(Boolean)
+    : [""];
+  const hasExtension = platform === "win32" && /\.[a-z0-9]+$/iu.test(name);
+  for (const dir of directories) {
+    const candidates = hasExtension ? [join(dir, name)] : extensions.map((ext) => join(dir, `${name}${ext}`));
+    for (const candidate of candidates) {
+      try {
+        if (existsSync(candidate) && lstatSync(candidate).isFile()) return candidate;
+      } catch {
+        // Ignore inaccessible PATH entries.
+      }
+    }
+  }
+  return null;
+}
+
 export function pnpmInvocation(env = process.env, platform = process.platform) {
   const entry = env.npm_execpath;
   if (entry && /(?:^|[\\/])pnpm(?:\.c?js)?$/iu.test(entry) && existsSync(entry)) {
     return { file: process.execPath, prefix: [entry] };
   }
-  // Direct `node scripts/local_ci.mjs` also honors packageManager through
-  // Corepack. Never fall back to a globally installed, potentially newer pnpm.
+  // Prefer Corepack so packageManager is honored when Corepack is installed.
+  // When PATH is explicitly present without corepack (e.g. standalone pnpm
+  // installs on Windows/CI), fall back to pnpm on PATH; detectToolchain still
+  // strictly verifies the exact pinned pnpm version.
+  const hasPath = typeof (env.PATH ?? env.Path ?? env.path) === "string" && (env.PATH ?? env.Path ?? env.path).trim() !== "";
+  const useDirectPnpm = hasPath && !executableOnPath("corepack", env, platform) && Boolean(executableOnPath("pnpm", env, platform));
+  if (useDirectPnpm) {
+    return platform === "win32"
+      ? { file: env.ComSpec || "cmd.exe", prefix: ["/d", "/s", "/c", "pnpm"] }
+      : { file: "pnpm", prefix: [] };
+  }
   return platform === "win32"
     ? { file: env.ComSpec || "cmd.exe", prefix: ["/d", "/s", "/c", "corepack", "pnpm"] }
     : { file: "corepack", prefix: ["pnpm"] };
+}
+
+export function detectPythonVersion(root, env = process.env, platform = process.platform, run = spawnSync) {
+  const candidates = [];
+  const explicit = env.CANVAS_PYTHON?.trim() || env.PYTHON?.trim();
+  if (explicit) candidates.push({ file: explicit, args: ["--version"] });
+  if (platform === "win32") {
+    candidates.push(
+      { file: "python3", args: ["--version"] },
+      { file: "py", args: ["-3", "--version"] },
+      { file: "python", args: ["--version"] },
+    );
+    if (run === spawnSync) {
+      const pathValue = env.PATH ?? env.Path ?? "";
+      for (const rawDir of pathValue.split(";")) {
+        const dir = rawDir.trim().replace(/^"|"$/gu, "");
+        if (/[\\/]Azure[\\/]CLI2[\\/]wbin$/iu.test(dir)) {
+          const azurePython = resolve(dir, "..", "python.exe");
+          if (existsSync(azurePython)) candidates.push({ file: azurePython, args: ["--version"] });
+        }
+      }
+      for (const base of [env.ProgramFiles, env["ProgramFiles(x86)"]].filter(Boolean)) {
+        const azurePython = join(base, "Microsoft SDKs", "Azure", "CLI2", "python.exe");
+        if (existsSync(azurePython) && !candidates.some((entry) => entry.file === azurePython)) {
+          candidates.push({ file: azurePython, args: ["--version"] });
+        }
+      }
+    }
+  } else {
+    candidates.push(
+      { file: "python3", args: ["--version"] },
+      { file: "python", args: ["--version"] },
+    );
+  }
+  for (const candidate of candidates) {
+    const result = run(candidate.file, candidate.args, {
+      cwd: root,
+      env,
+      encoding: "utf8",
+      windowsHide: true,
+      maxBuffer: 1024 * 1024,
+    });
+    if (result.error) continue;
+    // Skip Windows App Execution Alias stubs (exit 9009) and non-zero exits.
+    if (result.status !== 0) continue;
+    const versionText = (result.stdout || result.stderr || "").trim();
+    const match = /^Python ([0-9]+)\.([0-9]+)\./u.exec(versionText);
+    if (!match) continue;
+    const major = Number(match[1]);
+    const minor = Number(match[2]);
+    if (major > 3 || (major === 3 && minor >= 11)) {
+      return versionText;
+    }
+  }
+  throw new Error("Local CI requires Python 3.11 or newer (tried python3, py -3, and python).");
 }
 
 export function detectToolchain(root, env = process.env) {
@@ -111,9 +196,7 @@ export function detectToolchain(root, env = process.env) {
   if (pnpm !== expected) throw new Error(`Local CI requires pnpm ${expected}; received ${pnpm}. Run through corepack pnpm ci:local.`);
   const nestedPnpm = commandOutput(invocation.file, [...invocation.prefix, "exec", "pnpm", "--version"], root, env);
   if (nestedPnpm !== expected) throw new Error(`Root scripts resolve pnpm ${nestedPnpm} instead of ${expected}. Put local Corepack shims first on PATH before running local CI.`);
-  const python = commandOutput("python", ["--version"], root, env);
-  const pythonVersion = /^Python ([0-9]+)\.([0-9]+)\./u.exec(python);
-  if (!pythonVersion || Number(pythonVersion[1]) < 3 || (pythonVersion[1] === "3" && Number(pythonVersion[2]) < 11)) throw new Error("Local CI requires Python 3.11 or newer as python.");
+  const python = detectPythonVersion(root, env);
   for (const { id, args } of LOCAL_CI_STAGES) {
     if (id !== "install" && typeof manifest.scripts?.[args[1]] !== "string") throw new Error(`Missing required root script: ${args[1]}`);
   }

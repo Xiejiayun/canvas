@@ -15,8 +15,31 @@ export function GenerationActivity({ prototype }: { prototype: ActivityPrototype
   const working = prototype.status === "generating";
   useEffect(() => {
     if (!working) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
+    let timer: number | undefined;
+    const start = () => {
+      if (timer !== undefined || (typeof document !== "undefined" && document.hidden)) return;
+      timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    };
+    const stop = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        stop();
+      } else {
+        setNow(Date.now());
+        start();
+      }
+    };
+    start();
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [working]);
   if (!working) return null;
 

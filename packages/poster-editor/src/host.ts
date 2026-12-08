@@ -1,4 +1,4 @@
-import type { PosterContent, ReadPosterResource, StorePosterResource } from '@societas/poster-core';
+import type { LocalAssetBytes, PosterContent, PosterDraftScene, ReadPosterResource, StorePosterResource } from '@societas/poster-core';
 
 export interface PosterDownload { bytes: ArrayBuffer; filename: string; contentType: string }
 /** Canvas-specific recovery envelope; it is deliberately not a UniDocs draft. */
@@ -30,6 +30,9 @@ export interface StoredDraft {
   bytes: ArrayBuffer;
   state: { dirty?: boolean; cleared?: boolean };
   editSequence?: number;
+  /** Optional direct projection inputs supplied by flushDraft() to avoid an immediate ZIP decode round-trip. */
+  scene?: PosterDraftScene;
+  resources?: LocalAssetBytes;
 }
 /** Internal session port. Authorization and atomic revision commits stay in Canvas. */
 export interface PosterEditorHost {

@@ -50,6 +50,7 @@ jobs:
       AZURE_CONTAINER_REGISTRY: ${{ vars.AZURE_CONTAINER_REGISTRY }}
       COPILOT_CLIENT_ID: ${{ vars.COPILOT_CLIENT_ID }}
       GOOGLE_ACCESS_RESTRICTED: ${{ vars.GOOGLE_ACCESS_RESTRICTED || 'false' }}
+      CANVAS_RELEASE_RECOVERY_POLICY: ${{ vars.CANVAS_RELEASE_RECOVERY_POLICY || 'manual-data-recovery' }}
     defaults:
       run:
         shell: bash
@@ -188,9 +189,19 @@ jobs:
           [[ "$ready" == true ]] || { echo "Canvas revision did not become ready in time." >&2; exit 1; }
           node scripts/canvas_deployment.mjs verify "$RUNNER_TEMP/canvas-release.json"
 
+      - name: Record manual recovery requirement after deployment failure
+        if: ${{ failure() && env.CANVAS_RELEASE_RECOVERY_POLICY != 'template-rollback' && steps.release.outcome == 'success' && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure') }}
+        run: |
+          {
+            echo "## Manual recovery required"
+            echo
+            echo "CANVAS_RELEASE_RECOVERY_POLICY is set to '${CANVAS_RELEASE_RECOVERY_POLICY}' (default: manual-data-recovery)."
+            echo "Candidate processes may have applied forward-only PostgreSQL migrations; inspect rollout and database state before any template rollback or data restore."
+          } >>"$GITHUB_STEP_SUMMARY"
+
       - name: Drain generation before rollback
         id: rollback-drain
-        if: ${{ failure() && steps.release.outcome == 'success' && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure') }}
+        if: ${{ failure() && env.CANVAS_RELEASE_RECOVERY_POLICY == 'template-rollback' && steps.release.outcome == 'success' && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure') }}
         timeout-minutes: 12
         env:
           BOOTSTRAP_GENERATION_DRAIN: ${{ github.event_name == 'workflow_dispatch' && inputs.bootstrap_generation_drain }}
@@ -202,7 +213,7 @@ jobs:
 
       - name: Confirm the generation lease before rollback
         id: rollback-confirm
-        if: ${{ failure() && steps.rollback-drain.outcome == 'success' }}
+        if: ${{ failure() && env.CANVAS_RELEASE_RECOVERY_POLICY == 'template-rollback' && steps.rollback-drain.outcome == 'success' }}
         timeout-minutes: 2
         run: |
           set -euo pipefail
@@ -210,7 +221,7 @@ jobs:
 
       - name: Restore previous template on deployment failure
         id: rollback
-        if: ${{ failure() && steps.rollback-confirm.outcome == 'success' }}
+        if: ${{ failure() && env.CANVAS_RELEASE_RECOVERY_POLICY == 'template-rollback' && steps.rollback-confirm.outcome == 'success' }}
         timeout-minutes: 2
         run: |
           set -euo pipefail
@@ -218,7 +229,7 @@ jobs:
           az rest --subscription "$AZURE_SUBSCRIPTION_ID" --method patch --url "https://management.azure.com${resource_id}?api-version=2024-03-01" --body "@$RUNNER_TEMP/canvas-rollback.json" --output none
 
       - name: Verify rollback readiness
-        if: ${{ failure() && steps.rollback.outcome == 'success' }}
+        if: ${{ failure() && env.CANVAS_RELEASE_RECOVERY_POLICY == 'template-rollback' && steps.rollback.outcome == 'success' }}
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -232,7 +243,7 @@ jobs:
           exit 1
 
       - name: Resume generation if the drained instance is still running
-        if: ${{ always() && steps.current.outputs.deploy == 'true' && steps.generation-drain.outcome != 'skipped' && steps.generation-drain.outcome != '' }}
+        if: ${{ always() && steps.current.outputs.deploy == 'true' && steps.generation-drain.outcome != 'skipped' && steps.generation-drain.outcome != '' && !(failure() && env.CANVAS_RELEASE_RECOVERY_POLICY != 'template-rollback' && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure')) }}
         timeout-minutes: 2
         run: |
           set -euo pipefail

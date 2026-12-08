@@ -1,8 +1,9 @@
 import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
 import { AlertCircle, LoaderCircle, RotateCcw } from "lucide-react";
+import { subscribeFrameChannel } from "./frame-message-bus";
 import { htmlAppFrameState, type HtmlAppFrameState } from "./html-app-frame-state";
-import { HtmlAppEditingContext, htmlAppSourceKey } from "./html-app-editing";
+import { HtmlAppEditingActionsContext, htmlAppSourceKey } from "./html-app-editing";
 import "./html-app.css";
 
 export function HtmlAppFrame({ document, title, className = "", style, tabIndex, children, editPrototypeId, onEscape }: {
@@ -17,7 +18,7 @@ export function HtmlAppFrame({ document, title, className = "", style, tabIndex,
   onEscape?(): void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const editing = useContext(HtmlAppEditingContext);
+  const editing = useContext(HtmlAppEditingActionsContext);
   const [channel, setChannel] = useState(() => globalThis.crypto.randomUUID());
   const [received, setReceived] = useState<{ source: string; generation: number; state: HtmlAppFrameState }>();
   const forwardEscape = onEscape !== undefined;
@@ -40,14 +41,13 @@ export function HtmlAppFrame({ document, title, className = "", style, tabIndex,
     : received !== undefined && received.source === source && received.generation === generation ? received.state : { status: "loading" };
   useEffect(() => {
     if (source === undefined) return;
-    const receive = (event: MessageEvent) => {
-      if (onEscape !== undefined && frame.current?.contentWindow != null && event.source === frame.current.contentWindow && event.data?.type === "canvas-html-escape" && event.data.channel === channel) { onEscape(); return; }
+    const unsubscribe = subscribeFrameChannel(channel, (event) => {
+      if (onEscape !== undefined && frame.current?.contentWindow != null && event.source === frame.current.contentWindow && event.data?.type === "canvas-html-escape") { onEscape(); return; }
       const next = htmlAppFrameState(event, frame.current?.contentWindow ?? null, channel);
       if (next !== undefined) setReceived({ source, generation, state: next });
-    };
-    window.addEventListener("message", receive);
+    });
     frame.current?.contentWindow?.postMessage({ type: "canvas-html-request-state", channel }, "*");
-    return () => window.removeEventListener("message", receive);
+    return unsubscribe;
   }, [source, channel, generation, onEscape]);
   const register = editing?.register, receive = editing?.receive;
   const editEnabled = editPrototypeId !== undefined && editing?.prototypeId === editPrototypeId;
@@ -60,14 +60,13 @@ export function HtmlAppFrame({ document, title, className = "", style, tabIndex,
   }, [register, editPrototypeId, source, channel, generation]);
   useEffect(() => {
     if (editPrototypeId === undefined || source === undefined) return;
-    const receiveContent = (event: MessageEvent) => {
+    const unsubscribe = subscribeFrameChannel(channel, (event) => {
       const message = event.data;
-      if (event.source !== frame.current?.contentWindow || message?.type !== "canvas-html-content-state" || message.channel !== channel || typeof message.pagePath !== "string" || !Array.isArray(message.ids) || !message.ids.every((id: unknown) => typeof id === "string")) return;
+      if (event.source !== frame.current?.contentWindow || message?.type !== "canvas-html-content-state" || typeof message.pagePath !== "string" || !Array.isArray(message.ids) || !message.ids.every((id: unknown) => typeof id === "string")) return;
       receive?.(editPrototypeId, { pagePath: message.pagePath, ids: message.ids, ...(typeof message.selectedId === "string" ? { selectedId: message.selectedId } : {}) });
-    };
-    window.addEventListener("message", receiveContent);
+    });
     frame.current?.contentWindow?.postMessage({ type: "canvas-html-edit-mode", channel, enabled: editEnabled }, "*");
-    return () => window.removeEventListener("message", receiveContent);
+    return unsubscribe;
   }, [editPrototypeId, editEnabled, receive, source, channel, generation]);
   const retry = () => setChannel(globalThis.crypto.randomUUID());
   return <div className={`html-app-frame ${className}`.trim()} style={style} data-app-state={state.status} aria-busy={state.status === "loading"}>

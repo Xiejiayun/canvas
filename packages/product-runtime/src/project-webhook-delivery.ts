@@ -10,6 +10,7 @@ import type {
 } from "@societas/persistence-postgres";
 
 import type { RuntimeWorker } from "./runtime.js";
+import { logRuntimeLoopError, nextBackoffMs } from "./runtime-logging.js";
 import { deriveProjectWebhookSecret, signProjectWebhookPayload } from "./project-webhook.js";
 import { isPublicResearchAddress, type ResolvedPublicAddress } from "./research-url-importer.js";
 
@@ -190,9 +191,11 @@ export interface ProjectWebhookWorkerOptions {
   signingKey: Uint8Array;
   owner: string;
   pollMs: number;
+  maxBackoffMs?: number;
   leaseMs: number;
   now?: () => string;
   newId?: () => string;
+  onError?: (error: unknown, backoffMs: number) => void;
 }
 
 export class ProjectWebhookWorker implements RuntimeWorker {
@@ -203,9 +206,11 @@ export class ProjectWebhookWorker implements RuntimeWorker {
   readonly #signingKey: Uint8Array;
   readonly #owner: string;
   readonly #pollMs: number;
+  readonly #maxBackoffMs: number;
   readonly #leaseMs: number;
   readonly #now: () => string;
   readonly #newId: () => string;
+  readonly #onError: ((error: unknown, backoffMs: number) => void) | undefined;
   #stopRequested = false;
   #wake: (() => void) | undefined;
 
@@ -217,17 +222,42 @@ export class ProjectWebhookWorker implements RuntimeWorker {
     this.#signingKey = options.signingKey;
     this.#owner = options.owner;
     this.#pollMs = options.pollMs;
+    this.#maxBackoffMs = Math.max(options.pollMs, options.maxBackoffMs ?? 5_000);
     this.#leaseMs = options.leaseMs;
     this.#now = options.now ?? (() => new Date().toISOString());
     this.#newId = options.newId ?? randomUUID;
+    this.#onError = options.onError;
   }
 
   async run(): Promise<void> {
+    const baseDelayMs = Math.max(100, this.#pollMs);
+    let idleDelayMs = this.#pollMs;
+    let errorDelayMs = 100;
     while (!this.#stopRequested) {
-      await this.runOnce();
+      let waitMs: number;
+      try {
+        const attempted = await this.runOnce();
+        errorDelayMs = 100;
+        if (attempted > 0) {
+          idleDelayMs = this.#pollMs;
+          continue;
+        }
+        waitMs = idleDelayMs;
+        idleDelayMs = nextBackoffMs(idleDelayMs, baseDelayMs, this.#maxBackoffMs);
+      } catch (error) {
+        if (this.#stopRequested) break;
+        waitMs = Math.min(errorDelayMs, this.#maxBackoffMs);
+        errorDelayMs = nextBackoffMs(errorDelayMs, 100, this.#maxBackoffMs);
+        logRuntimeLoopError("project-webhook-worker", error, {
+          projectId: this.#projectId,
+          backoffMs: waitMs,
+        });
+        this.#onError?.(error, waitMs);
+      }
       if (this.#stopRequested) break;
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, this.#pollMs);
+        const timer = setTimeout(resolve, waitMs);
+        timer.unref?.();
         this.#wake = () => {
           clearTimeout(timer);
           resolve();

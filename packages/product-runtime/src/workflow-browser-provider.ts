@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { readCachedTokenFile } from "./token-file-cache.js";
 
 import {
   BROWSER_ACTION_TYPES,
@@ -268,18 +269,18 @@ export class HttpWorkflowBrowserRunner implements WorkflowBrowserRunner {
   readonly #tokenFile: string;
   readonly #timeoutMs: number;
   readonly #fetch: typeof fetch;
-  readonly #readToken: (path: string) => Promise<string>;
+  readonly #readToken: ((path: string) => Promise<string>) | undefined;
 
   constructor(options: HttpWorkflowBrowserRunnerOptions) {
     this.#baseUrl = options.baseUrl.replace(/\/$/u, "");
     this.#tokenFile = options.tokenFile;
     this.#timeoutMs = options.timeoutMs;
     this.#fetch = options.fetchImpl ?? fetch;
-    this.#readToken = options.readToken ?? ((path) => readFile(path, "utf8"));
+    this.#readToken = options.readToken;
   }
 
   async #request(path: string, init: RequestInit, signal?: AbortSignal): Promise<unknown> {
-    const token = (await this.#readToken(this.#tokenFile)).trim();
+    const token = await readCachedTokenFile(this.#tokenFile, this.#readToken);
     if (token.length < 24) throw new Error("Browser runner token file is empty or invalid");
     const response = await this.#fetch(`${this.#baseUrl}${path}`, {
       ...init,

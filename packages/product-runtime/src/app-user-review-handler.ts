@@ -15,7 +15,8 @@ export function createAppUserReviewHandler(store: Pick<PostgresAppUserReviewStor
     const request = raw as Record<string, unknown>;
     try {
       const url = new URL(request["path"] as string, "http://canvas.invalid");
-      if (url.pathname !== `/api/projects/${encodeURIComponent(actor.projectId)}/app-user-reviews`) return rejection(404, "resource_not_found", "Project was not found.");
+      const match = /^\/api\/projects\/([^/]+)\/app-user-reviews$/u.exec(url.pathname);
+      if (match === null || decodeURIComponent(match[1]!) !== actor.projectId) return rejection(404, "resource_not_found", "Project was not found.");
       let body;
       if (request["method"] === "GET") {
         if ([...url.searchParams.keys()].length !== 2 || url.searchParams.getAll("artifactId").length !== 1 || url.searchParams.getAll("revisionId").length !== 1) return rejection(400, "invalid_app_review_query", "Select one saved artifact and revision.");

@@ -2,6 +2,7 @@ import type { GoogleAuthStore, ProductRequestIdentity } from "./google-auth-stor
 import type { ProjectApiTokenAuthenticationPort } from "./project-api-token.js";
 import type { GitHubCopilotIntegration } from "./github-copilot-oauth.js";
 import type { GenerationInteractionBroker } from "./generation-interaction-broker.js";
+import { logRuntimeLoopError } from "./runtime-logging.js";
 
 export interface RuntimePool {
   close(): Promise<void>;
@@ -110,8 +111,8 @@ export class ProductRuntime<TPool extends RuntimePool> {
         apiTokenStore: lifecycle.apiTokenStore,
         isReady: () => this.isReady(),
       });
-      this.#relayRun = this.#observe(lifecycle.relay.run());
-      this.#workerRun = this.#observe(lifecycle.worker.run());
+      this.#relayRun = this.#observe("relay", lifecycle.relay.run());
+      this.#workerRun = this.#observe("worker", lifecycle.worker.run());
       await this.#http.listen();
       this.#state = "ready";
     } catch (error) {
@@ -144,10 +145,11 @@ export class ProductRuntime<TPool extends RuntimePool> {
     if (errors.length > 0) throw new AggregateError(errors, "ProductRuntime shutdown failed");
   }
 
-  async #observe(promise: Promise<void>): Promise<void> {
+  async #observe(component: "worker" | "relay", promise: Promise<void>): Promise<void> {
     try {
       await promise;
     } catch (error) {
+      logRuntimeLoopError(`product-runtime.${component}`, error);
       this.#backgroundError = error;
     }
   }

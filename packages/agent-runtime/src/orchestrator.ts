@@ -95,6 +95,13 @@ function clone<T>(value: T): T {
   return structuredClone(value);
 }
 
+const OUTPUT_VALIDATION_FAILURE_CODE = "output_validation_failed";
+
+function formatValidationFailure(error: unknown): string {
+  const detail = error instanceof Error ? error.message : String(error);
+  return `${OUTPUT_VALIDATION_FAILURE_CODE}: ${detail}`;
+}
+
 function emptyUsage(): AgentBudgetUsage {
   return { inputTokens: 0, outputTokens: 0, costMicros: 0, wallClockMs: 0 };
 }
@@ -355,6 +362,7 @@ export class AgentOrchestrator {
       const completed = clone(record.observation);
       const completedAt = this.#options.identity.now();
       let failedAny = false;
+      let validationFailure: unknown;
       results.forEach((result, index) => {
         const context = contexts[index]!;
         const observed = completed.nodeObservations.find((candidate) => candidate.nodeId === context.node.nodeId)!;
@@ -370,38 +378,133 @@ export class AgentOrchestrator {
           observed.updatedAt = completedAt;
           return;
         }
-        const output = result.value;
-        requiredString(output.message, "Agent executor result message");
-        observed.usage = addUsage(observed.usage, output.usage);
-        appendUnique(completed.sources, output.sources ?? [], (source) => source.sourceRef);
-        appendUnique(completed.intermediateArtifacts, output.intermediateArtifacts ?? [], (artifact) => artifact.artifactRef);
-        appendUnique(completed.findings, output.findings ?? [], (finding) => finding.findingId);
-        if (exceedsBudget(context.node, observed.usage)) {
-          failedAny = true;
-          observed.status = "failed";
-          observed.progress = { completed: 0, total: 1, unit: "task", message: "Node budget exceeded" };
+        const beforeNode = clone(observed);
+        const beforeSourcesLen = completed.sources.length;
+        const beforeArtifactsLen = completed.intermediateArtifacts.length;
+        const beforeHandoffsLen = completed.handoffs.length;
+        const beforeFindings = clone(completed.findings);
+        try {
+          const output = result.value;
+          if (output === null || typeof output !== "object") {
+            throw new Error("Agent executor result must be an object");
+          }
+          requiredString(output.message, "Agent executor result message");
+          if (output.usage === null || typeof output.usage !== "object") {
+            throw new Error("Agent executor usage must be an object");
+          }
+          observed.usage = addUsage(observed.usage, output.usage);
+          appendUnique(completed.sources, output.sources ?? [], (source) => source.sourceRef);
+          appendUnique(completed.intermediateArtifacts, output.intermediateArtifacts ?? [], (artifact) => artifact.artifactRef);
+          appendUnique(completed.findings, output.findings ?? [], (finding) => finding.findingId);
+          if (exceedsBudget(context.node, observed.usage)) {
+            failedAny = true;
+            observed.status = "failed";
+            observed.progress = { completed: 0, total: 1, unit: "task", message: "Node budget exceeded" };
+            observed.updatedAt = completedAt;
+            return;
+          }
+          observed.status = "succeeded";
+          observed.progress = { completed: 1, total: 1, unit: "task", message: output.message };
+          observed.outputRefs.push(...(output.outputRefs ?? []));
           observed.updatedAt = completedAt;
-          return;
-        }
-        observed.status = "succeeded";
-        observed.progress = { completed: 1, total: 1, unit: "task", message: output.message };
-        observed.outputRefs.push(...(output.outputRefs ?? []));
-        observed.updatedAt = completedAt;
-        appendUnique(completed.handoffs, output.handoffs ?? [], (handoff) => handoff.handoffId);
-        const resolved = new Set(output.resolvedFindingIds ?? []);
-        for (const finding of completed.findings) {
-          if (resolved.has(finding.findingId)) finding.status = "resolved";
-        }
-        if (resolved.size !== (output.resolvedFindingIds ?? []).length) throw new Error("resolvedFindingIds must be unique");
-        for (const findingId of resolved) {
-          if (!completed.findings.some((finding) => finding.findingId === findingId)) throw new Error(`Agent executor resolved unknown finding '${findingId}'`);
+          appendUnique(completed.handoffs, output.handoffs ?? [], (handoff) => handoff.handoffId);
+          const resolved = new Set(output.resolvedFindingIds ?? []);
+          for (const finding of completed.findings) {
+            if (resolved.has(finding.findingId)) finding.status = "resolved";
+          }
+          if (resolved.size !== (output.resolvedFindingIds ?? []).length) throw new Error("resolvedFindingIds must be unique");
+          for (const findingId of resolved) {
+            if (!completed.findings.some((finding) => finding.findingId === findingId)) throw new Error(`Agent executor resolved unknown finding '${findingId}'`);
+          }
+        } catch (error) {
+          // Roll back partial evidence mutations for the invalid node result so
+          // the failed observation passes contract validation cleanly.
+          Object.assign(observed, beforeNode);
+          completed.sources.length = beforeSourcesLen;
+          completed.intermediateArtifacts.length = beforeArtifactsLen;
+          completed.handoffs.length = beforeHandoffsLen;
+          completed.findings = beforeFindings;
+          failedAny = true;
+          validationFailure ??= error;
+          observed.status = "failed";
+          observed.progress = {
+            completed: 0,
+            total: 1,
+            unit: "task",
+            message: formatValidationFailure(error),
+          };
+          observed.updatedAt = completedAt;
         }
       });
+
+      if (validationFailure !== undefined) {
+        for (const node of completed.nodeObservations) {
+          if (node.status === "blocked" || node.status === "queued") {
+            node.status = "cancelled";
+            node.progress = {
+              completed: node.progress.completed,
+              total: node.progress.total,
+              unit: node.progress.unit,
+              message: `${OUTPUT_VALIDATION_FAILURE_CODE}: Cancelled due to upstream output validation error`,
+            };
+            node.updatedAt = completedAt;
+          }
+        }
+        completed.status = "failed";
+        completed.updatedAt = completedAt;
+        try {
+          validateAgentRunObservation(completed, record.run);
+          return await this.#save(record, completed);
+        } catch (persistError) {
+          return this.#persistBatchValidationFailure(record, contexts, completedAt, persistError);
+        }
+      }
+
       completed.status = failedAny ? "partial" : "running";
       completed.updatedAt = completedAt;
-      record = await this.#save(record, completed);
+      try {
+        validateAgentRunObservation(completed, record.run);
+        record = await this.#save(record, completed);
+      } catch (error) {
+        return this.#persistBatchValidationFailure(record, contexts, completedAt, error);
+      }
     }
     return record;
+  }
+
+  async #persistBatchValidationFailure(
+    record: AgentOrchestrationRecord,
+    contexts: readonly AgentNodeExecutionContext[],
+    failedAt: string,
+    error: unknown,
+  ): Promise<AgentOrchestrationRecord> {
+    const failed = clone(record.observation);
+    const activeNodeIds = new Set(contexts.map((context) => context.node.nodeId));
+    const message = formatValidationFailure(error);
+    for (const node of failed.nodeObservations) {
+      if (activeNodeIds.has(node.nodeId) || node.status === "running") {
+        node.status = "failed";
+        node.progress = {
+          completed: node.progress.completed,
+          total: node.progress.total,
+          unit: node.progress.unit,
+          message,
+        };
+        node.updatedAt = failedAt;
+      } else if (node.status === "blocked" || node.status === "queued") {
+        node.status = "cancelled";
+        node.progress = {
+          completed: node.progress.completed,
+          total: node.progress.total,
+          unit: node.progress.unit,
+          message: `${OUTPUT_VALIDATION_FAILURE_CODE}: Cancelled due to output validation error`,
+        };
+        node.updatedAt = failedAt;
+      }
+    }
+    failed.status = "failed";
+    failed.updatedAt = failedAt;
+    return this.#save(record, failed);
   }
 
   async #save(

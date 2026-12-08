@@ -1,7 +1,8 @@
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PassThrough } from "node:stream";
@@ -103,12 +104,12 @@ export interface ProductServerOptions {
 const DEFAULT_HTTP_BOUNDARY: ProductHttpBoundaryOptions = {
   production: false,
   trustProxyHops: 0,
-  headersTimeoutMs: 15_000,
+  headersTimeoutMs: 66_000,
   requestTimeoutMs: 330_000,
   handlerExecutionTimeoutMs: 300_000,
-  keepAliveTimeoutMs: 5_000,
+  keepAliveTimeoutMs: 65_000,
   maxHeadersCount: 64,
-  maxRequestsPerSocket: 100,
+  maxRequestsPerSocket: 1_000,
   rateLimit: {
     windowMs: 60_000,
     authMax: 30,
@@ -121,7 +122,10 @@ const DEFAULT_HTTP_BOUNDARY: ProductHttpBoundaryOptions = {
 const brotliCompressAsync = promisify(brotliCompressCallback);
 const gzipAsync = promisify(gzipCallback);
 const COMPRESSION_MIN_BYTES = 1_024;
+const BROTLI_MAX_PAYLOAD_BYTES = 256 * 1_024;
+const DYNAMIC_BROTLI_QUALITY = 3;
 const IMMUTABLE_STATIC_CACHE_CONTROL = "public, max-age=31536000, immutable";
+const PRIVATE_IMMUTABLE_API_CACHE_CONTROL = "private, max-age=31536000, immutable";
 const STATIC_REVALIDATE_CACHE_CONTROL = "no-cache";
 const STATIC_PRECOMPRESSED_EXTENSIONS = new Set([".br", ".gz"]);
 const DYNAMIC_COMPRESS_TYPES = new Set([
@@ -183,7 +187,10 @@ function appendVaryHeader(reply: FastifyReply, token: string): void {
   reply.header("vary", currentList.join(", "));
 }
 
-function negotiateCompressionEncoding(acceptEncodingHeader: string | string[] | undefined): "br" | "gzip" | undefined {
+function negotiateCompressionEncoding(
+  acceptEncodingHeader: string | string[] | undefined,
+  allowBrotli = true,
+): "br" | "gzip" | undefined {
   if (acceptEncodingHeader === undefined) return undefined;
   const raw = Array.isArray(acceptEncodingHeader) ? acceptEncodingHeader.join(",") : acceptEncodingHeader;
   if (raw.trim().length === 0) return undefined;
@@ -206,10 +213,40 @@ function negotiateCompressionEncoding(acceptEncodingHeader: string | string[] | 
     else if (encoding === "gzip" || encoding === "x-gzip") gzipQ = Math.max(gzipQ, q);
     else if (encoding === "*") wildcardQ = Math.max(wildcardQ, q);
   }
-  const effectiveBr = brQ >= 0 ? brQ : 0;
+  const effectiveBr = allowBrotli && brQ >= 0 ? brQ : 0;
   const effectiveGzip = gzipQ >= 0 ? gzipQ : (wildcardQ > 0 ? wildcardQ : 0);
   if (effectiveBr <= 0 && effectiveGzip <= 0) return undefined;
   return effectiveBr >= effectiveGzip && effectiveBr > 0 ? "br" : "gzip";
+}
+
+function weakenStrongEtag(etag: string): string {
+  const trimmed = etag.trim();
+  if (trimmed.length === 0 || trimmed.startsWith("W/") || trimmed.startsWith("w/")) return trimmed;
+  return `W/${trimmed}`;
+}
+
+function isContentAddressedImmutableApiAsset(request: FastifyRequest, pathname: string, reply: FastifyReply): boolean {
+  if ((request.method !== "GET" && request.method !== "HEAD") || reply.statusCode !== 200) return false;
+  if (/^\/api\/projects\/[^/]+\/image-assets\/[^/]+\/content$/u.test(pathname)) {
+    const rawHeaderHash = reply.getHeader("x-canvas-content-hash");
+    const existingCacheControl = reply.getHeader("cache-control");
+    return (typeof rawHeaderHash === "string" && rawHeaderHash.length > 0)
+      || existingCacheControl === PRIVATE_IMMUTABLE_API_CACHE_CONTROL;
+  }
+  if (/^\/api(?:\/v1)?\/projects\/[^/]+\/artifact-resources\/[^/]+$/u.test(pathname)) {
+    const existingCacheControl = reply.getHeader("cache-control");
+    if (existingCacheControl === PRIVATE_IMMUTABLE_API_CACHE_CONTROL) return true;
+    const rawHeaderHash = reply.getHeader("x-canvas-content-hash");
+    const hasContentHashHeader = typeof rawHeaderHash === "string" && rawHeaderHash.length > 0;
+    const rawUrl = request.raw.url ?? request.url;
+    const queryIndex = rawUrl.indexOf("?");
+    if (queryIndex >= 0 && hasContentHashHeader) {
+      const params = new URLSearchParams(rawUrl.slice(queryIndex + 1));
+      if (params.has("artifactId") && params.has("revisionId")) return true;
+    }
+    return false;
+  }
+  return false;
 }
 
 function stripEtagWeakPrefixAndQuotes(value: string): string {
@@ -386,12 +423,12 @@ function normalizeHttpBoundary(value: ProductHttpBoundaryOptions | undefined): N
     production: options.production,
     ...(publicOrigin === undefined ? {} : { publicOrigin }),
     trustProxyHops,
-    headersTimeoutMs: boundedInteger(options.headersTimeoutMs, "httpBoundary.headersTimeoutMs", 1_000, 60_000),
+    headersTimeoutMs: boundedInteger(options.headersTimeoutMs, "httpBoundary.headersTimeoutMs", 1_000, 120_000),
     requestTimeoutMs: boundedInteger(options.requestTimeoutMs, "httpBoundary.requestTimeoutMs", 1_000, 600_000),
     handlerExecutionTimeoutMs: boundedInteger(options.handlerExecutionTimeoutMs, "httpBoundary.handlerExecutionTimeoutMs", 10, 600_000),
-    keepAliveTimeoutMs: boundedInteger(options.keepAliveTimeoutMs, "httpBoundary.keepAliveTimeoutMs", 1_000, 60_000),
+    keepAliveTimeoutMs: boundedInteger(options.keepAliveTimeoutMs, "httpBoundary.keepAliveTimeoutMs", 1_000, 120_000),
     maxHeadersCount: boundedInteger(options.maxHeadersCount, "httpBoundary.maxHeadersCount", 16, 256),
-    maxRequestsPerSocket: boundedInteger(options.maxRequestsPerSocket, "httpBoundary.maxRequestsPerSocket", 1, 1_000),
+    maxRequestsPerSocket: boundedInteger(options.maxRequestsPerSocket, "httpBoundary.maxRequestsPerSocket", 1, 10_000),
     rateLimit: {
       windowMs: boundedInteger(rateLimit.windowMs, "httpBoundary.rateLimit.windowMs", 1_000, 3_600_000),
       authMax: boundedInteger(rateLimit.authMax, "httpBoundary.rateLimit.authMax", 1, 10_000),
@@ -512,7 +549,7 @@ function rateLimitBucket(request: FastifyRequest): RateLimitBucket | undefined {
 }
 
 function registerHttpBoundary(app: FastifyInstance, boundary: NormalizedHttpBoundary): void {
-  const counters = new Map<string, number>();
+  const counters = new Map<string, { count: number; windowStart: number }>();
   const now = boundary.rateLimit.now ?? Date.now;
   let activeWindowStart = -1;
   let latestTime = 0;
@@ -535,18 +572,25 @@ function registerHttpBoundary(app: FastifyInstance, boundary: NormalizedHttpBoun
         activeWindowStart = windowStart;
       }
       const key = `${bucket}\0${request.ip}`;
-      const previousCount = counters.get(key);
-      if (previousCount === undefined) {
-        if (counters.size >= boundary.rateLimit.maxEntries) {
-          return reply
-            .header("cache-control", "no-store")
-            .header("retry-after", "1")
-            .code(503)
-            .send({ error: { code: "rate_limit_capacity_exceeded", message: "Request admission is temporarily unavailable." } });
+      const existing = counters.get(key);
+      const previousCount = existing !== undefined && existing.windowStart === windowStart ? existing.count : undefined;
+      if (existing !== undefined) {
+        // Refresh insertion order for LRU eviction.
+        counters.delete(key);
+      }
+      if (previousCount === undefined && counters.size >= boundary.rateLimit.maxEntries) {
+        for (const [entryKey, entry] of counters) {
+          if (entry.windowStart !== windowStart) counters.delete(entryKey);
+          if (counters.size < boundary.rateLimit.maxEntries) break;
+        }
+        while (counters.size >= boundary.rateLimit.maxEntries) {
+          const oldestKey = counters.keys().next().value;
+          if (oldestKey === undefined) break;
+          counters.delete(oldestKey);
         }
       }
       const nextCount = (previousCount ?? 0) + 1;
-      counters.set(key, nextCount);
+      counters.set(key, { count: nextCount, windowStart });
       if (nextCount > maximums[bucket]) {
         const retryAfterSeconds = Math.max(1, Math.ceil((windowStart + boundary.rateLimit.windowMs - at) / 1_000));
         return reply
@@ -588,7 +632,9 @@ function registerHttpBoundary(app: FastifyInstance, boundary: NormalizedHttpBoun
     const pathname = requestPath(request);
     if (pathname.startsWith("/api/")) {
       const existingCacheControl = reply.getHeader("cache-control");
-      if (existingCacheControl !== "private, no-store") {
+      if (isContentAddressedImmutableApiAsset(request, pathname, reply)) {
+        reply.header("cache-control", PRIVATE_IMMUTABLE_API_CACHE_CONTROL);
+      } else if (existingCacheControl !== "private, no-store") {
         reply.header("cache-control", "no-store");
       }
     }
@@ -625,7 +671,7 @@ function registerHttpBoundary(app: FastifyInstance, boundary: NormalizedHttpBoun
       }
     }
 
-    // Dynamic response compression using Node built-in zlib (br quality 4, gzip level 6).
+    // Dynamic response compression using Node built-in zlib (br quality 3 <=256 KiB, gzip level 6 fallback).
     // Precompressed static assets already carry Content-Encoding; streams (including NDJSON)
     // and binary media types are strictly bypassed.
     if (
@@ -654,7 +700,8 @@ function registerHttpBoundary(app: FastifyInstance, boundary: NormalizedHttpBoun
     }
 
     appendVaryHeader(reply, "Accept-Encoding");
-    const encoding = negotiateCompressionEncoding(request.headers["accept-encoding"]);
+    const allowBrotli = buffer.byteLength <= BROTLI_MAX_PAYLOAD_BYTES;
+    const encoding = negotiateCompressionEncoding(request.headers["accept-encoding"], allowBrotli);
     if (encoding === undefined) {
       return payload;
     }
@@ -662,7 +709,7 @@ function registerHttpBoundary(app: FastifyInstance, boundary: NormalizedHttpBoun
     const compressed = encoding === "br"
       ? await brotliCompressAsync(buffer, {
         params: {
-          [zlibConstants.BROTLI_PARAM_QUALITY]: 4,
+          [zlibConstants.BROTLI_PARAM_QUALITY]: DYNAMIC_BROTLI_QUALITY,
           [zlibConstants.BROTLI_PARAM_SIZE_HINT]: buffer.byteLength,
         },
       })
@@ -670,6 +717,11 @@ function registerHttpBoundary(app: FastifyInstance, boundary: NormalizedHttpBoun
 
     if (compressed.byteLength >= buffer.byteLength) {
       return payload;
+    }
+
+    const currentEtag = reply.getHeader("etag");
+    if (typeof currentEtag === "string" && currentEtag.length > 0) {
+      reply.header("etag", weakenStrongEtag(currentEtag));
     }
 
     reply.header("content-encoding", encoding);
@@ -852,7 +904,11 @@ async function callVersionedApiHandler(
   catch (error) { return artifactCapabilitiesFailure(error, reply); }
   const response = await handler(raw, identity);
   for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, value);
-  reply.header("x-canvas-api-version", "1").header("cache-control", "no-store");
+  reply.header("x-canvas-api-version", "1");
+  const cacheControl = reply.getHeader("cache-control");
+  if (cacheControl !== PRIVATE_IMMUTABLE_API_CACHE_CONTROL) {
+    reply.header("cache-control", "no-store");
+  }
   return reply.code(response.statusCode).send(response.body);
 }
 
@@ -1027,7 +1083,13 @@ function requestRecord(value: unknown, label: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean, fetchImpl: typeof fetch, htmlAppInspector?: HtmlAppInspector): void {
+function registerAnonymousModelRoutes(
+  app: FastifyInstance,
+  production: boolean,
+  fetchImpl: typeof fetch,
+  htmlAppInspector?: HtmlAppInspector,
+  auth?: ProductAuthService,
+): void {
   const connection = async (body: Record<string, unknown>, requireModel: boolean) => {
     const value = normalizeModelConnectionDraft(body["connection"], {
       requireModel,
@@ -1036,16 +1098,29 @@ function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean,
     if (production) await assertPublicModelEndpoint(value.baseUrl);
     return value;
   };
-  app.post("/api/local/model-connection/test", async (request, reply) => {
+  const productionAuthHook = production
+    ? {
+      onRequest: async (request: FastifyRequest, reply: FastifyReply) => {
+        if (auth === undefined) {
+          return reply
+            .header("cache-control", "no-store")
+            .code(403)
+            .send({ error: { code: "anonymous_model_route_disabled", message: "Anonymous local model routes are disabled in production." } });
+        }
+        return authenticateAccountOnRequest(auth)(request, reply);
+      },
+    }
+    : {};
+  app.post("/api/local/model-connection/test", productionAuthHook, async (request, reply) => {
     try {
       const value = await connection(requestRecord(request.body, "Model connection test"), false);
-      const result = await probeModelConnection(value, fetchImpl);
+      const result = await probeModelConnection(value, fetchImpl, { requirePublicAddress: production });
       return reply.code(200).send({ ok: true, models: result.models, message: result.message });
     } catch (error) {
       return reply.code(error instanceof TypeError ? 400 : 502).send({ error: { message: error instanceof Error ? error.message : "Model connection test failed." } });
     }
   });
-  app.post("/api/local/prototype-generation", { bodyLimit: GENERATION_REQUEST_BODY_LIMIT }, async (request, reply) => {
+  app.post("/api/local/prototype-generation", { ...productionAuthHook, bodyLimit: GENERATION_REQUEST_BODY_LIMIT }, async (request, reply) => {
     const controller = new AbortController();
     const gate = GENERATION_INTERACTIONS.get(app)!.gate;
     if (!gate.tryStart(controller)) return generationDeploymentInProgress(reply);
@@ -1071,6 +1146,7 @@ function registerAnonymousModelRoutes(app: FastifyInstance, production: boolean,
         ...(settings.apiKey === undefined ? {} : { apiKey: settings.apiKey }),
         providerId: "user-ephemeral-model",
         fetchImpl,
+        requirePublicAddress: production,
         ...(htmlAppInspector === undefined ? {} : { htmlAppInspector }),
       }), { kind: artifactKind, prototypeId: prototypeId.trim(), intent: intent.trim(), ...(purpose === undefined ? {} : { purpose }), ...(body["referenceImages"] === undefined ? {} : { referenceImages: parsePrototypeGenerationImages(body["referenceImages"]) }), now: new Date().toISOString(), signal: controller.signal, ...(artifactEdit === undefined ? {} : { artifactEdit }) });
       return reply.code(200).send(result);
@@ -1488,7 +1564,7 @@ export async function createProductServer(
   app.server.headersTimeout = httpBoundary.headersTimeoutMs;
   app.server.maxHeadersCount = httpBoundary.maxHeadersCount;
   registerHttpBoundary(app, httpBoundary);
-  registerAnonymousModelRoutes(app, httpBoundary.production, options.modelFetch ?? fetch, options.htmlAppInspector);
+  registerAnonymousModelRoutes(app, httpBoundary.production, options.modelFetch ?? fetch, options.htmlAppInspector, options.auth);
   registerGitHubCopilotRoutes(app, options.auth, options.githubCopilot);
 
   app.get("/health", async () => ({ status: "ok" as const }));
@@ -1517,19 +1593,20 @@ export async function createProductServer(
     }
 
     const precompressedOriginals = new Set<string>();
-    const collectPrecompressed = (dir: string) => {
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const collectPrecompressed = async (dir: string): Promise<void> => {
+      const entries = await readdir(dir, { withFileTypes: true });
+      await Promise.all(entries.map(async (entry) => {
         const fullPath = resolve(dir, entry.name);
         if (entry.isDirectory()) {
-          collectPrecompressed(fullPath);
+          await collectPrecompressed(fullPath);
         } else if (entry.name.endsWith(".br")) {
           precompressedOriginals.add(fullPath.slice(0, -3));
         } else if (entry.name.endsWith(".gz")) {
           precompressedOriginals.add(fullPath.slice(0, -3));
         }
-      }
+      }));
     };
-    collectPrecompressed(clientDirectory);
+    await collectPrecompressed(clientDirectory);
 
     await app.register(fastifyStatic, {
       root: clientDirectory,

@@ -112,48 +112,103 @@ export async function executeDurableGeneration(
   const controller = new AbortController();
   const executionSignal = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal]);
   let pending = Promise.resolve();
-  const enqueue = (work: () => Promise<void>) => {
-    pending = pending.then(work);
-    void pending.catch(error => controller.abort(error));
-    return pending;
+  let heartbeatInFlight: Promise<void> | undefined;
+  let heartbeatStopped = false;
+  const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
+    const task = pending.catch(() => undefined).then(work);
+    pending = task.then(() => undefined, () => undefined);
+    void task.catch(error => {
+      if (error instanceof GenerationRunError) controller.abort(error);
+    });
+    return task;
   };
-  const heartbeat = setInterval(() => { void store.renew(input, input.generationId, token).catch(error => controller.abort(error)); }, 10_000);
+  const stopHeartbeat = async () => {
+    if (!heartbeatStopped) {
+      heartbeatStopped = true;
+      clearInterval(heartbeat);
+    }
+    if (heartbeatInFlight !== undefined) {
+      await heartbeatInFlight.catch(() => undefined);
+    }
+  };
+  const heartbeat = setInterval(() => {
+    if (heartbeatStopped || heartbeatInFlight !== undefined) return;
+    const beat = store.renew(input, input.generationId, token)
+      .catch(error => controller.abort(error))
+      .finally(() => {
+        if (heartbeatInFlight === beat) heartbeatInFlight = undefined;
+      });
+    heartbeatInFlight = beat;
+  }, 10_000);
   heartbeat.unref();
   try {
     const response = await execute({
       run: claimed.run, signal: executionSignal,
       fence: { ...input, token },
-      async beforeCommit() { await pending; executionSignal.throwIfAborted(); },
+      async beforeCommit() {
+        await enqueue(async () => {
+          await stopHeartbeat();
+          executionSignal.throwIfAborted();
+        });
+      },
       onProgress(progress) {
         const saved = structuredClone(progress);
         void enqueue(async () => {
           await store.save(input, input.generationId, token, { progress: saved });
           claimed.run.progress = saved;
           try { onProgress?.(saved); } catch { /* An observer failure must not cancel durably saved work. */ }
-        });
+        }).catch(() => undefined);
       },
       onCheckpoint(checkpoint) {
         const saved = structuredClone(checkpoint);
-        return enqueue(async () => { await store.save(input, input.generationId, token, { checkpoint: saved }); claimed.run.checkpoint = saved; });
+        return enqueue(async () => {
+          try {
+            await store.save(input, input.generationId, token, { checkpoint: saved });
+            claimed.run.checkpoint = saved;
+          } catch (error) {
+            controller.abort(error);
+            throw error;
+          }
+        });
       },
-      saveProviderInput(providerInput) { return enqueue(() => store.save(input, input.generationId, token, { providerInput })); },
+      saveProviderInput(providerInput) {
+        return enqueue(async () => {
+          try {
+            await store.save(input, input.generationId, token, { providerInput });
+          } catch (error) {
+            controller.abort(error);
+            throw error;
+          }
+        });
+      },
       async commitDraft(draft) {
-        await pending;
-        executionSignal.throwIfAborted();
-        return store.commitDraft(input, input.generationId, token, draft);
+        return enqueue(async () => {
+          await stopHeartbeat();
+          executionSignal.throwIfAborted();
+          return store.commitDraft(input, input.generationId, token, draft);
+        });
       },
     });
-    await pending;
-    const failure = typeof response.body === "object" && response.body !== null && "rejection" in response.body
-      ? (response.body as { rejection: { code: string; message: string } }).rejection : undefined;
-    await store.finish(input, input.generationId, token, response.statusCode === 201 ? "completed" : executionSignal.aborted ? "interrupted" : "failed", failure);
+    await enqueue(async () => {
+      await stopHeartbeat();
+      const failure = typeof response.body === "object" && response.body !== null && "rejection" in response.body
+        ? (response.body as { rejection: { code: string; message: string } }).rejection : undefined;
+      await store.finish(input, input.generationId, token, response.statusCode === 201 ? "completed" : executionSignal.aborted ? "interrupted" : "failed", failure);
+    });
     return response;
   } catch (error) {
     const failure = error instanceof GenerationRunError ? { code: error.code, message: error.message }
       : { code: "generation_interrupted", message: "This task was interrupted. Its saved progress is available to resume." };
-    try { await store.finish(input, input.generationId, token, "interrupted", failure); } catch { /* A newer owner must retain its lease and state. */ }
+    try {
+      await enqueue(async () => {
+        await stopHeartbeat();
+        await store.finish(input, input.generationId, token, "interrupted", failure);
+      });
+    } catch { /* A newer owner must retain its lease and state. */ }
     return { statusCode: error instanceof GenerationRunError ? 409 : 503, body: { rejection: failure } };
-  } finally { clearInterval(heartbeat); }
+  } finally {
+    await stopHeartbeat();
+  }
 }
 
 export interface GenerationCommitFence extends GenerationRunScope { generationId: string; token: string }

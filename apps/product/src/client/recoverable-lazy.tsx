@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components -- this factory creates module-scoped loadable components */
-import { useEffect, useId, useRef, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ComponentType } from "react";
 import "./module-load.css";
 
 interface LoadOptions<Props> {
@@ -13,8 +13,9 @@ type Loaded<Props> = { default: ComponentType<Props> };
 type LoadState<Props> = { status: "loading" | "error" } | { status: "ready"; module: Loaded<Props> };
 
 /** Keep import failures inside the requested surface, leaving its parent's
- * session/draft state mounted. Browsers cache failed module requests for the
- * document's lifetime, so recovery needs a user-initiated page reload. */
+ * session/draft state mounted. Reopening stays in the failure notice without
+ * triggering unprompted reloads, while explicit Retry clears the failed latch
+ * so transient chunk errors can recover without reloading the page. */
 export function recoverableLazy<Props extends object>(load: () => Promise<Loaded<Props>>, options: LoadOptions<Props>): ComponentType<Props> {
   let loaded: Loaded<Props> | undefined;
   let failed = false;
@@ -24,6 +25,7 @@ export function recoverableLazy<Props extends object>(load: () => Promise<Loaded
     pending ??= Promise.resolve().then(load).then(module => {
       if (module.default === undefined) throw new Error("The requested Canvas module has no component export.");
       loaded = module;
+      failed = false;
       return module;
     }).catch((error: unknown) => {
       failed = true;
@@ -35,42 +37,70 @@ export function recoverableLazy<Props extends object>(load: () => Promise<Loaded
   };
   return function RecoverableModule(props: Props) {
     const [state, setState] = useState<LoadState<Props>>(() => loaded === undefined ? { status: failed ? "error" : "loading" } : { status: "ready", module: loaded });
+    const mounted = useRef(true);
     useEffect(() => {
-      if (failed) { setState({ status: "error" }); return; }
-      let active = true;
-      void loadModule().then(module => { if (active) setState({ status: "ready", module }); }, () => { if (active) setState({ status: "error" }); });
-      return () => { active = false; };
+      mounted.current = true;
+      return () => { mounted.current = false; };
     }, []);
+    const attemptLoad = useCallback((forceRetry: boolean) => {
+      if (forceRetry) {
+        failed = false;
+        pending = undefined;
+        setState({ status: "loading" });
+      } else if (failed) {
+        setState({ status: "error" });
+        return;
+      }
+      void loadModule().then(
+        (module) => { if (mounted.current) setState({ status: "ready", module }); },
+        () => { if (mounted.current) setState({ status: "error" }); },
+      );
+    }, []);
+    useEffect(() => {
+      if (loaded !== undefined) {
+        setState({ status: "ready", module: loaded });
+        return;
+      }
+      attemptLoad(false);
+    }, [attemptLoad]);
     if (state.status === "ready") {
       const Component = state.module.default;
       return <Component {...props} />;
     }
-    return <ModuleLoadNotice title={options.title} failed={state.status === "error"} modal={options.modal}
-      dismissLabel={options.dismissLabel} onDismiss={options.onDismiss === undefined ? undefined : () => options.onDismiss?.(props)} />;
+    return <ModuleLoadNotice
+      title={options.title}
+      failed={state.status === "error"}
+      modal={options.modal}
+      dismissLabel={options.dismissLabel}
+      onRetry={() => attemptLoad(true)}
+      onDismiss={options.onDismiss === undefined ? undefined : () => options.onDismiss?.(props)}
+    />;
   };
 }
 
-function ModuleLoadNotice({ title, failed, modal, dismissLabel = "关闭", onDismiss }: {
+function ModuleLoadNotice({ title, failed, modal, dismissLabel = "关闭", onRetry, onDismiss }: {
   title: string;
   failed: boolean;
   modal?: boolean;
   dismissLabel?: string;
+  onRetry?(): void;
   onDismiss?(): void;
 }) {
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
-    if (modal && element && !element.open) element.showModal();
-    return () => element?.close();
+    if (modal && element && !element.open && typeof element.showModal === "function") element.showModal();
+    return () => { if (element?.open && typeof element.close === "function") element.close(); };
   }, [modal]);
   const content = <div className="module-load-notice">
     <div role={failed ? "alert" : "status"}>
       <h2 id={titleId}>{failed ? `${title}暂时无法加载` : `正在加载${title}…`}</h2>
-      {failed && <p>请检查网络连接，恢复后重新加载页面。当前会话仍保留在本页。</p>}
+      {failed && <p>请检查网络连接，可尝试重试加载或重新加载页面。当前会话仍保留在本页。</p>}
     </div>
     <div className="module-load-actions">
       {onDismiss && <button type="button" onClick={onDismiss}>{dismissLabel}</button>}
+      {failed && onRetry && <button type="button" onClick={onRetry}>重试加载</button>}
       {failed && <button type="button" className="module-load-primary" onClick={() => window.location.reload()}>重新加载页面</button>}
     </div>
     {failed && <p className="module-load-footnote">重新加载会刷新整个页面，尚未保存的修改可能丢失。{onDismiss ? `可先${dismissLabel}，保留当前内容。` : "请确认重要内容已保存后再刷新。"}</p>}

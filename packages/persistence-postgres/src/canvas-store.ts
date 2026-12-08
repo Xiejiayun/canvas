@@ -120,11 +120,25 @@ export class PostgresCanvasStore {
          WHERE tenant_id = $1 AND project_id = $2 AND deleted_at IS NULL
        ),
        latest_snapshot AS (
-         SELECT DISTINCT ON (s.board_id) s.board_id, s.document, s.created_at
-         FROM board_snapshot s
-         JOIN active_canvas ac ON ac.canvas_id = s.board_id
+         SELECT s.board_id, s.document, s.created_at
+         FROM active_canvas ac
+         JOIN board_head bh ON bh.board_id = ac.canvas_id
+         JOIN board_snapshot s
+           ON s.board_id = bh.board_id
+          AND s.board_sequence = bh.current_sequence
          WHERE s.document->>'projectId' = $2
-         ORDER BY s.board_id, s.board_sequence DESC
+         UNION ALL
+         SELECT fallback.board_id, fallback.document, fallback.created_at
+         FROM (
+           SELECT DISTINCT ON (s.board_id) s.board_id, s.document, s.created_at
+           FROM active_canvas ac
+           JOIN board_snapshot s ON s.board_id = ac.canvas_id
+           WHERE NOT EXISTS (
+             SELECT 1 FROM board_head bh WHERE bh.board_id = ac.canvas_id
+           )
+             AND s.document->>'projectId' = $2
+           ORDER BY s.board_id, s.board_sequence DESC
+         ) fallback
        ),
        element_stats AS (
          SELECT

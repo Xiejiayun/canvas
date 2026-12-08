@@ -185,10 +185,56 @@ export function sketchDependents(document: SceneDocument, ids: readonly string[]
   const direct = Object.entries(document.scene.nodes).filter(([, node]) => (node.kind === 'extrusion' || node.kind === 'revolve') && affected.has(node.sketchId)).map(([id]) => id);
   return [...new Set([...direct, ...booleanDependents(document, direct), ...componentDependents(document, direct)])].sort();
 }
+/**
+ * Per-document WeakMap memoization for `evaluateSceneGeometry`.
+ *
+ * Callers (especially tests) may mutate a document object in place between
+ * evaluations, so each entry stores a compact structural fingerprint of the
+ * geometry-relevant document fields and verifies it before returning a cached
+ * evaluation. When the document is immutable (all React / SceneSession renders
+ * across inspector panels + viewport), the fingerprint matches and skips full
+ * schema validation, constraint solving, extrusion/revolve, CSG, component
+ * expansion, and assembly solving.
+ */
+type EvaluableSceneDocument =
+  | PrototypeDocument | SketchDocument | RevolveDocument | ConstraintDocument
+  | BooleanDocument | ComponentDocument | AssemblyDocument | MechanismDocument | SpaceDocument;
+
+const sceneGeometryCache = new WeakMap<object, { fingerprint: string; evaluation: SceneGeometryEvaluation }>();
+
+function geometryFingerprint(document: EvaluableSceneDocument): string | null {
+  try {
+    return JSON.stringify(document, (_key, value: unknown) => {
+      if (typeof value === 'number') {
+        if (Number.isNaN(value)) return '__NaN__';
+        if (value === Infinity) return '__Inf__';
+        if (value === -Infinity) return '__-Inf__';
+      }
+      return value;
+    });
+  } catch {
+    return null;
+  }
+}
+
 /** Preserves the v2/v3 evaluator and budgets while adding bounded v4 consumers. */
 export function evaluateSceneGeometry(document: PrototypeDocument | SketchDocument | RevolveDocument | ConstraintDocument, booleanBudget?: BooleanBudget): SceneGeometryEvaluation<MeshGeometry>;
 export function evaluateSceneGeometry(document: PrototypeDocument | SketchDocument | RevolveDocument | ConstraintDocument | BooleanDocument | ComponentDocument | AssemblyDocument | MechanismDocument | SpaceDocument, booleanBudget?: BooleanBudget): SceneGeometryEvaluation;
 export function evaluateSceneGeometry(document: PrototypeDocument | SketchDocument | RevolveDocument | ConstraintDocument | BooleanDocument | ComponentDocument | AssemblyDocument | MechanismDocument | SpaceDocument, booleanBudget?: BooleanBudget): SceneGeometryEvaluation {
+  // Custom boolean budgets (e.g. mesh-export shared accounting) must run fresh so their counters are charged accurately.
+  if (booleanBudget === undefined && document && typeof document === 'object') {
+    const cached = sceneGeometryCache.get(document);
+    const fingerprint = geometryFingerprint(document);
+    if (cached && fingerprint !== null && cached.fingerprint === fingerprint) {
+      return cached.evaluation;
+    }
+    const evaluation = evaluateSceneGeometryInternal(document, undefined, false);
+    const postFingerprint = geometryFingerprint(document);
+    if (fingerprint !== null && postFingerprint === fingerprint) {
+      sceneGeometryCache.set(document, { fingerprint, evaluation });
+    }
+    return evaluation;
+  }
   return evaluateSceneGeometryInternal(document, booleanBudget, false);
 }
 function evaluateSceneGeometryInternal(document: PrototypeDocument | SketchDocument | RevolveDocument | ConstraintDocument | BooleanDocument | ComponentDocument | AssemblyDocument | MechanismDocument | SpaceDocument, booleanBudget: BooleanBudget | undefined, skipSchemaValidation: boolean): SceneGeometryEvaluation {

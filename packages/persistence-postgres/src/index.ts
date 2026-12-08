@@ -227,7 +227,7 @@ export {
   PostgresUndoLineageStore,
   recoverUndoLineageProjection,
 } from "./undo-lineage-adapter.js";
-export type { UndoLineageRecoveryResult } from "./undo-lineage-adapter.js";
+export type { RecoverUndoLineageOptions, UndoLineageRecoveryResult } from "./undo-lineage-adapter.js";
 export { BoardHistoryError, parseBoardHistoryMutation, PostgresBoardHistoryFacade } from "./board-history-facade.js";
 export type { BoardHistoryAction, BoardHistoryMutation, BoardHistoryMutationResult, BoardHistoryEntry, BoardHistoryPage } from "./board-history-facade.js";
 export {

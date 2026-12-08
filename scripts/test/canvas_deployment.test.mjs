@@ -178,6 +178,21 @@ test("rejects resources outside the configured subscription, group or app and to
 test("rejects mutable or foreign images and unexpected existing app layouts before creating an update", () => {
   assert.throws(() => prepareCanvasDeployment(existingCanvas(), { ...DEPLOYMENT_OPTIONS, productImage: "registry.azurecr.io/canvas-product:latest" }), /digest-pinned/u);
   assert.throws(() => prepareCanvasDeployment(existingCanvas(), { ...DEPLOYMENT_OPTIONS, productImage: DEPLOYMENT_OPTIONS.productImage.replace("registry", "other") }), /existing registry/u);
+  // Azure Container Apps caps revision names at 63 characters, including "<containerApp>--rollback-<revisionSuffix>".
+  const maxApp = "a".repeat(20);
+  const longSuffix = "r".repeat(33); // 20 + 2 + 9 + 33 = 64 > 63
+  const exactSuffix = "r".repeat(32); // 20 + 2 + 9 + 32 = 63
+  const sizedApp = existingCanvas();
+  sizedApp.id = sizedApp.id.replace(/\/canvas$/u, `/${maxApp}`);
+  sizedApp.name = maxApp;
+  assert.throws(
+    () => prepareCanvasDeployment(sizedApp, { ...DEPLOYMENT_OPTIONS, containerApp: maxApp, revisionSuffix: longSuffix }),
+    /63-character limit/u,
+  );
+  assert.equal(
+    prepareCanvasDeployment(sizedApp, { ...DEPLOYMENT_OPTIONS, containerApp: maxApp, revisionSuffix: exactSuffix }).rollback.properties.template.revisionSuffix,
+    `rollback-${exactSuffix}`,
+  );
   for (const modify of [
     (app) => { app.properties.configuration.activeRevisionsMode = "Multiple"; },
     (app) => { app.properties.template.containers[0].name = "unexpected"; },
@@ -322,7 +337,7 @@ test("drains interactive generation before writes and rollback and always releas
   assert.equal((workflow.match(/github\.event_name == 'workflow_dispatch' && inputs\.bootstrap_generation_drain/gu) ?? []).length, 2);
   const deploymentStep = workflow.slice(deploy, workflow.indexOf("      - name: Verify revision readiness"));
   assert.match(deploymentStep, /timeout-minutes: 2/u);
-  const verification = workflow.slice(workflow.indexOf("      - name: Verify revision readiness"), workflow.indexOf("      - name: Drain generation before rollback"));
+  const verification = workflow.slice(workflow.indexOf("      - name: Verify revision readiness"), workflow.indexOf("      - name: Record manual recovery requirement"));
   assert.match(verification, /timeout-minutes: 10/u);
   const rollbackApply = workflow.slice(workflow.indexOf("      - name: Restore previous template"), workflow.indexOf("      - name: Verify rollback readiness"));
   assert.match(rollbackApply, /timeout-minutes: 2/u);

@@ -28,8 +28,8 @@
     "./assets/*": "./assets/*"
   },
   "scripts": {
-    "typecheck": "node scripts/build.mjs && tsc --noEmit -p tsconfig.tests.json",
-    "test": "node scripts/build.mjs && vitest run",
+    "typecheck": "node scripts/ensure-dist.mjs && tsc --noEmit -p tsconfig.upstream.json && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tests.json",
+    "test": "node scripts/ensure-dist.mjs && vitest run",
     "build": "node scripts/build.mjs",
     "verify:source": "node scripts/verify-source.mjs"
   },

@@ -214,6 +214,7 @@ export function createImageAssetHandler(
               "cache-control": "private, no-store",
               "content-security-policy": "default-src 'none'; img-src data:; sandbox",
               "x-content-type-options": "nosniff",
+              "x-canvas-content-hash": content.record.revision.contentHash,
             },
           };
       }

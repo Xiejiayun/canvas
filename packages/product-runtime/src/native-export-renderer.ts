@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readCachedTokenFile } from "./token-file-cache.js";
 import { NATIVE_RENDER_MAX_BODY_BYTES, parseNativeRenderRequest, parseNativeRenderResponse, type NativeContentInspection } from "@societas/browser-protocol";
 import { NATIVE_EXPORT_MAX_OUTPUT_BYTES, type NativeExportJob, type NativeExportResult } from "@societas/editable-artifact-contracts";
 import { effectivePageSize, exportNativePoster, hydratePosterContent } from "@societas/poster-core";
@@ -70,7 +70,7 @@ export class HttpNativeExportRenderer implements NativeExportRenderer {
       resources: source.resources.map(({ resource, bytes }) => ({ reference: resource, base64: Buffer.from(bytes).toString("base64") })), maxOutputBytes: NATIVE_EXPORT_MAX_OUTPUT_BYTES, ...(inspectContent ? { inspectContent } : {}) });
     const body = JSON.stringify(request);
     if (Buffer.byteLength(body) > NATIVE_RENDER_MAX_BODY_BYTES) fail("Native renderer request exceeds its byte budget.");
-    const token = (await (this.options.readToken ?? ((path: string) => readFile(path, "utf8")))(this.options.tokenFile)).trim();
+    const token = await readCachedTokenFile(this.options.tokenFile, this.options.readToken);
     if (token.length < 24) throw new NativeExportRenderError("artifact_export_unavailable", "Native renderer credentials are unavailable.");
     const response = await (this.options.fetchImpl ?? fetch)(`${this.options.baseUrl.replace(/\/$/u, "")}/v1/native-renders`, {
       method: "POST", redirect: "error", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body,

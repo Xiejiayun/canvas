@@ -28,11 +28,16 @@ export function HtmlContentEditor({ prototype, html, readOnly, onChange, inline 
   const [selection, setSelection] = useState<string>();
   const [error, setError] = useState<string>();
   const frame = useRef<HTMLIFrameElement>(null);
-  const pages = html.files.filter((file) => /\.html?$/iu.test(file.path));
+  const pages = useMemo(() => html.files.filter((file) => /\.html?$/iu.test(file.path)), [html.files]);
   const currentPage = live?.content?.pagePath ?? pagePath;
-  const file = pages.find((file) => file.path === currentPage) ?? pages[0];
+  const file = useMemo(() => pages.find((item) => item.path === currentPage) ?? pages[0], [pages, currentPage]);
   const selectedId = inline ? live?.content?.selectedId : selection;
-  const targets = getHtmlContentTargets(file?.content ?? "", selectedId).filter(item => !inline || live?.content?.ids.includes(item.id));
+  const targets = useMemo(() => {
+    const content = file?.content ?? "";
+    const liveIds = live?.content?.ids;
+    const parsed = getHtmlContentTargets(content, selectedId);
+    return inline ? parsed.filter((item) => liveIds?.includes(item.id)) : parsed;
+  }, [file, inline, live?.content?.ids, selectedId]);
   const target = targets.find((item) => item.id === selectedId) ?? (inline ? undefined : targets[0]);
   const fontSize = target?.styles.fontSize ?? "";
   const editableFontSize = /^\d+(?:\.\d+)?px$/u.test(fontSize) && Number.parseFloat(fontSize) >= 1 && Number.parseFloat(fontSize) <= 512 ? fontSize.replace(/px$/u, "") : "";

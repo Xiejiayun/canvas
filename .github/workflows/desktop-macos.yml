@@ -38,6 +38,11 @@ jobs:
             exit 1
           fi
       - run: pnpm install --frozen-lockfile
+      - name: Restore Playwright Chromium cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/browser-runner/package.json') }}-chromium
       - name: Install Playwright Chromium for repository tests
         run: pnpm --filter @societas/browser-runner exec playwright install chromium
       - name: Verify source belongs to main

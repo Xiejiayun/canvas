@@ -71,42 +71,71 @@ export interface UndoLineageRecoveryResult {
   lastProjectedSequence: number;
 }
 
+const DEFAULT_RECOVERY_BATCH_SIZE = 500;
+
+export interface RecoverUndoLineageOptions {
+  batchSize?: number;
+}
+
 /**
- * Rebuilds the durable undo-lineage projection from the full outbox history
- * after the persisted checkpoint, then advances the checkpoint — all inside a
- * single transaction so a crash before commit rolls back both the projection
- * writes and the checkpoint advance.
+ * Rebuilds the durable undo-lineage projection from outbox history after the
+ * persisted checkpoint in bounded transactional batches, advancing the
+ * checkpoint atomically with each batch so crashes roll back the in-flight
+ * batch without holding a single unbounded transaction across the entire table.
  */
 export async function recoverUndoLineageProjection(
   client: SqlClient,
+  options: RecoverUndoLineageOptions = {},
 ): Promise<UndoLineageRecoveryResult> {
-  return client.transaction(async (tx) => {
-    const checkpoint = await lockCheckpoint(tx);
-    const bound = bindSqlClientToTransaction(tx);
-    const store = new PostgresUndoLineageStore(bound);
-    const events = await listOutboxEventsAfter(tx, checkpoint);
-    const { projectedEventIds } = await projectUndoLineageFromOutbox(events, { store });
-    const maxSequence = events.reduce(
-      (max, event) => (event.sequence > max ? event.sequence : max),
-      checkpoint,
-    );
-    if (maxSequence > checkpoint) {
-      await saveCheckpoint(tx, maxSequence);
-    }
-    return { projectedEventIds, lastProjectedSequence: maxSequence };
-  });
+  const batchSize = options.batchSize ?? DEFAULT_RECOVERY_BATCH_SIZE;
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1) {
+    throw new RangeError("batchSize must be a positive safe integer");
+  }
+  const allProjectedEventIds: ID[] = [];
+  let lastProjectedSequence = -1;
+
+  while (true) {
+    const batch = await client.transaction(async (tx) => {
+      const checkpoint = await lockCheckpoint(tx);
+      const bound = bindSqlClientToTransaction(tx);
+      const store = new PostgresUndoLineageStore(bound);
+      const events = await listOutboxEventsAfter(tx, checkpoint, batchSize);
+      if (events.length === 0) {
+        return { projectedEventIds: [] as ID[], lastProjectedSequence: checkpoint, hasMore: false };
+      }
+      const { projectedEventIds } = await projectUndoLineageFromOutbox(events, { store });
+      const maxSequence = events.reduce(
+        (max, event) => (event.sequence > max ? event.sequence : max),
+        checkpoint,
+      );
+      if (maxSequence > checkpoint) {
+        await saveCheckpoint(tx, maxSequence);
+      }
+      return {
+        projectedEventIds,
+        lastProjectedSequence: maxSequence,
+        hasMore: events.length === batchSize,
+      };
+    });
+    allProjectedEventIds.push(...batch.projectedEventIds);
+    lastProjectedSequence = batch.lastProjectedSequence;
+    if (!batch.hasMore) break;
+  }
+
+  return { projectedEventIds: allProjectedEventIds, lastProjectedSequence };
 }
 
 const OUTBOX_HISTORY_COLUMNS =
   "event_id, sequence, event_type, tenant_id, project_id, board_id, actor_id, " +
   "correlation_id, causation_id, payload, created_at, published_at";
 
-async function listOutboxEventsAfter(tx: SqlExecutor, afterSequence: number) {
+async function listOutboxEventsAfter(tx: SqlExecutor, afterSequence: number, limit: number) {
   const result = await tx.query(
     `SELECT ${OUTBOX_HISTORY_COLUMNS} FROM outbox_event
      WHERE sequence > $1
-     ORDER BY sequence ASC, event_id ASC`,
-    [afterSequence],
+     ORDER BY sequence ASC, event_id ASC
+     LIMIT $2`,
+    [afterSequence, limit],
   );
   return result.rows.map((row) => rowToOutbox(row as never));
 }

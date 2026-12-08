@@ -311,6 +311,14 @@ function runQuery(db: FakeDb, rawText: string, params: readonly unknown[] = []):
     db.outboxSequence += 1;
     return { rows: [{ last_sequence: db.outboxSequence }], rowCount: 1 };
   }
+  if (text.startsWith("SELECT event_id, published_at FROM outbox_event WHERE event_id = ANY($1::text[])")) {
+    const ids = new Set(p[0] as string[]);
+    const rows = db.outbox
+      .filter((r) => ids.has(r.event_id))
+      .sort((a, b) => (a.event_id < b.event_id ? -1 : a.event_id > b.event_id ? 1 : 0))
+      .map((r) => ({ event_id: r.event_id, published_at: r.published_at }));
+    return { rows, rowCount: rows.length };
+  }
   if (text.startsWith("SELECT published_at FROM outbox_event WHERE event_id")) {
     const row = db.outbox.find((r) => r.event_id === p[0]);
     return row === undefined
@@ -322,7 +330,7 @@ function runQuery(db: FakeDb, rawText: string, params: readonly unknown[] = []):
     return { rows, rowCount: rows.length };
   }
   if (text.includes("FROM outbox_event WHERE published_at IS NULL AND sequence")) {
-    const rows = db.outbox
+    let rows = db.outbox
       .filter((r) => r.published_at === null && r.sequence > (p[0] as number))
       .sort((a, b) =>
         a.sequence !== b.sequence
@@ -331,6 +339,24 @@ function runQuery(db: FakeDb, rawText: string, params: readonly unknown[] = []):
             ? -1
             : 1,
       );
+    if (text.includes("LIMIT $2")) {
+      rows = rows.slice(0, p[1] as number);
+    }
+    return { rows, rowCount: rows.length };
+  }
+  if (text.includes("FROM outbox_event WHERE sequence > $1")) {
+    let rows = db.outbox
+      .filter((r) => r.sequence > (p[0] as number))
+      .sort((a, b) =>
+        a.sequence !== b.sequence
+          ? a.sequence - b.sequence
+          : a.event_id < b.event_id
+            ? -1
+            : 1,
+      );
+    if (text.includes("LIMIT $2")) {
+      rows = rows.slice(0, p[1] as number);
+    }
     return { rows, rowCount: rows.length };
   }
   if (text.startsWith("INSERT INTO outbox_event")) {
@@ -344,10 +370,32 @@ function runQuery(db: FakeDb, rawText: string, params: readonly unknown[] = []):
     });
     return { rows: [{ event_id }], rowCount: 1 };
   }
+  if (text.startsWith("UPDATE outbox_event SET published_at = $2 WHERE event_id = ANY($1::text[])")) {
+    const ids = new Set(p[0] as string[]);
+    let updated = 0;
+    for (const row of db.outbox) {
+      if (ids.has(row.event_id)) {
+        row.published_at = p[1] as string;
+        updated += 1;
+      }
+    }
+    return { rows: [], rowCount: updated };
+  }
   if (text.startsWith("UPDATE outbox_event SET published_at")) {
     const row = db.outbox.find((r) => r.event_id === p[0]);
     if (row !== undefined) row.published_at = p[1] as string;
     return { rows: [], rowCount: row === undefined ? 0 : 1 };
+  }
+  if (text.startsWith("SELECT COALESCE( (SELECT s.document->>'projectId' FROM board_head bh")) {
+    const boardId = p[0] as string;
+    const headSeq = db.head.get(boardId);
+    const snap = headSeq !== undefined
+      ? db.snapshots.find((s) => s.board_id === boardId && s.board_sequence === headSeq)
+      : db.snapshots
+          .filter((s) => s.board_id === boardId)
+          .sort((a, b) => b.board_sequence - a.board_sequence)[0];
+    const projectId = snap ? (snap.document as { projectId?: string }).projectId ?? null : null;
+    return { rows: [{ project_id: projectId }], rowCount: 1 };
   }
 
   throw new Error(`FakeDb: unhandled query: ${text}`);
@@ -813,4 +861,37 @@ test("exact commit replay fails operationally when board head is corrupt", async
     assert.ok(error instanceof PostgresCodecError);
     return true;
   });
+});
+
+test("outbox list limits, batch markOutboxEventsPublished, and resolveBoardProjectId work deterministically", async () => {
+  const { adapter } = makeAdapter();
+  await adapter.saveBoardSnapshot(snapshot(0));
+  await adapter.commitBoardTransaction(bundle(1));
+  await adapter.commitBoardTransaction(bundle(2));
+  await adapter.commitBoardTransaction(bundle(3));
+
+  assert.equal(await adapter.resolveBoardProjectId("board-1"), "project-1");
+  assert.equal(await adapter.resolveBoardProjectId("missing-board"), undefined);
+
+  const firstTwo = await adapter.listPendingOutboxEvents(-1, 2);
+  assert.deepEqual(firstTwo.map((e) => e.eventId), ["event-board-1-1", "event-board-1-2"]);
+
+  const afterOneLimitOne = await adapter.listOutboxEventsAfter(1, 1);
+  assert.deepEqual(afterOneLimitOne.map((e) => e.eventId), ["event-board-1-2"]);
+
+  await adapter.markOutboxEventsPublished(["event-board-1-1", "event-board-1-2"], ACCEPTED_AT);
+  // Idempotent replay with same timestamp succeeds
+  await adapter.markOutboxEventsPublished(["event-board-1-1", "event-board-1-2"], ACCEPTED_AT);
+  // Divergent timestamp conflicts
+  await expectRejected(
+    adapter.markOutboxEventsPublished(["event-board-1-1"], "2026-07-16T01:00:00.000Z"),
+    "conflicting_record",
+  );
+  // Missing event rejects
+  await expectRejected(
+    adapter.markOutboxEventsPublished(["event-board-1-3", "missing"], ACCEPTED_AT),
+    "record_not_found",
+  );
+  const remaining = await adapter.listPendingOutboxEvents();
+  assert.deepEqual(remaining.map((e) => e.eventId), ["event-board-1-3"]);
 });

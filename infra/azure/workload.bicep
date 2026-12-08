@@ -154,6 +154,19 @@ param browserRunnerTokenSecretName string = 'browser-runner-token'
 @description('Key Vault secret containing the Aerial provider credential when enabled.')
 param aerialApiKeySecretName string = 'aerial-api-key'
 
+@description('Optional GitHub Copilot OAuth client id. When non-empty, enables Copilot OAuth env/secret wiring.')
+@maxLength(128)
+param copilotClientId string = ''
+
+@description('Key Vault secret containing the GitHub Copilot OAuth client secret when copilotClientId is non-empty.')
+param copilotClientSecretName string = 'github-copilot-client-secret'
+
+@description('Optional Azure Container Apps Dynamic Sessions pool management endpoint for Copilot shell tools.')
+param copilotSessionPoolEndpoint string = ''
+
+@description('Optional user-assigned managed identity client id used to acquire session pool tokens.')
+param copilotManagedIdentityClientId string = ''
+
 var normalizedPrefix = toLower(resourcePrefix)
 var normalizedEnvironment = toLower(environmentName)
 var keyVaultName = take('${normalizedPrefix}-kv-${normalizedEnvironment}', 24)
@@ -284,6 +297,10 @@ module workload './modules/workload.bicep' = {
     modelConnectionEncryptionKeySecretName: modelConnectionEncryptionKeySecretName
     browserRunnerTokenSecretName: browserRunnerTokenSecretName
     aerialApiKeySecretName: aerialApiKeySecretName
+    copilotClientId: trim(copilotClientId)
+    copilotClientSecretName: copilotClientSecretName
+    copilotSessionPoolEndpoint: trim(copilotSessionPoolEndpoint)
+    copilotManagedIdentityClientId: trim(copilotManagedIdentityClientId)
   }
 }
 

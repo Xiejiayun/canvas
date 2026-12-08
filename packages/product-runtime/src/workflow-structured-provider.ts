@@ -1,3 +1,4 @@
+import { createGenerationFetch } from "./generation-fetch.js";
 import type { ModelConnectionProtocol } from "./model-connection.js";
 import { parseWorkflowListItems, type WorkflowListProvider } from "./workflow-list-provider.js";
 import { parseWorkflowTableResult, workflowTableSchema, type WorkflowTableProvider } from "./workflow-table-provider.js";
@@ -66,6 +67,7 @@ export function createStructuredWorkflowProviders(model: StructuredWorkflowModel
 interface OpenAiWorkflowModelOptions {
   protocol: ModelConnectionProtocol; baseUrl: string; model: string; timeoutMs: number; apiKey?: string;
   fetchImpl?: typeof fetch;
+  requirePublicAddress?: boolean;
   assertCurrent(): Promise<void>;
 }
 
@@ -119,17 +121,26 @@ export class OpenAiWorkflowModel implements StructuredWorkflowModel {
     signal.throwIfAborted();
     const responses = this.options.protocol === "openai-responses";
     const format = { name: request.schemaName, strict: true, schema: request.schema };
-    const response = await (this.options.fetchImpl ?? fetch)(`${this.options.baseUrl.replace(/\/$/u, "")}/${responses ? "responses" : "chat/completions"}`, {
-      method: "POST", redirect: "error", signal,
-      headers: { "content-type": "application/json", ...(this.options.apiKey === undefined ? {} : { authorization: `Bearer ${this.options.apiKey}` }) },
-      body: JSON.stringify(responses ? {
-        model: this.options.model, instructions: request.instructions, input: request.input,
-        text: { format: { type: "json_schema", ...format } }, max_output_tokens: request.maxOutputTokens, store: false,
-      } : {
-        model: this.options.model, messages: [{ role: "system", content: request.instructions }, { role: "user", content: request.input }],
-        response_format: { type: "json_schema", json_schema: format }, max_completion_tokens: request.maxOutputTokens, store: false,
-      }),
-    });
+    const transport = this.options.requirePublicAddress
+      ? createGenerationFetch(this.options.fetchImpl ?? fetch, { requirePublicAddress: true })
+      : undefined;
+    const doFetch = transport?.fetch ?? this.options.fetchImpl ?? fetch;
+    let response: Response;
+    try {
+      response = await doFetch(`${this.options.baseUrl.replace(/\/$/u, "")}/${responses ? "responses" : "chat/completions"}`, {
+        method: "POST", redirect: "error", signal,
+        headers: { "content-type": "application/json", ...(this.options.apiKey === undefined ? {} : { authorization: `Bearer ${this.options.apiKey}` }) },
+        body: JSON.stringify(responses ? {
+          model: this.options.model, instructions: request.instructions, input: request.input,
+          text: { format: { type: "json_schema", ...format } }, max_output_tokens: request.maxOutputTokens, store: false,
+        } : {
+          model: this.options.model, messages: [{ role: "system", content: request.instructions }, { role: "user", content: request.input }],
+          response_format: { type: "json_schema", json_schema: format }, max_completion_tokens: request.maxOutputTokens, store: false,
+        }),
+      });
+    } finally {
+      await transport?.close();
+    }
     if (!response.ok) throw new Error(`Account workflow model failed with HTTP ${response.status}.`);
     const text = structuredText(await boundedResponse(response), responses);
     let payload: unknown;

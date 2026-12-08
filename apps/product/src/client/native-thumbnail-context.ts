@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import type { NativePrototype } from "./model";
-import { EMPTY_NATIVE_THUMBNAIL, NativeThumbnailQueue } from "./native-thumbnail-cache";
+import { EMPTY_NATIVE_THUMBNAIL, NativeThumbnailQueue, type NativeThumbnailStore } from "./native-thumbnail-cache";
 
 export const ThumbnailContext = createContext<NativeThumbnailQueue | undefined>(undefined);
+export const SharedThumbnailStoreContext = createContext<NativeThumbnailStore | undefined>(undefined);
 
 interface SharedVisibilityObserver {
   observer: IntersectionObserver;

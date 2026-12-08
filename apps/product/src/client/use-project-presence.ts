@@ -16,6 +16,64 @@ const UPDATE_DEBOUNCE_MS = 120;
 const HEARTBEAT_MS = 8_000;
 const AGENT_POLL_MS = 3_000;
 const RETRY_MS = 1_500;
+const MAX_RETRY_MS = 30_000;
+
+function waitWithSignal(delayMs: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      window.clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = window.setTimeout(finish, delayMs);
+    signal.addEventListener("abort", finish, { once: true });
+  });
+}
+
+function waitUntilVisible(signal: AbortSignal): Promise<void> {
+  if (signal.aborted || typeof document === "undefined" || !document.hidden) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const onVisibility = () => {
+      if (!document.hidden) finish();
+    };
+    signal.addEventListener("abort", finish, { once: true });
+    document.addEventListener("visibilitychange", onVisibility);
+  });
+}
+
+export function sameProjectPresenceMembers(left: ProjectMemberPresence[], right: ProjectMemberPresence[]): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (
+      a.actorId !== b.actorId
+      || a.displayName !== b.displayName
+      || a.role !== b.role
+      || a.activity !== b.activity
+      || a.cursor?.x !== b.cursor?.x
+      || a.cursor?.y !== b.cursor?.y
+      || a.viewport.x !== b.viewport.x
+      || a.viewport.y !== b.viewport.y
+      || a.viewport.zoom !== b.viewport.zoom
+      || a.selection.prototypeId !== b.selection.prototypeId
+      || a.selection.nodeIds.length !== b.selection.nodeIds.length
+    ) {
+      return false;
+    }
+    for (let nodeIndex = 0; nodeIndex < a.selection.nodeIds.length; nodeIndex += 1) {
+      if (a.selection.nodeIds[nodeIndex] !== b.selection.nodeIds[nodeIndex]) return false;
+    }
+  }
+  return true;
+}
 
 function newSessionId(): string {
   return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -143,7 +201,7 @@ export function useProjectPresence(input: {
     const onVisibility = () => {
       if (document.hidden) stop();
       else {
-        void postUpdate().catch(() => setStatus("retrying"));
+        // Activity transition already schedules a debounced postUpdate; avoid firing a duplicate burst.
         start();
       }
     };
@@ -157,31 +215,62 @@ export function useProjectPresence(input: {
 
   useEffect(() => {
     if (input.projectId === undefined || input.boardId === undefined) return;
+    const projectId = input.projectId;
+    const boardId = input.boardId;
     const activeSessionId = sessionId.current;
-    const controller = new AbortController();
+    const lifecycleController = new AbortController();
+    let requestController: AbortController | undefined;
     let stopped = false;
+    let failures = 0;
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && document.hidden) {
+        requestController?.abort();
+      }
+    };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
     const loop = async () => {
-      while (!stopped) {
+      while (!stopped && !lifecycleController.signal.aborted) {
+        if (typeof document !== "undefined" && document.hidden) {
+          await waitUntilVisible(lifecycleController.signal);
+          continue;
+        }
+        const attemptController = new AbortController();
+        requestController = attemptController;
+        const abortAttempt = () => attemptController.abort();
+        lifecycleController.signal.addEventListener("abort", abortAttempt, { once: true });
         try {
-          const response = await fetch(`/api/projects/${encodeURIComponent(input.projectId!)}/presence?boardId=${encodeURIComponent(input.boardId!)}&after=${revision.current}&waitMs=20000`, { signal: controller.signal });
+          const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/presence?boardId=${encodeURIComponent(boardId)}&after=${revision.current}&waitMs=20000`, { signal: attemptController.signal });
           const snapshot = parseProjectPresenceSnapshot(await json(response));
+          if (stopped || lifecycleController.signal.aborted) break;
+          failures = 0;
           revision.current = snapshot.revision;
-          setMembers(snapshot.members);
-          setSelfActorId(snapshot.selfActorId);
-          setStatus("live");
+          setMembers((current) => sameProjectPresenceMembers(current, snapshot.members) ? current : snapshot.members);
+          setSelfActorId((current) => current === snapshot.selfActorId ? current : snapshot.selfActorId);
+          setStatus((current) => current === "live" ? current : "live");
         } catch (error: unknown) {
-          if (stopped || (error instanceof DOMException && error.name === "AbortError")) break;
+          if (stopped || lifecycleController.signal.aborted) break;
+          if (error instanceof DOMException && error.name === "AbortError" && typeof document !== "undefined" && document.hidden) {
+            continue;
+          }
           setStatus("retrying");
-          await new Promise((resolve) => window.setTimeout(resolve, RETRY_MS));
+          const baseDelay = Math.min(RETRY_MS * 2 ** failures, MAX_RETRY_MS);
+          failures = Math.min(failures + 1, 6);
+          const jitteredDelay = Math.round(baseDelay * (0.85 + Math.random() * 0.3));
+          await waitWithSignal(jitteredDelay, lifecycleController.signal);
+        } finally {
+          lifecycleController.signal.removeEventListener("abort", abortAttempt);
+          if (requestController === attemptController) requestController = undefined;
         }
       }
     };
-    void postUpdate(controller.signal).then(loop, loop);
+    void postUpdate(lifecycleController.signal).then(loop, loop);
     return () => {
       stopped = true;
-      controller.abort();
+      requestController?.abort();
+      lifecycleController.abort();
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
       sequence.current += 1;
-      void fetch(withBoardScope(`/api/projects/${encodeURIComponent(input.projectId!)}/presence/sessions/${encodeURIComponent(activeSessionId)}/leave`, input.boardId), {
+      void fetch(withBoardScope(`/api/projects/${encodeURIComponent(projectId)}/presence/sessions/${encodeURIComponent(activeSessionId)}/leave`, boardId), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ sequence: sequence.current }),
@@ -192,37 +281,61 @@ export function useProjectPresence(input: {
 
   useEffect(() => {
     if (input.boardId === undefined) return;
+    const boardId = input.boardId;
     let stopped = false;
     let timer: number | undefined;
-    const refresh = async () => {
-      try {
-        const response = await fetch(`/api/boards/${encodeURIComponent(input.boardId!)}/presence/jobs`);
-        const jobs = parseAgentJobPresence(await json(response));
-        const activeJobs = jobs.filter((job) => job.status === "queued" || job.status === "running");
-        if (!stopped) setAgentJobs((current) => sameAgentJobs(current, activeJobs) ? current : activeJobs);
-      } catch {
-        if (!stopped) setStatus("retrying");
-      }
-    };
-    const start = () => {
-      if (timer !== undefined) return;
-      timer = window.setInterval(() => void refresh(), AGENT_POLL_MS);
+    let inFlight = false;
+    let failures = 0;
+    let activeController: AbortController | undefined;
+    const schedule = (delayMs: number) => {
+      if (stopped || (typeof document !== "undefined" && document.hidden)) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        void refresh();
+      }, delayMs);
     };
     const stop = () => {
-      if (timer === undefined) return;
-      window.clearInterval(timer);
-      timer = undefined;
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+      activeController?.abort();
+      activeController = undefined;
+    };
+    const refresh = async () => {
+      if (stopped || inFlight || (typeof document !== "undefined" && document.hidden)) return;
+      inFlight = true;
+      const controller = new AbortController();
+      activeController = controller;
+      try {
+        const response = await fetch(`/api/boards/${encodeURIComponent(boardId)}/presence/jobs`, { signal: controller.signal });
+        const jobs = parseAgentJobPresence(await json(response));
+        const activeJobs = jobs.filter((job) => job.status === "queued" || job.status === "running");
+        if (!stopped) {
+          failures = 0;
+          setAgentJobs((current) => sameAgentJobs(current, activeJobs) ? current : activeJobs);
+          schedule(AGENT_POLL_MS);
+        }
+      } catch (error: unknown) {
+        if (stopped || (error instanceof DOMException && error.name === "AbortError")) return;
+        setStatus("retrying");
+        const delay = Math.min(AGENT_POLL_MS * 2 ** failures, MAX_RETRY_MS);
+        failures = Math.min(failures + 1, 5);
+        schedule(delay);
+      } finally {
+        if (activeController === controller) activeController = undefined;
+        inFlight = false;
+      }
     };
     const onVisibility = () => {
       if (document.hidden) stop();
-      else {
+      else if (!inFlight && timer === undefined) {
         void refresh();
-        start();
       }
     };
     if (typeof document === "undefined" || !document.hidden) {
       void refresh();
-      start();
     }
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
     return () => {

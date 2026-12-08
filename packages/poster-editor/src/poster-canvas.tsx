@@ -9,7 +9,8 @@ import { acquirePageResources, pageResourceKey, applyElementNodeProps, makeEleme
 export interface CanvasResourceState { pageId: string; key: string; status: 'loading' | 'ready' | 'error'; version: number; textLayouts?: PageResourceLease['textLayouts'] }
 export interface CanvasProps {
   hitTest: React.RefObject<((point: ViewportPoint) => boolean) | null>;
-  camera: Camera; viewportSize: ViewportSize; drawing: { color: string; width: number } | null;
+  camera: Camera; cameraRef?: React.RefObject<Camera>; subscribeCamera?: (listener: (next: Camera) => void) => () => void;
+  viewportSize: ViewportSize; drawing: { color: string; width: number } | null;
   pageId: string; snap: boolean; grid: boolean; scene: PosterDraftScene; bytes: LocalAssetBytes;
   selected: string[]; markerIds: string[]; readonly: boolean;
   onDraw(points: number[]): void; onSelect(ids: string[]): void; onText(id: string): void; onImage(id: string): void;
@@ -36,6 +37,10 @@ class CanvasController {
   readonly properties = new Map<string, string>();
   entries = new Map<string, Entry>();
   p: CanvasProps;
+  liveCamera: Camera;
+  lastScene?: PosterDraftScene; lastBytes?: LocalAssetBytes; lastPageId = '';
+  lastSelected?: string[]; lastMarkerIds?: string[]; lastReadonly?: boolean; lastGrid?: boolean;
+  lastDrawingKey = '';
   lease?: PageResourceLease;
   leaseKey = ''; wanted = ''; requestedPage = ''; contentKey = ''; controlsKey = ''; gridKey = ''; markerKey = '';
   loading = false; error = ''; disposed = false; generation = 0;
@@ -47,6 +52,7 @@ class CanvasController {
   readonly accent: string;
   constructor(container: HTMLDivElement, p: CanvasProps, readonly report: (loading: boolean, error: string) => void) {
     this.p = p;
+    this.liveCamera = p.cameraRef?.current ?? p.camera;
     const theme = getComputedStyle(container);
     this.accent = theme.getPropertyValue('--ud-accent').trim();
     this.stage = new Konva.Stage({ container, width: p.viewportSize.width, height: p.viewportSize.height });
@@ -62,7 +68,23 @@ class CanvasController {
     p.hitTest.current = point => !!this.stage.getIntersection(point);
   }
   get editable() { return !this.p.readonly && !this.loading && !this.error && !!this.lease; }
-  pointer() { const point = this.stage.getPointerPosition(); return point ? screenToPage(this.p.camera, point) : null; }
+  pointer() { const point = this.stage.getPointerPosition(); return point ? screenToPage(this.liveCamera, point) : null; }
+  applyCamera(camera: Camera, viewportSize = this.p.viewportSize, draw = true): boolean {
+    this.liveCamera = camera;
+    const cameraChanged = this.stage.x() !== camera.x || this.stage.y() !== camera.y || this.stage.scaleX() !== camera.zoom || this.stage.width() !== viewportSize.width || this.stage.height() !== viewportSize.height;
+    if (!cameraChanged) return false;
+    if (this.stage.width() !== viewportSize.width || this.stage.height() !== viewportSize.height) this.stage.size(viewportSize);
+    this.stage.position({ x: camera.x, y: camera.y });
+    this.stage.scale({ x: camera.zoom, y: camera.zoom });
+    const container = this.stage.container();
+    container.style.left = `${-camera.x}px`;
+    container.style.top = `${-camera.y}px`;
+    this.marquee.strokeWidth(1 / camera.zoom);
+    for (const node of this.grid.getChildren()) (node as Konva.Line).strokeWidth(1 / camera.zoom);
+    this.transformer.forceUpdate();
+    if (draw) this.layer.batchDraw();
+    return true;
+  }
   setStatus(loading: boolean, error = '') {
     this.loading = loading; this.error = error;
     this.artwork.listening(this.editable); this.transformer.visible(this.editable && !this.p.drawing);
@@ -71,18 +93,30 @@ class CanvasController {
     this.p.onResourceState({ pageId: this.p.pageId, key: this.wanted, status: loading ? 'loading' : error ? 'error' : 'ready', version: this.lease?.readyVersion ?? 0, textLayouts: this.lease?.textLayouts });
   }
   update(p: CanvasProps, retry = false) {
-    const modeChanged = this.p.readonly !== p.readonly || JSON.stringify(this.p.drawing) !== JSON.stringify(p.drawing);
+    const drawingKey = p.drawing ? `${p.drawing.color}:${p.drawing.width}` : '';
+    const modeChanged = this.p.readonly !== p.readonly || this.lastDrawingKey !== drawingKey;
+    const sceneInputsUnchanged = !retry
+      && this.lastScene === p.scene
+      && this.lastBytes === p.bytes
+      && this.lastPageId === p.pageId
+      && this.lastSelected === p.selected
+      && this.lastMarkerIds === p.markerIds
+      && this.lastReadonly === p.readonly
+      && this.lastGrid === p.grid
+      && this.lastDrawingKey === drawingKey
+      && !!this.lease && !this.loading && !this.error;
     this.p = p;
     if (modeChanged) this.cancelGesture();
-    const cameraChanged = this.stage.x() !== p.camera.x || this.stage.y() !== p.camera.y || this.stage.scaleX() !== p.camera.zoom || this.stage.width() !== p.viewportSize.width || this.stage.height() !== p.viewportSize.height;
-    if (cameraChanged) {
-      if (this.stage.width() !== p.viewportSize.width || this.stage.height() !== p.viewportSize.height) this.stage.size(p.viewportSize);
-      this.stage.position({ x: p.camera.x, y: p.camera.y }); this.stage.scale({ x: p.camera.zoom, y: p.camera.zoom });
-      this.marquee.strokeWidth(1 / p.camera.zoom);
-      for (const node of this.grid.getChildren()) (node as Konva.Line).strokeWidth(1 / p.camera.zoom);
-      this.transformer.forceUpdate();
-    }
+    const effectiveCamera = p.cameraRef?.current ?? p.camera;
+    const cameraChanged = this.applyCamera(effectiveCamera, p.viewportSize, false);
     this.stage.container().style.cursor = p.drawing && this.editable ? 'crosshair' : '';
+    if (sceneInputsUnchanged) {
+      if (cameraChanged) this.layer.batchDraw();
+      return;
+    }
+    this.lastScene = p.scene; this.lastBytes = p.bytes; this.lastPageId = p.pageId;
+    this.lastSelected = p.selected; this.lastMarkerIds = p.markerIds; this.lastReadonly = p.readonly;
+    this.lastGrid = p.grid; this.lastDrawingKey = drawingKey;
     let key: string;
     try { key = pageResourceKey(p.scene, p.bytes, p.pageId); }
     catch (error) { this.abort?.abort(); this.generation++; this.wanted = ''; this.setStatus(false, String(error instanceof Error ? error.message : error)); this.artwork.hide(); this.layer.draw(); return; }
@@ -254,10 +288,10 @@ class CanvasController {
     if (!this.editable) return;
     const point = this.pointer(); if (!point) return;
     if (this.stroke) {
-      const [x, y] = this.clamped(point); if (this.points.length >= 4000 || Math.hypot(x - this.points[this.points.length - 2], y - this.points[this.points.length - 1]) < 2 / this.p.camera.zoom) return;
+      const [x, y] = this.clamped(point); if (this.points.length >= 4000 || Math.hypot(x - this.points[this.points.length - 2], y - this.points[this.points.length - 1]) < 2 / this.liveCamera.zoom) return;
       this.points.push(x, y); this.stroke.points(this.points); this.layer.batchDraw();
     } else if (this.selectionStart) {
-      this.selectionMoved = Math.hypot(point.x - this.selectionStart.x, point.y - this.selectionStart.y) > 4 / this.p.camera.zoom;
+      this.selectionMoved = Math.hypot(point.x - this.selectionStart.x, point.y - this.selectionStart.y) > 4 / this.liveCamera.zoom;
       this.marquee.setAttrs({ x: Math.min(point.x, this.selectionStart.x), y: Math.min(point.y, this.selectionStart.y), width: Math.abs(point.x - this.selectionStart.x), height: Math.abs(point.y - this.selectionStart.y), visible: this.selectionMoved }); this.layer.batchDraw();
     }
   }
@@ -298,7 +332,7 @@ class CanvasController {
     });
     node.on('dragmove', event => {
       event.cancelBubble = true; if (!this.editable || this.dragLeader !== id) return;
-      this.guides.destroyChildren(); const { scene, pageId, camera } = this.p, pageSize = effectivePageSize(scene, pageId);
+      this.guides.destroyChildren(); const { scene, pageId } = this.p, camera = this.liveCamera, pageSize = effectivePageSize(scene, pageId);
       if (this.p.snap && !event.evt.altKey) {
         const box = node.getClientRect({ relativeTo: this.layer, skipShadow: true, skipStroke: true });
         const xs = [0, pageSize.width / 2, pageSize.width], ys = [0, pageSize.height / 2, pageSize.height];
@@ -378,6 +412,11 @@ export function PosterCanvas(p: CanvasProps) {
     controller.current = value;
     return () => { controller.current = null; value.dispose(); };
   }, []);
+  useLayoutEffect(() => {
+    const unsubscribe = p.subscribeCamera?.(next => { controller.current?.applyCamera(next, latest.current.viewportSize, true); });
+    return () => unsubscribe?.();
+  }, [p.subscribeCamera]);
   useLayoutEffect(() => { controller.current?.update(p); });
-  return <><div ref={ref} className="poster-canvas" style={{ left: -p.camera.x, top: -p.camera.y, width: p.viewportSize.width, height: p.viewportSize.height }} aria-label="海报画布"/>{state.loading && <div role="status" className="canvas-loading">正在准备当前页资源…</div>}{state.error && <div role="alert" className="canvas-error">{state.error}<button onClick={() => { latest.current.onRetryResources?.(); controller.current?.update(latest.current, true); }}>重试加载</button></div>}</>;
+  const initialCamera = p.cameraRef?.current ?? p.camera;
+  return <><div ref={ref} className="poster-canvas" style={{ left: -initialCamera.x, top: -initialCamera.y, width: p.viewportSize.width, height: p.viewportSize.height }} aria-label="海报画布"/>{state.loading && <div role="status" className="canvas-loading">正在准备当前页资源…</div>}{state.error && <div role="alert" className="canvas-error">{state.error}<button onClick={() => { latest.current.onRetryResources?.(); controller.current?.update(latest.current, true); }}>重试加载</button></div>}</>;
 }

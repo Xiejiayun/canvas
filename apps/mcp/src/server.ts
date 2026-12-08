@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { CanvasApiError, CanvasClient, type CanvasClientOptions, CanvasProtocolError, CanvasTransportError } from "@societas/canvas-sdk";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 
@@ -7,9 +8,14 @@ import type { CanvasClientPort } from "./tools.js";
 
 const TOKEN_PATTERN = /^canvas_pat_[A-Za-z0-9_-]{43}$/u;
 const PROJECT_PATH = /^\/mcp\/projects\/([^/]+)$/u;
+const AUTH_PROBE_CACHE_TTL_MS = 30_000;
+const AUTH_PROBE_CACHE_MAX_ENTRIES = 1_000;
+const LIGHTWEIGHT_RPC_METHODS = new Set(["ping", "initialize", "tools/list", "notifications/initialized", "notifications/cancelled"]);
 
 export interface McpServerDependencies {
   createCanvasClient(options: CanvasClientOptions): CanvasClientPort;
+  isStopping?: () => boolean;
+  now?: () => number;
 }
 
 class PayloadTooLargeError extends Error {}
@@ -105,11 +111,78 @@ function authenticationFailure(response: ServerResponse, error: unknown): void {
   sendJson(response, 401, { error: "invalid_token" }, { "www-authenticate": 'Bearer realm="canvas-mcp", error="invalid_token"' });
 }
 
+function acceptsApplicationJson(header: string | undefined): boolean {
+  const accept = header === undefined || header.trim().length === 0 ? "application/json" : header;
+  return accept.split(",").some((part) => {
+    const segments = part.trim().split(";");
+    const mediaType = (segments[0] ?? "").trim().toLowerCase();
+    if (mediaType !== "application/json" && mediaType !== "*/*" && mediaType !== "application/*") {
+      return false;
+    }
+    for (let index = 1; index < segments.length; index += 1) {
+      const param = segments[index]!.trim().toLowerCase();
+      if (!param.startsWith("q=")) continue;
+      const q = Number(param.slice(2));
+      return Number.isFinite(q) && q > 0;
+    }
+    return true;
+  });
+}
+
+function isOnlyLightweightJsonRpc(body: unknown): boolean {
+  const messages = Array.isArray(body) ? body : [body];
+  if (messages.length === 0) return false;
+  return messages.every((entry) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return false;
+    const method = (entry as Record<string, unknown>)["method"];
+    return typeof method === "string" && LIGHTWEIGHT_RPC_METHODS.has(method);
+  });
+}
+
+function authProbeKey(token: string, projectId: string): string {
+  return `${createHash("sha256").update(token).digest("hex")}\0${projectId}`;
+}
+
 export function createMcpHttpServer(
   config: McpRuntimeConfig,
-  dependencies: McpServerDependencies = { createCanvasClient: (options) => new CanvasClient(options) },
+  dependencies: Partial<McpServerDependencies> = {},
 ): Server {
+  const createCanvasClient = dependencies.createCanvasClient ?? ((options: CanvasClientOptions) => new CanvasClient(options));
   let activeRequests = 0;
+  let serverStopping = false;
+  const now = dependencies.now ?? Date.now;
+  const verifiedAuthCache = new Map<string, number>();
+
+  const hasVerifiedAuth = (key: string, nowMs: number): boolean => {
+    const expiresAt = verifiedAuthCache.get(key);
+    if (expiresAt === undefined) return false;
+    if (expiresAt <= nowMs) {
+      verifiedAuthCache.delete(key);
+      return false;
+    }
+    // Refresh LRU order.
+    verifiedAuthCache.delete(key);
+    verifiedAuthCache.set(key, expiresAt);
+    return true;
+  };
+
+  const rememberVerifiedAuth = (key: string, nowMs: number): void => {
+    if (verifiedAuthCache.has(key)) {
+      verifiedAuthCache.delete(key);
+    } else if (verifiedAuthCache.size >= AUTH_PROBE_CACHE_MAX_ENTRIES) {
+      for (const [entryKey, expiresAt] of verifiedAuthCache) {
+        if (expiresAt <= nowMs) verifiedAuthCache.delete(entryKey);
+        if (verifiedAuthCache.size < AUTH_PROBE_CACHE_MAX_ENTRIES) break;
+      }
+      while (verifiedAuthCache.size >= AUTH_PROBE_CACHE_MAX_ENTRIES) {
+        const oldestKey = verifiedAuthCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        verifiedAuthCache.delete(oldestKey);
+      }
+    }
+    verifiedAuthCache.set(key, nowMs + AUTH_PROBE_CACHE_TTL_MS);
+  };
+
   const server = createServer(async (request, response) => {
     const host = requestHostname(request.headers.host);
     if (host === undefined || !config.allowedHosts.has(host)) {
@@ -128,8 +201,13 @@ export function createMcpHttpServer(
       sendJson(response, 400, { error: "invalid_url" });
       return;
     }
-    if (request.method === "GET" && (url.pathname === "/health" || url.pathname === "/ready") && url.search === "") {
-      sendJson(response, 200, { status: url.pathname === "/health" ? "ok" : "ready" });
+    if (request.method === "GET" && url.pathname === "/health" && url.search === "") {
+      sendJson(response, 200, { status: "ok" });
+      return;
+    }
+    if (request.method === "GET" && url.pathname === "/ready" && url.search === "") {
+      const stopping = serverStopping || dependencies.isStopping?.() === true;
+      sendJson(response, stopping ? 503 : 200, { status: stopping ? "not_ready" : "ready" });
       return;
     }
     const projectId = url.search === "" ? decodedProjectId(url.pathname) : undefined;
@@ -145,8 +223,7 @@ export function createMcpHttpServer(
       sendJson(response, 415, { error: "application_json_required" });
       return;
     }
-    const accept = request.headers.accept ?? "";
-    if (!accept.split(",").some((value) => value.trim().split(";", 1)[0] === "application/json" || value.trim().split(";", 1)[0] === "*/*")) {
+    if (!acceptsApplicationJson(request.headers.accept)) {
       sendJson(response, 406, { error: "application_json_not_accepted" });
       return;
     }
@@ -165,19 +242,19 @@ export function createMcpHttpServer(
       return;
     }
     activeRequests += 1;
+    const abortController = new AbortController();
+    const onDisconnect = () => {
+      if (!response.writableEnded) abortController.abort(new Error("MCP client disconnected."));
+    };
+    request.once("aborted", onDisconnect);
+    response.once("close", onDisconnect);
     try {
-      const client = dependencies.createCanvasClient({
+      const client = createCanvasClient({
         baseUrl: config.canvasBaseUrl,
         token,
         timeoutMs: config.canvasApiTimeoutMs,
         maxDownloadBytes: config.maxExportBytes,
       });
-      try {
-        await client.listGraphs(projectId);
-      } catch (error) {
-        authenticationFailure(response, error);
-        return;
-      }
       let body: unknown;
       try {
         body = await readJsonBody(request, config.requestBodyLimitBytes);
@@ -189,16 +266,38 @@ export function createMcpHttpServer(
         sendJson(response, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
         return;
       }
-      const result = await handleMcpPayload(body, { client, projectId });
+      if (abortController.signal.aborted) return;
+      const cacheKey = authProbeKey(token, projectId);
+      const nowMs = now();
+      const skipAuthProbe = isOnlyLightweightJsonRpc(body) && hasVerifiedAuth(cacheKey, nowMs);
+      if (!skipAuthProbe) {
+        try {
+          await client.listGraphs(projectId, { signal: abortController.signal });
+          rememberVerifiedAuth(cacheKey, nowMs);
+        } catch (error) {
+          verifiedAuthCache.delete(cacheKey);
+          if (abortController.signal.aborted || response.writableEnded) return;
+          authenticationFailure(response, error);
+          return;
+        }
+      }
+      if (abortController.signal.aborted) return;
+      const result = await handleMcpPayload(body, { client, projectId, signal: abortController.signal });
+      if (abortController.signal.aborted || response.writableEnded) return;
       const responseHeaders = { "mcp-protocol-version": requestedProtocolVersion ?? MCP_LATEST_PROTOCOL_VERSION };
       if (result.body === undefined) sendEmpty(response, result.statusCode, responseHeaders);
       else sendJson(response, result.statusCode, result.body, responseHeaders);
     } catch {
-      if (!response.headersSent) sendJson(response, 500, { jsonrpc: "2.0", id: null, error: { code: -32603, message: "Internal error" } });
-      else response.end();
+      if (!response.headersSent && !response.writableEnded) sendJson(response, 500, { jsonrpc: "2.0", id: null, error: { code: -32603, message: "Internal error" } });
+      else if (!response.writableEnded) response.end();
     } finally {
+      request.removeListener("aborted", onDisconnect);
+      response.removeListener("close", onDisconnect);
       activeRequests -= 1;
     }
+  });
+  server.once("close", () => {
+    serverStopping = true;
   });
   server.requestTimeout = Math.min(config.canvasApiTimeoutMs + 10_000, 310_000);
   server.headersTimeout = 10_000;

@@ -130,9 +130,9 @@ test("keeps the GitHub deployment workflow on the shared validator", () => {
     "OWNER_TAG: ${{ inputs.owner_tag }}",
     "PROVIDER_MODE: ${{ inputs.provider_mode }}",
     "RESOURCE_PREFIX: ${{ inputs.resource_prefix }}",
-    "AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}",
-    "AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}",
-    "AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}",
+    "AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}",
+    "AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}",
+    "AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}",
     "run: node scripts/validate_azure_inputs.mjs --require-oidc",
   ]) {
     assert.ok(validationStep.includes(binding), `missing workflow binding: ${binding}`);
@@ -140,6 +140,15 @@ test("keeps the GitHub deployment workflow on the shared validator", () => {
   assert.doesNotMatch(validationStep, /\[\[ "\$RESOURCE_PREFIX"/u);
   assert.ok(start < workflow.indexOf("      - name: Install dependencies"));
   assert.ok(start < workflow.indexOf("      - name: Log in to Azure with GitHub OIDC"));
+
+  // Pre-push verification & Trivy scanning must execute before pushing to ACR, and rollback must be opt-in.
+  const verifyPackagedIdx = workflow.indexOf("      - name: Verify packaged Product and Browser Runner images before push");
+  const trivyProductIdx = workflow.indexOf("      - name: Reject critical Product vulnerabilities before push");
+  const pushProductIdx = workflow.indexOf("      - name: Push verified Product image");
+  assert.ok(verifyPackagedIdx > 0 && trivyProductIdx > verifyPackagedIdx && pushProductIdx > trivyProductIdx);
+  assert.ok(workflow.includes("allow_automatic_rollback:"));
+  assert.ok(workflow.includes("if: ${{ failure() && inputs.allow_automatic_rollback &&"));
+  assert.doesNotMatch(workflow, /secrets\.AZURE_(?:CLIENT|TENANT|SUBSCRIPTION)_ID/u);
 });
 
 test("rejects every unsafe or incomplete deployment-input family", () => {

@@ -115,13 +115,25 @@ export async function listTaskOutboxEventsAfter(
 export async function listOutboxEventsAfter(
   tx: SqlExecutor,
   afterSequence = -1,
+  limit?: number,
 ): Promise<OutboxEvent[]> {
-  const result = await tx.query(
-    `SELECT ${OUTBOX_COLUMNS} FROM outbox_event
-     WHERE sequence > $1
-     ORDER BY sequence ASC, event_id ASC`,
-    [afterSequence],
-  );
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
+    rejectPersistence("invalid_record", "limit must be a positive safe integer");
+  }
+  const result = limit === undefined
+    ? await tx.query(
+        `SELECT ${OUTBOX_COLUMNS} FROM outbox_event
+         WHERE sequence > $1
+         ORDER BY sequence ASC, event_id ASC`,
+        [afterSequence],
+      )
+    : await tx.query(
+        `SELECT ${OUTBOX_COLUMNS} FROM outbox_event
+         WHERE sequence > $1
+         ORDER BY sequence ASC, event_id ASC
+         LIMIT $2`,
+        [afterSequence, limit],
+      );
   return result.rows.map((row) => rowToOutbox(row as never));
 }
 

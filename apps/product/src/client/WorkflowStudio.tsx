@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -37,6 +38,12 @@ import {
   type WorkflowRunSnapshot,
 } from "@societas/workflow-graph/client";
 import { BROWSER_ACTION_TYPES } from "@societas/browser-protocol";
+import {
+  createBufferedDraftController,
+  createBufferedDraftRegistry,
+  type BufferedDraftController,
+  type BufferedDraftRegistry,
+} from "./buffered-draft-registry";
 import { workflowRunStorageKey } from "./workspace-browser-cache";
 import { loadRememberedRun } from "./workflow-run-recovery";
 import { canonicalNodeChanges, preserveNodeMeasurements } from "./react-flow-adapter";
@@ -161,7 +168,7 @@ function handleOffset(index: number, count: number): CSSProperties {
   return { top: `${((index + 1) / (count + 1)) * 100}%` };
 }
 
-export function WorkflowBlockNode({ data, selected }: NodeProps<WorkflowFlowNode>) {
+export const WorkflowBlockNode = memo(function WorkflowBlockNode({ data, selected }: NodeProps<WorkflowFlowNode>) {
   const { block, status } = data;
   const Icon = BLOCK_ICONS[block.kind];
   const ports = WORKFLOW_BLOCK_PORTS[block.kind];
@@ -178,7 +185,7 @@ export function WorkflowBlockNode({ data, selected }: NodeProps<WorkflowFlowNode
       <Handle type="source" position={Position.Right} id={`out:${port.portId}`} title={`${port.portId} · provides ${port.provides}`} />
     </span>)}
   </article>;
-}
+});
 
 const WORKFLOW_NODE_TYPES = { workflowBlock: WorkflowBlockNode };
 
@@ -303,6 +310,125 @@ function ImageUploadControl({
   </div>;
 }
 
+export function BufferedDelimitedTextarea({
+  resetKey,
+  externalValue,
+  disabled,
+  rows,
+  placeholder,
+  allowTabIndent = false,
+  registry,
+  onDirtyChange,
+  onCommit,
+}: {
+  resetKey: string;
+  externalValue: string;
+  disabled: boolean;
+  rows: number;
+  placeholder?: string;
+  allowTabIndent?: boolean;
+  registry?: BufferedDraftRegistry;
+  onDirtyChange?(key: string, dirty: boolean): void;
+  onCommit(raw: string): void;
+}) {
+  const [draft, setDraft] = useState<{ key: string; external: string; value: string; focused: boolean }>({
+    key: resetKey,
+    external: externalValue,
+    value: externalValue,
+    focused: false,
+  });
+  const value = draft.key === resetKey && (draft.focused || draft.external === externalValue)
+    ? draft.value
+    : externalValue;
+
+  // Bind every dirty draft explicitly to the resetKey + onCommit callback it originated from
+  // so switching same-kind blocks or unmounting ALWAYS flushes into the originating block,
+  // never into a newly selected block.
+  const controllerRef = useRef<BufferedDraftController | undefined>(undefined);
+  const currentKeyRef = useRef(resetKey);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  useEffect(() => {
+    onDirtyChangeRef.current = onDirtyChange;
+  }, [onDirtyChange]);
+
+  const flushKey = useCallback((key?: string) => {
+    const controller = controllerRef.current;
+    if (controller === undefined) return;
+    if (controller.flush(key)) {
+      onDirtyChangeRef.current?.(key ?? currentKeyRef.current, false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const previous = currentKeyRef.current;
+    if (previous !== resetKey) {
+      flushKey(previous);
+      currentKeyRef.current = resetKey;
+    }
+  }, [resetKey, flushKey]);
+
+  useEffect(() => {
+    controllerRef.current?.rebindCommit(resetKey, onCommit);
+  }, [resetKey, onCommit]);
+
+  useEffect(() => {
+    if (registry === undefined) return;
+    return registry.register(resetKey, () => flushKey(resetKey));
+  }, [registry, resetKey, flushKey]);
+
+  useEffect(() => () => {
+    flushKey();
+  }, [flushKey]);
+
+  const recordEdit = (nextValue: string) => {
+    controllerRef.current ??= createBufferedDraftController();
+    controllerRef.current.update(resetKey, nextValue, onCommit);
+    setDraft({ key: resetKey, external: externalValue, value: nextValue, focused: true });
+    onDirtyChange?.(resetKey, nextValue !== externalValue);
+  };
+
+  const commitOnBlur = () => {
+    const controller = controllerRef.current;
+    if (controller?.hasPending(resetKey)) {
+      setDraft({ key: resetKey, external: externalValue, value, focused: false });
+      flushKey(resetKey);
+      return;
+    }
+    if (controller?.hasPending()) {
+      flushKey();
+    }
+    setDraft({ key: resetKey, external: externalValue, value, focused: false });
+    onDirtyChange?.(resetKey, false);
+  };
+
+  return <textarea
+    disabled={disabled}
+    rows={rows}
+    placeholder={placeholder}
+    value={value}
+    onFocus={() => {
+      setDraft({ key: resetKey, external: externalValue, value, focused: true });
+    }}
+    onChange={(event) => {
+      recordEdit(event.target.value);
+    }}
+    onKeyDown={(event) => {
+      if (!allowTabIndent || event.key !== "Tab" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+      event.preventDefault();
+      const target = event.currentTarget;
+      const start = target.selectionStart ?? value.length;
+      const end = target.selectionEnd ?? value.length;
+      const nextValue = `${value.slice(0, start)}\t${value.slice(end)}`;
+      recordEdit(nextValue);
+      window.requestAnimationFrame?.(() => {
+        target.selectionStart = start + 1;
+        target.selectionEnd = start + 1;
+      });
+    }}
+    onBlur={commitOnBlur}
+  />;
+}
+
 export function WorkflowBlockInspector({
   block,
   disabled,
@@ -317,6 +443,9 @@ export function WorkflowBlockInspector({
   onDelete,
   onExpandList,
   onUploadImage,
+  onClose,
+  draftRegistry,
+  onBufferedDirtyChange,
 }: {
   block: WorkflowBlock;
   disabled: boolean;
@@ -331,6 +460,9 @@ export function WorkflowBlockInspector({
   onDelete(): void;
   onExpandList(target: WorkflowListExpansionTarget): void;
   onUploadImage(role: "source" | "mask", file: File): void;
+  onClose?(): void;
+  draftRegistry?: BufferedDraftRegistry;
+  onBufferedDirtyChange?(key: string, dirty: boolean): void;
 }) {
   const field = configField(block);
   const blockRun = run?.blocks.find((candidate) => candidate.blockId === block.blockId);
@@ -380,16 +512,16 @@ export function WorkflowBlockInspector({
         ? undefined
         : `${deliverable.pageCount} pages`;
   return <section className="workflow-inspector-section block-editor" aria-label="Selected workflow block">
-    <header><div><small>Selected block</small><strong>{workflowBlockLabel(block.kind)}</strong></div><button type="button" disabled={disabled} onClick={onDelete} aria-label="Delete selected block"><Trash2 size={14} /></button></header>
+    <header><div><small>Selected block</small><strong>{workflowBlockLabel(block.kind)}</strong></div><div className="workflow-inspector-header-actions"><button type="button" disabled={disabled} onClick={onDelete} aria-label="Delete selected block"><Trash2 size={14} /></button>{onClose === undefined ? null : <button type="button" className="workflow-inspector-close" onClick={onClose} aria-label="Close inspector"><X size={14} /></button>}</div></header>
     <label>Label<input disabled={disabled} value={block.label} onChange={(event) => onChange({ ...block, label: event.target.value })} /></label>
     {block.kind === "native-edit" ? <WorkflowNativeEditFields block={block} targets={nativeTargets} disabled={disabled} onChange={onChange} /> : null}
     {block.kind === "list" ? <>
       <label>Generation prompt<textarea disabled={disabled} rows={4} value={block.config.prompt} onChange={(event) => onChange({ ...block, config: { ...block.config, prompt: event.target.value } })} /></label>
-      <label>Manual items<textarea disabled={disabled} rows={6} placeholder="One item per line; leave empty to generate…" value={block.config.items.join("\n")} onChange={(event) => onChange({
+      <label>Manual items<BufferedDelimitedTextarea key={`${block.blockId}:list-items`} resetKey={`${block.blockId}:list-items`} externalValue={block.config.items.join("\n")} disabled={disabled} rows={6} placeholder="One item per line; leave empty to generate…" registry={draftRegistry} onDirtyChange={onBufferedDirtyChange} onCommit={(raw) => onChange({
         ...block,
         config: {
           ...block.config,
-          items: event.target.value.split(/\r?\n/u).map((item) => item.trim()).filter(Boolean).slice(0, block.config.maxItems),
+          items: raw.split(/\r?\n/u).map((item) => item.trim()).filter(Boolean).slice(0, block.config.maxItems),
         },
       })} /></label>
       <label>Maximum items<input disabled={disabled} type="number" min={1} max={50} value={block.config.maxItems} onChange={(event) => {
@@ -398,8 +530,8 @@ export function WorkflowBlockInspector({
       }} /></label>
     </> : block.kind === "table" ? <>
       <label>Table prompt<textarea disabled={disabled} rows={4} value={block.config.prompt} onChange={(event) => onChange({ ...block, config: { ...block.config, prompt: event.target.value } })} /></label>
-      <label>Columns<textarea disabled={disabled} rows={4} placeholder="One column per line; leave empty to infer…" value={block.config.columns.join("\n")} onChange={(event) => {
-        const columns = tableColumns(event.target.value);
+      <label>Columns<BufferedDelimitedTextarea key={`${block.blockId}:table-columns`} resetKey={`${block.blockId}:table-columns`} externalValue={block.config.columns.join("\n")} disabled={disabled} rows={4} placeholder="One column per line; leave empty to infer…" registry={draftRegistry} onDirtyChange={onBufferedDirtyChange} onCommit={(raw) => {
+        const columns = tableColumns(raw);
         onChange({
           ...block,
           config: {
@@ -409,11 +541,11 @@ export function WorkflowBlockInspector({
           },
         });
       }} /></label>
-      <label>Manual rows (tab-separated)<textarea disabled={disabled || block.config.columns.length === 0} rows={7} placeholder={block.config.columns.length === 0 ? "Define columns first…" : "One row per line; separate cells with tabs…"} value={block.config.rows.map((row) => row.join("\t")).join("\n")} onChange={(event) => onChange({
+      <label>Manual rows (tab-separated)<BufferedDelimitedTextarea key={`${block.blockId}:table-rows`} resetKey={`${block.blockId}:table-rows`} externalValue={block.config.rows.map((row) => row.join("\t")).join("\n")} disabled={disabled || block.config.columns.length === 0} rows={7} placeholder={block.config.columns.length === 0 ? "Define columns first…" : "One row per line; separate cells with tabs…"} allowTabIndent registry={draftRegistry} onDirtyChange={onBufferedDirtyChange} onCommit={(raw) => onChange({
         ...block,
         config: {
           ...block.config,
-          rows: tableRows(event.target.value, block.config.columns.length, block.config.maxRows),
+          rows: tableRows(raw, block.config.columns.length, block.config.maxRows),
         },
       })} /></label>
       <label>Maximum rows<input disabled={disabled} type="number" min={1} max={50} value={block.config.maxRows} onChange={(event) => {
@@ -436,15 +568,15 @@ export function WorkflowBlockInspector({
           : block.config.documentSourceIds.filter((sourceId) => sourceId !== source.sourceId);
         onChange({ ...block, config: { ...block.config, documentSourceIds } });
       }} /><span><strong>{source.title}</strong><small>{source.kind.replaceAll("_", " ")}</small></span></label>)}</div>}</fieldset> : null}
-      <label>Allowed Web domains<textarea disabled={disabled || !block.config.webSearch} rows={3} placeholder="One hostname per line; empty allows any…" value={block.config.allowedDomains.join("\n")} onChange={(event) => {
-        const allowedDomains = uniqueLines(event.target.value, 100, true);
+      <label>Allowed Web domains<BufferedDelimitedTextarea key={`${block.blockId}:deep-allowed`} resetKey={`${block.blockId}:deep-allowed`} externalValue={block.config.allowedDomains.join("\n")} disabled={disabled || !block.config.webSearch} rows={3} placeholder="One hostname per line; empty allows any…" registry={draftRegistry} onDirtyChange={onBufferedDirtyChange} onCommit={(raw) => {
+        const allowedDomains = uniqueLines(raw, 100, true);
         onChange({ ...block, config: { ...block.config, allowedDomains, blockedDomains: block.config.blockedDomains.filter((domain) => !allowedDomains.includes(domain)) } });
       }} /></label>
-      <label>Blocked Web domains<textarea disabled={disabled || !block.config.webSearch} rows={3} placeholder="One hostname per line…" value={block.config.blockedDomains.join("\n")} onChange={(event) => {
-        const blockedDomains = uniqueLines(event.target.value, 100, true);
+      <label>Blocked Web domains<BufferedDelimitedTextarea key={`${block.blockId}:deep-blocked`} resetKey={`${block.blockId}:deep-blocked`} externalValue={block.config.blockedDomains.join("\n")} disabled={disabled || !block.config.webSearch} rows={3} placeholder="One hostname per line…" registry={draftRegistry} onDirtyChange={onBufferedDirtyChange} onCommit={(raw) => {
+        const blockedDomains = uniqueLines(raw, 100, true);
         onChange({ ...block, config: { ...block.config, blockedDomains, allowedDomains: block.config.allowedDomains.filter((domain) => !blockedDomains.includes(domain)) } });
       }} /></label>
-      <label>Research categories<textarea disabled={disabled} rows={3} placeholder="One focus area per line…" value={block.config.categories.join("\n")} onChange={(event) => onChange({ ...block, config: { ...block.config, categories: uniqueLines(event.target.value, 8) } })} /></label>
+      <label>Research categories<BufferedDelimitedTextarea key={`${block.blockId}:deep-categories`} resetKey={`${block.blockId}:deep-categories`} externalValue={block.config.categories.join("\n")} disabled={disabled} rows={3} placeholder="One focus area per line…" registry={draftRegistry} onDirtyChange={onBufferedDirtyChange} onCommit={(raw) => onChange({ ...block, config: { ...block.config, categories: uniqueLines(raw, 8) } })} /></label>
       <div className="workflow-deep-dates"><label>From date<input disabled={disabled || !block.config.webSearch} type="date" value={block.config.startDate} onChange={(event) => onChange({ ...block, config: { ...block.config, startDate: event.target.value, endDate: block.config.endDate.length > 0 && block.config.endDate < event.target.value ? event.target.value : block.config.endDate } })} /></label><label>Through date<input disabled={disabled || !block.config.webSearch} type="date" min={block.config.startDate || undefined} value={block.config.endDate} onChange={(event) => onChange({ ...block, config: { ...block.config, endDate: event.target.value } })} /></label></div>
     </> : block.kind === "browser" ? <>
       <label>Browser instructions<textarea disabled={disabled} rows={5} value={block.config.instructions} onChange={(event) => onChange({ ...block, config: { ...block.config, instructions: event.target.value.slice(0, 8_000) } })} /></label>
@@ -460,7 +592,7 @@ export function WorkflowBlockInspector({
         }
         onChange({ ...block, config: { ...block.config, startUrl, allowedDomains } });
       }} /></label>
-      <label>Allowed domains<textarea disabled={disabled} rows={3} placeholder="One hostname per line; required…" value={block.config.allowedDomains.join("\n")} onChange={(event) => onChange({ ...block, config: { ...block.config, allowedDomains: uniqueLines(event.target.value, 100, true) } })} /></label>
+      <label>Allowed domains<BufferedDelimitedTextarea key={`${block.blockId}:browser-allowed`} resetKey={`${block.blockId}:browser-allowed`} externalValue={block.config.allowedDomains.join("\n")} disabled={disabled} rows={3} placeholder="One hostname per line; required…" registry={draftRegistry} onDirtyChange={onBufferedDirtyChange} onCommit={(raw) => onChange({ ...block, config: { ...block.config, allowedDomains: uniqueLines(raw, 100, true) } })} /></label>
       <label className="workflow-table-toggle"><span><strong>Read-only browsing</strong><small>Blocks form entry and non-GET/HEAD requests.</small></span><input disabled={disabled} type="checkbox" checked={block.config.readOnly} onChange={(event) => onChange({ ...block, config: { ...block.config, readOnly: event.target.checked } })} /></label>
       <fieldset className="workflow-browser-actions"><legend>Allowed UI actions</legend><div>{BROWSER_ACTION_TYPES.map((action) => <label key={action}><input disabled={disabled || action === "screenshot"} type="checkbox" checked={block.config.allowedActions.includes(action)} onChange={(event) => {
         const allowedActions = event.target.checked
@@ -496,7 +628,7 @@ export function WorkflowBlockInspector({
       <fieldset className="workflow-image-section"><legend><Expand size={12} />Expand</legend><label className="workflow-table-toggle"><span><strong>Expand canvas</strong><small>Add space around the source without changing the board element.</small></span><input disabled={disabled} type="checkbox" checked={block.config.expand.enabled} onChange={(event) => onChange({ ...block, config: { ...block.config, expand: { ...block.config.expand, enabled: event.target.checked, right: event.target.checked && block.config.expand.top + block.config.expand.right + block.config.expand.bottom + block.config.expand.left === 0 ? 256 : block.config.expand.right } } })} /></label>{block.config.expand.enabled ? <><div className="workflow-image-grid">{(["top", "right", "bottom", "left"] as const).map((edge) => <label key={edge}>{edge}<input disabled={disabled} type="number" min={0} max={2048} value={block.config.expand[edge]} onChange={(event) => onChange({ ...block, config: { ...block.config, expand: { ...block.config.expand, [edge]: boundedInput(event.target.value, 0, 2048) } } })} /></label>)}</div><label>Fill mode<select disabled={disabled} value={block.config.expand.fillMode} onChange={(event) => onChange({ ...block, config: { ...block.config, expand: { ...block.config.expand, fillMode: event.target.value as typeof block.config.expand.fillMode } } })}><option value="edge">Extend edge</option><option value="transparent">Transparent</option><option value="generate" disabled={!imageCapability.enabled}>Generative fill{imageCapability.enabled ? "" : " · unavailable"}</option></select></label>{block.config.expand.fillMode === "generate" ? <label>Generative fill prompt<textarea disabled={disabled} rows={3} value={block.config.expand.prompt} onChange={(event) => onChange({ ...block, config: { ...block.config, expand: { ...block.config.expand, prompt: event.target.value.slice(0, 4_000) } } })} /></label> : null}</> : null}</fieldset>
     </> : block.kind === "native-edit" ? null : field === undefined ? <label>Export format<select disabled={disabled} value={block.kind === "export" ? block.config.format : "html"} onChange={(event) => {
       if (block.kind === "export") onChange({ ...block, config: { format: event.target.value as typeof block.config.format } });
-    }}><option value="html">HTML · self-contained</option><option value="zip">React/Vite ZIP</option><option value="pptx">PowerPoint · editable</option><option value="docx">Word · editable specification</option><option value="xlsx">Excel · formula-bearing workbook</option><option value="pdf">PDF · all pages</option><option value="png">PNG · page / view / contact sheet</option><option value="jpeg">JPEG · Poster page</option><option value="poster">Poster source package</option><option value="glb">GLB · Scene model</option><option value="stl">STL · Scene mesh in mm, Z-up</option><option value="scene">Scene source package</option><option value="json">JSON</option><option value="svg">SVG</option></select></label> : <label>{field.label}<textarea disabled={disabled} rows={5} value={field.value} onChange={(event) => onChange(withConfigValue(block, event.target.value))} /></label>}
+    }}><option value="html">HTML · self-contained</option><option value="zip">React/Vite ZIP</option><option value="pptx">PowerPoint · editable</option><option value="docx">Word · editable specification</option><option value="xlsx">Excel · formula-bearing workbook</option><option value="pdf">PDF · all pages</option><option value="png">PNG · page / view / contact sheet</option><option value="jpeg">JPEG · Poster page</option><option value="poster">Poster source package</option><option value="glb">GLB · Scene model</option><option value="stl">STL · Scene mesh in mm, Z-up</option><option value="scene">Scene source package</option><option value="json">JSON</option><option value="svg">SVG</option></select></label> : block.kind === "source" ? <label>{field.label}<BufferedDelimitedTextarea key={`${block.blockId}:source-refs`} resetKey={`${block.blockId}:source-refs`} externalValue={field.value} disabled={disabled} rows={5} registry={draftRegistry} onDirtyChange={onBufferedDirtyChange} onCommit={(raw) => onChange(withConfigValue(block, raw))} /></label> : <label>{field.label}<textarea disabled={disabled} rows={5} value={field.value} onChange={(event) => onChange(withConfigValue(block, event.target.value))} /></label>}
     {block.kind === "export" && <><p className="workflow-image-hint">Poster / Scene exports use the input’s fixed saved revision. Defaults: first Poster page, all pages for PDF (up to 20), or the saved default Scene view. Unsaved editor changes are excluded.</p>{block.config.nativeOptions !== undefined && <details><summary>Saved native export options</summary><pre>{JSON.stringify(block.config.nativeOptions, null, 2)}</pre><button type="button" disabled={disabled} onClick={() => onChange({ ...block, config: { format: block.config.format } })}>Use saved-version defaults</button></details>}</>}
     {block.kind === "prototype" ? <label>App output<select aria-label="Workflow App output" disabled={disabled} value={block.config.purpose ?? "prototype"} onChange={(event) => onChange({ ...block, config: { ...block.config, purpose: event.target.value as "design" | "prototype" } })}><option value="prototype">Prototype</option><option value="design">Design</option></select></label> : null}
     {blockRun === undefined ? null : <div className={`workflow-block-result status-${blockRun.status}`}><strong>{blockRun.status}</strong><span>{blockRun.reusedFrom === undefined ? attempt === undefined ? "Not attempted" : `Attempt ${attempt.attemptNumber}` : `Reused from #${blockRun.reusedFrom.sourceRunId.slice(-6)}`}</span>{attempt?.error === undefined ? null : <p>{attempt.error.message}</p>}{visibleOutputs?.map((output) => <details key={output.portId}><summary>{output.portId} · {output.context.kind}</summary><pre>{JSON.stringify(output.context.value, null, 2)}</pre></details>)}</div>}
@@ -647,23 +779,63 @@ export function WorkflowSchedulePanel({
 
   useEffect(() => {
     let disposed = false;
+    let inFlight = false;
+    let timer: number | undefined;
+    let failures = 0;
+
+    const schedule = (delayMs: number) => {
+      if (disposed || document.hidden) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        void load();
+      }, delayMs);
+    };
+
     const load = async (): Promise<void> => {
+      if (disposed || inFlight) return;
       if (graphId === undefined) {
-        if (!disposed) { setSchedules([]); setLoading(false); }
+        setSchedules([]);
+        setLoading(false);
         return;
       }
+      inFlight = true;
       try {
         const loaded = await api.listSchedules(projectId, graphId);
-        if (!disposed) { setSchedules(loaded); setPanelError(undefined); }
+        if (disposed) return;
+        failures = 0;
+        setSchedules(loaded);
+        setPanelError(undefined);
+        schedule(15_000);
       } catch (reason) {
-        if (!disposed) setPanelError(errorMessage(reason));
+        if (disposed) return;
+        setPanelError(errorMessage(reason));
+        schedule(Math.min(15_000 * 2 ** failures++, 120_000));
       } finally {
+        inFlight = false;
         if (!disposed) setLoading(false);
       }
     };
-    void load();
-    const timer = window.setInterval(() => void load(), 15_000);
-    return () => { disposed = true; window.clearInterval(timer); };
+
+    const onVisibility = () => {
+      if (disposed) return;
+      if (document.hidden) {
+        if (timer !== undefined) {
+          window.clearTimeout(timer);
+          timer = undefined;
+        }
+      } else if (!inFlight && timer === undefined) {
+        void load();
+      }
+    };
+
+    if (!document.hidden) void load();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      disposed = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [api, graphId, projectId]);
 
   const create = async (): Promise<void> => {
@@ -765,9 +937,30 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   const api = useMemo(() => injectedApi ?? createWorkflowApi(), [injectedApi]);
   const [graphs, setGraphs] = useState<WorkflowGraphDocument[]>([]);
   const [graph, setGraph] = useState<WorkflowGraphDocument>();
+  const graphRef = useRef<WorkflowGraphDocument | undefined>(undefined);
+  useEffect(() => {
+    graphRef.current = graph;
+  }, [graph]);
   const [flow, setFlow] = useState<ReactFlowInstance<WorkflowFlowNode, Edge>>();
   const [selectedBlockId, setSelectedBlockId] = useState<string>();
   const [dirty, setDirty] = useState(false);
+  const [bufferedDirtyKeys, setBufferedDirtyKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const draftRegistry = useMemo(() => createBufferedDraftRegistry(), []);
+  const onBufferedFieldDirty = useCallback((fieldKey: string, isFieldDirty: boolean) => {
+    setBufferedDirtyKeys((current) => {
+      const has = current.has(fieldKey);
+      if (has === isFieldDirty) return current;
+      const next = new Set(current);
+      if (isFieldDirty) next.add(fieldKey);
+      else next.delete(fieldKey);
+      return next;
+    });
+  }, []);
+  const hasUnsavedChanges = dirty || bufferedDirtyKeys.size > 0;
+  const dirtyRef = useRef(false);
+  useEffect(() => {
+    dirtyRef.current = hasUnsavedChanges;
+  }, [hasUnsavedChanges]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<WorkflowBusy>();
   const [error, setError] = useState<string>();
@@ -792,14 +985,14 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   const recoveryBlocked = restoringRun || recoveryError !== undefined;
 
   useEffect(() => {
-    if (!dirty) return;
+    if (!hasUnsavedChanges) return;
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", warnBeforeUnload);
     return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [dirty]);
+  }, [hasUnsavedChanges]);
 
   useEffect(() => {
     if (!scheduleOpen) return;
@@ -837,7 +1030,8 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       if (disposed) return;
       setGraphs(loaded);
       setGraph(loaded[0]);
-      setSelectedBlockId(loaded[0]?.blocks[0]?.blockId);
+      const narrowViewport = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 640px)").matches;
+      setSelectedBlockId(narrowViewport ? undefined : loaded[0]?.blocks[0]?.blockId);
       setError(undefined);
     }, (reason: unknown) => {
       if (!disposed) setError(errorMessage(reason));
@@ -919,7 +1113,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
           api.listRunEvents(projectId, monitoredRunId, cursor),
         ]);
         if (controller.signal.aborted) return;
-        setRun((current) => current?.run.runId === nextRun.run.runId && current.highWaterSequence > nextRun.highWaterSequence ? current : nextRun);
+        setRun((current) => current?.run.runId === nextRun.run.runId && (current.highWaterSequence > nextRun.highWaterSequence || (current.highWaterSequence === nextRun.highWaterSequence && current.status === nextRun.status)) ? current : nextRun);
         if (nextEvents.length > 0) {
           setEvents((current) => {
             const seen = new Set(current.map((candidate) => candidate.eventId));
@@ -1071,6 +1265,19 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       : workflowRunIssue(graph);
 
   const changeGraph = useCallback((next: WorkflowGraphDocument) => {
+    graphRef.current = next;
+    dirtyRef.current = true;
+    setGraph(next);
+    setDirty(true);
+    setError(undefined);
+  }, []);
+
+  const updateGraphBlock = useCallback((block: WorkflowBlock) => {
+    const current = graphRef.current;
+    if (current === undefined) return;
+    const next = replaceBlock(current, block);
+    graphRef.current = next;
+    dirtyRef.current = true;
     setGraph(next);
     setDirty(true);
     setError(undefined);
@@ -1101,12 +1308,17 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   };
 
   const save = async (): Promise<WorkflowGraphDocument | undefined> => {
-    if (graph === undefined) return undefined;
-    if (!dirty) return graph;
-    const saved = await api.saveGraph(projectId, graph, nextClientId("workflow-save"));
+    draftRegistry.flushAll();
+    const latestGraph = graphRef.current;
+    if (latestGraph === undefined) return undefined;
+    if (!dirtyRef.current) return latestGraph;
+    const saved = await api.saveGraph(projectId, latestGraph, nextClientId("workflow-save"));
+    graphRef.current = saved;
+    dirtyRef.current = false;
     setGraph(saved);
     setGraphs((current) => current.map((candidate) => candidate.graphId === saved.graphId ? saved : candidate));
     setDirty(false);
+    setBufferedDirtyKeys(new Set());
     return saved;
   };
 
@@ -1305,7 +1517,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   };
 
   const blockStatuses = useMemo(() => new Map(run?.blocks.map((block) => [block.blockId, block.status]) ?? []), [run]);
-  const blockLabels = new Map(graph?.blocks.map((block) => [block.blockId, block.label]) ?? []);
+  const blockLabels = useMemo(() => new Map(graph?.blocks.map((block) => [block.blockId, block.label]) ?? []), [graph]);
   const mappedNodes = useMemo<WorkflowFlowNode[]>(() => (graph?.blocks ?? []).map((block) => ({
     id: block.blockId,
     type: "workflowBlock",
@@ -1320,7 +1532,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   // Restoring or polling a run must not discard React Flow's measured dimensions.
   // Keep layout state local; the durable graph still owns block data and position.
   useEffect(() => setNodes((current) => preserveNodeMeasurements(current, mappedNodes)), [mappedNodes, setNodes]);
-  const flowEdges: Edge[] = (graph?.edges ?? []).map((edge) => ({
+  const flowEdges = useMemo<Edge[]>(() => (graph?.edges ?? []).map((edge) => ({
     id: edge.edgeId,
     source: edge.sourceBlockId,
     sourceHandle: `out:${edge.sourcePortId}`,
@@ -1328,7 +1540,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     targetHandle: `in:${edge.targetPortId}`,
     markerEnd: { type: MarkerType.ArrowClosed },
     animated: blockStatuses.get(edge.sourceBlockId) === "running",
-  }));
+  })), [blockStatuses, graph]);
 
   const connect = (connection: Connection): void => {
     if (
@@ -1355,7 +1567,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   return <section className="workflow-studio" aria-labelledby="workflow-title">
     <header className="workflow-toolbar">
       <div><span><GitBranch size={16} /></span><div><small>Durable workflow graph</small><h1 id="workflow-title">Workflow Builder</h1></div></div>
-      <label>Graph<select name="workflow-graph" disabled={dirty || busy !== undefined || graphs.length === 0} value={graph?.graphId ?? ""} onChange={(event) => {
+      <label>Graph<select name="workflow-graph" disabled={hasUnsavedChanges || busy !== undefined || graphs.length === 0} value={graph?.graphId ?? ""} onChange={(event) => {
         const selected = graphs.find((candidate) => candidate.graphId === event.target.value);
         setGraph(selected);
         setSelectedBlockId(selected?.blocks[0]?.blockId);
@@ -1364,7 +1576,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
         setRunFamily([]);
         setComparison(undefined);
       }}>{graphs.map((candidate, index) => <option key={candidate.graphId} value={candidate.graphId}>Workflow {index + 1} · v{candidate.version}</option>)}</select></label>
-      <div className="workflow-toolbar-actions"><button type="button" disabled={editingDisabled} onClick={() => void createGraph()}><Plus size={14} />New</button><button type="button" disabled={!dirty || editingDisabled} onClick={() => void saveOnly()}><Save size={14} />Save</button><button type="button" aria-expanded={scheduleOpen} disabled={graph === undefined || (busy !== undefined && busy !== "schedule")} onClick={() => setScheduleOpen((current) => !current)}><CalendarClock size={14} />Schedule</button><button className="run" type="button" title={runIssue} disabled={readOnly || graph === undefined || runIssue !== undefined || busy !== undefined || activeRun(run)} onClick={() => void start()}>{busy === "run" ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}Run</button></div>
+      <div className="workflow-toolbar-actions"><button type="button" aria-label="New" title="New workflow" disabled={editingDisabled} onClick={() => void createGraph()}><Plus size={14} /><span>New</span></button><button type="button" aria-label="Save" title="Save workflow" disabled={!hasUnsavedChanges || editingDisabled} onMouseDown={() => draftRegistry.flushAll()} onClick={() => void saveOnly()}><Save size={14} /><span>Save</span></button><button type="button" aria-label="Schedule" title="Schedule workflow" aria-expanded={scheduleOpen} disabled={graph === undefined || (busy !== undefined && busy !== "schedule")} onMouseDown={() => draftRegistry.flushAll()} onClick={() => setScheduleOpen((current) => !current)}><CalendarClock size={14} /><span>Schedule</span></button><button className="run" type="button" aria-label="Run" title={runIssue ?? "Run workflow"} disabled={readOnly || graph === undefined || runIssue !== undefined || busy !== undefined || activeRun(run)} onMouseDown={() => draftRegistry.flushAll()} onClick={() => void start()}>{busy === "run" ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}<span>Run</span></button></div>
     </header>
     {scheduleOpen ? <WorkflowSchedulePanel projectId={projectId} graph={graph} api={api} readOnly={readOnly} runIssue={runIssue} creating={busy === "schedule"} onCreate={createSchedule} onClose={() => setScheduleOpen(false)} /> : null}
     <aside className="workflow-palette" aria-label="Workflow block palette"><header><small>Block library</small><h2>Add to Graph</h2></header><div>{WORKFLOW_BLOCK_KINDS.map((kind) => {
@@ -1408,13 +1620,13 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
         }}
         onConnect={connect}
       ><Background variant={BackgroundVariant.Dots} gap={22} size={1.2} /><MiniMap pannable zoomable maskColor="rgb(226 232 240 / 55%)" nodeColor={(node) => blockStatuses.get(node.id) === "succeeded" ? "#34d399" : blockStatuses.get(node.id) === "failed" ? "#f87171" : blockStatuses.get(node.id) === "running" ? "#60a5fa" : "#94a3b8"} /><Controls showInteractive={false} /></ReactFlow>}
-      <div className={`workflow-save-state${dirty ? " dirty" : ""}`}><i />{dirty ? "Unsaved changes" : graph === undefined ? "No graph" : `Saved · v${graph.version}`}</div>
+      <div className={`workflow-save-state${hasUnsavedChanges ? " dirty" : ""}`}><i />{hasUnsavedChanges ? "Unsaved changes" : graph === undefined ? "No graph" : `Saved · v${graph.version}`}</div>
       {error === undefined && modelError === undefined && researchError === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{error ?? modelError ?? researchError}</span><button type="button" onClick={() => { setError(undefined); setModelError(undefined); setResearchError(undefined); }} aria-label="Dismiss workflow error">×</button></div>}
     </section>
     <aside className={`workflow-inspector${selectedBlock === undefined ? " empty" : ""}`} aria-label="Workflow inspector">
       {restoringRun ? <section className="workflow-inspector-section" role="status"><LoaderCircle className="spin" size={14} /><p>Loading previous run…</p></section> : recoveryError === undefined ? null : <section className="workflow-inspector-section workflow-run-recovery" role="alert"><strong>Previous run could not be loaded</strong><p>{recoveryError}</p><p>The saved run is still remembered. Retry to restore its status and controls.</p><button type="button" disabled={busy !== undefined} onClick={() => setRecoveryAttempt(value => value + 1)}><RefreshCcw size={14} />Retry loading run</button></section>}
       {visibleRunUpdateError === undefined ? null : <section className="workflow-inspector-section" role="alert"><strong>Run updates delayed</strong><p>{visibleRunUpdateError}</p><p>Showing the last received status and events. Retrying automatically.</p></section>}
-      {selectedBlock === undefined ? <section className="workflow-inspector-section inspector-empty"><GitBranch size={20} /><strong>Select a block</strong><p>Configure its durable input and inspect the latest Attempt output.</p></section> : <WorkflowBlockInspector block={selectedBlock} disabled={editingDisabled} run={run} models={models} projectId={projectId} imageCapability={imageCapability} uploadingImage={busy === "upload"} researchSources={researchSources} nativeTargets={nativeTargets} onChange={(block) => graph === undefined ? undefined : changeGraph(replaceBlock(graph, block))} onDelete={() => {
+      {selectedBlock === undefined ? <section className="workflow-inspector-section inspector-empty"><GitBranch size={20} /><strong>Select a block</strong><p>Configure its durable input and inspect the latest Attempt output.</p></section> : <WorkflowBlockInspector block={selectedBlock} disabled={editingDisabled} run={run} models={models} projectId={projectId} imageCapability={imageCapability} uploadingImage={busy === "upload"} researchSources={researchSources} nativeTargets={nativeTargets} draftRegistry={draftRegistry} onBufferedDirtyChange={onBufferedFieldDirty} onClose={() => setSelectedBlockId(undefined)} onChange={updateGraphBlock} onDelete={() => {
         if (graph === undefined) return;
         changeGraph(removeWorkflowBlocks(graph, [selectedBlock.blockId]));
         setSelectedBlockId(undefined);

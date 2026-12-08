@@ -3,6 +3,7 @@
 FROM node:24-alpine@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43 AS build
 
 ENV PNPM_HOME=/pnpm
+ENV PNPM_STORE_DIR=/pnpm/store
 ENV PATH=$PNPM_HOME:$PATH
 
 RUN corepack enable
@@ -12,14 +13,16 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY patches patches
 COPY apps/product/package.json apps/product/package.json
 COPY --parents packages/*/package.json ./
-RUN pnpm install --frozen-lockfile
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+  pnpm install --frozen-lockfile
 
 COPY tsconfig.base.json eslint.config.mjs ./
 COPY apps/product apps/product
 COPY packages packages
 # Install source-backed workspace packages before building the compiled artifact.
 # Re-inject after compilation so deployment cannot retain manifest-only copies.
-RUN pnpm install --frozen-lockfile --offline \
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+  pnpm install --frozen-lockfile --offline \
   && pnpm artifacts:prepare \
   && pnpm install --frozen-lockfile --offline --ignore-scripts \
   && pnpm --filter @societas/product build \
@@ -27,6 +30,8 @@ RUN pnpm install --frozen-lockfile --offline \
   && node apps/product/scripts/verify-server-bundle.mjs /opt/product/dist/server/index.js
 
 FROM node:24-alpine@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43 AS runtime
+
+RUN apk add --no-cache tini
 
 # Runtime dependencies are deployed above; package managers are build-time tools.
 # Remove their complete distributions, including npm's bundled dependencies.
@@ -54,4 +59,5 @@ COPY --from=build --chown=node:node /opt/product ./
 USER node
 EXPOSE 3000
 
+ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "dist/server/index.js"]

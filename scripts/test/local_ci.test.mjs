@@ -6,6 +6,7 @@ import { isAbsolute, join, relative } from "node:path";
 import process from "node:process";
 import test from "node:test";
 import {
+  detectPythonVersion,
   detectToolchain,
   executeStage,
   LOCAL_CI_FAST_SCHEMA,
@@ -285,9 +286,59 @@ test("receipt destination cannot overwrite tracked or nonignored source", async 
   await assert.rejects(runLocalCi({ ...repo, toolchain, output: "new-receipt.json" }), /ignored output/u);
 });
 
-test("direct invocation uses Corepack instead of unpinned global pnpm", () => {
+test("direct invocation uses Corepack when available and falls back to pnpm on PATH when Corepack is absent", (t) => {
   assert.deepEqual(pnpmInvocation({}, "linux"), { file: "corepack", prefix: ["pnpm"] });
   assert.deepEqual(pnpmInvocation({ ComSpec: "C:\\Windows\\System32\\cmd.exe" }, "win32"), { file: "C:\\Windows\\System32\\cmd.exe", prefix: ["/d", "/s", "/c", "corepack", "pnpm"] });
+
+  const binDir = mkdtempSync(join(tmpdir(), "canvas-pnpm-fallback-test-"));
+  t.after(() => rmSync(binDir, { recursive: true, force: true }));
+  writeFileSync(join(binDir, "pnpm"), "#!/bin/sh\n");
+  writeFileSync(join(binDir, "pnpm.cmd"), "@echo off\r\n");
+
+  assert.deepEqual(pnpmInvocation({ PATH: binDir }, "linux"), { file: "pnpm", prefix: [] });
+  assert.deepEqual(
+    pnpmInvocation({ PATH: binDir, ComSpec: "C:\\Windows\\System32\\cmd.exe" }, "win32"),
+    { file: "C:\\Windows\\System32\\cmd.exe", prefix: ["/d", "/s", "/c", "pnpm"] },
+  );
+
+  // If corepack is also present on PATH, prefer Corepack.
+  writeFileSync(join(binDir, "corepack"), "#!/bin/sh\n");
+  writeFileSync(join(binDir, "corepack.cmd"), "@echo off\r\n");
+  assert.deepEqual(pnpmInvocation({ PATH: binDir }, "linux"), { file: "corepack", prefix: ["pnpm"] });
+  assert.deepEqual(
+    pnpmInvocation({ PATH: binDir, ComSpec: "C:\\Windows\\System32\\cmd.exe" }, "win32"),
+    { file: "C:\\Windows\\System32\\cmd.exe", prefix: ["/d", "/s", "/c", "corepack", "pnpm"] },
+  );
+});
+
+test("detectPythonVersion probes python3, py -3, and python while skipping Windows Store stubs", () => {
+  const probed = [];
+  const winVersion = detectPythonVersion(".", {}, "win32", (file, args) => {
+    probed.push([file, ...args]);
+    if (file === "python3") return { status: 9009, stdout: "", stderr: "Python was not found" };
+    if (file === "py") return { status: 0, stdout: "Python 3.12.4\r\n", stderr: "" };
+    return { status: 9009, stdout: "", stderr: "" };
+  });
+  assert.equal(winVersion, "Python 3.12.4");
+  assert.deepEqual(probed, [["python3", "--version"], ["py", "-3", "--version"]]);
+
+  const linuxProbed = [];
+  const linuxVersion = detectPythonVersion(".", {}, "linux", (file, args) => {
+    linuxProbed.push([file, ...args]);
+    if (file === "python3") return { status: 0, stdout: "Python 3.11.9\n", stderr: "" };
+    return { status: 127, stdout: "", stderr: "" };
+  });
+  assert.equal(linuxVersion, "Python 3.11.9");
+  assert.deepEqual(linuxProbed, [["python3", "--version"]]);
+
+  assert.throws(
+    () => detectPythonVersion(".", {}, "win32", () => ({ status: 0, stdout: "Python 3.10.12\n", stderr: "" })),
+    /Python 3\.11 or newer/u,
+  );
+  assert.throws(
+    () => detectPythonVersion(".", {}, "win32", () => ({ status: 9009, stdout: "", stderr: "" })),
+    /Python 3\.11 or newer/u,
+  );
 });
 
 test("fast local CI runs default fast stages into a separate receipt and cannot pass release verification", async (t) => {

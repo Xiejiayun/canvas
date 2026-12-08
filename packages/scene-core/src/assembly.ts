@@ -52,8 +52,42 @@ function drivers(document: AssemblySource): Map<string, [string, MechanismJoint]
   return result;
 }
 
+const assemblyCache = new WeakMap<object, { fingerprint: string; evaluation: AssemblyEvaluation }>();
+
+function assemblyFingerprint(document: AssemblySource): string | null {
+  try {
+    return JSON.stringify(document, (_key, value: unknown) => {
+      if (typeof value === 'number') {
+        if (Number.isNaN(value)) return '__NaN__';
+        if (value === Infinity) return '__Inf__';
+        if (value === -Infinity) return '__-Inf__';
+      }
+      return value;
+    });
+  } catch {
+    return null;
+  }
+}
+
 /** Double-precision analytic evaluation, with no global gl-matrix precision changes. */
 export function evaluateAssembly(document: AssemblySource, skipSchemaValidation = false): AssemblyEvaluation {
+  if (!skipSchemaValidation && document && typeof document === 'object') {
+    const cached = assemblyCache.get(document);
+    const fingerprint = assemblyFingerprint(document);
+    if (cached && fingerprint !== null && cached.fingerprint === fingerprint) {
+      return cached.evaluation;
+    }
+    const evaluation = evaluateAssemblyUncached(document, false);
+    const postFingerprint = assemblyFingerprint(document);
+    if (fingerprint !== null && postFingerprint === fingerprint) {
+      assemblyCache.set(document, { fingerprint, evaluation });
+    }
+    return evaluation;
+  }
+  return evaluateAssemblyUncached(document, skipSchemaValidation);
+}
+
+function evaluateAssemblyUncached(document: AssemblySource, skipSchemaValidation: boolean): AssemblyEvaluation {
   if (!skipSchemaValidation) {
     validateSchema(document, document.version === 10 ? spaceDocumentSchema : document.version === 9 ? mechanismDocumentSchema : assemblyDocumentSchema);
     if (document.version === 10) validateSpaceMetadata(document);

@@ -26,6 +26,7 @@ export interface PageResourceLease {
 type Source = { token: number; bytes: Uint8Array; refs: number; used: number };
 type Entry = { key: string; source: Source; refs: number; used: number; pixels: number; controller: AbortController; value?: HTMLImageElement | HTMLCanvasElement; promise: Promise<HTMLImageElement | HTMLCanvasElement> };
 const sources = new Set<Source>(), entries = new Map<string, Entry>();
+const sourceByBytes = new WeakMap<Uint8Array, Source>();
 let token = 0, tick = 0, retainedPixels = 0, reservedPixels = 0, scratchPixels = 0, sourceBytes = 0, activeDecodes = 0;
 export function resourceUsage() { return { retainedPixels, reservedPixels, scratchPixels, sourceBytes, activeDecodes, queuedDecodes: decodeQueue.length, entries: entries.size, pinnedEntries: [...entries.values()].filter(entry => entry.refs > 0).length }; }
 export function throwIfAborted(signal?: AbortSignal): void { if (signal?.aborted) throw signal.reason ?? new DOMException('已取消', 'AbortError'); }
@@ -65,7 +66,16 @@ function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
   return true;
 }
 function sourceFor(bytes: Uint8Array): Source {
-  for (const source of sources) if (equalBytes(source.bytes, bytes)) { source.used = ++tick; return source; }
+  const cached = sourceByBytes.get(bytes);
+  if (cached && sources.has(cached) && cached.bytes.length === bytes.length) {
+    cached.used = ++tick;
+    return cached;
+  }
+  for (const source of sources) if (equalBytes(source.bytes, bytes)) {
+    source.used = ++tick;
+    sourceByBytes.set(bytes, source);
+    return source;
+  }
   for (const entry of [...entries.values()].filter(entry => !entry.refs).sort((a, b) => a.used - b.used)) {
     if (sourceBytes + bytes.length <= RESOURCE_LIMITS.sourceBytes) break;
     dispose(entry);
@@ -75,7 +85,7 @@ function sourceFor(bytes: Uint8Array): Source {
     sources.delete(source); sourceBytes -= source.bytes.length;
   }
   if (sourceBytes + bytes.length > RESOURCE_LIMITS.sourceBytes) throw new ResourceBudgetError('图片原始字节缓存超过 24 MiB，请释放其他页面预览后重试');
-  const source = { token: ++token, bytes: Uint8Array.from(bytes), refs: 0, used: ++tick }; sources.add(source); sourceBytes += bytes.length; return source;
+  const source = { token: ++token, bytes: Uint8Array.from(bytes), refs: 0, used: ++tick }; sources.add(source); sourceBytes += bytes.length; sourceByBytes.set(bytes, source); return source;
 }
 export function normalizedAdjustments(value?: ImageElement['adjustments']): [number, number, number, boolean] {
   return [value?.brightness ?? 0, value?.contrast ?? 0, value?.saturation ?? 0, value?.grayscale ?? false];

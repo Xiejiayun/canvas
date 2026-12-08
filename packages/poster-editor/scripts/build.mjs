@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
-import {writeFileSync} from 'node:fs';
+import {readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {build} from 'tsup';
 const root = fileURLToPath(new URL('../', import.meta.url)), require = createRequire(import.meta.url);
@@ -45,15 +45,27 @@ const konvaSubpathShimPlugin = {
     }));
   },
 };
+const outDir = fileURLToPath(new URL('../dist/', import.meta.url));
 await build({entry: {
   index: fileURLToPath(new URL('../src/index.ts', import.meta.url)),
   'snapshot-entry': fileURLToPath(new URL('../src/snapshot-entry.ts', import.meta.url)),
   'preview-entry': fileURLToPath(new URL('../src/preview-entry.tsx', import.meta.url)),
-}, outDir: fileURLToPath(new URL('../dist/', import.meta.url)),
+}, outDir,
   tsconfig: fileURLToPath(new URL('../tsconfig.json', import.meta.url)), format: ['esm'], platform: 'browser', target: 'es2023', dts: true, sourcemap: true, splitting: true, clean: true,
-  noExternal: [/^konva\/lib\//, 'fflate'],
+  noExternal: [/^konva\/lib\//],
   esbuildPlugins: [konvaSubpathShimPlugin],
-  outExtension: () => ({js: '.js'}), external: [/^@societas\//, /^react(?:\/|$)/, /^react-dom(?:\/|$)/, /^konva$/]});
+  outExtension: () => ({js: '.js'}), external: [/^@societas\//, /^react(?:\/|$)/, /^react-dom(?:\/|$)/, /^konva$/, /^fflate$/]});
+// esbuild strips `with { type: 'json' }` on external JSON module imports.
+// Restore it so downstream Rollup/Vite/Node consumers match `@societas/poster-core/assets/text-runtime/manifest.json`
+// with zero import-attribute mismatch warnings.
+const jsonImportRe = /(import\s+[^;\n]+?\s+from\s+["']@societas\/poster-core\/assets\/text-runtime\/manifest\.json["'])(?!\s*with\s*\{)/g;
+for (const name of readdirSync(outDir)) {
+  if (!name.endsWith('.js')) continue;
+  const filePath = new URL(`../dist/${name}`, import.meta.url);
+  const source = readFileSync(filePath, 'utf8');
+  const updated = source.replace(jsonImportRe, '$1 with { type: "json" }');
+  if (updated !== source) writeFileSync(filePath, updated, 'utf8');
+}
 // Package consumers receive declarations, not the upstream compilation unit.
 // Keep CSS as an explicit side effect and retain core ?url imports for Vite.
 writeFileSync(new URL('../dist/entry.js', import.meta.url), "import './index.css';\nexport * from './index.js';\n");

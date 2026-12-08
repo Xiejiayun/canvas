@@ -43,6 +43,7 @@ export type CanvasClientPort = Pick<CanvasClient,
 export interface CanvasMcpToolContext {
   client: CanvasClientPort;
   projectId: string;
+  signal?: AbortSignal;
 }
 
 export interface McpToolDefinition {
@@ -346,48 +347,50 @@ function errorResult(error: unknown): McpToolResult {
 
 export async function callCanvasMcpTool(name: string, rawArguments: unknown, context: CanvasMcpToolContext): Promise<McpToolResult> {
   const args = rawArguments === undefined ? {} : rawArguments;
+  const reqOpts = context.signal === undefined ? undefined : { signal: context.signal };
+  const trailingOpts: [] | [{ signal: AbortSignal }] = reqOpts === undefined ? [] : [reqOpts];
   try {
     switch (name) {
       case "list_resources":
       case "list_resource_revisions": {
         const input = plainObject(args, "arguments", name === "list_resources" ? ["limit", "cursor"] : ["artifactId", "limit", "cursor"]);
         const page = { ...(input["limit"] === undefined ? {} : { limit: integer(input["limit"], "limit", 1, 100) }), ...(input["cursor"] === undefined ? {} : { cursor: text(input["cursor"], "cursor", 4096) }) };
-        return result(name === "list_resources" ? await context.client.listResources(context.projectId, page) : await context.client.listResourceRevisions(context.projectId, segment(input["artifactId"], "artifactId"), page));
+        return result(name === "list_resources" ? await context.client.listResources(context.projectId, page, ...trailingOpts) : await context.client.listResourceRevisions(context.projectId, segment(input["artifactId"], "artifactId"), page, ...trailingOpts));
       }
       case "get_resource_revision": {
         const input = plainObject(args, "arguments", ["artifactId", "revisionId"]);
-        return result(await context.client.getResourceRevision(context.projectId, segment(input["artifactId"], "artifactId"), segment(input["revisionId"], "revisionId")));
+        return result(await context.client.getResourceRevision(context.projectId, segment(input["artifactId"], "artifactId"), segment(input["revisionId"], "revisionId"), ...trailingOpts));
       }
       case "mutate_artifact": {
         const input = plainObject(args, "arguments", ["boardId", "mutation"]), mutation = jsonObject(input["mutation"], "mutation");
         if (!["create", "save", "place", "fork", "pin", "remove", "update", "restore"].includes(String(mutation["operation"]))) throw new McpInvalidParamsError("Unknown artifact mutation operation.");
         text(mutation["mutationId"], "mutation.mutationId"); text(mutation["clientTimestamp"], "mutation.clientTimestamp");
-        return result(await context.client.mutateArtifact(context.projectId, segment(input["boardId"], "boardId"), mutation as unknown as CanvasArtifactMutation));
+        return result(await context.client.mutateArtifact(context.projectId, segment(input["boardId"], "boardId"), mutation as unknown as CanvasArtifactMutation, ...trailingOpts));
       }
       case "list_board_history": {
         const input = plainObject(args, "arguments", ["boardId", "beforeSequence"]);
-        return result(await context.client.listBoardHistory(context.projectId, segment(input["boardId"], "boardId"), optionalInteger(input["beforeSequence"], "beforeSequence", 1)));
+        return result(await context.client.listBoardHistory(context.projectId, segment(input["boardId"], "boardId"), optionalInteger(input["beforeSequence"], "beforeSequence", 1), ...trailingOpts));
       }
       case "mutate_board_history": {
         const input = plainObject(args, "arguments", ["boardId", "action", "mutationId", "originalTransactionId", "expectedTransactionId"]);
         const action = input["action"]; if (action !== "undo" && action !== "redo") throw new McpInvalidParamsError("History action must be undo or redo.");
-        return result(await context.client.mutateBoardHistory(context.projectId, segment(input["boardId"], "boardId"), action, { mutationId: text(input["mutationId"], "mutationId"), originalTransactionId: segment(input["originalTransactionId"], "originalTransactionId"), expectedTransactionId: segment(input["expectedTransactionId"], "expectedTransactionId") }));
+        return result(await context.client.mutateBoardHistory(context.projectId, segment(input["boardId"], "boardId"), action, { mutationId: text(input["mutationId"], "mutationId"), originalTransactionId: segment(input["originalTransactionId"], "originalTransactionId"), expectedTransactionId: segment(input["expectedTransactionId"], "expectedTransactionId") }, ...trailingOpts));
       }
       case "list_graphs": {
         plainObject(args, "arguments", []);
-        return result(await context.client.listGraphs(context.projectId));
+        return result(await context.client.listGraphs(context.projectId, ...trailingOpts));
       }
       case "get_graph": {
         const input = plainObject(args, "arguments", ["graphId"]);
-        return result(await context.client.getGraph(context.projectId, segment(input["graphId"], "graphId")));
+        return result(await context.client.getGraph(context.projectId, segment(input["graphId"], "graphId"), ...trailingOpts));
       }
       case "create_graph": {
         const input = plainObject(args, "arguments", ["blocks", "edges", "idempotencyKey"]);
-        return result(await context.client.createGraph(context.projectId, { blocks: workflowBlocks(input["blocks"]), edges: workflowEdges(input["edges"]), idempotencyKey: text(input["idempotencyKey"], "idempotencyKey") }));
+        return result(await context.client.createGraph(context.projectId, { blocks: workflowBlocks(input["blocks"]), edges: workflowEdges(input["edges"]), idempotencyKey: text(input["idempotencyKey"], "idempotencyKey") }, ...trailingOpts));
       }
       case "save_graph": {
         const input = plainObject(args, "arguments", ["graphId", "expectedVersion", "blocks", "edges", "idempotencyKey"]);
-        return result(await context.client.saveGraph(context.projectId, segment(input["graphId"], "graphId"), { expectedVersion: integer(input["expectedVersion"], "expectedVersion", 1), blocks: workflowBlocks(input["blocks"]), edges: workflowEdges(input["edges"]), idempotencyKey: text(input["idempotencyKey"], "idempotencyKey") }));
+        return result(await context.client.saveGraph(context.projectId, segment(input["graphId"], "graphId"), { expectedVersion: integer(input["expectedVersion"], "expectedVersion", 1), blocks: workflowBlocks(input["blocks"]), edges: workflowEdges(input["edges"]), idempotencyKey: text(input["idempotencyKey"], "idempotencyKey") }, ...trailingOpts));
       }
       case "start_run": {
         const input = plainObject(args, "arguments", ["graphId", "idempotencyKey", "maxParallelism", "maxAttemptsPerBlock"]);
@@ -397,15 +400,15 @@ export async function callCanvasMcpTool(name: string, rawArguments: unknown, con
           idempotencyKey: text(input["idempotencyKey"], "idempotencyKey"),
           ...(maxParallelism === undefined ? {} : { maxParallelism }),
           ...(maxAttemptsPerBlock === undefined ? {} : { maxAttemptsPerBlock }),
-        }));
+        }, ...trailingOpts));
       }
       case "get_run": {
         const input = plainObject(args, "arguments", ["runId"]);
-        return result(await context.client.getRun(context.projectId, segment(input["runId"], "runId")));
+        return result(await context.client.getRun(context.projectId, segment(input["runId"], "runId"), ...trailingOpts));
       }
       case "list_run_events": {
         const input = plainObject(args, "arguments", ["runId", "afterSequence"]);
-        return result(await context.client.listRunEvents(context.projectId, segment(input["runId"], "runId"), optionalInteger(input["afterSequence"], "afterSequence", 0)));
+        return result(await context.client.listRunEvents(context.projectId, segment(input["runId"], "runId"), optionalInteger(input["afterSequence"], "afterSequence", 0), ...trailingOpts));
       }
       case "cancel_run":
       case "retry_run": {
@@ -413,12 +416,12 @@ export async function callCanvasMcpTool(name: string, rawArguments: unknown, con
         const runId = segment(input["runId"], "runId");
         const idempotencyKey = text(input["idempotencyKey"], "idempotencyKey");
         return result(name === "cancel_run"
-          ? await context.client.cancelRun(context.projectId, runId, idempotencyKey)
-          : await context.client.retryRun(context.projectId, runId, idempotencyKey));
+          ? await context.client.cancelRun(context.projectId, runId, idempotencyKey, ...trailingOpts)
+          : await context.client.retryRun(context.projectId, runId, idempotencyKey, ...trailingOpts));
       }
       case "create_agent_task": {
         const input = plainObject(args, "arguments", ["boardId", "capability", "structuredIntent", "rawPromptRef", "selectionProjection", "contextRevisionId", "designSystemRevisionId", "baseBoardRevision", "visibility", "idempotencyKey"]);
-        return result(await context.client.createTask(segment(input["boardId"], "boardId"), taskInput(input)));
+        return result(await context.client.createTask(segment(input["boardId"], "boardId"), taskInput(input), ...trailingOpts));
       }
       case "get_agent_task":
       case "list_agent_task_events":
@@ -427,13 +430,13 @@ export async function callCanvasMcpTool(name: string, rawArguments: unknown, con
         const input = plainObject(args, "arguments", allowed);
         const boardId = segment(input["boardId"], "boardId");
         const taskId = segment(input["taskId"], "taskId");
-        if (name === "get_agent_task") return result(await context.client.getTask(boardId, taskId));
-        if (name === "list_candidate_sets") return result(await context.client.listCandidateSets(boardId, taskId));
-        return result(await context.client.listTaskEvents(boardId, taskId, optionalInteger(input["afterSequence"], "afterSequence", 0)));
+        if (name === "get_agent_task") return result(await context.client.getTask(boardId, taskId, ...trailingOpts));
+        if (name === "list_candidate_sets") return result(await context.client.listCandidateSets(boardId, taskId, ...trailingOpts));
+        return result(await context.client.listTaskEvents(boardId, taskId, optionalInteger(input["afterSequence"], "afterSequence", 0), ...trailingOpts));
       }
       case "preview_candidate_set": {
         const input = plainObject(args, "arguments", ["boardId", "candidateSetId"]);
-        return result(await context.client.previewCandidateSet(segment(input["boardId"], "boardId"), segment(input["candidateSetId"], "candidateSetId")));
+        return result(await context.client.previewCandidateSet(segment(input["boardId"], "boardId"), segment(input["candidateSetId"], "candidateSetId"), ...trailingOpts));
       }
       case "apply_candidate_set": {
         const input = plainObject(args, "arguments", ["boardId", "candidateSetId", "idempotencyKey", "expectedBaseBoardSequence"]);
@@ -444,19 +447,20 @@ export async function callCanvasMcpTool(name: string, rawArguments: unknown, con
             idempotencyKey: text(input["idempotencyKey"], "idempotencyKey"),
             expectedBaseBoardSequence: integer(input["expectedBaseBoardSequence"], "expectedBaseBoardSequence", 0),
           },
+          ...trailingOpts,
         ));
       }
       case "list_artifact_revisions": {
         const input = plainObject(args, "arguments", ["artifactId"]);
-        return result(await context.client.listArtifactRevisions(context.projectId, segment(input["artifactId"], "artifactId")));
+        return result(await context.client.listArtifactRevisions(context.projectId, segment(input["artifactId"], "artifactId"), ...trailingOpts));
       }
       case "get_artifact_revision": {
         const input = plainObject(args, "arguments", ["artifactId", "revisionId"]);
-        return result(await context.client.getArtifactRevision(context.projectId, segment(input["artifactId"], "artifactId"), segment(input["revisionId"], "revisionId")));
+        return result(await context.client.getArtifactRevision(context.projectId, segment(input["artifactId"], "artifactId"), segment(input["revisionId"], "revisionId"), ...trailingOpts));
       }
       case "get_artifact_export": {
         const input = plainObject(args, "arguments", ["artifactId", "revisionId", "format"]);
-        return result(exportResult(await context.client.getArtifactExport(context.projectId, segment(input["artifactId"], "artifactId"), segment(input["revisionId"], "revisionId"), exportFormat(input["format"]))));
+        return result(exportResult(await context.client.getArtifactExport(context.projectId, segment(input["artifactId"], "artifactId"), segment(input["revisionId"], "revisionId"), exportFormat(input["format"]), ...trailingOpts)));
       }
       default:
         throw new McpInvalidParamsError(`Unknown Canvas MCP tool: ${name}.`);

@@ -1,33 +1,69 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { fitCamera, panCamera, screenToPage, zoomCameraAt, type Camera, type ViewportPoint, type ViewportSize } from './viewport-camera.js';
 
 function isInput(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && !!target.closest('input,textarea,select,[contenteditable=true],[role=dialog]');
 }
 
+const WHEEL_COMMIT_DELAY_MS = 120;
+
 /** Navigation belongs to the view, never to the document or its undo history. */
 export function useViewportCamera(page: ViewportSize, blocked: boolean, presentation: boolean, hitsCanvasControl: (point: ViewportPoint) => boolean) {
   const viewport = useRef<HTMLDivElement>(null);
   const [camera, renderCamera] = useState<Camera>({ x: 0, y: 0, zoom: .42 });
   const cameraRef = useRef(camera);
+  const listenersRef = useRef(new Set<(next: Camera) => void>());
+  const rafId = useRef(0);
+  const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [size, setSize] = useState<ViewportSize>({ width: 1, height: 1 });
   const [hand, setHand] = useState(false), [space, setSpace] = useState(false), [panning, setPanning] = useState(false);
   const spaceRef = useRef(false);
   const activePointer = useRef<number | null>(null);
   const drag = useRef<{ pointerId: number; x: number; y: number } | null>(null);
-  const update = (next: Camera) => { cameraRef.current = next; renderCamera(next); };
+  const notifyLive = useCallback(() => {
+    rafId.current = 0;
+    const current = cameraRef.current;
+    for (const listener of listenersRef.current) listener(current);
+  }, []);
+  const commitReact = useCallback(() => {
+    if (commitTimer.current !== null) { clearTimeout(commitTimer.current); commitTimer.current = null; }
+    renderCamera(cameraRef.current);
+  }, []);
+  const scheduleLive = useCallback((deferReactCommit: boolean) => {
+    if (!rafId.current) rafId.current = requestAnimationFrame(notifyLive);
+    if (deferReactCommit) {
+      if (commitTimer.current !== null) clearTimeout(commitTimer.current);
+      commitTimer.current = setTimeout(commitReact, WHEEL_COMMIT_DELAY_MS);
+    } else {
+      commitReact();
+    }
+  }, [notifyLive, commitReact]);
+  const update = useCallback((next: Camera, interactive = false) => {
+    cameraRef.current = next;
+    scheduleLive(interactive);
+  }, [scheduleLive]);
+  const subscribeCamera = useCallback((listener: (next: Camera) => void) => {
+    listenersRef.current.add(listener);
+    return () => { listenersRef.current.delete(listener); };
+  }, []);
+  useEffect(() => () => {
+    if (rafId.current) cancelAnimationFrame(rafId.current);
+    if (commitTimer.current !== null) clearTimeout(commitTimer.current);
+  }, []);
   const fit = () => {
     const node = viewport.current;
-    if (node && node.clientWidth > 0 && node.clientHeight > 0) update(fitCamera({ width: node.clientWidth, height: node.clientHeight }, page, { padding: presentation ? 40 : 32 }));
+    if (node && node.clientWidth > 0 && node.clientHeight > 0) update(fitCamera({ width: node.clientWidth, height: node.clientHeight }, page, { padding: presentation ? 40 : 32 }), false);
   };
   const setZoom = (value: number | ((zoom: number) => number)) => {
     const node = viewport.current; if (!node) return;
     const current = cameraRef.current;
-    update(zoomCameraAt(current, { x: node.clientWidth / 2, y: node.clientHeight / 2 }, typeof value === 'function' ? value(current.zoom) : value));
+    update(zoomCameraAt(current, { x: node.clientWidth / 2, y: node.clientHeight / 2 }, typeof value === 'function' ? value(current.zoom) : value), false);
   };
   const release = () => {
+    const wasDragging = drag.current !== null;
     const pointerId = drag.current?.pointerId; drag.current = null; setPanning(false);
     if (pointerId !== undefined && viewport.current?.hasPointerCapture(pointerId)) viewport.current.releasePointerCapture(pointerId);
+    if (wasDragging) commitReact();
   };
   useEffect(() => {
     const node = viewport.current; if (!node) return;
@@ -35,7 +71,7 @@ export function useViewportCamera(page: ViewportSize, blocked: boolean, presenta
     const resize = () => {
       const next = { width: node.clientWidth, height: node.clientHeight }; if (!next.width || !next.height) return;
       setSize(next);
-      if (previous) update(panCamera(cameraRef.current, { x: (next.width - previous.width) / 2, y: (next.height - previous.height) / 2 }));
+      if (previous) update(panCamera(cameraRef.current, { x: (next.width - previous.width) / 2, y: (next.height - previous.height) / 2 }), false);
       else fit();
       previous = next;
     };
@@ -51,12 +87,12 @@ export function useViewportCamera(page: ViewportSize, blocked: boolean, presenta
       const dx = event.deltaX * unit, dy = event.deltaY * unit, current = cameraRef.current;
       if (event.ctrlKey || event.metaKey) {
         const bounds = node.getBoundingClientRect();
-        update(zoomCameraAt(current, { x: event.clientX - bounds.x, y: event.clientY - bounds.y }, current.zoom * Math.exp(-Math.max(-1000, Math.min(1000, dy)) * .002)));
-      } else update(panCamera(current, { x: event.shiftKey && !dx ? -dy : -dx, y: event.shiftKey && !dx ? 0 : -dy }));
+        update(zoomCameraAt(current, { x: event.clientX - bounds.x, y: event.clientY - bounds.y }, current.zoom * Math.exp(-Math.max(-1000, Math.min(1000, dy)) * .002)), true);
+      } else update(panCamera(current, { x: event.shiftKey && !dx ? -dy : -dx, y: event.shiftKey && !dx ? 0 : -dy }), true);
     };
     node.addEventListener('wheel', wheel, { passive: false });
     return () => node.removeEventListener('wheel', wheel);
-  }, [blocked]);
+  }, [blocked, update]);
   useEffect(() => {
     const root = viewport.current?.closest<HTMLElement>('.canvas-poster-editor');
     if (!root) return;
@@ -89,7 +125,7 @@ export function useViewportCamera(page: ViewportSize, blocked: boolean, presenta
   const pointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const current = drag.current; if (!current || current.pointerId !== event.pointerId) return;
     event.preventDefault(); event.stopPropagation();
-    update(panCamera(cameraRef.current, { x: event.clientX - current.x, y: event.clientY - current.y }));
+    update(panCamera(cameraRef.current, { x: event.clientX - current.x, y: event.clientY - current.y }), true);
     drag.current = { ...current, x: event.clientX, y: event.clientY };
   };
   const pointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -97,7 +133,7 @@ export function useViewportCamera(page: ViewportSize, blocked: boolean, presenta
     if (drag.current?.pointerId !== event.pointerId) return;
     event.preventDefault(); event.stopPropagation(); release();
   };
-  return { viewport, camera, size, hand, setHand, panning, navigating: hand || space || panning, fit, setZoom,
+  return { viewport, camera, cameraRef, subscribeCamera, size, hand, setHand, panning, navigating: hand || space || panning, fit, setZoom,
     events: { onPointerDownCapture: pointerDown, onPointerMoveCapture: pointerMove, onPointerUpCapture: pointerUp, onPointerCancelCapture: pointerUp,
       onLostPointerCapture: release,
       // Konva also listens to compatibility mouse/touch events. A captured pan must not start an element drag.

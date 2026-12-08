@@ -18,6 +18,13 @@ export interface OutboxRelayProjectionPumpOptions {
   /** Applies to baseDocument.id, or the first projected board when no base is supplied. */
   boardProjectionOptions?: ProjectBoardReadModelOptions;
   lineageStore?: UndoLineageStore;
+  /** Optional batch size passed through to OutboxRelay. */
+  batchSize?: number;
+  /**
+   * Maximum number of recent event IDs/digests retained for idempotency
+   * fingerprints, collectedEventIds, and allPublishedEventIds. Defaults to 10_000.
+   */
+  maxRetainedEventHistory?: number;
 }
 
 export interface OutboxRelayPumpCursor {

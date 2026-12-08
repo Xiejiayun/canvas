@@ -157,7 +157,7 @@ export class UserModelConnectionService {
       model: candidate.draft.model,
       timeoutMs: candidate.draft.timeoutMs,
       ...(candidate.apiKey === undefined ? {} : { apiKey: candidate.apiKey }),
-    }, this.#fetch);
+    }, this.#fetch, { requirePublicAddress: !this.#allowLoopbackHttp });
   }
 
   async save(actorId: string, expectedVersion: number, raw: unknown): Promise<PublicModelConnection> {
@@ -168,7 +168,7 @@ export class UserModelConnectionService {
       model: candidate.draft.model,
       timeoutMs: candidate.draft.timeoutMs,
       ...(candidate.apiKey === undefined ? {} : { apiKey: candidate.apiKey }),
-    }, this.#fetch);
+    }, this.#fetch, { requirePublicAddress: !this.#allowLoopbackHttp });
     let credentialEnvelope: Record<string, unknown> | undefined;
     if (candidate.apiKey !== undefined) {
       if (this.#cipher === undefined) throw new Error("Account model credential encryption is unavailable.");
@@ -211,7 +211,7 @@ export class UserModelConnectionService {
     const apiKey = this.#decrypt(actorId, connection);
     return createStructuredWorkflowProviders(new OpenAiWorkflowModel({
       protocol: connection.protocol, baseUrl: connection.baseUrl, model: connection.model, timeoutMs: connection.timeoutMs,
-      ...(apiKey === undefined ? {} : { apiKey }), fetchImpl: this.#fetch,
+      ...(apiKey === undefined ? {} : { apiKey }), fetchImpl: this.#fetch, requirePublicAddress: !this.#allowLoopbackHttp,
       assertCurrent: async () => {
         const latest = await this.#store.get(this.#tenantId, actorId);
         if (!latest || identity(latest) !== pinned || await this.#copilot?.resolveWorkflowModel(actorId)) throw new Error("Your account model connection changed. Retry the workflow with the selected connection.");
@@ -236,6 +236,7 @@ export class UserModelConnectionService {
         ...(this.#htmlAppInspector === undefined ? {} : { htmlAppInspector: this.#htmlAppInspector }),
         baseUrl: connection.baseUrl, model: connection.model, timeoutMs: connection.timeoutMs, protocol: connection.protocol,
         ...(apiKey === undefined ? {} : { apiKey }), providerId: "account-model-connection", fetchImpl: this.#fetch,
+        requirePublicAddress: !this.#allowLoopbackHttp,
       });
     };
     return inspectedHtmlGenerationProvider({

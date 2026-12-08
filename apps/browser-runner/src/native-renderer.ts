@@ -161,10 +161,26 @@ export class PlaywrightNativeRenderer extends NativeRendererBase {
   protected readonly version = NATIVE_RENDERER_VERSION;
   #browserPromise?: Promise<Browser>;
   async #browser(): Promise<Browser> {
-    return this.#browserPromise ??= chromium.launch({ headless: true, chromiumSandbox: true, env: {},
-      args: ['--disable-extensions', '--disable-file-system', '--disable-background-networking', '--use-angle=swiftshader-webgl', '--enable-unsafe-swiftshader'],
-      ...(this.options.executablePath ? { executablePath: this.options.executablePath } : {}),
-    }).catch((error: unknown) => { this.#browserPromise = undefined; throw error; });
+    if (this.#browserPromise === undefined) {
+      const launching = chromium.launch({ headless: true, chromiumSandbox: true, env: {},
+        args: ['--disable-extensions', '--disable-file-system', '--disable-background-networking', '--use-angle=swiftshader-webgl', '--enable-unsafe-swiftshader'],
+        ...(this.options.executablePath ? { executablePath: this.options.executablePath } : {}),
+      }).then((browser) => {
+        browser.on('disconnected', () => {
+          if (this.#browserPromise === launching) {
+            this.#browserPromise = undefined;
+          }
+        });
+        return browser;
+      }).catch((error: unknown) => {
+        if (this.#browserPromise === launching) {
+          this.#browserPromise = undefined;
+        }
+        throw error;
+      });
+      this.#browserPromise = launching;
+    }
+    return this.#browserPromise;
   }
   protected async renderBrowser(input: NativeRenderRequest, assets: Awaited<ReturnType<typeof loadAssets>>, signal: AbortSignal): Promise<NativeBrowserResult> {
     const first = await this.#renderAttempt(input, assets, signal);

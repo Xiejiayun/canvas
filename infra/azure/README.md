@@ -27,9 +27,11 @@ deployment history, container images, or source control.
 | MCP | Separate Container App on port `3100` | External HTTPS | Zero to one replica |
 | PostgreSQL | Flexible Server 16 in a delegated subnet | Private network only | Burstable, no HA by default |
 
-Both Container Apps use multiple-revision mode. Release automation must deploy
-immutable ACR references containing `@sha256:` and can restore the exact
-pre-deployment Product and MCP revision traffic weights.
+The Product Container App uses single-revision mode (matching the generation
+drain and template-patch release scripts), while MCP supports multiple
+revisions. Release automation must deploy immutable ACR references containing
+`@sha256:` and defaults to manual recovery on post-deploy failure so forward
+database migrations are not paired with an older application revision.
 
 ## What the foundation creates
 
@@ -391,7 +393,8 @@ remain backward compatible with the previous application revision.
 ## GitHub OIDC workflow
 
 `.github/workflows/deploy-azure.yml` is a manually dispatched release workflow
-and accepts releases from `main` only. Configure these GitHub environment secrets:
+and accepts releases from `main` only. Configure these GitHub environment or
+repository variables (`vars.*`):
 
 - `AZURE_CLIENT_ID`
 - `AZURE_TENANT_ID`
@@ -402,10 +405,11 @@ that environment's deployment-branch rule for `main` and require owner approval;
 the workflow's own `main` guard is defense in depth rather than the only branch
 restriction.
 The workflow runs repository verification, Bicep compilation, foundation and
-workload `what-if`, OIDC deployment, the required-secret gate, three image builds,
-SBOM generation, critical-vulnerability blocking, digest-only deployment,
-Product/MCP/auth smoke checks, and failure restoration of the exact prior
-multi-revision traffic weights.
+workload `what-if`, OIDC deployment, the required-secret gate, three local image
+builds with pre-push packaged smoke checks and critical-vulnerability blocking,
+push + SBOM generation, digest-only deployment, Product/MCP/auth smoke checks,
+and a forward-schema-safe manual recovery default (with explicit
+`allow_automatic_rollback` opt-in).
 
 Workflow inputs remain owner-supplied:
 
