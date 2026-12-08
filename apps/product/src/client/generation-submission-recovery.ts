@@ -1,5 +1,5 @@
-import { isDiagramType } from "../../../../packages/prototype-artifacts/src/index.js";
-import { validateArtifactReferencePins } from "../../../../packages/project-context/src/prompt-context.js";
+import { isDiagramType } from "@societas/prototype-artifacts/light";
+import { validateArtifactReferencePins } from "@societas/project-context/pins";
 import { generationImageBytes, generationImageReferences } from "./generation-image-attachments.js";
 import type { GenerationRequest, WorkspaceSnapshot } from "./model.js";
 import type { PrototypeGenerationResult } from "./product-adapter.js";

@@ -9,7 +9,9 @@ import type {
 import type { WorkflowGraphDocument } from "./contracts.js";
 import {
   initialWorkflowRunSnapshot,
-  projectWorkflowRunEvent,
+  prepareWorkflowGraphIndex,
+  projectWorkflowRunEventInternal,
+  type PreparedWorkflowGraphIndex,
 } from "./run-projection.js";
 import {
   canonicalWorkflowValue,
@@ -20,6 +22,10 @@ import {
 
 interface StoredRun {
   graph: WorkflowGraphDocument;
+  preparedGraph: PreparedWorkflowGraphIndex;
+  blockIndexById: Map<string, number>;
+  eventsById: Map<string, WorkflowRunEvent>;
+  latestObservedAtMs: number;
   snapshot: WorkflowRunSnapshot;
   events: WorkflowRunEvent[];
 }
@@ -74,13 +80,26 @@ export class InMemoryWorkflowRunStore implements WorkflowRunStore {
     );
     if (graph === undefined) throw new Error("InMemoryWorkflowRunStore: graph revision not found");
     const snapshot = initialWorkflowRunSnapshot(input.run, graph);
-    this.#runs.set(key, { graph: clone(graph), snapshot, events: [] });
+    const clonedGraph = clone(graph);
+    const blockIndexById = new Map<string, number>();
+    for (let i = 0; i < snapshot.blocks.length; i++) {
+      blockIndexById.set(snapshot.blocks[i]!.blockId, i);
+    }
+    this.#runs.set(key, {
+      graph: clonedGraph,
+      preparedGraph: prepareWorkflowGraphIndex(clonedGraph),
+      blockIndexById,
+      eventsById: new Map<string, WorkflowRunEvent>(),
+      latestObservedAtMs: Date.parse(snapshot.run.createdAt),
+      snapshot,
+      events: [],
+    });
     this.#starts.set(replayKey, {
       requestHash,
       projectId: input.run.projectId,
       runId: input.run.runId,
     });
-    return clone(snapshot);
+    return snapshot;
   }
 
   async getRunSnapshot(projectId: string, runId: string): Promise<WorkflowRunSnapshot | undefined> {
@@ -108,7 +127,7 @@ export class InMemoryWorkflowRunStore implements WorkflowRunStore {
   async appendEvent(input: AppendWorkflowRunEventInput): Promise<WorkflowRunSnapshot> {
     const stored = this.#runs.get(runKey(input.projectId, input.runId));
     if (stored === undefined) throw new Error("InMemoryWorkflowRunStore: workflow run not found");
-    const replay = stored.events.find((event) => event.eventId === input.event.eventId);
+    const replay = stored.eventsById.get(input.event.eventId);
     if (replay !== undefined) {
       const proposed = createWorkflowRunEvent(input.runId, replay.sequence, input.event);
       if (canonicalWorkflowValue(proposed) !== canonicalWorkflowValue(replay)) {
@@ -121,9 +140,20 @@ export class InMemoryWorkflowRunStore implements WorkflowRunStore {
       stored.snapshot.highWaterSequence + 1,
       input.event,
     );
-    const snapshot = projectWorkflowRunEvent(stored.snapshot, event, stored.graph);
+    const snapshot = projectWorkflowRunEventInternal(stored.snapshot, event, stored.graph, {
+      preparedGraph: stored.preparedGraph,
+      eventValidated: true,
+      latestObservedAtMs: stored.latestObservedAtMs,
+      blockIndexById: stored.blockIndexById,
+      structuralShare: true,
+    });
+    const observedMs = Date.parse(event.observedAt);
+    if (observedMs > stored.latestObservedAtMs) stored.latestObservedAtMs = observedMs;
     stored.events.push(event);
+    stored.eventsById.set(event.eventId, event);
     stored.snapshot = snapshot;
-    return clone(snapshot);
+    // Return a shallow structural snapshot copy: `snapshot` itself is immutable after creation
+    // because subsequent transitions copy-on-write any modified blocks.
+    return snapshot;
   }
 }

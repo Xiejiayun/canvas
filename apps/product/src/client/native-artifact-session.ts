@@ -1,5 +1,5 @@
 import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
-import { collectArtifactResourceRefs, validateEditableArtifactDocument, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceBinding, type NativeArtifactDocument, type NewPlacement, type PlacementMutationTarget } from "@societas/editable-artifact-contracts";
+import { collectNativeResourceRefs, readBrowserArtifactDocument, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceBinding, type NativeArtifactDocument, type NewPlacement, type PlacementMutationTarget } from "@societas/editable-artifact-contracts/browser";
 import { nextClientId } from "./client-id";
 import { verifyNativeResource, type NativeArtifactPort } from "./native-artifact-api";
 import type { NativeDraftLease, NativeDraftRecord, NativeDraftScope, NativeDraftStore, NativeEditorDraft } from "./native-artifact-drafts";
@@ -34,7 +34,7 @@ export class NativeArtifactSession {
   constructor(private readonly options: NativeSessionOptions) {
     this.scope = structuredClone(options.scope); this.target = { ...options.target }; this.document = structuredClone(options.document); this.headRevisionId = options.expectedHeadRevisionId;
     if (this.scope.placementId !== this.target.placementId || this.scope.artifactId !== this.target.artifactId || this.document.prototypeId !== this.target.artifactId) throw new Error("编辑会话的资源与摆放身份不一致。");
-    for (const resource of collectArtifactResourceRefs(this.document)) this.proofs.set(resource.hash, { hash: resource.hash, source: { kind: "revision", artifactId: this.target.artifactId, revisionId: this.target.revisionId } });
+    for (const resource of collectNativeResourceRefs(this.document)) this.proofs.set(resource.hash, { hash: resource.hash, source: { kind: "revision", artifactId: this.target.artifactId, revisionId: this.target.revisionId } });
   }
   get currentRevisionId(): string { return this.target.revisionId; }
   get initialDraft(): NativeEditorDraft | undefined { return this.recovery?.draft; }
@@ -73,7 +73,7 @@ export class NativeArtifactSession {
   async stage(resource: ArtifactResourceRef, bytes: Uint8Array): Promise<ArtifactResourceRef> {
     this.assertCurrent(); await verifyNativeResource(resource, bytes); this.assertCurrent();
     // Saving makes revision membership durable; never downgrade it to a 24-hour upload.
-    const saved = collectArtifactResourceRefs(this.document).find(reference => reference.hash === resource.hash);
+    const saved = collectNativeResourceRefs(this.document).find(reference => reference.hash === resource.hash);
     if (this.proofs.get(resource.hash)?.source.kind === "revision" && saved?.mediaType === resource.mediaType && saved.sizeBytes === resource.sizeBytes) return { ...resource };
     let upload = this.uploads.get(resource.hash);
     if (upload !== undefined && (upload.resource.mediaType !== resource.mediaType || upload.resource.sizeBytes !== resource.sizeBytes)) throw new Error("相同资源哈希的声明不一致。");
@@ -100,13 +100,14 @@ export class NativeArtifactSession {
       document.resourceOrigins = Object.fromEntries(Object.entries(document.resourceOrigins).filter(([assetId, origin]) => document.content.resources[assetId]?.hash === origin.imageHash));
       if (Object.keys(document.resourceOrigins).length === 0) delete document.resourceOrigins;
     }
-    validateEditableArtifactDocument(document);
-    for (const resource of collectArtifactResourceRefs(document)) {
+    const checked = readBrowserArtifactDocument(document);
+    if (checked.status !== "supported") throw new Error("该原生文档格式不受支持。");
+    for (const resource of collectNativeResourceRefs(document)) {
       const upload = this.uploads.get(resource.hash);
       if (this.proofs.get(resource.hash)?.source.kind === "upload" && upload?.completedAt !== undefined && Date.now() - upload.completedAt >= 23 * 60 * 60 * 1000) await this.stage(resource, upload.bytes);
     }
     this.assertCurrent(context);
-    const resources = collectArtifactResourceRefs(document).map(resource => {
+    const resources = collectNativeResourceRefs(document).map(resource => {
       const proof = this.proofs.get(resource.hash); if (proof === undefined) throw new Error("新资源尚未完成暂存，未提交版本。"); return proof;
     });
     const key = JSON.stringify({ document, target: this.target, resources, keepPreviousPlacement });
@@ -119,14 +120,16 @@ export class NativeArtifactSession {
       const receipt = attempt.receipt ??= await this.options.port.mutate(attempt.mutation); this.assertCurrent(context);
       const placement = receipt.placement, revision = receipt.revision;
       if (placement === null || !("artifactId" in placement) || !("artifactRevisionId" in placement) || placement.id !== this.target.placementId || placement.artifactId !== this.target.artifactId || revision === undefined || revision.artifactId !== this.target.artifactId || revision.projectId !== this.scope.projectId || placement.artifactRevisionId !== revision.revisionId || revision.document.kind !== this.document.kind || revision.document.prototypeId !== this.target.artifactId) throw new Error("保存回执的实例或版本身份不一致，未更新编辑会话。");
-      validateEditableArtifactDocument(revision.document);
+      const contracts = await import("@societas/editable-artifact-contracts");
+      const validateDocument: (value: unknown) => void = contracts.validateEditableArtifactDocument;
+      validateDocument(revision.document);
       await this.options.onSaved?.(receipt, revision.document as NativeArtifactDocument); this.assertCurrent(context);
       this.document = structuredClone(revision.document) as NativeArtifactDocument;
       this.target = { ...this.target, revisionId: revision.revisionId, elementRevision: placement.elementRevision };
       this.headRevisionId = revision.revisionId; this.attempt = undefined;
       // The editor emits a fresh opaque checkpoint with this base after save resolves.
       this.recovery = undefined;
-      for (const resource of collectArtifactResourceRefs(this.document)) this.proofs.set(resource.hash, { hash: resource.hash, source: { kind: "revision", artifactId: this.target.artifactId, revisionId: revision.revisionId } });
+      for (const resource of collectNativeResourceRefs(this.document)) this.proofs.set(resource.hash, { hash: resource.hash, source: { kind: "revision", artifactId: this.target.artifactId, revisionId: revision.revisionId } });
       this.uploads.clear();
       return { revisionId: revision.revisionId };
     } finally { this.saving = false; }

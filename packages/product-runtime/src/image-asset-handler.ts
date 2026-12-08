@@ -205,7 +205,9 @@ export function createImageAssetHandler(
           ? rejection(404, "image_asset_not_found", "Image asset was not found.")
           : {
             statusCode: 200,
-            body: Buffer.from(content.bytes),
+            body: Buffer.isBuffer(content.bytes)
+              ? content.bytes
+              : Buffer.from(content.bytes.buffer, content.bytes.byteOffset, content.bytes.byteLength),
             headers: {
               "content-type": content.record.mediaType,
               "content-length": String(content.bytes.length),

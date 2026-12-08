@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, CheckCircle2, Clock3, LoaderCircle, LockKeyhole, LogOut, RefreshCw, XCircle } from "lucide-react";
 
 import type { AuthUser } from "./auth-client";
@@ -8,6 +8,8 @@ import {
   loadWorkspaceEntryAccess,
   requestWorkspaceAccess,
   type RequestedWorkspaceRole,
+  type WorkspaceAccess,
+  type WorkspaceAccessRequest,
   type WorkspaceEntryAccess,
 } from "./workspace-access";
 
@@ -76,6 +78,52 @@ export function AccessRequestScreen({
   </main>;
 }
 
+function workspaceAccessEqual(left: WorkspaceAccess | undefined, right: WorkspaceAccess | undefined): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  return left.projectId === right.projectId
+    && left.role === right.role
+    && left.actor.actorId === right.actor.actorId
+    && left.actor.email === right.actor.email
+    && left.actor.displayName === right.actor.displayName
+    && left.capabilities.read === right.capabilities.read
+    && left.capabilities.edit === right.capabilities.edit
+    && left.capabilities.comment === right.capabilities.comment
+    && left.capabilities.manageMembers === right.capabilities.manageMembers;
+}
+
+function accessRequestEqual(left: WorkspaceAccessRequest, right: WorkspaceAccessRequest): boolean {
+  return left.projectId === right.projectId
+    && left.requestId === right.requestId
+    && left.requesterActorId === right.requesterActorId
+    && left.email === right.email
+    && left.displayName === right.displayName
+    && left.requestedRole === right.requestedRole
+    && left.status === right.status
+    && left.createdAt === right.createdAt
+    && left.resolvedAt === right.resolvedAt
+    && left.resolvedBy === right.resolvedBy
+    && left.resolvedRole === right.resolvedRole;
+}
+
+// eslint-disable-next-line react-refresh/only-export-components -- structural equality helper is unit-tested independently from the gate component
+export function workspaceEntryAccessEqual(left: WorkspaceEntryAccess, right: WorkspaceEntryAccess): boolean {
+  if (left === right) return true;
+  if (left.projectId !== right.projectId) return false;
+  if (!workspaceAccessEqual(left.membership, right.membership)) return false;
+  if (left.accessRequests.length !== right.accessRequests.length) return false;
+  for (let index = 0; index < left.accessRequests.length; index += 1) {
+    if (!accessRequestEqual(left.accessRequests[index]!, right.accessRequests[index]!)) return false;
+  }
+  return true;
+}
+
+function stabilizeEntryAccess(previous: WorkspaceEntryAccess, next: WorkspaceEntryAccess): WorkspaceEntryAccess {
+  if (workspaceEntryAccessEqual(previous, next)) return previous;
+  const membership = workspaceAccessEqual(previous.membership, next.membership) ? previous.membership : next.membership;
+  return membership === next.membership ? next : { ...next, ...(membership === undefined ? {} : { membership }) };
+}
+
 export function WorkspaceAccessGate(props: WorkspaceAccessGateProps) {
   return <AccountWorkspaceAccessGate key={props.user.actorId} {...props} />;
 }
@@ -85,23 +133,50 @@ function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAcce
   const [selectedRole, setSelectedRole] = useState<RequestedWorkspaceRole>("editor");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string>();
+  const mounted = useRef(true);
+  const inFlightRefresh = useRef<Promise<void> | undefined>(undefined);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      inFlightRefresh.current = undefined;
+    };
+  }, []);
+
+  const applyReadyAccess = useCallback((access: WorkspaceEntryAccess) => {
+    setState((current) => {
+      if (current.status !== "ready") return { status: "ready", access };
+      const stable = stabilizeEntryAccess(current.access, access);
+      return stable === current.access ? current : { status: "ready", access: stable };
+    });
+  }, []);
 
   const refresh = useCallback(async (failureMode: "screen" | "message" = "message") => {
-    try {
-      const access = await loadWorkspaceEntryAccess();
-      setState({ status: "ready", access });
-      setMessage(undefined);
-    } catch (error) {
-      const nextMessage = error instanceof Error ? error.message : "Workspace access could not be checked.";
-      if (failureMode === "message") setMessage(nextMessage);
-      else setState({ status: "error", message: nextMessage });
-    }
-  }, []);
+    if (inFlightRefresh.current !== undefined && failureMode === "message") return inFlightRefresh.current;
+    const operation = (async () => {
+      try {
+        const access = await loadWorkspaceEntryAccess();
+        if (!mounted.current) return;
+        applyReadyAccess(access);
+        setMessage((current) => (current === undefined ? current : undefined));
+      } catch (error) {
+        if (!mounted.current) return;
+        const nextMessage = error instanceof Error ? error.message : "Workspace access could not be checked.";
+        if (failureMode === "message") setMessage(nextMessage);
+        else setState({ status: "error", message: nextMessage });
+      }
+    })().finally(() => {
+      if (inFlightRefresh.current === operation) inFlightRefresh.current = undefined;
+    });
+    inFlightRefresh.current = operation;
+    return operation;
+  }, [applyReadyAccess]);
 
   useEffect(() => {
     let active = true;
     void loadWorkspaceEntryAccess().then((access) => {
-      if (active) setState({ status: "ready", access });
+      if (active) applyReadyAccess(access);
     }, (error: unknown) => {
       if (active) setState({
         status: "error",
@@ -109,7 +184,7 @@ function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAcce
       });
     });
     return () => { active = false; };
-  }, []);
+  }, [applyReadyAccess]);
 
   const checkAccess = () => {
     if (busy) return;
@@ -123,18 +198,63 @@ function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAcce
     && state.access.accessRequests.some((request) => request.status === "pending");
   useEffect(() => {
     if (!pending) return;
-    const timer = window.setInterval(() => { void refresh(); }, 10_000);
-    return () => window.clearInterval(timer);
+    let timer: number | undefined;
+    const startPolling = () => {
+      if (timer !== undefined || document.hidden) return;
+      timer = window.setInterval(() => {
+        if (!document.hidden) void refresh();
+      }, 10_000);
+    };
+    const stopPolling = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        stopPolling();
+      } else {
+        void refresh();
+        startPolling();
+      }
+    };
+    startPolling();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stopPolling();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [pending, refresh]);
 
   const admitted = state.status === "ready" && state.access.membership !== undefined;
   useEffect(() => {
     if (!admitted) return;
-    const timer = window.setInterval(() => { void refresh(); }, 30_000);
-    const onVisibility = () => { if (document.visibilityState === "visible") void refresh(); };
+    let timer: number | undefined;
+    const startPolling = () => {
+      if (timer !== undefined || document.hidden) return;
+      timer = window.setInterval(() => {
+        if (!document.hidden) void refresh();
+      }, 30_000);
+    };
+    const stopPolling = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        stopPolling();
+      } else {
+        void refresh();
+        startPolling();
+      }
+    };
+    startPolling();
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      window.clearInterval(timer);
+      stopPolling();
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [admitted, refresh]);

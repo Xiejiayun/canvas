@@ -1,5 +1,5 @@
-import { encodeSceneValue } from './codec.js';
-import { cloneDocument, descendantsOf, isNodeLocked, validateDocument, validateTransform, valuesEqual } from './document.js';
+import { encodedSceneByteLength } from './codec.js';
+import { descendantsOf, isNodeLocked, validateDocument, validateDocumentGeometryWithBudget, validateTransform, valuesEqual } from './document.js';
 import { allOperationsSchema, allPrototypeOperationsSchema, allSketchOperationsSchema, allRevolveOperationsSchema, allConstraintOperationsSchema, allBooleanOperationsSchema, allComponentOperationsSchema, allAssemblyOperationsSchema, allMechanismOperationsSchema, allSpaceOperationsSchema, transformSchema, validateSchema } from './schema.js';
 import { localForParent, translatedTransform, worldMatrix } from './math.js';
 import { parameterDependents } from './parameters.js';
@@ -19,7 +19,7 @@ export function validateBooleanOperations(value: unknown): SceneOperation[] { va
 export function validateAssemblyOperations(value: unknown): SceneOperation[] { validateSchema(value, allAssemblyOperationsSchema); return value as SceneOperation[]; }
 export function validateMechanismOperations(value: unknown): SceneOperation[] { validateSchema(value, allMechanismOperationsSchema); return value as SceneOperation[]; }
 export function validateSpaceOperations(value: unknown): SceneOperation[] { validateSchema(value, allSpaceOperationsSchema); return value as SceneOperation[]; }
-function copy<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
+function copy<T>(value: T): T { return structuredClone(value); }
 function requireNode(doc: SceneDocument, id: string): SceneNode { const n = doc.scene.nodes[id]; if (!n) throw new SceneError('missing_node', `Node ${id} does not exist`); return n; }
 export function assertEditable(doc: SceneDocument, id: string, descendants = true): void {
   requireNode(doc, id);
@@ -391,9 +391,10 @@ export function applyOperations(document: SceneDocument, operations: readonly Sc
   afterOperation?: (candidate: SceneDocument, operation: SceneOperation) => void;
 } = {}): OperationResult {
   if (options.readOnly) throw new SceneError('read_only', 'Document is read-only');
-  validateDocument(document);
+  const { snapshotBytes: initialSnapshotBytes } = validateDocumentGeometryWithBudget(document);
   if (document.version === 10) validateSpaceOperations(operations); else if (document.version === 9) validateMechanismOperations(operations); else if (document.version === 8) validateAssemblyOperations(operations); else if (document.version === 7) validateComponentOperations(operations); else if (document.version === 6) validateBooleanOperations(operations); else if (document.version === 5) validateConstraintOperations(operations); else if (document.version === 4) validateRevolveOperations(operations); else if (document.version === 3) validateSketchOperations(operations); else if (document.version === 2) validatePrototypeOperations(operations); else validateOperations(operations);
-  const candidate = cloneDocument(document);
+  // Clone once without repeating full plain-data descriptor reflection since `document` was just validated by `validateDocumentGeometryWithBudget` above (which validates schema + plain-data CBOR rules).
+  const candidate = structuredClone(document);
   const componentImpact = new Set<string>();
   const applyTracked = (operation: SceneOperation): void => {
     options.beforeOperation?.(candidate, operation);
@@ -408,19 +409,22 @@ export function applyOperations(document: SceneDocument, operations: readonly Sc
   const transformed = operations.flatMap(operation => operation.type === 'setTransform' || operation.type === 'translate' ? [operation.id] : []);
   assertNoBooleanDoubleTransform(document, transformed);
   if (operations.length && operations.every(operation => operation.type === 'translate' || operation.type === 'setTransform')) {
-    let snapshotBytes = encodeSceneValue(candidate).byteLength;
+    let snapshotBytes = initialSnapshotBytes;
     for (const operation of operations) {
-      const previousBytes = encodeSceneValue(requireNode(candidate, operation.id).transform).byteLength;
+      const previousBytes = encodedSceneByteLength(requireNode(candidate, operation.id).transform, true);
       applyTracked(operation);
       const transform = candidate.scene.nodes[operation.id]!.transform, path = `$.scene.nodes.${operation.id}.transform`;
       validateSchema(transform, transformSchema, path); validateTransform(transform, path);
       // These operations only replace fixed-shape TRS values. Canonical CBOR
       // encodes them independently, so this exact delta also preserves every
       // intermediate snapshot limit, even if a later operation would shrink it.
-      snapshotBytes += encodeSceneValue(transform).byteLength - previousBytes;
+      snapshotBytes += encodedSceneByteLength(transform, true) - previousBytes;
       if (snapshotBytes > SCENE_LIMITS.snapshotBytes) throw new SceneError('budget_exceeded', `snapshotBytes: ${snapshotBytes} exceeds ${SCENE_LIMITS.snapshotBytes}`);
     }
-    validateDocument(candidate);
+    const candidateHasBooleansOrComponents = candidate.version >= 6 && Object.values(candidate.scene.nodes).some(node => node.kind === 'boolean' || node.kind === 'component-instance');
+    if (candidateHasBooleansOrComponents) {
+      validateDocumentGeometryWithBudget(candidate, undefined, snapshotBytes);
+    }
   } else if (operations.length && operations.every(operation => operation.type === 'duplicate')) {
     // Duplication only adds fresh nodes: it cannot overwrite/delete prior nodes,
     // change their visibility, or alter shared assets. All resource budgets are

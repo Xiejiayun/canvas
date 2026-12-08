@@ -1,4 +1,4 @@
-import { getDeviceFrame } from "@societas/prototype-artifacts";
+import { getDeviceFrame } from "@societas/prototype-artifacts/light";
 import {
   canvasLightDiagramNodeStyle,
   countSelectableObjects,
@@ -210,23 +210,89 @@ function overlaps(left: PrototypeBounds, right: PrototypeBounds): boolean {
     && left.bottom + PROTOTYPE_GAP > right.top;
 }
 
-export function nextAutomaticPrototypeAnchor(prototypes: Prototype[], preferred: Point, size: Size): Point {
-  const occupied = prototypes.map(boundsFor);
+const SPATIAL_ROW_BAND = 1_024;
+
+interface SpatialBoundsIndex {
+  occupied: PrototypeBounds[];
+  byRow: Map<number, PrototypeBounds[]>;
+  maxBottom: number;
+}
+
+function createSpatialBoundsIndex(): SpatialBoundsIndex {
+  return { occupied: [], byRow: new Map(), maxBottom: -Infinity };
+}
+
+function addSpatialBounds(index: SpatialBoundsIndex, bounds: PrototypeBounds): void {
+  index.occupied.push(bounds);
+  if (bounds.bottom > index.maxBottom) index.maxBottom = bounds.bottom;
+  const startRow = Math.floor((bounds.top - PROTOTYPE_GAP) / SPATIAL_ROW_BAND);
+  const endRow = Math.floor((bounds.bottom + PROTOTYPE_GAP) / SPATIAL_ROW_BAND);
+  for (let row = startRow; row <= endRow; row += 1) {
+    let bucket = index.byRow.get(row);
+    if (bucket === undefined) {
+      bucket = [];
+      index.byRow.set(row, bucket);
+    }
+    bucket.push(bounds);
+  }
+}
+
+function findFirstOverlapInIndex(index: SpatialBoundsIndex, candidate: PrototypeBounds): PrototypeBounds | undefined {
+  const startRow = Math.floor(candidate.top / SPATIAL_ROW_BAND);
+  const endRow = Math.floor(candidate.bottom / SPATIAL_ROW_BAND);
+  if (startRow === endRow) {
+    const bucket = index.byRow.get(startRow);
+    if (bucket === undefined) return undefined;
+    for (let i = 0; i < bucket.length; i += 1) {
+      const bounds = bucket[i]!;
+      if (overlaps(candidate, bounds)) return bounds;
+    }
+    return undefined;
+  }
+  // Multi-row candidates are rare; preserve exact first-occupied-order collision semantics.
+  let earliest: PrototypeBounds | undefined;
+  let earliestIndex = Infinity;
+  const indexLookup = new Map<PrototypeBounds, number>();
+  for (let row = startRow; row <= endRow; row += 1) {
+    const bucket = index.byRow.get(row);
+    if (bucket === undefined) continue;
+    for (let i = 0; i < bucket.length; i += 1) {
+      const bounds = bucket[i]!;
+      if (!overlaps(candidate, bounds)) continue;
+      let order = indexLookup.get(bounds);
+      if (order === undefined) {
+        order = index.occupied.indexOf(bounds);
+        indexLookup.set(bounds, order);
+      }
+      if (order < earliestIndex) {
+        earliestIndex = order;
+        earliest = bounds;
+      }
+    }
+  }
+  return earliest;
+}
+
+function nextAnchorWithIndex(index: SpatialBoundsIndex, preferred: Point, size: Size): Point {
   let x = preferred.x;
   let y = preferred.y;
-  const nextRowTop = () => occupied.length === 0
-    ? preferred.y
-    : Math.max(...occupied.map((bounds) => bounds.bottom)) + PROTOTYPE_GAP;
+  const count = index.occupied.length;
+  const height = size.height + PROTOTYPE_CHROME_HEIGHT;
   const wrap = () => {
     x = 0;
-    y = Math.max(y, nextRowTop());
+    const nextRowTop = count === 0 ? preferred.y : index.maxBottom + PROTOTYPE_GAP;
+    if (nextRowTop > y) y = nextRowTop;
   };
 
   if (size.width <= AUTOMATIC_LAYOUT_MAX_ROW_WIDTH && x >= 0 && x + size.width > AUTOMATIC_LAYOUT_MAX_ROW_WIDTH) wrap();
 
-  for (let attempt = 0; attempt <= occupied.length; attempt += 1) {
-    const candidate = { left: x, top: y, right: x + size.width, bottom: y + size.height + PROTOTYPE_CHROME_HEIGHT };
-    const collision = occupied.find((bounds) => overlaps(candidate, bounds));
+  const candidate: PrototypeBounds = { left: x, top: y, right: x + size.width, bottom: y + height };
+  for (let attempt = 0; attempt <= count; attempt += 1) {
+    candidate.left = x;
+    candidate.top = y;
+    candidate.right = x + size.width;
+    candidate.bottom = y + height;
+    const collision = findFirstOverlapInIndex(index, candidate);
     if (collision === undefined) return { x, y };
     x = collision.right + PROTOTYPE_GAP;
     if (size.width <= AUTOMATIC_LAYOUT_MAX_ROW_WIDTH && x >= 0 && x + size.width > AUTOMATIC_LAYOUT_MAX_ROW_WIDTH) wrap();
@@ -235,29 +301,44 @@ export function nextAutomaticPrototypeAnchor(prototypes: Prototype[], preferred:
   return { x, y };
 }
 
+export function nextAutomaticPrototypeAnchor(prototypes: Prototype[], preferred: Point, size: Size): Point {
+  const index = createSpatialBoundsIndex();
+  for (let i = 0; i < prototypes.length; i += 1) addSpatialBounds(index, boundsFor(prototypes[i]!));
+  return nextAnchorWithIndex(index, preferred, size);
+}
+
 function placeWithoutOverlaps(prototypes: Prototype[]): Prototype[] {
-  const placed: Prototype[] = [];
+  const index = createSpatialBoundsIndex();
+  let previous: Prototype | undefined;
+  let previousWidth = 0;
   return prototypes.map((prototype) => {
     const size = prototypeSize(prototype);
-    const previous = placed.at(-1);
     const preferred = prototype.x >= 0
       && size.width <= AUTOMATIC_LAYOUT_MAX_ROW_WIDTH
       && prototype.x + size.width > AUTOMATIC_LAYOUT_MAX_ROW_WIDTH
       && previous !== undefined
       ? {
-          x: previous.x + prototypeSize(previous).width + PROTOTYPE_GAP,
+          x: previous.x + previousWidth + PROTOTYPE_GAP,
           y: previous.y,
         }
       : prototype;
-    const anchor = nextAutomaticPrototypeAnchor(placed, preferred, size);
+    const anchor = nextAnchorWithIndex(index, preferred, size);
     const positioned = anchor.x === prototype.x && anchor.y === prototype.y ? prototype : { ...prototype, ...anchor };
-    placed.push(positioned);
+    addSpatialBounds(index, {
+      left: positioned.x,
+      top: positioned.y,
+      right: positioned.x + size.width,
+      bottom: positioned.y + size.height + PROTOTYPE_CHROME_HEIGHT,
+    });
+    previous = positioned;
+    previousWidth = size.width;
     return positioned;
   });
 }
 
 function placeWorkspacePrototypes(prototypes: Prototype[]): Prototype[] {
-  const root = new Map(placeWithoutOverlaps(prototypes.filter((prototype) => prototype.frameId === undefined && prototype.boardElementId === undefined)).map((prototype) => [prototype.id, prototype]));
+  const rootPrototypes = prototypes.filter((prototype) => prototype.frameId === undefined && prototype.boardElementId === undefined);
+  const root = new Map(placeWithoutOverlaps(rootPrototypes).map((prototype) => [prototype.id, prototype]));
   return prototypes.map((prototype) => root.get(prototype.id) ?? structuredClone(prototype));
 }
 
@@ -301,27 +382,74 @@ export function createInitialWorkspaceState(input?: WorkspaceSnapshotInput): Wor
   });
 }
 
-function clonePrototypes(prototypes: Prototype[]): Prototype[] {
-  return structuredClone(prototypes);
+function stripGenerationPages(prototype: Prototype): Prototype {
+  if (prototype.generationPages === undefined) return prototype;
+  const snapshot = { ...prototype };
+  delete snapshot.generationPages;
+  return snapshot;
 }
 
 function historyPrototypes(prototypes: Prototype[]): Prototype[] {
-  return clonePrototypes(prototypes.map((prototype) => {
-    if (prototype.generationPages === undefined) return prototype;
-    const snapshot = { ...prototype };
-    delete snapshot.generationPages;
-    return snapshot;
-  }));
+  // Structural sharing: prototypes in state are treated as immutable, so only strip
+  // transient generationPages when present without deep-cloning all N prototypes.
+  let copied: Prototype[] | undefined;
+  for (let i = 0; i < prototypes.length; i += 1) {
+    const prototype = prototypes[i]!;
+    if (prototype.generationPages !== undefined) {
+      if (copied === undefined) copied = prototypes.slice();
+      copied[i] = stripGenerationPages(prototype);
+    }
+  }
+  return copied ?? prototypes.slice();
+}
+
+function deepEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false;
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) if (!deepEqual(left[i], right[i])) return false;
+    return true;
+  }
+  if (Array.isArray(right)) return false;
+  const a = left as Record<string, unknown>;
+  const b = right as Record<string, unknown>;
+  const keysA = Object.keys(a);
+  let definedA = 0;
+  for (let i = 0; i < keysA.length; i += 1) {
+    const key = keysA[i]!;
+    const valA = a[key];
+    if (valA === undefined) continue;
+    definedA += 1;
+    if (!deepEqual(valA, b[key])) return false;
+  }
+  const keysB = Object.keys(b);
+  let definedB = 0;
+  for (let i = 0; i < keysB.length; i += 1) {
+    if (b[keysB[i]!] !== undefined) definedB += 1;
+  }
+  return definedA === definedB;
 }
 
 function restoreHistoryPrototypes(snapshot: PrototypeHistorySnapshot, current: Prototype[]): Prototype[] {
   const targets = new Set(snapshot.prototypeIds);
-  const historicalById = new Map(snapshot.prototypes.map((prototype) => [prototype.id, prototype]));
-  const latestById = new Map(current.map((prototype) => [prototype.id, prototype]));
+  const historicalById = new Map<string, Prototype>();
+  for (let i = 0; i < snapshot.prototypes.length; i += 1) {
+    const p = snapshot.prototypes[i]!;
+    if (targets.has(p.id)) historicalById.set(p.id, p);
+  }
+  const latestById = new Map<string, Prototype>();
+  for (let i = 0; i < current.length; i += 1) {
+    const p = current[i]!;
+    latestById.set(p.id, p);
+  }
   const restore = (historical: Prototype): Prototype => {
-    const prototype = structuredClone(historical);
-    const latest = latestById.get(prototype.id);
-    if (latest?.status === "generating" || latest?.status === "failed") Object.assign(prototype, {
+    const latest = latestById.get(historical.id);
+    const hasGenerating = latest?.status === "generating" || latest?.status === "failed";
+    const hasDurable = latest?.artifactRevisionId !== undefined;
+    if (!hasGenerating && !hasDurable) return historical;
+    const prototype: Prototype = { ...historical };
+    if (hasGenerating && latest !== undefined) Object.assign(prototype, {
       status: latest.status,
       generationLabel: latest.generationLabel,
       generationProgress: latest.generationProgress,
@@ -334,7 +462,7 @@ function restoreHistoryPrototypes(snapshot: PrototypeHistorySnapshot, current: P
       generationUpdatedAt: latest.generationUpdatedAt,
       generationPages: latest.generationPages,
     });
-    if (latest?.artifactRevisionId === undefined) return prototype;
+    if (!hasDurable || latest === undefined) return prototype;
     // Only this history action's targets restore content against their current durable revisions.
     return {
       ...prototype,
@@ -347,16 +475,22 @@ function restoreHistoryPrototypes(snapshot: PrototypeHistorySnapshot, current: P
       status: latest.status,
     };
   };
-  const restored = current.flatMap((prototype) => {
-    if (!targets.has(prototype.id)) return [prototype];
+  const restored: Prototype[] = [];
+  for (let i = 0; i < current.length; i += 1) {
+    const prototype = current[i]!;
+    if (!targets.has(prototype.id)) {
+      restored.push(prototype);
+      continue;
+    }
     const historical = historicalById.get(prototype.id);
-    return historical === undefined ? [] : [restore(historical)];
-  });
-  snapshot.prototypes.forEach((prototype, index) => {
+    if (historical !== undefined) restored.push(restore(historical));
+  }
+  for (let index = 0; index < snapshot.prototypes.length; index += 1) {
+    const prototype = snapshot.prototypes[index]!;
     if (targets.has(prototype.id) && !latestById.has(prototype.id)) {
       restored.splice(Math.min(index, restored.length), 0, restore(prototype));
     }
-  });
+  }
   return restored;
 }
 
@@ -414,21 +548,57 @@ function record(
   label: string,
   prototypeIdsToSave: string[] = [],
   localOnlyChange = false,
+  explicitChangedIds?: string[],
 ): WorkspaceState {
-  const presentIds = new Set(prototypes.map((prototype) => prototype.id));
-  const beforeById = new Map(state.prototypes.map((prototype) => [prototype.id, prototype]));
-  const afterById = new Map(prototypes.map((prototype) => [prototype.id, prototype]));
-  const prototypeIds = [...new Set([...beforeById.keys(), ...afterById.keys()])].filter((id) =>
-    beforeById.get(id) !== afterById.get(id) && JSON.stringify(beforeById.get(id)) !== JSON.stringify(afterById.get(id)));
-  const next = {
+  let prototypeIds: string[];
+  if (explicitChangedIds !== undefined) {
+    prototypeIds = explicitChangedIds;
+  } else {
+    const beforeById = new Map<string, Prototype>();
+    for (let i = 0; i < state.prototypes.length; i += 1) {
+      const p = state.prototypes[i]!;
+      beforeById.set(p.id, p);
+    }
+    const afterById = new Map<string, Prototype>();
+    for (let i = 0; i < prototypes.length; i += 1) {
+      const p = prototypes[i]!;
+      afterById.set(p.id, p);
+    }
+    prototypeIds = [];
+    for (const [id, before] of beforeById) {
+      const after = afterById.get(id);
+      if (before !== after && (after === undefined || !deepEqual(before, after))) prototypeIds.push(id);
+    }
+    for (const [id] of afterById) {
+      if (!beforeById.has(id)) prototypeIds.push(id);
+    }
+  }
+  let pendingSavePrototypeIds = state.pendingSavePrototypeIds;
+  let saveInFlight = state.saveInFlight;
+  if (pendingSavePrototypeIds.length > 0 || saveInFlight !== undefined) {
+    const presentIds = new Set<string>();
+    for (let i = 0; i < prototypes.length; i += 1) presentIds.add(prototypes[i]!.id);
+    if (pendingSavePrototypeIds.length > 0) {
+      pendingSavePrototypeIds = pendingSavePrototypeIds.filter((prototypeId) => presentIds.has(prototypeId));
+    }
+    if (saveInFlight !== undefined && !presentIds.has(saveInFlight.prototypeId)) {
+      saveInFlight = undefined;
+    }
+  }
+  const now = Date.now();
+  const past = state.past.length >= 40 ? state.past.slice(-39) : state.past.slice();
+  past.push({ prototypes: historyPrototypes(state.prototypes), prototypeIds, label });
+  const history = [{ id: `${now}:${state.history.length}`, label, createdAt: new Date(now).toISOString() }, ...state.history];
+  if (history.length > 80) history.length = 80;
+  const next: WorkspaceState = {
     ...state,
     prototypes,
-    pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((prototypeId) => presentIds.has(prototypeId)),
-    saveInFlight: state.saveInFlight !== undefined && presentIds.has(state.saveInFlight.prototypeId) ? state.saveInFlight : undefined,
+    pendingSavePrototypeIds,
+    saveInFlight,
     hasLocalOnlyChanges: state.hasLocalOnlyChanges || localOnlyChange,
-    past: [...state.past.slice(-39), { prototypes: historyPrototypes(state.prototypes), prototypeIds, label }],
+    past,
     future: [],
-    history: [{ id: `${Date.now()}:${state.history.length}`, label, createdAt: new Date().toISOString() }, ...state.history].slice(0, 80),
+    history,
   };
   return queueDraftSaves(next, prototypeIdsToSave);
 }
@@ -439,10 +609,10 @@ function updatePrototype(state: WorkspaceState, prototypeId: string, mutate: (pr
   if (original === undefined || !isLegacyPrototype(original)) return state;
   const prototype = structuredClone(original);
   mutate(prototype);
-  if (JSON.stringify(prototype) === JSON.stringify(original)) return state;
+  if (deepEqual(prototype, original)) return state;
   const prototypes = state.prototypes.slice();
   prototypes[prototypeIndex] = prototype;
-  return record(state, prototypes, label, [prototypeId]);
+  return record(state, prototypes, label, [prototypeId], false, [prototypeId]);
 }
 
 function applyUiNodeEdit(node: UiNode, fields: UiNodeEdit): void {
@@ -474,13 +644,29 @@ function selectedPageId(state: WorkspaceState, prototype: Prototype): string | u
 
 function subtreeIds(nodes: UiNode[], initialIds: Iterable<string>): Set<string> {
   const ids = new Set(initialIds);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const node of nodes) {
-      if (ids.has(node.id) || node.parentId === undefined || !ids.has(node.parentId)) continue;
-      ids.add(node.id);
-      changed = true;
+  const childrenByParent = new Map<string, string[]>();
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i]!;
+    if (node.parentId === undefined) continue;
+    let list = childrenByParent.get(node.parentId);
+    if (list === undefined) {
+      list = [];
+      childrenByParent.set(node.parentId, list);
+    }
+    list.push(node.id);
+  }
+  const queue = [...ids];
+  let head = 0;
+  while (head < queue.length) {
+    const parentId = queue[head++]!;
+    const children = childrenByParent.get(parentId);
+    if (children === undefined) continue;
+    for (let i = 0; i < children.length; i += 1) {
+      const childId = children[i]!;
+      if (!ids.has(childId)) {
+        ids.add(childId);
+        queue.push(childId);
+      }
     }
   }
   return ids;
@@ -833,27 +1019,57 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       };
     }
     case "clearNodeSelection": return { ...state, selection: { ...state.selection, nodeIds: [] } };
-    case "movePrototype": return updatePrototype(state, action.prototypeId, (prototype) => {
-      prototype.x = action.x;
-      prototype.y = action.y;
-    }, "Moved prototype");
-    case "moveNode": return updatePrototype(state, action.prototypeId, (prototype) => {
-      if (prototype.kind === "mobile" || prototype.kind === "web") {
-        const page = prototype.pages.find((item) => item.id === action.pageId);
+    case "movePrototype": {
+      const prototypeIndex = state.prototypes.findIndex((item) => item.id === action.prototypeId);
+      const original = state.prototypes[prototypeIndex];
+      if (original === undefined || !isLegacyPrototype(original)) return state;
+      if (original.x === action.x && original.y === action.y) return state;
+      const prototypes = state.prototypes.slice();
+      prototypes[prototypeIndex] = { ...original, x: action.x, y: action.y };
+      return record(state, prototypes, "Moved prototype", [action.prototypeId], false, [action.prototypeId]);
+    }
+    case "moveNode": {
+      const prototypeIndex = state.prototypes.findIndex((item) => item.id === action.prototypeId);
+      const original = state.prototypes[prototypeIndex];
+      if (original === undefined || !isLegacyPrototype(original)) return state;
+      if (original.kind === "mobile" || original.kind === "web") {
+        const pageIndex = original.pages.findIndex((item) => item.id === action.pageId);
+        const page = original.pages[pageIndex];
         const node = page?.nodes.find((item) => item.id === action.nodeId);
-        if (node !== undefined && page !== undefined) {
-          const delta = { x: action.x - node.x, y: action.y - node.y };
-          const movedIds = subtreeIds(page.nodes, [node.id]);
-          page.nodes.forEach((item) => { if (movedIds.has(item.id)) { item.x += delta.x; item.y += delta.y; } });
-        }
-      } else if (prototype.kind === "diagram") {
-        const node = prototype.nodes.find((item) => item.id === action.nodeId);
-        if (node !== undefined) { node.x = action.x; node.y = action.y; }
-      } else if (prototype.kind === "blank") {
-        const node = prototype.nodes.find((item) => item.id === action.nodeId);
-        if (node !== undefined) { node.x = action.x; node.y = action.y; }
+        if (node === undefined || page === undefined) return state;
+        const dx = action.x - node.x;
+        const dy = action.y - node.y;
+        if (dx === 0 && dy === 0) return state;
+        const movedIds = subtreeIds(page.nodes, [node.id]);
+        const nextNodes = page.nodes.map((item) => movedIds.has(item.id) ? { ...item, x: item.x + dx, y: item.y + dy } : item);
+        const nextPages = original.pages.slice();
+        nextPages[pageIndex] = { ...page, nodes: nextNodes };
+        const prototypes = state.prototypes.slice();
+        prototypes[prototypeIndex] = { ...original, pages: nextPages };
+        return record(state, prototypes, "Moved node", [action.prototypeId], false, [action.prototypeId]);
       }
-    }, "Moved node");
+      if (original.kind === "diagram") {
+        const nodeIndex = original.nodes.findIndex((item) => item.id === action.nodeId);
+        const node = original.nodes[nodeIndex];
+        if (node === undefined || (node.x === action.x && node.y === action.y)) return state;
+        const nextNodes = original.nodes.slice();
+        nextNodes[nodeIndex] = { ...node, x: action.x, y: action.y };
+        const prototypes = state.prototypes.slice();
+        prototypes[prototypeIndex] = { ...original, nodes: nextNodes };
+        return record(state, prototypes, "Moved node", [action.prototypeId], false, [action.prototypeId]);
+      }
+      if (original.kind === "blank") {
+        const nodeIndex = original.nodes.findIndex((item) => item.id === action.nodeId);
+        const node = original.nodes[nodeIndex];
+        if (node === undefined || (node.x === action.x && node.y === action.y)) return state;
+        const nextNodes = original.nodes.slice();
+        nextNodes[nodeIndex] = { ...node, x: action.x, y: action.y };
+        const prototypes = state.prototypes.slice();
+        prototypes[prototypeIndex] = { ...original, nodes: nextNodes };
+        return record(state, prototypes, "Moved node", [action.prototypeId], false, [action.prototypeId]);
+      }
+      return state;
+    }
     case "generationStarted": {
       const existing = state.prototypes.find(prototype => prototype.id === action.placeholderId);
       if (state.busyGenerationIds.includes(action.placeholderId) || existing !== undefined && (existing.retainedSubmissionId !== action.placeholderId || existing.artifactRevisionId !== undefined)) return state;
@@ -952,12 +1168,16 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "keepSelected": {
       if (!matchesMutationTarget(state, action.target) || (state.editSequenceByPrototype[action.target.prototypeId] ?? 0) !== action.target.editSequence) return state;
       const prototypeId = action.target.prototypeId;
-      const prototypes = clonePrototypes(state.prototypes);
-      const prototype = prototypes.find((item) => item.id === prototypeId);
-      if (prototype === undefined) return state;
-      prototype.status = "kept";
-      if (action.artifactRevisionId !== undefined) prototype.artifactRevisionId = action.artifactRevisionId;
-      if (action.version !== undefined) prototype.version = action.version;
+      const index = state.prototypes.findIndex((item) => item.id === prototypeId);
+      const original = state.prototypes[index];
+      if (original === undefined) return state;
+      const prototypes = state.prototypes.slice();
+      prototypes[index] = {
+        ...original,
+        status: "kept",
+        ...(action.artifactRevisionId === undefined ? {} : { artifactRevisionId: action.artifactRevisionId }),
+        ...(action.version === undefined ? {} : { version: action.version }),
+      };
       return withComputedSyncStatus({
         ...state,
         prototypes,
@@ -1003,20 +1223,24 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         state.saveInFlight?.prototypeId !== action.prototypeId
         || state.saveInFlight.editSequence !== action.editSequence
       ) return state;
-      const prototypes = clonePrototypes(state.prototypes);
-      const current = prototypes.find((prototype) => prototype.id === action.prototypeId);
-      if (current !== undefined) {
-        current.artifactRevisionId = action.prototype.artifactRevisionId;
-        current.elementRevision = action.prototype.elementRevision === undefined ? current.elementRevision : Math.max(current.elementRevision ?? 0, action.prototype.elementRevision);
-        current.artifactHeadRevisionId = action.prototype.artifactHeadRevisionId;
-        current.artifactCreatedAt = action.prototype.artifactCreatedAt;
-        current.artifactUpdatedAt = action.prototype.artifactUpdatedAt;
-        current.version = action.prototype.version;
-        current.status = action.prototype.status;
-      }
-      if (action.prototype.artifactHeadRevisionId !== undefined) for (const prototype of prototypes) {
-        if (prototype.artifactId === action.target.artifactId) prototype.artifactHeadRevisionId = action.prototype.artifactHeadRevisionId;
-      }
+      const prototypes = state.prototypes.map((prototype) => {
+        if (prototype.id === action.prototypeId) {
+          return {
+            ...prototype,
+            artifactRevisionId: action.prototype.artifactRevisionId,
+            elementRevision: action.prototype.elementRevision === undefined ? prototype.elementRevision : Math.max(prototype.elementRevision ?? 0, action.prototype.elementRevision),
+            artifactHeadRevisionId: action.prototype.artifactHeadRevisionId,
+            artifactCreatedAt: action.prototype.artifactCreatedAt,
+            artifactUpdatedAt: action.prototype.artifactUpdatedAt,
+            version: action.prototype.version,
+            status: action.prototype.status,
+          };
+        }
+        if (action.prototype.artifactHeadRevisionId !== undefined && prototype.artifactId === action.target.artifactId) {
+          return { ...prototype, artifactHeadRevisionId: action.prototype.artifactHeadRevisionId };
+        }
+        return prototype;
+      });
       const hasNewerEdit = state.editSequenceByPrototype[action.prototypeId] !== action.editSequence;
       const staleBoardMetadata = (action.boardId === undefined || action.boardId === state.boardId)
         && action.boardRevision !== undefined && state.boardRevision !== undefined
@@ -1051,16 +1275,43 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "updateSelectedNode": return mutateSelectedUiNodes(state, (nodes, selectedIds) => {
       nodes.forEach((node) => { if (selectedIds.has(node.id)) applyUiNodeEdit(node, action.fields); });
     }, "Edited selection");
-    case "updateNode": return updatePrototype(state, action.prototypeId, (prototype) => {
-      if (prototype.kind === "mobile" || prototype.kind === "web") {
-        const page = prototype.pages.find((item) => item.id === action.pageId);
-        const node = page?.nodes.find((item) => item.id === action.nodeId);
-        if (node !== undefined) applyUiNodeEdit(node, action.fields);
-      } else if (prototype.kind === "blank") {
-        const node = prototype.nodes.find((item) => item.id === action.nodeId);
-        if (node !== undefined) applyUiNodeEdit(node, action.fields);
+    case "updateNode": {
+      const prototypeIndex = state.prototypes.findIndex((item) => item.id === action.prototypeId);
+      const original = state.prototypes[prototypeIndex];
+      if (original === undefined || !isLegacyPrototype(original)) return state;
+      if (original.kind === "mobile" || original.kind === "web") {
+        const pageIndex = original.pages.findIndex((item) => item.id === action.pageId);
+        const page = original.pages[pageIndex];
+        if (page === undefined) return state;
+        const nodeIndex = page.nodes.findIndex((item) => item.id === action.nodeId);
+        const originalNode = page.nodes[nodeIndex];
+        if (originalNode === undefined) return state;
+        const editedNode = structuredClone(originalNode);
+        applyUiNodeEdit(editedNode, action.fields);
+        if (deepEqual(editedNode, originalNode)) return state;
+        const nextNodes = page.nodes.slice();
+        nextNodes[nodeIndex] = editedNode;
+        const nextPages = original.pages.slice();
+        nextPages[pageIndex] = { ...page, nodes: nextNodes };
+        const prototypes = state.prototypes.slice();
+        prototypes[prototypeIndex] = { ...original, pages: nextPages };
+        return record(state, prototypes, "Edited node", [action.prototypeId], false, [action.prototypeId]);
       }
-    }, "Edited node");
+      if (original.kind === "blank") {
+        const nodeIndex = original.nodes.findIndex((item) => item.id === action.nodeId);
+        const originalNode = original.nodes[nodeIndex];
+        if (originalNode === undefined) return state;
+        const editedNode = structuredClone(originalNode);
+        applyUiNodeEdit(editedNode, action.fields);
+        if (deepEqual(editedNode, originalNode)) return state;
+        const nextNodes = original.nodes.slice();
+        nextNodes[nodeIndex] = editedNode;
+        const prototypes = state.prototypes.slice();
+        prototypes[prototypeIndex] = { ...original, nodes: nextNodes };
+        return record(state, prototypes, "Edited node", [action.prototypeId], false, [action.prototypeId]);
+      }
+      return state;
+    }
     case "updateUiExperience": return updatePrototype(state, action.prototypeId, (prototype) => {
       if ((prototype.kind === "mobile" || prototype.kind === "web") && prototype.html === undefined) prototype.experience = structuredClone(action.experience);
     }, "Updated design brief");
@@ -1255,11 +1506,16 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       const previous = state.past.at(-1);
       if (previous === undefined) return state;
       const prototypes = restoreHistoryPrototypes(previous, state.prototypes);
-      const presentIds = new Set(prototypes.map((prototype) => prototype.id));
+      let pendingSavePrototypeIds = state.pendingSavePrototypeIds;
+      if (pendingSavePrototypeIds.length > 0) {
+        const presentIds = new Set<string>();
+        for (let i = 0; i < prototypes.length; i += 1) presentIds.add(prototypes[i]!.id);
+        pendingSavePrototypeIds = pendingSavePrototypeIds.filter((id) => presentIds.has(id));
+      }
       const next = {
         ...state,
         prototypes,
-        pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((id) => presentIds.has(id)),
+        pendingSavePrototypeIds,
         past: state.past.slice(0, -1),
         future: [{ prototypes: historyPrototypes(state.prototypes), prototypeIds: previous.prototypeIds, label: previous.label }, ...state.future],
       };
@@ -1269,11 +1525,16 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       const next = state.future[0];
       if (next === undefined) return state;
       const prototypes = restoreHistoryPrototypes(next, state.prototypes);
-      const presentIds = new Set(prototypes.map((prototype) => prototype.id));
+      let pendingSavePrototypeIds = state.pendingSavePrototypeIds;
+      if (pendingSavePrototypeIds.length > 0) {
+        const presentIds = new Set<string>();
+        for (let i = 0; i < prototypes.length; i += 1) presentIds.add(prototypes[i]!.id);
+        pendingSavePrototypeIds = pendingSavePrototypeIds.filter((id) => presentIds.has(id));
+      }
       const updated = {
         ...state,
         prototypes,
-        pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((id) => presentIds.has(id)),
+        pendingSavePrototypeIds,
         past: [...state.past, { prototypes: historyPrototypes(state.prototypes), prototypeIds: next.prototypeIds, label: next.label }],
         future: state.future.slice(1),
       };
@@ -1307,7 +1568,12 @@ export function scopedPromptTargetError(state: WorkspaceState): string | undefin
   }
   if (state.promptScope === "selection") {
     const nodes = page?.nodes ?? (selected.kind === "diagram" || selected.kind === "blank" ? selected.nodes : []);
-    if (state.selection.nodeIds.length === 0 || state.selection.nodeIds.some((id) => !nodes.some((node) => node.id === id))) {
+    if (state.selection.nodeIds.length === 0) {
+      return "Select existing objects before asking Canvas to edit the selection.";
+    }
+    const nodeIds = new Set<string>();
+    for (let i = 0; i < nodes.length; i += 1) nodeIds.add(nodes[i]!.id);
+    if (state.selection.nodeIds.some((id) => !nodeIds.has(id))) {
       return "Select existing objects before asking Canvas to edit the selection.";
     }
   }

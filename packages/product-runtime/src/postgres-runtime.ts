@@ -1397,6 +1397,9 @@ export function createPostgresRuntimeComposition(
         readArtifactPlacement: (projectId, artifactId, revisionId) => new PostgresArtifactLibraryReader(resource.sql, {
           tenantId: config.tenantId, projectId, legacyBoardId: config.boardId, canWrite: false,
         }).readPlacement(artifactId, revisionId),
+        readArtifactPlacementsBatch: (projectId, requests) => new PostgresArtifactLibraryReader(resource.sql, {
+          tenantId: config.tenantId, projectId, legacyBoardId: config.boardId, canWrite: false,
+        }).readPlacementsBatch(requests),
         getProjectContextRevision: (projectId, revisionId) => projectContextStore.getRevision(projectId, revisionId),
         getDesignSystemProjection: (projectId, revisionId) => projectContextStore.getDesignSystemProjection(projectId, revisionId),
         getArtifact: (artifactId) => artifactStore.getArtifact(artifactId),
@@ -1545,14 +1548,36 @@ export function createPostgresRuntimeComposition(
         if (record?.deletedAt !== undefined) return undefined;
         if (record === undefined && boardId !== config.boardId) return undefined;
         const prototypes = Object.values(snapshot.document.elements).filter((element) => element.type === "ui" || element.type === "diagram" || element.type === "poster" || element.type === "model3d");
-        const first = prototypes[0];
-        const firstRevision = first === undefined ? undefined : (await workspacePort.readArtifactPlacement?.(config.projectId, first.artifactId, first.artifactRevisionId))?.revision;
+        const placements = prototypes.length === 0
+          ? []
+          : await workspacePort.readArtifactPlacementsBatch!(
+              config.projectId,
+              prototypes.map((element) => ({ artifactId: element.artifactId, revisionId: element.artifactRevisionId })),
+            );
+        const firstRevision = placements[0]?.revision;
         const firstDocument = firstRevision?.document as { name?: string } | undefined;
+        const counts = { app: 0, web: 0, diagram: 0, poster: 0, scene: 0 };
+        for (let i = 0; i < prototypes.length; i++) {
+          const element = prototypes[i]!;
+          const doc = placements[i]?.revision.document as { kind?: unknown; preset?: unknown; schemaVersion?: unknown } | undefined;
+          if (doc === undefined || (doc.schemaVersion !== undefined && doc.schemaVersion !== 1)) continue;
+          if (element.type === "ui" && (doc.kind === "ui" || doc.kind === "html")) {
+            if (doc.preset === "mobile") counts.app += 1;
+            else counts.web += 1;
+          } else if (element.type === "diagram" && doc.kind === "diagram") {
+            counts.diagram += 1;
+          } else if (element.type === "poster" && doc.kind === "poster") {
+            counts.poster += 1;
+          } else if (element.type === "model3d" && doc.kind === "scene") {
+            counts.scene += 1;
+          }
+        }
         const generation = await canvasStore.generationSummary(config.tenantId, config.projectId, boardId);
         return {
           ...(record ?? { tenantId: config.tenantId, projectId: config.projectId, canvasId: boardId, title: firstDocument?.name ?? "Previous canvas", intent: "", createdBy: firstRevision?.createdBy ?? config.agentActorId, createdAt: snapshot.document.createdAt }),
           updatedAt: [record?.createdAt ?? snapshot.createdAt, snapshot.createdAt, generation.updatedAt ?? snapshot.createdAt].sort().at(-1)!,
           prototypeCount: prototypes.length,
+          categoryCounts: counts,
           ...(generation.generationActivity === undefined ? {} : { generationActivity: generation.generationActivity }),
         };
       };
@@ -1909,6 +1934,9 @@ export function createPostgresRuntimeComposition(
               const readArtifactPlacement: NonNullable<WorkspaceProductPort["readArtifactPlacement"]> = (projectId, artifactId, revisionId) => new PostgresArtifactLibraryReader(bound, {
                 tenantId: config.tenantId, projectId, legacyBoardId: config.boardId, canWrite: false,
               }).readPlacement(artifactId, revisionId);
+              const readArtifactPlacementsBatch: NonNullable<WorkspaceProductPort["readArtifactPlacementsBatch"]> = (projectId, requests) => new PostgresArtifactLibraryReader(bound, {
+                tenantId: config.tenantId, projectId, legacyBoardId: config.boardId, canWrite: false,
+              }).readPlacementsBatch(requests);
               const organization = /\/canvas-organization(?:\?|$)/u.test(legacyRequest.path ?? "");
               const compatibilityReader = organization ? { getRevision: async (revisionId: string) => {
                 const element = Object.values(snapshot.document.elements).find(item => "artifactRevisionId" in item && item.artifactRevisionId === revisionId);
@@ -1932,6 +1960,7 @@ export function createPostgresRuntimeComposition(
               const boundPort: WorkspaceProductPort = {
                 ...(workspacePort as WorkspaceProductPort),
                 readArtifactPlacement,
+                readArtifactPlacementsBatch,
                 getLatestBoardSnapshot: boardId => boundAdapter.getLatestBoardSnapshot(boardId),
                 getArtifact: artifactId => boundStore.getArtifact(artifactId),
                 getRevision: revisionId => boundStore.getRevision(revisionId),

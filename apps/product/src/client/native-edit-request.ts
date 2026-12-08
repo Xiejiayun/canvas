@@ -1,4 +1,4 @@
-import { validateScopedNativeArtifactEdit } from "@societas/editable-artifact-contracts";
+import { validateNativeEditScopeForDocument } from "@societas/editable-artifact-contracts/browser";
 import { isNativePrototype, type Prototype } from "./model";
 import type { CreateTaskInput } from "./lifecycle-api";
 import type { SubmissionRecoveryDraft } from "./submission-recovery-store";
@@ -35,7 +35,7 @@ export function nativeEditTaskInput(request: NativeEditRequest, target: Prototyp
   if (goal.length === 0 || goal.length > 10_000) throw new Error("请输入 1–10000 字的编辑要求。");
   const editScope = { scope: request.scope, pageId: request.pageId ?? "", objectIds: [...request.objectIds] };
   // The shared scope validator checks page membership, removed nodes and selection bounds.
-  validateScopedNativeArtifactEdit(target.document, target.document, editScope);
+  validateNativeEditScopeForDocument(target.document, editScope);
   return {
     capability: "native-edit",
     structuredIntent: { goal, scope: editScope.scope },

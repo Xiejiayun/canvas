@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { App, IntentEntry, artifactRevisionCandidateTargets, prototypeEditSelection, recommendedPreset, rendererAcceptanceSnapshot, rendererAcceptanceWorkspaceAccess, shouldWarnBeforeWorkspaceUnload } from "./App";
-import { AccessRequestScreen, WorkspaceAccessGate } from "./WorkspaceAccessGate";
+import { AccessRequestScreen, WorkspaceAccessGate, workspaceEntryAccessEqual } from "./WorkspaceAccessGate";
 import type { AuthUser } from "./auth-client";
 import type { WorkspaceAccess } from "./workspace-access";
 import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, CanvasToolDock, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
@@ -40,6 +40,27 @@ describe("authenticated workspace scope", () => {
     }
     const scoped = App({ authUser: user, initialWorkspaceAccess: access, initialSnapshot: { ...staleSnapshot, projectId: "personal-b" } });
     expect(scoped.props.initialSnapshot).toBeUndefined();
+  });
+
+  it("compares WorkspaceEntryAccess payloads structurally so identical polls keep object identity", () => {
+    const first = {
+      projectId: "personal-a",
+      membership: { ...access, actor: { ...access.actor }, capabilities: { ...access.capabilities } },
+      accessRequests: [{
+        projectId: "personal-a",
+        requestId: "req-1",
+        requesterActorId: user.actorId,
+        email: user.email,
+        displayName: user.displayName,
+        requestedRole: "editor" as const,
+        status: "pending" as const,
+        createdAt: NOW,
+      }],
+    };
+    const identical = structuredClone(first);
+    expect(workspaceEntryAccessEqual(first, identical)).toBe(true);
+    expect(workspaceEntryAccessEqual(first, { ...identical, membership: { ...identical.membership, role: "viewer", capabilities: { read: true, edit: false, comment: false, manageMembers: false } } })).toBe(false);
+    expect(workspaceEntryAccessEqual(first, { ...identical, accessRequests: [] })).toBe(false);
   });
 });
 

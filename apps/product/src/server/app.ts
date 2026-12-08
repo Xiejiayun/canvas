@@ -1,9 +1,12 @@
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
-import { existsSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync } from "node:fs";
+import { dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PassThrough } from "node:stream";
+import { promisify } from "node:util";
+import { brotliCompress as brotliCompressCallback, constants as zlibConstants, gzip as gzipCallback } from "node:zlib";
 import { isDiagramType, parseHtmlAppPurpose } from "@societas/prototype-artifacts";
 import { generateRequestedArtifact } from "@societas/product-runtime";
 import { parseArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
@@ -91,6 +94,7 @@ export interface ProductServerOptions {
   logger?: boolean;
   runtime?: ProductRuntimeReadiness;
   serveStatic?: boolean;
+  staticRoot?: string;
   auth?: ProductAuthService;
   httpBoundary?: ProductHttpBoundaryOptions;
   modelFetch?: typeof fetch;
@@ -113,6 +117,213 @@ const DEFAULT_HTTP_BOUNDARY: ProductHttpBoundaryOptions = {
     maxEntries: 10_000,
   },
 };
+
+const brotliCompressAsync = promisify(brotliCompressCallback);
+const gzipAsync = promisify(gzipCallback);
+const COMPRESSION_MIN_BYTES = 1_024;
+const IMMUTABLE_STATIC_CACHE_CONTROL = "public, max-age=31536000, immutable";
+const STATIC_REVALIDATE_CACHE_CONTROL = "no-cache";
+const STATIC_PRECOMPRESSED_EXTENSIONS = new Set([".br", ".gz"]);
+const DYNAMIC_COMPRESS_TYPES = new Set([
+  "application/json",
+  "application/javascript",
+  "application/ecmascript",
+  "application/xml",
+  "application/xhtml+xml",
+  "application/wasm",
+  "application/manifest+json",
+  "application/problem+json",
+  "image/svg+xml",
+]);
+const NON_COMPRESSIBLE_TYPES = new Set([
+  "application/x-ndjson",
+  "text/event-stream",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/avif",
+  "image/gif",
+  "font/woff2",
+  "font/woff",
+  "application/zip",
+  "application/gzip",
+  "application/x-gzip",
+  "application/br",
+  "model/gltf-binary",
+  "application/pdf",
+  "application/octet-stream",
+]);
+
+function normalizeContentType(header: unknown): string {
+  const value = Array.isArray(header) ? header[0] : header;
+  if (typeof value !== "string") return "";
+  return (value.split(";", 1)[0] ?? "").trim().toLowerCase();
+}
+
+function isCompressibleContentType(contentType: string): boolean {
+  if (contentType.length === 0 || NON_COMPRESSIBLE_TYPES.has(contentType)) return false;
+  if (contentType.startsWith("text/")) return true;
+  if (DYNAMIC_COMPRESS_TYPES.has(contentType)) return true;
+  return contentType.endsWith("+json") || contentType.endsWith("+xml");
+}
+
+function appendVaryHeader(reply: FastifyReply, token: string): void {
+  const existing = reply.getHeader("vary");
+  const normalizedTarget = token.toLowerCase();
+  const currentList = existing === undefined
+    ? []
+    : (Array.isArray(existing) ? existing.map(String) : [String(existing)])
+      .flatMap((entry) => entry.split(","))
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0);
+  if (currentList.some((entry) => entry === "*" || entry.toLowerCase() === normalizedTarget)) {
+    return;
+  }
+  currentList.push(token);
+  reply.header("vary", currentList.join(", "));
+}
+
+function negotiateCompressionEncoding(acceptEncodingHeader: string | string[] | undefined): "br" | "gzip" | undefined {
+  if (acceptEncodingHeader === undefined) return undefined;
+  const raw = Array.isArray(acceptEncodingHeader) ? acceptEncodingHeader.join(",") : acceptEncodingHeader;
+  if (raw.trim().length === 0) return undefined;
+  let brQ = -1;
+  let gzipQ = -1;
+  let wildcardQ = -1;
+  for (const part of raw.split(",")) {
+    const segments = part.trim().split(";");
+    const encoding = (segments[0] ?? "").trim().toLowerCase();
+    if (encoding.length === 0) continue;
+    let q = 1;
+    for (let index = 1; index < segments.length; index += 1) {
+      const param = segments[index]!.trim().toLowerCase();
+      if (!param.startsWith("q=")) continue;
+      const parsed = Number(param.slice(2));
+      q = Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : 0;
+      break;
+    }
+    if (encoding === "br") brQ = Math.max(brQ, q);
+    else if (encoding === "gzip" || encoding === "x-gzip") gzipQ = Math.max(gzipQ, q);
+    else if (encoding === "*") wildcardQ = Math.max(wildcardQ, q);
+  }
+  const effectiveBr = brQ >= 0 ? brQ : 0;
+  const effectiveGzip = gzipQ >= 0 ? gzipQ : (wildcardQ > 0 ? wildcardQ : 0);
+  if (effectiveBr <= 0 && effectiveGzip <= 0) return undefined;
+  return effectiveBr >= effectiveGzip && effectiveBr > 0 ? "br" : "gzip";
+}
+
+function stripEtagWeakPrefixAndQuotes(value: string): string {
+  const trimmed = value.trim();
+  const withoutWeak = trimmed.startsWith("W/") || trimmed.startsWith("w/") ? trimmed.slice(2).trim() : trimmed;
+  if (withoutWeak.length >= 2 && withoutWeak.startsWith("\"") && withoutWeak.endsWith("\"")) {
+    return withoutWeak.slice(1, -1);
+  }
+  return withoutWeak;
+}
+
+function parseIfNoneMatchTags(header: string): string[] {
+  const tags: string[] = [];
+  let start = 0;
+  let inQuotes = false;
+  let escaped = false;
+  for (let index = 0; index < header.length; index += 1) {
+    const ch = header[index]!;
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && inQuotes) {
+      escaped = true;
+      continue;
+    }
+    if (ch === "\"") {
+      inQuotes = !inQuotes;
+      continue;
+    }
+    if (ch === "," && !inQuotes) {
+      const candidate = header.slice(start, index).trim();
+      if (candidate.length > 0) tags.push(candidate);
+      start = index + 1;
+    }
+  }
+  const tail = header.slice(start).trim();
+  if (tail.length > 0) tags.push(tail);
+  return tags;
+}
+
+function matchesIfNoneMatch(ifNoneMatchHeader: string | string[] | undefined, etag: string): boolean {
+  if (ifNoneMatchHeader === undefined) return false;
+  const raw = Array.isArray(ifNoneMatchHeader) ? ifNoneMatchHeader.join(",") : ifNoneMatchHeader;
+  const target = stripEtagWeakPrefixAndQuotes(etag);
+  for (const token of parseIfNoneMatchTags(raw)) {
+    if (token === "*") return true;
+    if (stripEtagWeakPrefixAndQuotes(token) === target) return true;
+  }
+  return false;
+}
+
+function sanitizeEtagToken(value: string): string {
+  return value.replace(/[^A-Za-z0-9:._-]/gu, "_");
+}
+
+function computePostAuthEtag(
+  pathname: string,
+  reply: FastifyReply,
+  payload: string | Buffer | Uint8Array,
+): string | undefined {
+  const artifactResourceMatch = /^\/api(?:\/v1)?\/projects\/[^/]+\/artifact-resources\/([^/]+)$/u.exec(pathname);
+  if (artifactResourceMatch !== null) {
+    const rawHeaderHash = reply.getHeader("x-canvas-content-hash");
+    const headerHash = typeof rawHeaderHash === "string" && rawHeaderHash.length > 0 ? rawHeaderHash : undefined;
+    let rawHash = headerHash;
+    if (rawHash === undefined) {
+      try {
+        rawHash = decodeURIComponent(artifactResourceMatch[1]!);
+      } catch {
+        rawHash = artifactResourceMatch[1]!;
+      }
+    }
+    if (rawHash.length > 0) return `"${sanitizeEtagToken(rawHash)}"`;
+  }
+
+  const imageContentMatch = /^\/api\/projects\/[^/]+\/image-assets\/([^/]+)\/content$/u.exec(pathname);
+  if (imageContentMatch !== null) {
+    const rawHeaderHash = reply.getHeader("x-canvas-content-hash");
+    if (typeof rawHeaderHash === "string" && rawHeaderHash.length > 0) {
+      return `"${sanitizeEtagToken(rawHeaderHash)}"`;
+    }
+    let revisionId: string;
+    try {
+      revisionId = decodeURIComponent(imageContentMatch[1]!);
+    } catch {
+      revisionId = imageContentMatch[1]!;
+    }
+    const digest = createHash("sha256").update(payload).digest("base64url").slice(0, 22);
+    return `"${sanitizeEtagToken(revisionId)}-${digest}"`;
+  }
+
+  if (
+    /^\/api\/projects\/[^/]+\/(?:workspace|canvases|artifact-library)$/u.test(pathname)
+    || /^\/api\/v1\/projects\/[^/]+\/artifact-library$/u.test(pathname)
+  ) {
+    const digest = createHash("sha256").update(payload).digest("base64url").slice(0, 27);
+    return `W/"${digest}"`;
+  }
+
+  return undefined;
+}
+
+function isStaticImmutableAssetPath(clientDirectory: string, filePath: string): boolean {
+  let rel = relative(clientDirectory, filePath);
+  if (sep !== "/") rel = rel.split(sep).join("/");
+  for (const ext of STATIC_PRECOMPRESSED_EXTENSIONS) {
+    if (rel.endsWith(ext)) {
+      rel = rel.slice(0, -ext.length);
+      break;
+    }
+  }
+  return rel.startsWith("assets/") && !rel.startsWith("assets/../");
+}
 
 type RateLimitBucket = "auth" | "read" | "write";
 type RequestIdentityCache = WeakMap<FastifyRequest, ProductRequestIdentity>;
@@ -374,9 +585,96 @@ function registerHttpBoundary(app: FastifyInstance, boundary: NormalizedHttpBoun
       "permissions-policy",
       "accelerometer=(), autoplay=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()",
     );
-    if (requestPath(request).startsWith("/api/")) reply.header("cache-control", "no-store");
+    const pathname = requestPath(request);
+    if (pathname.startsWith("/api/")) {
+      const existingCacheControl = reply.getHeader("cache-control");
+      if (existingCacheControl !== "private, no-store") {
+        reply.header("cache-control", "no-store");
+      }
+    }
     if (boundary.production) reply.header("strict-transport-security", "max-age=31536000");
-    return payload;
+
+    // Precompressed static assets served by @fastify/static must always advertise Vary: Accept-Encoding.
+    if (reply.getHeader("content-encoding") !== undefined) {
+      appendVaryHeader(reply, "Accept-Encoding");
+    }
+
+    // Post-auth conditional ETag / 304 Not Modified for heavy GET API read endpoints.
+    // Runs in onSend after authentication, authorization, and handler execution.
+    if (
+      (request.method === "GET" || request.method === "HEAD")
+      && reply.statusCode === 200
+      && payload !== null
+      && payload !== undefined
+      && (typeof payload === "string" || Buffer.isBuffer(payload) || payload instanceof Uint8Array)
+    ) {
+      let etag = reply.getHeader("etag");
+      if (typeof etag !== "string" || etag.length === 0) {
+        const computed = computePostAuthEtag(pathname, reply, payload);
+        if (computed !== undefined) {
+          etag = computed;
+          reply.header("etag", etag);
+        }
+      }
+      if (typeof etag === "string" && etag.length > 0 && matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
+        reply.code(304);
+        reply.removeHeader("content-length");
+        reply.removeHeader("content-type");
+        reply.removeHeader("content-encoding");
+        return "";
+      }
+    }
+
+    // Dynamic response compression using Node built-in zlib (br quality 4, gzip level 6).
+    // Precompressed static assets already carry Content-Encoding; streams (including NDJSON)
+    // and binary media types are strictly bypassed.
+    if (
+      request.method === "HEAD"
+      || reply.statusCode === 204
+      || reply.statusCode === 304
+      || reply.getHeader("content-encoding") !== undefined
+      || (typeof payload !== "string" && !Buffer.isBuffer(payload) && !(payload instanceof Uint8Array))
+    ) {
+      return payload;
+    }
+
+    const contentType = normalizeContentType(reply.getHeader("content-type"));
+    if (!isCompressibleContentType(contentType)) {
+      return payload;
+    }
+
+    const buffer = typeof payload === "string"
+      ? Buffer.from(payload, "utf8")
+      : Buffer.isBuffer(payload)
+        ? payload
+        : Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength);
+
+    if (buffer.byteLength < COMPRESSION_MIN_BYTES) {
+      return payload;
+    }
+
+    appendVaryHeader(reply, "Accept-Encoding");
+    const encoding = negotiateCompressionEncoding(request.headers["accept-encoding"]);
+    if (encoding === undefined) {
+      return payload;
+    }
+
+    const compressed = encoding === "br"
+      ? await brotliCompressAsync(buffer, {
+        params: {
+          [zlibConstants.BROTLI_PARAM_QUALITY]: 4,
+          [zlibConstants.BROTLI_PARAM_SIZE_HINT]: buffer.byteLength,
+        },
+      })
+      : await gzipAsync(buffer, { level: 6 });
+
+    if (compressed.byteLength >= buffer.byteLength) {
+      return payload;
+    }
+
+    reply.header("content-encoding", encoding);
+    reply.header("content-length", String(compressed.byteLength));
+    return compressed;
   });
 }
 
@@ -1210,15 +1508,51 @@ export async function createProductServer(
 
   if (options.serveStatic ?? true) {
     const currentDirectory = dirname(fileURLToPath(import.meta.url));
-    const clientDirectory = resolve(currentDirectory, "../client");
+    const clientDirectory = options.staticRoot === undefined
+      ? resolve(currentDirectory, "../client")
+      : resolve(options.staticRoot);
 
     if (!existsSync(clientDirectory)) {
       throw new Error(`Built client assets were not found at ${clientDirectory}.`);
     }
 
+    const precompressedOriginals = new Set<string>();
+    const collectPrecompressed = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = resolve(dir, entry.name);
+        if (entry.isDirectory()) {
+          collectPrecompressed(fullPath);
+        } else if (entry.name.endsWith(".br")) {
+          precompressedOriginals.add(fullPath.slice(0, -3));
+        } else if (entry.name.endsWith(".gz")) {
+          precompressedOriginals.add(fullPath.slice(0, -3));
+        }
+      }
+    };
+    collectPrecompressed(clientDirectory);
+
     await app.register(fastifyStatic, {
       root: clientDirectory,
       wildcard: false,
+      preCompressed: true,
+      cacheControl: false,
+      etag: true,
+      lastModified: true,
+      globIgnore: ["**/*.br", "**/*.gz"],
+      setHeaders: (res, filePath) => {
+        if (isStaticImmutableAssetPath(clientDirectory, filePath)) {
+          res.setHeader("Cache-Control", IMMUTABLE_STATIC_CACHE_CONTROL);
+        } else {
+          res.setHeader("Cache-Control", STATIC_REVALIDATE_CACHE_CONTROL);
+        }
+        if (
+          filePath.endsWith(".br")
+          || filePath.endsWith(".gz")
+          || precompressedOriginals.has(filePath)
+        ) {
+          res.setHeader("Vary", "Accept-Encoding");
+        }
+      },
     });
   }
 

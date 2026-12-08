@@ -1,7 +1,7 @@
 /** Durable Agent receipt acquisition is separate from observation. */
 import { decodeAgentLifecycleRequest } from "../../../../packages/agent-lifecycle-transport/src/decode.js";
 import { validateSelectionProjection } from "../../../../packages/agent-contracts/src/validators.js";
-import { validateArtifactReferencePins } from "../../../../packages/project-context/src/prompt-context.js";
+import { validateArtifactReferencePins } from "@societas/project-context/pins";
 import { generationImageReferences } from "./generation-image-attachments.js";
 import type { CreateTaskInput, DurableTaskAttempt } from "./lifecycle-api.js";
 import { submissionRecoveryScopeKey, type SubmissionRecoveryDraft, type SubmissionRecoveryRecord, type SubmissionRecoveryScope, type SubmissionRecoveryStore } from "./submission-recovery-store.js";

@@ -1,5 +1,5 @@
 /** Web Home orchestration: canvas admission and generation are separate checkpoints. */
-import { isDiagramType } from "../../../../packages/prototype-artifacts/src/index.js";
+import { isDiagramType } from "@societas/prototype-artifacts/light";
 import { generationImageBytes, generationImageReferences, type GenerationImageAttachment } from "./generation-image-attachments.js";
 import type { GenerationRequest } from "./model.js";
 import type { PrototypeGenerationResult } from "./product-adapter.js";

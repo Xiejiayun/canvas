@@ -5,13 +5,15 @@
 
 import type { BoardDocument, BoardTransaction } from "@societas/board-schema";
 import { reject } from "./errors.js";
+import { validateInvariants } from "./invariants.js";
 import { evaluateBoardPreconditions } from "./preconditions.js";
-import { reduce } from "./reducer.js";
+import { cloneBoardDocument, reduceInPlaceValidated } from "./reducer.js";
 
 export function replay(
   base: BoardDocument,
   transactions: BoardTransaction[],
 ): BoardDocument {
+  if (transactions.length === 0) return base;
   const ordered = [...transactions].sort(
     (a, b) => a.boardSequence - b.boardSequence,
   );
@@ -20,9 +22,10 @@ export function replay(
   // same accepted-order slot — a corrupt/forked log, not a benign duplicate. It
   // must be rejected, not silently dropped.
   const seqToTxId = new Map<number, string>();
-  let board = base;
+  let board: BoardDocument | undefined;
   let lastSeq = base.boardRevision;
-  for (const tx of ordered) {
+  for (let i = 0; i < ordered.length; i++) {
+    const tx = ordered[i]!;
     const priorTxId = seqToTxId.get(tx.boardSequence);
     if (priorTxId !== undefined) {
       if (priorTxId !== tx.transactionId) {
@@ -43,14 +46,20 @@ export function replay(
       // Already folded into the base snapshot; dedup by sequence.
       continue;
     }
+    if (board === undefined) {
+      board = cloneBoardDocument(base);
+      validateInvariants(board);
+    }
     evaluateBoardPreconditions(board, tx.preconditions);
-    board = reduce(board, tx.operations, {
+    reduceInPlaceValidated(board, tx.operations, {
       actorId: tx.actor.actorId,
       acceptedBoardSequence: tx.boardSequence,
       acceptedAt: tx.acceptedAt,
       allowElementRestore: tx.source === "undo" || tx.source === "redo",
-    }).board;
+    });
     lastSeq = tx.boardSequence;
   }
+  if (board === undefined) return base;
+  validateInvariants(board);
   return board;
 }

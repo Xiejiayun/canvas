@@ -1,7 +1,7 @@
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import type { Prototype } from "./model";
 import { prototypeFromRevisionResponse } from "./product-adapter";
-import { collectArtifactResourceRefs, parseArtifactResourceBindings } from "@societas/editable-artifact-contracts";
+import { parseArtifactResourceBindings } from "@societas/editable-artifact-contracts/browser";
 import { validateArtifactResourceRef } from "@societas/blob-store-contracts";
 import type { LocalGeneratedArtifactResources } from "../../../desktop/src/shared/artifact-storage";
 
@@ -9,6 +9,7 @@ import type { LocalGeneratedArtifactResources } from "../../../desktop/src/share
 export async function persistDesktopNativeGeneration(bridge: CanvasDesktopBridge, sessionId: string, prototype: Prototype, generated: LocalGeneratedArtifactResources = {}): Promise<{ prototype: Prototype; boardId: string; boardRevision: number }> {
   if (prototype.kind !== "poster" && prototype.kind !== "scene") throw new Error("Expected a native generated document.");
   if (bridge.artifacts === undefined) throw new Error("Update Canvas Desktop to save native generated documents.");
+  const { collectArtifactResourceRefs } = await import("@societas/editable-artifact-contracts");
   const refs = collectArtifactResourceRefs(prototype.document), receipts = generated.generatedResources ?? [];
   if ((refs.length > 0 && generated.resourceSessionId !== sessionId) || (generated.resourceSessionId !== undefined && generated.resourceSessionId !== sessionId)) throw new Error("Generated resources belong to a different local Canvas session.");
   if (receipts.length !== refs.length || new Set(receipts.map(item => item.resource.hash)).size !== refs.length) throw new Error("Generated resource receipts must exactly cover the saved document.");

@@ -1,12 +1,11 @@
 import { artifactDocument, prototypeDocumentForContext, prototypeFromGeneratedDocument, prototypeFromRevision, type ArtifactDocument, type RevisionPayload, type PlacementPayload } from "../shared/artifact-projection";
 import {
   diagramTypeForIntent,
-  createUiReferencePrototype,
   isDiagramType,
   parseHtmlAppPurpose,
-  validatePrototypeArtifactDocument,
+  validatePrototypeArtifactDocumentLight as validatePrototypeArtifactDocument,
   type PrototypeArtifactDocument,
-} from "@societas/prototype-artifacts";
+} from "@societas/prototype-artifacts/light";
 import {
   validateProjectContextRevision,
   type ProjectContextRevision,
@@ -34,14 +33,14 @@ import {
   type WorkspaceSnapshot,
 } from "./model";
 import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
-import { parseArtifactEditInput, type ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
+import type { ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import type { LocalGeneratedArtifactResources } from "../../../desktop/src/shared/artifact-storage";
 import { validateArtifactResourceRef } from "@societas/blob-store-contracts";
 import { parseGenerationProgress, readGenerationResponse, type GenerationResponse, type PrototypeGenerationProgress } from "./generation-progress";
 import { withBoardScope } from "./canvas-sessions";
 import { nextClientId } from "./client-id";
-import { parseArtifactResourceBindings, readArtifactDocument } from "@societas/editable-artifact-contracts";
+import { parseArtifactResourceBindings, readBrowserArtifactDocument } from "@societas/editable-artifact-contracts/browser";
 import { NATIVE_ARTIFACT_HEADERS } from "./native-artifact-capabilities";
 import { isNativeGenerationKind, nativeKindForIntent } from "@societas/editable-artifact-contracts/metadata";
 import { isLegacyPrototype } from "./model";
@@ -431,7 +430,7 @@ async function generateLlmPrototype(
       : `LLM artifact generation failed (${result.statusCode}).`;
     throw new Error(message);
   }
-  const documentRead = readArtifactDocument(body["document"]);
+  const documentRead = readBrowserArtifactDocument(body["document"]);
   if (documentRead.status !== "supported") throw new Error("Generated artifact kind is unsupported.");
   const document = documentRead.document;
   if (body["progress"] !== undefined) { progress = parseGenerationProgress(body["progress"]); onProgress?.(progress); }
@@ -464,7 +463,7 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
           : undefined);
       if (artifactKind === undefined) return fixture.createWorkspace(request);
       const { prototype, ...resources } = request.referenceScenario !== undefined && (artifactKind === "web" || artifactKind === "mobile")
-        ? { prototype: prototypeFromRevision({ revisionId: `development:${request.placeholderId}`, revisionNumber: 1, status: "draft", document: createUiReferencePrototype({ scenario: request.referenceScenario, preset: artifactKind, prototypeId: request.placeholderId, now: now() }) as unknown as ArtifactDocument }, { transform: request.anchor }) }
+        ? { prototype: prototypeFromRevision({ revisionId: `development:${request.placeholderId}`, revisionNumber: 1, status: "draft", document: (await import("@societas/prototype-artifacts")).createUiReferencePrototype({ scenario: request.referenceScenario, preset: artifactKind, prototypeId: request.placeholderId, now: now() }) as unknown as ArtifactDocument }, { transform: request.anchor }) }
         : await generateLlmPrototype(fetcher, request.intent, request.placeholderId, request.anchor, artifactKind, options.connection?.(), endpoint, request.onProgress, request.onInteraction, undefined, request);
       if (request.referenceScenario !== undefined) reportProgress(request, "rendering");
       return {
@@ -496,7 +495,7 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
       if (requestedKind === undefined || requestedKind === "blank") return fixture.generate(request);
       if (requestedKind === "unsupported" || modifyingArtifact && isNativeGenerationKind(requestedKind)) throw new Error("This document requires its native editing workflow.");
       const current = modifyingArtifact ? request.currentPrototype : undefined;
-      const artifactEdit = current === undefined ? undefined : parseArtifactEditInput({
+      const artifactEdit = current === undefined ? undefined : (await import("@societas/product-runtime/artifact-edit-input")).parseArtifactEditInput({
         document: prototypeDocumentForContext(current), scope: request.scope,
         ...((current.kind === "mobile" || current.kind === "web") && request.scope !== "prototype" ? { pageId: request.pageId ?? current.activePageId } : {}),
         semanticObjectIds: request.scope === "selection" ? request.selectedNodeIds : [],
@@ -540,7 +539,8 @@ export function createDesktopProductAdapter(bridge: CanvasDesktopBridge): Produc
           throw new Error("Desktop artifact generation request is invalid.");
         }
         if (sessionId !== undefined && (typeof sessionId !== "string" || !sessionId.trim() || sessionId.length > 240)) throw new Error("Desktop generation session is invalid.");
-        const generation = { intent, prototypeId, artifactKind, ...(sessionId === undefined ? {} : { sessionId }), ...(purpose === undefined ? {} : { purpose }), ...(body["referenceImages"] === undefined ? {} : { referenceImages: body["referenceImages"] as EntryRequest["referenceImages"] }), ...(body["imageReferences"] === undefined ? {} : { imageReferences: body["imageReferences"] as EntryRequest["imageReferences"] }), ...(body["artifactEdit"] === undefined ? {} : { artifactEdit: parseArtifactEditInput(body["artifactEdit"], prototypeId, artifactKind) }) };
+        const artifactEdit = body["artifactEdit"] === undefined ? undefined : (await import("@societas/product-runtime/artifact-edit-input")).parseArtifactEditInput(body["artifactEdit"], prototypeId, artifactKind);
+        const generation = { intent, prototypeId, artifactKind, ...(sessionId === undefined ? {} : { sessionId }), ...(purpose === undefined ? {} : { purpose }), ...(body["referenceImages"] === undefined ? {} : { referenceImages: body["referenceImages"] as EntryRequest["referenceImages"] }), ...(body["imageReferences"] === undefined ? {} : { imageReferences: body["imageReferences"] as EntryRequest["imageReferences"] }), ...(artifactEdit === undefined ? {} : { artifactEdit }) };
         const recovery = bridge.models.retainedGeneration;
         let retained: { sessionId: string; submissionId: string } | undefined;
         if (recovery !== undefined) {
@@ -635,7 +635,7 @@ function revision(value: unknown): RevisionPayload {
   const rawDocument = object(record["document"]);
   let document = rawDocument as unknown as ArtifactDocument;
   if (rawDocument["kind"] === "poster" || rawDocument["kind"] === "scene" || !["ui", "html", "diagram", "blank"].includes(String(rawDocument["kind"])) || rawDocument["schemaVersion"] !== undefined && rawDocument["schemaVersion"] !== 1) {
-    const read = readArtifactDocument(rawDocument);
+    const read = readBrowserArtifactDocument(rawDocument);
     document = read.status === "supported" ? read.document as ArtifactDocument : { kind: "unsupported", prototypeId: read.artifactId, name: read.name, envelope: read };
   }
   const status = record["status"];
@@ -925,8 +925,22 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
       throw new Error("This action requires placement-aware saving. Other placements of this artifact were kept unchanged.");
     }
   };
+  const etagCache = new Map<string, { etag: string; body: Record<string, unknown> }>();
   const request = async (path: string, init?: RequestInit, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void) => {
-    const response = await fetcher(withBoardScope(`/api/projects/${encodeURIComponent(projectId)}${path}`, options.boardId), { ...init, headers: { ...NATIVE_ARTIFACT_HEADERS, ...Object.fromEntries(new Headers(init?.headers).entries()) } });
+    const url = withBoardScope(`/api/projects/${encodeURIComponent(projectId)}${path}`, options.boardId);
+    const isConditionalGet = (init?.method === undefined || init.method.toUpperCase() === "GET") && path === "/workspace";
+    const cached = isConditionalGet ? etagCache.get(url) : undefined;
+    const mergedHeaders: Record<string, string> = {
+      ...NATIVE_ARTIFACT_HEADERS,
+      ...Object.fromEntries(new Headers(init?.headers).entries()),
+    };
+    if (cached !== undefined && !("if-none-match" in mergedHeaders)) {
+      mergedHeaders["if-none-match"] = cached.etag;
+    }
+    const response = await fetcher(url, { ...init, headers: mergedHeaders });
+    if (response.status === 304 && cached !== undefined) {
+      return cached.body;
+    }
     const result = await readGenerationResponse(response, onProgress, onInteraction);
     const body = result.body;
     if (result.statusCode >= 400) {
@@ -939,7 +953,14 @@ export function createHttpProductAdapter(options: HttpAdapterOptions = {}): Prod
         : undefined;
       throw new ProductApiError(message, result.statusCode, code, detail);
     }
-    return object(body);
+    const parsedBody = object(body);
+    if (isConditionalGet) {
+      const etag = response.headers?.get("etag");
+      if (etag) etagCache.set(url, { etag, body: parsedBody });
+    } else if (init?.method !== undefined && init.method.toUpperCase() !== "GET") {
+      etagCache.clear();
+    }
+    return parsedBody;
   };
   const nativeDraftResult = (body: Record<string, unknown>, generationId: string): PrototypeGenerationResult => {
     const generation = object(body["generation"]), progress = parseGenerationProgress(generation["progress"]);

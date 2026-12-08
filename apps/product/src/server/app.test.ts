@@ -1,3 +1,7 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -7,7 +11,8 @@ import {
   type ProductHttpBoundaryOptions,
   type ProductApiHandlers,
 } from "./app";
-import type { ProductAuthService } from "./google-auth";
+import { createGoogleAuthService, type ProductAuthService } from "./google-auth";
+import type { GoogleAuthIdentity, GoogleAuthLoginAttempt, GoogleAuthSession, GoogleAuthStore } from "@societas/product-runtime";
 import { GenerationInteractionBroker } from "./generation-interactions";
 import { GenerationDeploymentGate, startGenerationDeploymentControl } from "./generation-deployment";
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
@@ -2312,4 +2317,478 @@ describe("queued edit interaction bridge", () => {
       expect(providerSignal?.aborted).toBe(true); expect(completed).toBe(false);
     } finally { await reader.cancel().catch(() => {}); }
   }, 15_000);
+});
+
+describe("HTTP edge performance optimizations", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  function createStaticFixtureDir(): string {
+    const root = mkdtempSync(join(tmpdir(), "canvas-static-perf-"));
+    tempDirs.push(root);
+    mkdirSync(join(root, "assets"), { recursive: true });
+
+    const html = `<!doctype html><html><head><title>Canvas</title></head><body>${"<div>app</div>".repeat(120)}</body></html>`;
+    const js = `export const payload = ${JSON.stringify("canvas-immutable-bundle-".repeat(200))};\n`;
+    const css = `.canvas-shell { color: #111; }\n`.repeat(120);
+    const small = "console.log('tiny');\n";
+
+    writeFileSync(join(root, "index.html"), html, "utf8");
+    writeFileSync(join(root, "index.html.br"), brotliCompressSync(Buffer.from(html, "utf8")));
+    writeFileSync(join(root, "index.html.gz"), gzipSync(Buffer.from(html, "utf8")));
+
+    writeFileSync(join(root, "assets", "app-AbCd1234.js"), js, "utf8");
+    writeFileSync(join(root, "assets", "app-AbCd1234.js.br"), brotliCompressSync(Buffer.from(js, "utf8")));
+    writeFileSync(join(root, "assets", "app-AbCd1234.js.gz"), gzipSync(Buffer.from(js, "utf8")));
+
+    writeFileSync(join(root, "assets", "style-EfGh5678.css"), css, "utf8");
+    writeFileSync(join(root, "assets", "tiny-1234.js"), small, "utf8");
+
+    return root;
+  }
+
+  it("compresses JSON API responses with brotli or gzip, sets Vary: Accept-Encoding, and skips small, binary, and NDJSON payloads", async () => {
+    const largeJson = {
+      items: Array.from({ length: 80 }, (_, index) => ({
+        id: `item-${index}`,
+        title: `Canvas card ${index}`,
+        description: "Repeated structured workspace metadata for compression testing.",
+      })),
+    };
+    const largePng = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(4_096, 0x42)]);
+    const workspace: ApiHandler = vi.fn(async (raw: unknown): Promise<ApiHandlerResponse> => {
+      const { path } = raw as { path: string };
+      if (path.endsWith("/workspace")) return { statusCode: 200, body: largeJson };
+      if (path.endsWith("/canvases")) return { statusCode: 200, body: { ok: true } };
+      if (path.endsWith("/content")) {
+        return {
+          statusCode: 200,
+          body: largePng,
+          headers: {
+            "content-type": "image/png",
+            "cache-control": "private, no-store",
+            "content-security-policy": "default-src 'none'; img-src data:; sandbox",
+          },
+        };
+      }
+      return { statusCode: 200, body: { generation: { status: "completed", data: "x".repeat(4_096) } } };
+    });
+
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ workspace }),
+      serveStatic: false,
+    });
+    servers.push(server);
+
+    const brResponse = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/workspace",
+      headers: { "accept-encoding": "gzip, deflate, br" },
+    });
+    expect(brResponse.statusCode).toBe(200);
+    expect(brResponse.headers["content-encoding"]).toBe("br");
+    expect(brResponse.headers["vary"]).toContain("Accept-Encoding");
+    expect(brResponse.headers["cache-control"]).toBe("no-store");
+    expect(brResponse.rawPayload.byteLength).toBeLessThan(Buffer.byteLength(JSON.stringify(largeJson)));
+    expect(JSON.parse(brotliDecompressSync(brResponse.rawPayload).toString("utf8"))).toEqual(largeJson);
+
+    const gzipResponse = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/workspace",
+      headers: { "accept-encoding": "gzip" },
+    });
+    expect(gzipResponse.statusCode).toBe(200);
+    expect(gzipResponse.headers["content-encoding"]).toBe("gzip");
+    expect(gzipResponse.headers["vary"]).toContain("Accept-Encoding");
+    expect(JSON.parse(gunzipSync(gzipResponse.rawPayload).toString("utf8"))).toEqual(largeJson);
+
+    const plainResponse = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/workspace",
+      headers: { "accept-encoding": "identity" },
+    });
+    expect(plainResponse.statusCode).toBe(200);
+    expect(plainResponse.headers["content-encoding"]).toBeUndefined();
+    expect(plainResponse.headers["vary"]).toContain("Accept-Encoding");
+    expect(plainResponse.json()).toEqual(largeJson);
+
+    const smallResponse = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/canvases",
+      headers: { "accept-encoding": "br, gzip" },
+    });
+    expect(smallResponse.statusCode).toBe(200);
+    expect(smallResponse.headers["content-encoding"]).toBeUndefined();
+    expect(smallResponse.json()).toEqual({ ok: true });
+
+    const pngResponse = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/image-assets/rev-1/content",
+      headers: { "accept-encoding": "br, gzip" },
+    });
+    expect(pngResponse.statusCode).toBe(200);
+    expect(pngResponse.headers["content-encoding"]).toBeUndefined();
+    expect(pngResponse.headers["cache-control"]).toBe("private, no-store");
+    expect(pngResponse.rawPayload).toEqual(largePng);
+
+    const ndjsonResponse = await server.inject({
+      method: "POST",
+      url: "/api/projects/project-1/generations",
+      headers: { accept: "application/x-ndjson", "accept-encoding": "br, gzip" },
+      payload: {},
+    });
+    expect(ndjsonResponse.statusCode).toBe(200);
+    expect(ndjsonResponse.headers["content-type"]).toContain("application/x-ndjson");
+    expect(ndjsonResponse.headers["content-encoding"]).toBeUndefined();
+    expect(ndjsonResponse.headers["vary"]).toBe("Accept");
+    expect(ndjsonResponse.body).toContain('"type":"result"');
+  });
+
+  it("serves precompressed static assets with immutable caching under /assets/* and no-cache on index.html and SPA fallback", async () => {
+    const staticRoot = createStaticFixtureDir();
+    const server = await createProductServer({
+      serveStatic: true,
+      staticRoot,
+      httpBoundary: httpBoundary({
+        production: true,
+        publicOrigin: "https://canvas.example.test",
+        trustProxyHops: 1,
+      }),
+    });
+    servers.push(server);
+
+    const assetBr = await server.inject({
+      method: "GET",
+      url: "/assets/app-AbCd1234.js",
+      headers: { "accept-encoding": "br, gzip" },
+    });
+    expect(assetBr.statusCode).toBe(200);
+    expect(assetBr.headers["content-encoding"]).toBe("br");
+    expect(assetBr.headers["content-type"]).toContain("javascript");
+    expect(assetBr.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+    expect(assetBr.headers["vary"]).toContain("Accept-Encoding");
+    expect(assetBr.headers["etag"]).toBeTruthy();
+    expect(assetBr.headers["x-content-type-options"]).toBe("nosniff");
+    expect(assetBr.headers["x-frame-options"]).toBe("DENY");
+    expect(assetBr.headers["strict-transport-security"]).toBe("max-age=31536000");
+    expect(brotliDecompressSync(assetBr.rawPayload).toString("utf8")).toContain("canvas-immutable-bundle-");
+
+    const assetGz = await server.inject({
+      method: "GET",
+      url: "/assets/app-AbCd1234.js",
+      headers: { "accept-encoding": "gzip" },
+    });
+    expect(assetGz.statusCode).toBe(200);
+    expect(assetGz.headers["content-encoding"]).toBe("gzip");
+    expect(assetGz.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+    expect(assetGz.headers["vary"]).toContain("Accept-Encoding");
+    expect(gunzipSync(assetGz.rawPayload).toString("utf8")).toContain("canvas-immutable-bundle-");
+
+    const assetPlain = await server.inject({
+      method: "GET",
+      url: "/assets/style-EfGh5678.css",
+      headers: { "accept-encoding": "br, gzip" },
+    });
+    expect(assetPlain.statusCode).toBe(200);
+    expect(assetPlain.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+
+    const indexResp = await server.inject({
+      method: "GET",
+      url: "/",
+      headers: { "accept-encoding": "br, gzip" },
+    });
+    expect(indexResp.statusCode).toBe(200);
+    expect(indexResp.headers["content-encoding"]).toBe("br");
+    expect(indexResp.headers["content-type"]).toContain("text/html");
+    expect(indexResp.headers["cache-control"]).toBe("no-cache");
+    expect(indexResp.headers["vary"]).toContain("Accept-Encoding");
+    expect(indexResp.headers["etag"]).toBeTruthy();
+    expect(brotliDecompressSync(indexResp.rawPayload).toString("utf8")).toContain("<title>Canvas</title>");
+
+    const spaFallback = await server.inject({
+      method: "GET",
+      url: "/canvas/some-board-id",
+      headers: { "accept-encoding": "br, gzip" },
+    });
+    expect(spaFallback.statusCode).toBe(200);
+    expect(spaFallback.headers["content-encoding"]).toBe("br");
+    expect(spaFallback.headers["cache-control"]).toBe("no-cache");
+    expect(spaFallback.headers["etag"]).toBeTruthy();
+
+    // Sidecar .br/.gz files must not be directly exposed as static routes
+    const directBr = await server.inject({ method: "GET", url: "/assets/app-AbCd1234.js.br" });
+    expect(directBr.headers["content-type"]).toContain("text/html");
+    expect(directBr.headers["cache-control"]).toBe("no-cache");
+  });
+
+  it("supports post-auth ETag and 304 Not Modified on heavy GET endpoints while preserving no-store and security headers", async () => {
+    const identity = {
+      actorId: "owner-1",
+      email: "owner@example.test",
+      displayName: "Owner",
+      authMethod: "google" as const,
+    };
+    let workspaceVersion = 1;
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
+    const resourceBytes = Buffer.from("immutable-artifact-resource-payload-".repeat(50), "utf8");
+    const workspace: ApiHandler = vi.fn(async (raw: unknown): Promise<ApiHandlerResponse> => {
+      const { path } = raw as { path: string };
+      if (path.endsWith("/workspace")) {
+        return {
+          statusCode: 200,
+          body: {
+            version: workspaceVersion,
+            nodes: Array.from({ length: 60 }, (_, i) => ({
+              id: `node-${i}`,
+              title: `Workspace card ${i}`,
+              text: "structured-node-data-for-etag-and-compression-testing",
+            })),
+          },
+        };
+      }
+      if (path.endsWith("/canvases")) {
+        return { statusCode: 200, body: { canvases: [{ id: "c-1", title: "Main" }] } };
+      }
+      if (path.endsWith("/artifact-library")) {
+        return { statusCode: 200, body: { artifacts: [{ id: "a-1", kind: "poster" }] } };
+      }
+      if (path.includes("/artifact-resources/")) {
+        return {
+          statusCode: 200,
+          body: resourceBytes,
+          headers: {
+            "content-type": "application/octet-stream",
+            "x-canvas-content-hash": "sha256:abcdef0123456789",
+          },
+        };
+      }
+      if (path.endsWith("/content")) {
+        return {
+          statusCode: 200,
+          body: pngBytes,
+          headers: {
+            "content-type": "image/png",
+            "cache-control": "private, no-store",
+            "content-security-policy": "default-src 'none'; img-src data:; sandbox",
+          },
+        };
+      }
+      return { statusCode: 200, body: {} };
+    });
+
+    const auth = authService({ cookieIdentity: identity });
+    const server = await createProductServer({
+      apiHandlers: createHandlers({ workspace }),
+      auth,
+      serveStatic: false,
+    });
+    servers.push(server);
+
+    // Unauthenticated request with wildcard If-None-Match must still get 401 (post-auth check!)
+    vi.mocked(auth.authenticate).mockResolvedValueOnce(undefined);
+    const unauth = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/workspace",
+      headers: { "if-none-match": "*" },
+    });
+    expect(unauth.statusCode).toBe(401);
+    expect(workspace).not.toHaveBeenCalled();
+
+    // Workspace weak ETag + 304 + comma-separated / W/ / quote stripping + cache-control: no-store
+    const wsFirst = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/workspace",
+      headers: { cookie: "canvas_session=valid", "accept-encoding": "br" },
+    });
+    expect(wsFirst.statusCode).toBe(200);
+    expect(wsFirst.headers["cache-control"]).toBe("no-store");
+    expect(wsFirst.headers["content-encoding"]).toBe("br");
+    const wsEtag = wsFirst.headers["etag"];
+    expect(typeof wsEtag).toBe("string");
+    expect(wsEtag).toMatch(/^W\/"[A-Za-z0-9_-]+"$/u);
+
+    const strippedTag = `"${String(wsEtag).replace(/^W\//u, "").replaceAll('"', "")}"`;
+    const ws304 = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/workspace",
+      headers: {
+        cookie: "canvas_session=valid",
+        "accept-encoding": "br",
+        "if-none-match": `"other-etag", ${strippedTag}`,
+      },
+    });
+    expect(ws304.statusCode).toBe(304);
+    expect(ws304.rawPayload.byteLength).toBe(0);
+    expect(ws304.headers["etag"]).toBe(wsEtag);
+    expect(ws304.headers["cache-control"]).toBe("no-store");
+    expect(ws304.headers["content-encoding"]).toBeUndefined();
+    expect(ws304.headers["x-content-type-options"]).toBe("nosniff");
+    expect(ws304.headers["x-frame-options"]).toBe("DENY");
+
+    // Mutated workspace changes ETag and returns 200 with fresh payload
+    workspaceVersion = 2;
+    const wsUpdated = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/workspace",
+      headers: { cookie: "canvas_session=valid", "if-none-match": String(wsEtag) },
+    });
+    expect(wsUpdated.statusCode).toBe(200);
+    expect(wsUpdated.headers["etag"]).not.toBe(wsEtag);
+    expect(wsUpdated.json().version).toBe(2);
+
+    // Artifact resource uses content hash as strong ETag
+    const resFirst = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/artifact-resources/sha256%3Aabcdef0123456789?artifactId=a&revisionId=r",
+      headers: { cookie: "canvas_session=valid" },
+    });
+    expect(resFirst.statusCode).toBe(200);
+    expect(resFirst.headers["etag"]).toBe('"sha256:abcdef0123456789"');
+    expect(resFirst.headers["cache-control"]).toBe("no-store");
+    const res304 = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/artifact-resources/sha256%3Aabcdef0123456789?artifactId=a&revisionId=r",
+      headers: { cookie: "canvas_session=valid", "if-none-match": 'W/"sha256:abcdef0123456789"' },
+    });
+    expect(res304.statusCode).toBe(304);
+    expect(res304.rawPayload.byteLength).toBe(0);
+    expect(res304.headers["cache-control"]).toBe("no-store");
+
+    // Image asset content preserves private, no-store and supports ETag / 304
+    const imgFirst = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/image-assets/rev-42/content",
+      headers: { cookie: "canvas_session=valid" },
+    });
+    expect(imgFirst.statusCode).toBe(200);
+    expect(imgFirst.headers["cache-control"]).toBe("private, no-store");
+    expect(imgFirst.headers["etag"]).toBeTruthy();
+    const img304 = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/image-assets/rev-42/content",
+      headers: { cookie: "canvas_session=valid", "if-none-match": String(imgFirst.headers["etag"]) },
+    });
+    expect(img304.statusCode).toBe(304);
+    expect(img304.rawPayload.byteLength).toBe(0);
+    expect(img304.headers["cache-control"]).toBe("private, no-store");
+
+    // Canvases and artifact-library support ETag + wildcard If-None-Match -> 304
+    for (const url of ["/api/projects/project-1/canvases", "/api/projects/project-1/artifact-library"]) {
+      const first = await server.inject({ method: "GET", url, headers: { cookie: "canvas_session=valid" } });
+      expect(first.statusCode).toBe(200);
+      expect(first.headers["etag"]).toBeTruthy();
+      expect(first.headers["cache-control"]).toBe("no-store");
+      const second = await server.inject({
+        method: "GET",
+        url,
+        headers: { cookie: "canvas_session=valid", "if-none-match": "*" },
+      });
+      expect(second.statusCode).toBe(304);
+      expect(second.rawPayload.byteLength).toBe(0);
+      expect(second.headers["cache-control"]).toBe("no-store");
+    }
+  });
+
+  it("caches authenticated Google sessions with bounded TTL/LRU and immediately invalidates on logout", async () => {
+    let currentTimeMs = Date.parse("2026-08-01T02:00:00.000Z");
+    const attempts = new Map<string, GoogleAuthLoginAttempt>();
+    const identities = new Map<string, GoogleAuthIdentity>();
+    const sessions = new Map<string, { actorId: string; expiresAt: string }>();
+    const store: GoogleAuthStore = {
+      async createLoginAttempt(attempt) { attempts.set(attempt.stateHash, attempt); },
+      async consumeLoginAttempt(stateHash, nowIso) {
+        const attempt = attempts.get(stateHash);
+        if (attempt === undefined || attempt.expiresAt <= nowIso) return undefined;
+        attempts.delete(stateHash);
+        return attempt;
+      },
+      async upsertIdentity(input) {
+        const existing = identities.get(input.googleSubject);
+        const identity: GoogleAuthIdentity = {
+          actorId: existing?.actorId ?? input.actorId,
+          googleSubject: input.googleSubject,
+          email: input.email,
+          displayName: input.displayName,
+        };
+        identities.set(input.googleSubject, identity);
+        return identity;
+      },
+      async createSession(input) { sessions.set(input.tokenHash, { actorId: input.actorId, expiresAt: input.expiresAt }); },
+      getSession: vi.fn(async (tokenHash: string, nowIso: string): Promise<GoogleAuthSession | undefined> => {
+        const session = sessions.get(tokenHash);
+        if (session === undefined || session.expiresAt <= nowIso) return undefined;
+        const identity = [...identities.values()].find((item) => item.actorId === session.actorId);
+        return identity === undefined ? undefined : { ...identity, expiresAt: session.expiresAt };
+      }),
+      async revokeSession(tokenHash) { sessions.delete(tokenHash); },
+    };
+
+    const auth = createGoogleAuthService({
+      store,
+      googleEnabled: true,
+      clientId: "canvas.apps.googleusercontent.com",
+      clientSecret: "google-secret",
+      redirectUri: "https://canvas.example.com/api/auth/google/callback",
+      allowedEmails: ["owner@example.com"],
+      allowedDomains: [],
+      sessionTtlMs: 3_000,
+      sessionCacheTtlMs: 5_000,
+      sessionCacheMaxEntries: 2,
+      cookieSecure: true,
+      developmentAuth: false,
+      developmentActorId: "human-demo",
+      now: () => new Date(currentTimeMs),
+      exchangeCode: async () => ({ idToken: "id-token" }),
+      verifyIdToken: async () => ({
+        googleSubject: "google-subject-1",
+        email: "owner@example.com",
+        displayName: "Canvas Owner",
+      }),
+    });
+
+    const login = async () => {
+      const started = await auth.beginGoogleLogin("/");
+      const stateMatch = /canvas_oauth_state=([^;]+)/u.exec(started.stateCookie)!;
+      const completed = await auth.completeGoogleLogin(
+        { code: "code", state: stateMatch[1]! },
+        `canvas_oauth_state=${stateMatch[1]!}`,
+      );
+      const sessionMatch = /canvas_session=([^;]+)/u.exec(completed.sessionCookie)!;
+      return `canvas_session=${sessionMatch[1]!}`;
+    };
+
+    const cookie1 = await login();
+    // Session cached on login / first lookup avoids repeated DB hits within TTL
+    const first = await auth.authenticate(cookie1);
+    const second = await auth.authenticate(cookie1);
+    expect(first).toBeDefined();
+    expect(second).toEqual(first);
+    expect(store.getSession).toHaveBeenCalledTimes(0);
+
+    // Bounded LRU eviction when maxEntries = 2
+    const cookie2 = await login();
+    const cookie3 = await login();
+    // cookie1 was evicted by login #2/#3 (and upsertIdentity also cleared prior entries for actor)
+    expect(await auth.authenticate(cookie3)).toEqual(first);
+    expect(store.getSession).toHaveBeenCalledTimes(0);
+    expect(await auth.authenticate(cookie2)).toEqual(first);
+    expect(store.getSession).toHaveBeenCalledTimes(1);
+    expect(await auth.authenticate(cookie2)).toEqual(first);
+    expect(store.getSession).toHaveBeenCalledTimes(1);
+
+    // Immediate invalidation on logout
+    await auth.logout(cookie2);
+    expect(await auth.authenticate(cookie2)).toBeUndefined();
+    expect(store.getSession).toHaveBeenCalledTimes(2);
+
+    // Session cache entry is capped by session.expiresAt (3_000ms < 5_000ms cache TTL)
+    currentTimeMs += 3_001;
+    expect(await auth.authenticate(cookie3)).toBeUndefined();
+    expect(store.getSession).toHaveBeenCalledTimes(3);
+  });
 });

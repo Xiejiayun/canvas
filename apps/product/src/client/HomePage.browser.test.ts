@@ -387,6 +387,43 @@ describe("home canvas library in the browser", () => {
     } finally { await page.close(); }
   }, 60_000);
 
+  it("filters by category with zero workspace fetches when /canvases supplies categoryCounts", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errors: string[] = [];
+    page.on("pageerror", (error: Error) => errors.push(error.message));
+    try {
+      await page.goto(url);
+      await page.locator(".home-recent-card").first().waitFor({ timeout: 20_000 });
+      await page.evaluate(`
+        window.setRecentSessions([
+          { sessionId: 'web', title: 'Meta web 1', prototypeCount: 1, updatedAt: '2026-11-02T10:00:00Z', categoryCounts: { app: 0, web: 1, diagram: 0, poster: 0, scene: 0 } },
+          { sessionId: 'diagram', title: 'Meta diagram 1', prototypeCount: 1, updatedAt: '2026-11-02T10:00:00Z', categoryCounts: { app: 0, web: 0, diagram: 1, poster: 0, scene: 0 } },
+          { sessionId: 'notes', title: 'Meta web 2', prototypeCount: 1, updatedAt: '2026-11-02T10:00:00Z', categoryCounts: { app: 0, web: 1, diagram: 0, poster: 0, scene: 0 } },
+          { sessionId: 'mixed', title: 'Meta mixed', prototypeCount: 2, updatedAt: '2026-11-02T10:00:00Z', categoryCounts: { app: 1, web: 1, diagram: 0, poster: 0, scene: 0 } },
+          { sessionId: 'empty', title: 'Meta empty', prototypeCount: 0, updatedAt: '2026-11-02T10:00:00Z' },
+          { sessionId: 'hidden-app', title: 'Meta app 1', prototypeCount: 1, updatedAt: '2026-11-02T10:00:00Z', categoryCounts: { app: 1, web: 0, diagram: 0, poster: 0, scene: 0 } },
+          { sessionId: 'hidden-diagram', title: 'Meta offscreen diagram', prototypeCount: 1, updatedAt: '2026-11-02T10:00:00Z', categoryCounts: { app: 0, web: 0, diagram: 1, poster: 0, scene: 0 } },
+          { sessionId: 'poster', title: 'Meta offscreen poster', prototypeCount: 1, updatedAt: '2026-11-02T10:00:00Z', categoryCounts: { app: 0, web: 0, diagram: 0, poster: 1, scene: 0 } },
+          { sessionId: 'scene', title: 'Meta offscreen scene', prototypeCount: 1, updatedAt: '2026-11-02T10:00:00Z', categoryCounts: { app: 0, web: 0, diagram: 0, poster: 0, scene: 1 } },
+        ]);
+      `);
+      await page.locator(".home-recent-card").filter({ hasText: "Meta web 1" }).waitFor();
+      // Wait for the initial 6 visible cards' IntersectionObserver callback to fire, then clear the log before testing category filter.
+      await page.waitForFunction("window.previewRequests.includes('hidden-app')");
+      await page.evaluate("window.previewRequests.length = 0");
+      await page.getByRole("button", { name: "海报", exact: true }).click();
+      await expect.poll(() => page.locator(".home-recent-card .recent-card-copy strong").allTextContents()).toEqual(["Meta offscreen poster"]);
+      // Filtering used categoryCounts directly and did NOT fetch workspace snapshots for offscreen hidden-diagram or scene!
+      const fetchedIds = await page.evaluate("window.previewRequests") as string[];
+      expect(fetchedIds.filter((id: string) => id !== "poster")).toEqual([]);
+      await page.getByRole("button", { name: "3D 场景", exact: true }).click();
+      await expect.poll(() => page.locator(".home-recent-card .recent-card-copy strong").allTextContents()).toEqual(["Meta offscreen scene"]);
+      const fetchedAfterScene = await page.evaluate("window.previewRequests") as string[];
+      expect(fetchedAfterScene.filter((id: string) => id !== "poster" && id !== "scene")).toEqual([]);
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  }, 60_000);
+
   it.each([{ width: 1440, height: 900 }, { width: 390, height: 844 }])("shows the matching artifact cover and count for a mixed architecture canvas at $width px", async viewport => {
     const page = await browser.newPage({ viewport, reducedMotion: "reduce", hasTouch: viewport.width < 600 });
     const output = resolve(root, "../../output/playwright");

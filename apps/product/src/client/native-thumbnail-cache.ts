@@ -267,8 +267,8 @@ export const renderNativeSnapshot: NativeSnapshotRenderer = async (prototype, po
   if (revisionId === undefined) throw new Error("缩略图需要固定的已保存版本。");
   const read: NativeArtifactPort["read"] = (resource) => port.read(resource, { kind: "revision", artifactId: prototype.artifactId, revisionId });
   const options = { width: 640, height: 480, signal };
-  if (prototype.kind === "poster") return (await import("@societas/poster-editor")).renderPosterSnapshot(prototype.document.content, resource => read(resource, { kind: "revision", artifactId: prototype.artifactId, revisionId }), options);
-  return (await import("@societas/scene-editor")).renderSceneSnapshot(prototype.document.content, resource => read(resource, { kind: "revision", artifactId: prototype.artifactId, revisionId }), options);
+  if (prototype.kind === "poster") return (await import("@societas/poster-editor/snapshot")).renderPosterSnapshot(prototype.document.content, resource => read(resource, { kind: "revision", artifactId: prototype.artifactId, revisionId }), options);
+  return (await import("@societas/scene-editor/snapshot")).renderSceneSnapshot(prototype.document.content, resource => read(resource, { kind: "revision", artifactId: prototype.artifactId, revisionId }), options);
 };
 // Even when Canvas sessions switch during a render, only one background renderer owns a turn.
 let renderTurn: Promise<unknown> = Promise.resolve();
@@ -277,6 +277,7 @@ export class NativeThumbnailQueue {
   private readonly states = new Map<string, NativeThumbnailState>();
   private readonly queued = new Map<string, NativePrototype>();
   private readonly listeners = new Set<() => void>();
+  private readonly keyListeners = new Map<string, Set<() => void>>();
   private active?: AbortController;
   private enabled = true;
   private disposed = false;
@@ -285,19 +286,42 @@ export class NativeThumbnailQueue {
   constructor(readonly scope: NativeThumbnailScope, private readonly port: NativeArtifactPort, private readonly store: NativeThumbnailStore = createNativeThumbnailStore(), private readonly renderer: NativeSnapshotRenderer = renderNativeSnapshot) {}
   key(prototype: NativePrototype): string | undefined { return nativeThumbnailKey(this.scope, prototype); }
   get(key: string): NativeThumbnailState { return this.states.get(key) ?? EMPTY_NATIVE_THUMBNAIL; }
-  subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
-  private set(key: string, state: NativeThumbnailState): void { if (this.disposed) return; this.states.set(key, state); for (const listener of this.listeners) listener(); }
+  subscribe = (listener: () => void, key?: string): (() => void) => {
+    if (key === undefined) {
+      this.listeners.add(listener);
+      return () => { this.listeners.delete(listener); };
+    }
+    let bucket = this.keyListeners.get(key);
+    if (bucket === undefined) {
+      bucket = new Set();
+      this.keyListeners.set(key, bucket);
+    }
+    bucket.add(listener);
+    return () => {
+      bucket!.delete(listener);
+      if (bucket!.size === 0) this.keyListeners.delete(key);
+    };
+  };
+  private set(key: string, state: NativeThumbnailState): void {
+    if (this.disposed) return;
+    this.states.set(key, state);
+    for (const listener of this.listeners) listener();
+    const keyed = this.keyListeners.get(key);
+    if (keyed !== undefined) {
+      for (const listener of keyed) listener();
+    }
+  }
   request(prototype: NativePrototype): void {
     const key = this.key(prototype);
     if (this.disposed || key === undefined || this.states.has(key)) return;
-    const saved = structuredClone(prototype); this.set(key, { status: "loading" });
+    this.set(key, { status: "loading" });
     void this.store.read(key).then(blob => {
       if (this.disposed) return;
       if (blob !== undefined) { this.set(key, { status: "ready", url: URL.createObjectURL(blob) }); return; }
-      this.queued.set(key, saved); this.set(key, { status: "queued" }); this.drain();
+      this.queued.set(key, structuredClone(prototype)); this.set(key, { status: "queued" }); this.drain();
     }, (reason: unknown) => {
       if (this.disposed) return;
-      this.queued.set(key, saved); this.set(key, { status: "queued", cacheWarning: reason instanceof Error ? reason.message : String(reason) }); this.drain();
+      this.queued.set(key, structuredClone(prototype)); this.set(key, { status: "queued", cacheWarning: reason instanceof Error ? reason.message : String(reason) }); this.drain();
     });
   }
   rejectImage(prototype: NativePrototype): void {
@@ -335,5 +359,5 @@ export class NativeThumbnailQueue {
       else this.set(key, { status: "error", message: reason instanceof Error ? reason.message : String(reason) });
     }).finally(() => { this.active = undefined; this.drain(); });
   }
-  dispose(): void { if (this.disposed) return; this.disposed = true; this.active?.abort(); for (const state of this.states.values()) if (state.url) URL.revokeObjectURL(state.url); this.listeners.clear(); this.queued.clear(); this.store.dispose(); }
+  dispose(): void { if (this.disposed) return; this.disposed = true; this.active?.abort(); for (const state of this.states.values()) if (state.url) URL.revokeObjectURL(state.url); this.listeners.clear(); this.keyListeners.clear(); this.queued.clear(); this.store.dispose(); }
 }

@@ -1,8 +1,7 @@
 import { validateArtifactResourceRef, type ArtifactResourceRef } from "@societas/blob-store-contracts";
-import { ARTIFACT_RESOURCE_MAX_BYTES, ARTIFACT_RESOURCE_MEDIA_TYPES, parseArtifactPlacementMutation, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceContext } from "@societas/editable-artifact-contracts";
+import { ARTIFACT_RESOURCE_MAX_BYTES, ARTIFACT_RESOURCE_MEDIA_TYPES, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceContext, type NativeUserReviewPort } from "@societas/editable-artifact-contracts/browser";
 import { ProductApiError } from "./product-adapter";
 import { NATIVE_ARTIFACT_HEADERS } from "./native-artifact-capabilities";
-import type { NativeUserReviewPort } from "@societas/editable-artifact-contracts";
 import { createNativeUserReviewHttpPort } from "./native-user-review-api";
 export interface NativeArtifactPort {
   reviews?: NativeUserReviewPort;
@@ -62,6 +61,7 @@ export function createNativeArtifactHttpPort(projectId: string, boardId: string,
       return bytes;
     },
     async mutate(mutation) {
+      const { parseArtifactPlacementMutation } = await import("@societas/editable-artifact-contracts");
       parseArtifactPlacementMutation(mutation);
       const response = await checked(await fetcher(`${base}/artifact-mutations?boardId=${encodeURIComponent(boardId)}`, { method: "POST", headers: { "content-type": "application/json", ...NATIVE_ARTIFACT_HEADERS }, body: JSON.stringify(mutation) }));
       const body = object(await response.json());

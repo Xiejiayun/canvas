@@ -79,8 +79,8 @@ export function evaluateLengthExpression(expression: ParameterExpression, parame
 }
 
 /** Validates the versioned source schema and all parameter/box expressions. */
-export function evaluatePrototype(document: PrototypeDocument): PrototypeEvaluation {
-  validateSchema(document, prototypeDocumentSchema);
+export function evaluatePrototype(document: PrototypeDocument, skipSchemaValidation = false): PrototypeEvaluation {
+  if (!skipSchemaValidation) validateSchema(document, prototypeDocumentSchema);
   const parameters = document.scene.parameters, ids = Object.keys(parameters).sort(), names = new Set<string>(), retired = new Set(document.scene.retiredParameterIds);
   const boxes = Object.entries(document.scene.nodes).filter((entry): entry is [string, Extract<typeof entry[1], { kind: 'parametric-box' }>] => entry[1].kind === 'parametric-box');
   budget('boxes', boxes.length);

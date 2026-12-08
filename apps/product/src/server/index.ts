@@ -61,7 +61,10 @@ function createHttpFactory(config: ProductRuntimeConfig): PostgresRuntimeHttpFac
           production: config.nodeEnv === "production",
           ...(config.publicOrigin === undefined ? {} : { publicOrigin: config.publicOrigin }),
           trustProxyHops: config.httpTrustProxyHops ?? (config.nodeEnv === "production" ? 1 : 0),
-          headersTimeoutMs: config.httpHeadersTimeoutMs ?? 15_000,
+          headersTimeoutMs: Math.max(
+            config.httpHeadersTimeoutMs ?? 15_000,
+            Math.min(60_000, (config.httpKeepAliveTimeoutMs ?? 5_000) + 1_000),
+          ),
           requestTimeoutMs: config.httpRequestTimeoutMs ?? 330_000,
           handlerExecutionTimeoutMs: config.httpHandlerExecutionTimeoutMs ?? 300_000,
           keepAliveTimeoutMs: config.httpKeepAliveTimeoutMs ?? 5_000,

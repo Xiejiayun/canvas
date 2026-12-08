@@ -1,4 +1,4 @@
-import { renderDiagramSvg } from "@societas/prototype-artifacts";
+import { renderDiagramSvg } from "@societas/prototype-artifacts/light";
 import type { DiagramPrototype } from "./model";
 
 export const diagramToSvg = renderDiagramSvg;

@@ -3,8 +3,11 @@ import { applyOperations as applySceneOperations, assertEditable, descendantsOf,
 import { createSourcePolicy, sourceConsumers, sourceRecords } from "./scene-source-policy.js";
 import { ArtifactValidationError, collectArtifactResourceRefs, plainRecord, validateEditableArtifactDocument } from "./registry.js";
 import { parseArtifactResourceBindings, type ArtifactResourceBinding, type NativeArtifactDocument } from "./artifact-resources.js";
+import { parseNativeArtifactEditScope } from "./edit-scope.js";
 import type { PlacementMutationTarget } from "./placement-mutations.js";
 import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
+
+export { parseNativeArtifactEditScope, validateNativeEditScopeForDocument } from "./edit-scope.js";
 
 export interface NativeArtifactEditScope { scope: "document" | "page" | "selection"; pageId: string; objectIds: string[] }
 export interface NativeArtifactCandidatePayload {
@@ -30,16 +33,6 @@ function closed(value: unknown, keys: string[], path: string): Record<string, un
 }
 function id(value: unknown, path: string): asserts value is string {
   if (typeof value !== "string" || value.trim().length === 0 || value.length > 240) fail(path, "requires a bounded non-empty identity");
-}
-export function parseNativeArtifactEditScope(raw: unknown): NativeArtifactEditScope {
-  const value = closed(raw, ["scope", "pageId", "objectIds"], "editScope");
-  if (!["document", "page", "selection"].includes(String(value["scope"])) || typeof value["pageId"] !== "string" || value["pageId"].length > 240) fail("editScope", "scope or page identity is invalid");
-  const ids = value["objectIds"];
-  if (!Array.isArray(ids) || ids.length > 128 || new Set(ids).size !== ids.length) fail("editScope.objectIds", "requires unique bounded identities");
-  ids.forEach(item => id(item, "editScope.objectIds"));
-  if ((value["scope"] === "selection") !== (ids.length > 0) || (value["scope"] === "document" && value["pageId"] !== "")) fail("editScope", "selection identities must match the declared scope");
-  if (value["scope"] === "page" && value["pageId"] === "") fail("editScope.pageId", "a page scope requires one page");
-  return structuredClone(value) as unknown as NativeArtifactEditScope;
 }
 export function parseNativeArtifactCandidatePayload(raw: unknown): NativeArtifactCandidatePayload {
   const value = closed(raw, ["schemaVersion", "target", "editScope", "document", "resources"], "nativeCandidate");

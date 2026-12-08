@@ -254,6 +254,19 @@ it("loads the selected canvas with durable metadata and rejects another board", 
   await expect(adapter.loadWorkspace()).rejects.toThrow("another scope");
 });
 
+it("sends If-None-Match on repeated workspace reads and reuses the cached snapshot on 304", async () => {
+  const body = { boardId: "canvas-1", board: { boardRevision: 2, contextRevisionId: "context-1" }, prototypes: [], canvas: { canvasId: "canvas-1", projectId: "project-1", title: "Cached title", intent: "Cached prompt" } };
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json", etag: '"ws-v2"' } }))
+    .mockResolvedValueOnce(new Response(null, { status: 304 }));
+  const adapter = createHttpProductAdapter({ projectId: "project-1", boardId: "canvas-1", fetch: fetcher });
+  const first = await adapter.loadWorkspace();
+  const second = await adapter.loadWorkspace();
+  expect(first).toMatchObject({ boardId: "canvas-1", projectName: "Cached title" });
+  expect(second).toMatchObject({ boardId: "canvas-1", projectName: "Cached title" });
+  expect((fetcher.mock.calls[1]![1]?.headers as Record<string, string>)["if-none-match"]).toBe('"ws-v2"');
+});
+
 it.each(["web", "mobile"] as const)("sends the %s output selected for the chat placeholder through both model transports", async (artifactKind) => {
   const prompt = "Create a dashboard with 图片";
   const presentation = generationPlaceholderForKind(artifactKind);

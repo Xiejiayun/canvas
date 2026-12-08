@@ -1,6 +1,6 @@
-import { getDeviceFrame, renderUiPrototypeHtml } from "@societas/prototype-artifacts";
+import { getDeviceFrame } from "@societas/prototype-artifacts/light";
 import { DeviceFramePicker, DevicePreviewStage } from "./DeviceFrame";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Copy, Cpu, Download, FolderPlus, GitBranch, History, Image, KeyRound, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, Minus, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Settings2, Shapes, Share2, Trash2, TriangleAlert, Type, Undo2, UserRound, X } from "lucide-react";
 import {
@@ -43,24 +43,18 @@ import { isCanvasDesktop } from "./desktop-runtime";
 import { InfiniteCanvas } from "./InfiniteCanvas";
 import { CanvasBrandIcon } from "./CanvasBrandIcon";
 import { generationInterruptionLabel, isNativePrototype, isHistoricalPrototype, isHtmlPrototype, prototypeSize, type CanvasFrame, type CanvasOrganizationRequest, type ConversationEntry, type PromptScope, type Prototype, type UiNode } from "./model";
-import { NativeArtifactHost } from "./NativeArtifactHost";
 import { NativeArtifactPreview } from "./NativeArtifactPreview";
 import { NativeArtifactThumbnails } from "./NativeArtifactThumbnails";
 import type { NativeArtifactWorkspace } from "./native-artifact-workspace";
 import type { NativeArtifactPort } from "./native-artifact-api";
 import type { CandidateSet } from "./lifecycle-api";
 import type { OperatorState } from "./operator-state";
-import { prototypePreviewHtml } from "./preview-html";
-import { PrototypeDesignReview } from "./PrototypeDesignReview";
-import { HtmlAppEditor } from "./HtmlAppEditor";
 import { AppUserReviewPanel } from "./AppUserReviewPanel";
 import { HtmlAppEditingProvider } from "./HtmlAppEditingProvider";
 import { HtmlAppFrame } from "./HtmlAppFrame";
 import { createProjectApiToken, loadProjectApiTokens, revokeProjectApiToken, type ProjectApiToken, type ProjectApiTokenScope } from "./project-api-tokens";
 import { prototypeDocumentForContext, type ArtifactHistory, type ArtifactHistoryRevision, type ArtifactRestoreResult } from "./product-adapter";
-import { ShareLinksDrawer } from "./share-links";
 import { useProjectPresence } from "./use-project-presence";
-import { WorkflowStudio } from "./WorkflowStudio";
 import { workflowNativeTargets } from "./workflow-native-targets";
 import type { WorkflowApi } from "./workflow-api";
 import { currentPrototype, scopedPromptTargetError, scopeLabel, type WorkspaceAction, type WorkspaceState } from "./workspace-state";
@@ -77,10 +71,17 @@ import {
   type WorkspaceRole,
 } from "./workspace-access";
 
-import { BoardHistoryDrawer } from "./BoardHistoryDrawer";
 import { boardHistoryUnavailableMessage, type BoardHistoryApi, type BoardHistoryEntry, type BoardHistoryPage } from "./board-history";
-import { ResourceLibraryDrawer } from "./ResourceLibraryDrawer";
 import type { ResourceAction, ResourceLibraryApi } from "./resource-library";
+
+const WorkflowStudio = lazy(() => import("./WorkflowStudio").then((mod) => ({ default: mod.WorkflowStudio })));
+const HtmlAppEditor = lazy(() => import("./HtmlAppEditor").then((mod) => ({ default: mod.HtmlAppEditor })));
+const PrototypeDesignReview = lazy(() => import("./PrototypeDesignReview").then((mod) => ({ default: mod.PrototypeDesignReview })));
+const NativeArtifactHost = lazy(() => import("./NativeArtifactHost").then((mod) => ({ default: mod.NativeArtifactHost })));
+const ResourceLibraryDrawer = lazy(() => import("./ResourceLibraryDrawer").then((mod) => ({ default: mod.ResourceLibraryDrawer })));
+const BoardHistoryDrawer = lazy(() => import("./BoardHistoryDrawer").then((mod) => ({ default: mod.BoardHistoryDrawer })));
+const ShareLinksDrawer = lazy(() => import("./share-links").then((mod) => ({ default: mod.ShareLinksDrawer })));
+const EMPTY_COMMENT_THREADS: CanvasCommentThread[] = [];
 
 export type WorkspaceView = "canvas" | "workflow";
 export type ProjectMemoryDraft = Pick<
@@ -251,7 +252,7 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   useEffect(() => () => { draftState.current.mounted = false; }, []);
   const optionsRef = useRef<HTMLDetailsElement>(null);
   const targetErrorId = useId();
-  const targetError = scopedPromptTargetError(state);
+  const targetError = useMemo(() => scopedPromptTargetError(state), [state]);
   useEffect(() => {
     const closeOptions = (event: PointerEvent) => {
       const options = optionsRef.current;
@@ -264,7 +265,10 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
   const contextReady = state.contextRevisionId === undefined || projectContext?.id === state.contextRevisionId;
   const variantsUnavailable = isCanvasDesktop() ? "Cross-model variants require the connected server runtime" : readOnly ? "This Canvas is read only." : variantGenerationMessage ?? (agentActive || !contextReady ? "Wait for the current Canvas operation before creating variants." : variantGenerationUnavailableReason(state));
   const query = referenceQuery(prompt);
-  const referenceable = state.prototypes.filter((prototype) => prototype.boardElementId !== undefined && prototype.artifactRevisionId !== undefined);
+  const referenceable = useMemo(
+    () => state.prototypes.filter((prototype) => prototype.boardElementId !== undefined && prototype.artifactRevisionId !== undefined),
+    [state.prototypes],
+  );
   const resolvedReferences = useMemo(() => references.flatMap((reference) => {
     const prototype = state.prototypes.find((item) => item.boardElementId === reference.boardElementId);
     return prototype?.artifactRevisionId === undefined ? [] : [{
@@ -816,7 +820,9 @@ export function PreviewModal({ prototype, nativePort, onClose, onSelectPage, onE
   const device = getDeviceFrame(deviceId);
   const [previewWidth, setPreviewWidth] = useState<number | "fit">(htmlApp && prototype.kind === "mobile" ? prototype.defaultViewport?.width ?? 390 : "fit");
   const [pagePath, setPagePath] = useState(htmlApp ? htmlDesignPagePath(prototype.html, prototype.activePageId) : uiApp ? prototype.activePageId : undefined);
-  const result = useMemo(() => {
+  const [asyncPreview, setAsyncPreview] = useState<{ key: string; srcDoc?: string; error?: string }>();
+  type PreviewResult = { document?: ReturnType<typeof htmlDesignPreviewDocument>; srcDoc?: string; error?: string };
+  const syncResult = useMemo<PreviewResult | undefined>(() => {
     try {
       if (isNativePrototype(prototype)) return nativePort === undefined ? { error: "Native preview is unavailable in this session." } : {};
       if (prototype.kind === "unsupported") return { error: "This document requires a newer editor. Its complete original payload is preserved." };
@@ -825,15 +831,34 @@ export function PreviewModal({ prototype, nativePort, onClose, onSelectPage, onE
         if (document.kind !== "html") throw new Error("Expected an HTML App.");
         return { document: htmlDesignPreviewDocument(document, pagePath) };
       }
-      if (uiApp && device !== undefined) {
-        const document = prototypeDocumentForContext(prototype);
-        if (document.kind !== "ui") throw new Error("Expected a UI prototype.");
-        return { srcDoc: renderUiPrototypeHtml(document, { embedded: true, initialPageId: pagePath }) };
-      }
-      return { srcDoc: prototypePreviewHtml(prototype) };
+      return undefined;
     }
     catch (error) { return { error: error instanceof Error ? error.message : "This prototype cannot be previewed." }; }
-  }, [prototype, nativePort, htmlApp, uiApp, pagePath, device]);
+  }, [prototype, nativePort, htmlApp, pagePath]);
+  const asyncPreviewKey = syncResult !== undefined ? undefined : `${prototype.id}:${prototype.version}:${device?.id ?? "none"}:${pagePath ?? ""}`;
+  useEffect(() => {
+    if (asyncPreviewKey === undefined) return;
+    let active = true;
+    void (async () => {
+      try {
+        if (uiApp && device !== undefined) {
+          const { renderUiPrototypeHtml } = await import("@societas/prototype-artifacts");
+          const document = prototypeDocumentForContext(prototype);
+          if (document.kind !== "ui") throw new Error("Expected a UI prototype.");
+          const srcDoc = renderUiPrototypeHtml(document, { embedded: true, initialPageId: pagePath });
+          if (active) setAsyncPreview({ key: asyncPreviewKey, srcDoc });
+          return;
+        }
+        const { prototypePreviewHtml } = await import("./preview-html");
+        const srcDoc = prototypePreviewHtml(prototype);
+        if (active) setAsyncPreview({ key: asyncPreviewKey, srcDoc });
+      } catch (error) {
+        if (active) setAsyncPreview({ key: asyncPreviewKey, error: error instanceof Error ? error.message : "This prototype cannot be previewed." });
+      }
+    })();
+    return () => { active = false; };
+  }, [asyncPreviewKey, device, pagePath, prototype, uiApp]);
+  const result: PreviewResult = syncResult ?? (asyncPreview !== undefined && asyncPreview.key === asyncPreviewKey ? { srcDoc: asyncPreview.srcDoc, error: asyncPreview.error } : {});
   useEffect(() => {
     const previousFocus = document.activeElement;
     const current = dialog.current;
@@ -1256,15 +1281,80 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     setCommentsOpen(false); setCommentPlacementActive(false); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryPreview(undefined);
   };
   const navigateCanvas = (nodeId: string) => setNavigationTarget((current) => ({ nodeId, requestId: (current?.requestId ?? 0) + 1 }));
-  const organizationBase = (scope: string) => state.boardRevision === undefined ? undefined : {
+  const organizationBase = useCallback((scope: string) => state.boardRevision === undefined ? undefined : {
     idempotencyKey: nextClientId(`canvas-${scope}`),
     expectedBoardRevision: state.boardRevision,
     clientTimestamp: new Date().toISOString(),
-  };
-  const updateFrame = (frame: CanvasFrame, fields: { name?: string; collapsed?: boolean; bookmarked?: boolean }) => {
-    const base = organizationBase("frame");
-    if (base !== undefined && canvasOrganizationPending !== true) onOrganizeCanvas({ ...base, action: "update_frame", frameId: frame.id, fields });
-  };
+  }, [state.boardRevision]);
+  const canvasCallbacksRef = useRef({
+    onOrganizeCanvas,
+    onResourceAction,
+    runResourceAction,
+    organizationBase,
+    canvasOrganizationPending,
+  });
+  useLayoutEffect(() => {
+    canvasCallbacksRef.current = {
+      onOrganizeCanvas,
+      onResourceAction,
+      runResourceAction,
+      organizationBase,
+      canvasOrganizationPending,
+    };
+  }, [canvasOrganizationPending, onOrganizeCanvas, onResourceAction, organizationBase, runResourceAction]);
+  const updateFrame = useCallback((frame: CanvasFrame, fields: { name?: string; collapsed?: boolean; bookmarked?: boolean }) => {
+    const current = canvasCallbacksRef.current;
+    const base = current.organizationBase("frame");
+    if (base !== undefined && current.canvasOrganizationPending !== true) current.onOrganizeCanvas({ ...base, action: "update_frame", frameId: frame.id, fields });
+  }, []);
+  const hasResourceAction = onResourceAction !== undefined;
+  const handleDropResource = useMemo(
+    () => !hasResourceAction
+      ? undefined
+      : (source: import("./resource-library").ResourceSource, anchor: { x: number; y: number }) => {
+        void canvasCallbacksRef.current.runResourceAction({ operation: "place", source, anchor }).catch(() => undefined);
+      },
+    [hasResourceAction],
+  );
+  const handleMovePrototype = useCallback((prototype: Prototype, x: number, y: number) => {
+    const current = canvasCallbacksRef.current;
+    if (prototype.boardElementId === undefined) { dispatch({ type: "movePrototype", prototypeId: prototype.id, x, y }); return; }
+    if (current.onResourceAction !== undefined) { void current.runResourceAction({ operation: "update", target: structuredClone(prototype), patch: { x, y } }).catch(() => undefined); return; }
+    const base = current.organizationBase("placement");
+    if (base !== undefined && current.canvasOrganizationPending !== true) current.onOrganizeCanvas({ ...base, action: "move_element", elementId: prototype.boardElementId, ...(prototype.frameId === undefined ? {} : { frameId: prototype.frameId }), x, y });
+  }, [dispatch]);
+  const handlePlaceComment = useCallback((anchor: CanvasCommentAnchor) => {
+    setPendingCommentAnchor(anchor);
+    setCommentPlacementActive(false);
+    setCommentsOpen(true);
+    setShareLinksOpen(false);
+    setCommentMessage(undefined);
+  }, []);
+  const handleSelectComment = useCallback((threadId: string) => {
+    setActiveCommentId(threadId);
+    setCommentsOpen(true);
+    setCommentPlacementActive(false);
+    setPendingCommentAnchor(undefined);
+    setShareLinksOpen(false);
+    setMembersOpen(false);
+    setMemoryOpen(false);
+    setOrganizerOpen(false);
+    setHistoryOpen(false);
+    setResourcesOpen(false);
+    setBoardHistoryOpen(false);
+  }, []);
+  const handleToggleFrame = useCallback((frame: CanvasFrame) => {
+    updateFrame(frame, { collapsed: !frame.collapsed });
+  }, [updateFrame]);
+  const handleBookmarkFrame = useCallback((frame: CanvasFrame) => {
+    updateFrame(frame, { bookmarked: !frame.bookmarked });
+  }, [updateFrame]);
+  const handleMoveFrame = useCallback((frame: CanvasFrame, x: number, y: number) => {
+    const current = canvasCallbacksRef.current;
+    const base = current.organizationBase("move-frame");
+    if (base !== undefined && current.canvasOrganizationPending !== true) current.onOrganizeCanvas({ ...base, action: "move_frame", frameId: frame.id, x, y });
+  }, []);
+  const canvasOpenNative = nativeArtifacts === undefined ? undefined : openNative;
   const applyCommentThread = useCallback((thread: CanvasCommentThread) => {
     setCommentThreads((current) => current === undefined ? [thread] : [...current.filter((candidate) => candidate.threadId !== thread.threadId), thread].sort((left, right) => {
       if (left.status !== right.status) return left.status === "open" ? -1 : 1;
@@ -1394,17 +1484,9 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
       <div className="workspace-telemetry"><span className="telemetry-runtime"><Cpu size={13} />{serverFeaturesAvailable ? "Ready" : "Local"}</span><span className="telemetry-surfaces"><Layers3 size={13} />{state.prototypes.length} surfaces</span>{!hasCollaborators ? null : <span className={`workspace-presence-status ${livePresence.status}`} title="People in this canvas"><Radio size={13} />{livePresence.members.length} online</span>}{!serverFeaturesAvailable || workspaceAccess === undefined || (workspaceAccess.role === "owner" && !hasCollaborators) ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <button className="workspace-account-button" type="button" title={authUser.email} aria-label={onOpenDesktopAccount === undefined ? `Sign out ${authUser.email}` : `Manage ${authUser.email}`} onClick={() => { leaveWorkspace(() => { if (onOpenDesktopAccount !== undefined) onOpenDesktopAccount(); else void onSignOut?.(); }); }}>{authUser.displayName.slice(0, 1)}</button>}{!collaborationAvailable ? null : <button className="workspace-share" type="button" disabled={state.projectId === undefined} onClick={() => { setShareLinksOpen(true); setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); setResourcesOpen(false); setBoardHistoryOpen(false); }}><Share2 size={14} />Share</button>}</div>
     </header>
     <main className="session-canvas" id="workspace-main" data-view={view}>
-      {serverFeaturesAvailable && view === "workflow" && state.projectId !== undefined ? <WorkflowStudio projectId={state.projectId} api={workflowApi} readOnly={readOnly} nativeTargets={workflowNativeTargets(state.boardId, state.prototypes)} /> : null}<section className="canvas-workspace" hidden={view !== "canvas" || (isHtmlPrototype(htmlEditorPrototype) && !inlineHtmlEditor)}>
+      {serverFeaturesAvailable && view === "workflow" && state.projectId !== undefined ? <Suspense fallback={null}><WorkflowStudio projectId={state.projectId} api={workflowApi} readOnly={readOnly} nativeTargets={workflowNativeTargets(state.boardId, state.prototypes)} /></Suspense> : null}<section className="canvas-workspace" hidden={view !== "canvas" || (isHtmlPrototype(htmlEditorPrototype) && !inlineHtmlEditor)}>
         <NativeArtifactThumbnails scope={nativeArtifacts?.scope} port={nativeArtifacts?.port} enabled={view === "canvas" && nativeEditorPrototypeId === undefined && htmlEditorPrototypeId === undefined && preview === undefined && historyPreview === undefined}>
-        <InfiniteCanvas onOpenNative={nativeArtifacts === undefined ? undefined : openNative} onDropResource={onResourceAction === undefined ? undefined : (source, anchor) => { void runResourceAction({ operation: "place", source, anchor }).catch(() => undefined); }} onMovePrototype={(prototype, x, y) => {
-          if (prototype.boardElementId === undefined) { dispatch({ type: "movePrototype", prototypeId: prototype.id, x, y }); return; }
-          if (onResourceAction !== undefined) { void runResourceAction({ operation: "update", target: structuredClone(prototype), patch: { x, y } }).catch(() => undefined); return; }
-          const base = organizationBase("placement");
-          if (base !== undefined && canvasOrganizationPending !== true) onOrganizeCanvas({ ...base, action: "move_element", elementId: prototype.boardElementId, ...(prototype.frameId === undefined ? {} : { frameId: prototype.frameId }), x, y });
-        }} state={state} dispatch={dispatch} readOnly={readOnly} navigationTarget={navigationTarget} comments={commentThreads ?? []} activeCommentId={activeCommentId} commentPlacementActive={commentPlacementActive} canComment={canComment} presence={livePresence.members} selfActorId={livePresence.selfActorId} presenceStatus={livePresence.status} agentJobs={livePresence.agentJobs} onPresenceCursor={livePresence.setCursor} onPresenceViewport={livePresence.setViewport} onPlaceComment={(anchor) => { setPendingCommentAnchor(anchor); setCommentPlacementActive(false); setCommentsOpen(true); setShareLinksOpen(false); setCommentMessage(undefined); }} onSelectComment={(threadId) => { setActiveCommentId(threadId); setCommentsOpen(true); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); setResourcesOpen(false); setBoardHistoryOpen(false); }} onToggleFrame={(frame) => updateFrame(frame, { collapsed: !frame.collapsed })} onBookmarkFrame={(frame) => updateFrame(frame, { bookmarked: !frame.bookmarked })} onMoveFrame={(frame, x, y) => {
-          const base = organizationBase("move-frame");
-          if (base !== undefined && canvasOrganizationPending !== true) onOrganizeCanvas({ ...base, action: "move_frame", frameId: frame.id, x, y });
-        }} /></NativeArtifactThumbnails>
+        <InfiniteCanvas onOpenNative={canvasOpenNative} onDropResource={handleDropResource} onMovePrototype={handleMovePrototype} state={state} dispatch={dispatch} readOnly={readOnly} navigationTarget={navigationTarget} comments={commentThreads ?? EMPTY_COMMENT_THREADS} activeCommentId={activeCommentId} commentPlacementActive={commentPlacementActive} canComment={canComment} presence={livePresence.members} selfActorId={livePresence.selfActorId} presenceStatus={livePresence.status} agentJobs={livePresence.agentJobs} onPresenceCursor={livePresence.setCursor} onPresenceViewport={livePresence.setViewport} onPlaceComment={handlePlaceComment} onSelectComment={handleSelectComment} onToggleFrame={handleToggleFrame} onBookmarkFrame={handleBookmarkFrame} onMoveFrame={handleMoveFrame} /></NativeArtifactThumbnails>
         <CanvasToolDock undoDescription={localUndo ? undefined : boardHistoryUnavailableMessage(undoEntry)} redoDescription={localUndo ? undefined : boardHistoryUnavailableMessage(redoEntry)} contentReadOnly={readOnly || isHistoricalPrototype(selected)} onUndo={undo} onRedo={redo} canUndo={canUndo && state.saveInFlight === undefined} canRedo={canRedo && state.saveInFlight === undefined} onDeleteSelection={deleteSelection} state={state} selected={selected} readOnly={readOnly} draftActionPending={draftActionPending} modifierLabel={modifierLabel} dispatch={dispatch} onFocusPrompt={focusPrompt} onAddNode={addNode} onKeep={onKeep} onRevert={onRevert} onReview={() => { if (isNativePrototype(selected)) { openNative(selected); return; } if (isHtmlPrototype(selected)) { setHtmlEditorPrototypeId((current) => isHtmlPrototype(htmlEditorPrototype) ? current : selected.id); dispatch({ type: "focusPrototype", prototypeId: selected.id }); setDesignReviewOpen(false); } else if (!isHtmlPrototype(htmlEditorPrototype)) setDesignReviewOpen(true); }} />
         {selected === undefined ? null : <aside className="selection-hud" aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>Active surface</small><strong>{selected.title}</strong></div><kbd>↵ Focus</kbd></aside>}
       </section>
@@ -1415,11 +1497,11 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
       {canvasOrganizationMessage === undefined ? null : <div className="canvas-organization-error" role="alert">{canvasOrganizationMessage}</div>}
       {workspaceAccessMessage === undefined ? null : <div className="workspace-access-error" role="alert">{workspaceAccessMessage}</div>}
 
-      {isHtmlPrototype(htmlEditorPrototype) ? <div className={`html-app-editor-workspace${inlineHtmlEditor ? " html-app-inline-editor" : ""}`} hidden={view !== "canvas"}><HtmlAppEditor key={htmlEditorPrototype.id} visible={view === "canvas"} navigationBlocked={htmlEditorNavigationBlocked} onDirtyChange={updateHtmlEditorDirty} onAskCanvas={focusPrompt} prototype={htmlEditorPrototype} readOnly={readOnly || isHistoricalPrototype(htmlEditorPrototype)} saveStatus={state.saveErrorPrototypeIds.includes(htmlEditorPrototype.id) ? "error" : state.pendingSavePrototypeIds.includes(htmlEditorPrototype.id) ? "saving" : htmlEditorPrototype.artifactRevisionId?.startsWith("development:") || htmlEditorPrototype.artifactRevisionId === undefined ? "local" : "saved"} projectId={serverFeaturesAvailable ? state.projectId : undefined} onClose={() => setHtmlEditorPrototypeId(undefined)} onPreview={() => dispatch({ type: "openPreview", prototypeId: htmlEditorPrototype.id })} onSave={(html) => dispatch({ type: "updateHtmlSource", prototypeId: htmlEditorPrototype.id, html })} onDeviceFrame={(deviceFrame) => dispatch({ type: "setDeviceFrame", prototypeId: htmlEditorPrototype.id, deviceFrame })} onResize={(viewport) => dispatch({ type: "resizeHtmlViewport", prototypeId: htmlEditorPrototype.id, viewport })} /></div> : null}
-      {nativeArtifacts !== undefined && isNativePrototype(nativeEditorPrototype) && nativeEditorPrototype.artifactRevisionId !== undefined && nativeEditorPrototype.elementRevision !== undefined ? <NativeArtifactHost key={nativeEditorKey} sessionKey={state.sessionId} scope={{ ...nativeArtifacts.scope, placementId: nativeEditorPrototype.id, artifactId: nativeEditorPrototype.artifactId }} document={nativeEditorPrototype.document} target={{ placementId: nativeEditorPrototype.id, artifactId: nativeEditorPrototype.artifactId, revisionId: nativeEditorPrototype.artifactRevisionId, elementRevision: nativeEditorPrototype.elementRevision }} expectedHeadRevisionId={nativeEditorPrototype.artifactHeadRevisionId ?? nativeEditorPrototype.artifactRevisionId} readOnly={workspaceAccess?.capabilities.edit !== true} store={nativeArtifacts.store} port={nativeArtifacts.port} onSaved={nativeArtifacts.saved} onDirtyChange={updateNativeEditorDirty} onCreatePosterFromScene={createPosterFromScene} onNativeEdit={submitNativeEdit} previousPlacement={() => ({ placementId: nextClientId("placement"), x: 60 + Math.max(...state.prototypes.filter(prototype => prototype.frameId === nativeEditorPrototype.frameId).map(prototype => prototype.x + prototypeSize(prototype).width)), y: nativeEditorPrototype.y, width: nativeEditorPrototype.width, height: nativeEditorPrototype.height, ...(nativeEditorPrototype.frameId === undefined ? {} : { parentId: nativeEditorPrototype.frameId }) })} onClose={() => setNativeEditorPrototypeId(undefined)} /> : null}
+      {isHtmlPrototype(htmlEditorPrototype) ? <div className={`html-app-editor-workspace${inlineHtmlEditor ? " html-app-inline-editor" : ""}`} hidden={view !== "canvas"}><Suspense fallback={null}><HtmlAppEditor key={htmlEditorPrototype.id} visible={view === "canvas"} navigationBlocked={htmlEditorNavigationBlocked} onDirtyChange={updateHtmlEditorDirty} onAskCanvas={focusPrompt} prototype={htmlEditorPrototype} readOnly={readOnly || isHistoricalPrototype(htmlEditorPrototype)} saveStatus={state.saveErrorPrototypeIds.includes(htmlEditorPrototype.id) ? "error" : state.pendingSavePrototypeIds.includes(htmlEditorPrototype.id) ? "saving" : htmlEditorPrototype.artifactRevisionId?.startsWith("development:") || htmlEditorPrototype.artifactRevisionId === undefined ? "local" : "saved"} projectId={serverFeaturesAvailable ? state.projectId : undefined} onClose={() => setHtmlEditorPrototypeId(undefined)} onPreview={() => dispatch({ type: "openPreview", prototypeId: htmlEditorPrototype.id })} onSave={(html) => dispatch({ type: "updateHtmlSource", prototypeId: htmlEditorPrototype.id, html })} onDeviceFrame={(deviceFrame) => dispatch({ type: "setDeviceFrame", prototypeId: htmlEditorPrototype.id, deviceFrame })} onResize={(viewport) => dispatch({ type: "resizeHtmlViewport", prototypeId: htmlEditorPrototype.id, viewport })} /></Suspense></div> : null}
+      {nativeArtifacts !== undefined && isNativePrototype(nativeEditorPrototype) && nativeEditorPrototype.artifactRevisionId !== undefined && nativeEditorPrototype.elementRevision !== undefined ? <Suspense fallback={null}><NativeArtifactHost key={nativeEditorKey} sessionKey={state.sessionId} scope={{ ...nativeArtifacts.scope, placementId: nativeEditorPrototype.id, artifactId: nativeEditorPrototype.artifactId }} document={nativeEditorPrototype.document} target={{ placementId: nativeEditorPrototype.id, artifactId: nativeEditorPrototype.artifactId, revisionId: nativeEditorPrototype.artifactRevisionId, elementRevision: nativeEditorPrototype.elementRevision }} expectedHeadRevisionId={nativeEditorPrototype.artifactHeadRevisionId ?? nativeEditorPrototype.artifactRevisionId} readOnly={workspaceAccess?.capabilities.edit !== true} store={nativeArtifacts.store} port={nativeArtifacts.port} onSaved={nativeArtifacts.saved} onDirtyChange={updateNativeEditorDirty} onCreatePosterFromScene={createPosterFromScene} onNativeEdit={submitNativeEdit} previousPlacement={() => ({ placementId: nextClientId("placement"), x: 60 + Math.max(...state.prototypes.filter(prototype => prototype.frameId === nativeEditorPrototype.frameId).map(prototype => prototype.x + prototypeSize(prototype).width)), y: nativeEditorPrototype.y, width: nativeEditorPrototype.width, height: nativeEditorPrototype.height, ...(nativeEditorPrototype.frameId === undefined ? {} : { parentId: nativeEditorPrototype.frameId }) })} onClose={() => setNativeEditorPrototypeId(undefined)} /></Suspense> : null}
     </main>
     {memoryOpen ? <ProjectMemoryDrawer key={projectContext?.id ?? "project-memory-loading"} context={projectContext} status={projectMemoryStatus} message={projectMemoryMessage} onClose={() => setMemoryOpen(false)} onSave={readOnly ? undefined : onSaveProjectContext} onReload={onReloadProjectContext} /> : null}
-    {view !== "canvas" || !designReviewOpen || isHtmlPrototype(htmlEditorPrototype) || (selected?.kind !== "web" && selected?.kind !== "mobile") || isHtmlPrototype(selected) ? null : <PrototypeDesignReview prototype={selected} node={reviewNode} readOnly={readOnly || isHistoricalPrototype(selected)} onClose={() => setDesignReviewOpen(false)} onPreview={() => dispatch({ type: "openPreview", prototypeId: selected.id })} onSelect={(pageId, nodeId) => { dispatch({ type: "focusPrototype", prototypeId: selected.id }); dispatch({ type: "setActivePage", prototypeId: selected.id, pageId }); if (nodeId !== undefined) dispatch({ type: "selectNode", prototypeId: selected.id, pageId, nodeId, additive: false }); else dispatch({ type: "clearNodeSelection" }); }} onUpdateNode={(fields) => { if (reviewNode !== undefined && reviewPage !== undefined) dispatch({ type: "updateNode", prototypeId: selected.id, pageId: reviewPage.id, nodeId: reviewNode.id, fields }); }} onDeviceFrame={(deviceFrame) => dispatch({ type: "setDeviceFrame", prototypeId: selected.id, deviceFrame })} onUpdateExperience={(experience) => dispatch({ type: "updateUiExperience", prototypeId: selected.id, experience })} />}
+    {view !== "canvas" || !designReviewOpen || isHtmlPrototype(htmlEditorPrototype) || (selected?.kind !== "web" && selected?.kind !== "mobile") || isHtmlPrototype(selected) ? null : <Suspense fallback={null}><PrototypeDesignReview prototype={selected} node={reviewNode} readOnly={readOnly || isHistoricalPrototype(selected)} onClose={() => setDesignReviewOpen(false)} onPreview={() => dispatch({ type: "openPreview", prototypeId: selected.id })} onSelect={(pageId, nodeId) => { dispatch({ type: "focusPrototype", prototypeId: selected.id }); dispatch({ type: "setActivePage", prototypeId: selected.id, pageId }); if (nodeId !== undefined) dispatch({ type: "selectNode", prototypeId: selected.id, pageId, nodeId, additive: false }); else dispatch({ type: "clearNodeSelection" }); }} onUpdateNode={(fields) => { if (reviewNode !== undefined && reviewPage !== undefined) dispatch({ type: "updateNode", prototypeId: selected.id, pageId: reviewPage.id, nodeId: reviewNode.id, fields }); }} onDeviceFrame={(deviceFrame) => dispatch({ type: "setDeviceFrame", prototypeId: selected.id, deviceFrame })} onUpdateExperience={(experience) => dispatch({ type: "updateUiExperience", prototypeId: selected.id, experience })} /></Suspense>}
     {collaborationAvailable && view === "canvas" && commentsOpen && state.projectId !== undefined ? <CanvasCommentsDrawer key={pendingCommentAnchor === undefined ? `${activeCommentId ?? "comments"}:${commentMutationVersion}` : "new-comment"} threads={commentThreads} activeThreadId={activeCommentId} pendingAnchor={pendingCommentAnchor} canComment={canComment} busy={commentBusy} message={commentMessage} prototypes={state.prototypes} onSelect={setActiveCommentId} onStartPlacement={() => { setCommentPlacementActive(true); setPendingCommentAnchor(undefined); setCommentMessage(undefined); }} onCancelPlacement={() => { setCommentPlacementActive(false); setPendingCommentAnchor(undefined); }} onCreate={(body) => {
       const anchor = pendingCommentAnchor;
       if (anchor === undefined) return;
@@ -1434,10 +1516,10 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
       setCommentMessage(undefined);
       void refreshComments().catch((error: unknown) => setCommentMessage(error instanceof Error ? error.message : "Comments could not be refreshed.")).finally(() => setCommentBusy(undefined));
     }} onClose={() => { setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); }} /> : null}
-    {collaborationAvailable && view === "canvas" && shareLinksOpen && state.projectId !== undefined ? <ShareLinksDrawer projectId={state.projectId} boardId={state.boardId} boardRevision={state.boardRevision} selected={selected} canManage={workspaceAccess?.capabilities.edit === true} onClose={() => setShareLinksOpen(false)} /> : null}
+    {collaborationAvailable && view === "canvas" && shareLinksOpen && state.projectId !== undefined ? <Suspense fallback={null}><ShareLinksDrawer projectId={state.projectId} boardId={state.boardId} boardRevision={state.boardRevision} selected={selected} canManage={workspaceAccess?.capabilities.edit === true} onClose={() => setShareLinksOpen(false)} /></Suspense> : null}
     {collaborationAvailable && membersOpen && state.projectId !== undefined && workspaceAccess?.capabilities.manageMembers === true ? <ProjectMembersDrawer projectId={state.projectId} currentActorId={workspaceAccess.actor.actorId} onClose={() => setMembersOpen(false)} /> : null}
-    {view !== "canvas" || !boardHistoryOpen || boardHistory === undefined ? null : <BoardHistoryDrawer page={visibleBoardHistory} message={boardHistoryMessage} busy={resourceMutationPending || applyingCandidate || boardHistoryLoading || boardHistoryLoadingMore} readOnly={readOnly} onAction={applyBoardHistory} onReload={() => setBoardHistoryReload((value) => value + 1)} onMore={moreBoardHistory} onClose={() => setBoardHistoryOpen(false)} />}
-    {view !== "canvas" || !resourcesOpen || resourceLibrary === undefined ? null : <ResourceLibraryDrawer api={resourceLibrary} boardRevision={state.boardRevision} selected={selected} readOnly={readOnly} busy={resourceMutationPending} onAction={runResourceAction} onPreview={setHistoryPreview} onSceneToPoster={createPosterFromScene} onClose={() => setResourcesOpen(false)} />}
+    {view !== "canvas" || !boardHistoryOpen || boardHistory === undefined ? null : <Suspense fallback={null}><BoardHistoryDrawer page={visibleBoardHistory} message={boardHistoryMessage} busy={resourceMutationPending || applyingCandidate || boardHistoryLoading || boardHistoryLoadingMore} readOnly={readOnly} onAction={applyBoardHistory} onReload={() => setBoardHistoryReload((value) => value + 1)} onMore={moreBoardHistory} onClose={() => setBoardHistoryOpen(false)} /></Suspense>}
+    {view !== "canvas" || !resourcesOpen || resourceLibrary === undefined ? null : <Suspense fallback={null}><ResourceLibraryDrawer api={resourceLibrary} boardRevision={state.boardRevision} selected={selected} readOnly={readOnly} busy={resourceMutationPending} onAction={runResourceAction} onPreview={setHistoryPreview} onSceneToPoster={createPosterFromScene} onClose={() => setResourcesOpen(false)} /></Suspense>}
     {organizerOpen ? <CanvasOrganizerDrawer state={state} pending={canvasOrganizationPending === true} message={canvasOrganizationMessage} dispatch={dispatch} onClose={() => setOrganizerOpen(false)} onOrganize={onOrganizeCanvas} onNavigate={navigateCanvas} /> : null}
     {!serverFeaturesAvailable || view !== "canvas" || !historyOpen || state.projectId === undefined || historyArtifactId === undefined ? null : <ArtifactHistoryDrawer projectId={state.projectId} actorId={workspaceAccess?.actor.actorId} history={visibleHistoryResult?.status === "ready" ? visibleHistoryResult.history : undefined} status={visibleHistoryResult?.status ?? "loading"} message={visibleHistoryResult?.status === "error" ? visibleHistoryResult.message : undefined} selectedRevisionId={selectedHistoryRevisionId} restoreRevisionId={restoreRevisionId} restoreStatus={restoreStatus} restoreMessage={restoreMessage} readOnly={readOnly} onSelect={(revisionId) => { setSelectedHistoryRevisionId(revisionId); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onPreview={(revision) => setHistoryPreview(revision.prototype)} onRequestRestore={(revision) => { setRestoreRevisionId(revision.revisionId); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onCancelRestore={() => { setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); }} onConfirmRestore={restoreHistoricalRevision} onReload={() => { setHistoryResult(undefined); setRestoreRevisionId(undefined); setRestoreStatus("idle"); setRestoreMessage(undefined); setHistoryReloadKey((value) => value + 1); }} onClose={() => setHistoryOpen(false)} />}
     {view !== "canvas" ? null : historyPreview !== undefined

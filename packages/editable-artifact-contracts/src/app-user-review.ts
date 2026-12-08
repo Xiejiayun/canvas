@@ -1,4 +1,4 @@
-import { ArtifactValidationError } from "./registry.js";
+import { ArtifactValidationError } from "./validation-primitives.js";
 import {
   parseSavedUserReview, parseSavedUserReviewState, parseSavedUserReviewResult,
   type SavedUserReview, type SavedUserReviewState, type SavedUserReviewResult,

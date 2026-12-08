@@ -6,7 +6,11 @@
   "license": "MIT",
   "main": "./dist/entry.js",
   "types": "./dist/index.d.ts",
-  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/entry.js" } },
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/entry.js" },
+    "./snapshot": { "types": "./dist/snapshot-entry.d.ts", "default": "./dist/snapshot-entry.js" },
+    "./preview": { "types": "./dist/preview-entry.d.ts", "default": "./dist/preview-entry.js" }
+  },
   "sideEffects": ["**/*.css", "./dist/entry.js"],
   "scripts": {
     "typecheck": "tsc --noEmit",

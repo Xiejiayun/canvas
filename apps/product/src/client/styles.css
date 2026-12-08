@@ -1,7 +1,17 @@
 @import "tailwindcss";
 
+/* Inter Variable latin subset only (unicode-range covers ASCII/Latin-1 punctuation; CJK uses native system fonts). */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
 :root {
-  font-family: Inter, "Segoe UI", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  font-family: "Inter Variable", Inter, "Segoe UI", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
   color: #172033;
   background: #f6f8fb;
   font-synthesis: none;
@@ -29,6 +39,8 @@ button:focus-visible, summary:focus-visible, input:focus-visible, textarea:focus
 button, .session-card, .prompt-examples button { transition: border-color .16s ease, background-color .16s ease, color .16s ease, box-shadow .16s ease, transform .16s ease; }
 ::selection { background: rgb(37 99 235 / 18%); color: #172033; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.session-loading { display: grid; width: 100%; height: 100%; place-items: center; background: #f8fafc; color: #475569; font-size: 11px; font-weight: 650; letter-spacing: .04em; }
+.session-loading::before { width: 26px; height: 26px; margin-right: 12px; border: 2px solid #dbeafe; border-top-color: #2563eb; border-radius: 50%; content: ""; animation: authSpin .8s linear infinite; }
 
 .auth-shell { display: grid; width: 100%; min-height: 100%; place-items: center; padding: 28px; background: radial-gradient(circle at 50% 0%, #edf3ff 0, #f7f9fc 38%, #eef2f7 100%); }
 .auth-card { display: grid; width: min(420px, 100%); gap: 26px; padding: 30px; border: 1px solid rgb(198 211 230 / 85%); border-radius: 22px; background: rgb(255 255 255 / 94%); box-shadow: 0 24px 70px rgb(30 51 82 / 14%); }

@@ -11,42 +11,49 @@ import { reject } from "./errors.js";
 
 export function validateInvariants(board: BoardDocument): void {
   const { elements, orderByParent } = board;
-  for (const [elementId, revision] of Object.entries(board.deletedElementRevisions ?? {})) {
-    if (Object.hasOwn(elements, elementId) || !Number.isSafeInteger(revision) || revision < 2) {
-      reject("invariant_violation", "deleted element revisions must be valid and absent from live elements", { elementId });
+  const deletedRevisions = board.deletedElementRevisions;
+  if (deletedRevisions !== undefined) {
+    for (const [elementId, revision] of Object.entries(deletedRevisions)) {
+      if (Object.hasOwn(elements, elementId) || !Number.isSafeInteger(revision) || revision < 2) {
+        reject("invariant_violation", "deleted element revisions must be valid and absent from live elements", { elementId });
+      }
     }
   }
 
   // 1. Every ordered child ID exists and appears exactly once across all orders.
-  const seen = new Set<ID>();
+  //    Map each ordered child ID -> its owning parentKey for O(1) lookup in step 2.
+  const orderedParentById = new Map<ID, string>();
   for (const [parentKey, order] of Object.entries(orderByParent)) {
-    for (const childId of order) {
+    for (let i = 0; i < order.length; i++) {
+      const childId = order[i]!;
       if (elements[childId] === undefined) {
         reject("invariant_violation", "order references missing element", {
           parentKey,
           childId,
         });
       }
-      if (seen.has(childId)) {
+      if (orderedParentById.has(childId)) {
         reject("invariant_violation", "element appears in more than one order", {
           childId,
         });
       }
-      seen.add(childId);
+      orderedParentById.set(childId, parentKey);
     }
   }
 
   // 2. Every element appears exactly once in some parent order, and parentId
   //    matches the order it lives in. Only container types own children.
-  for (const el of Object.values(elements)) {
-    if (!seen.has(el.id)) {
+  const allElements = Object.values(elements);
+  for (let i = 0; i < allElements.length; i++) {
+    const el = allElements[i]!;
+    const orderedParent = orderedParentById.get(el.id);
+    if (orderedParent === undefined) {
       reject("invariant_violation", "element missing from any parent order", {
         elementId: el.id,
       });
     }
     const parentKey: string = el.parentId ?? ROOT_PARENT;
-    const order = orderByParent[parentKey];
-    if (order === undefined || !order.includes(el.id)) {
+    if (orderedParent !== parentKey) {
       reject("invariant_violation", "parentId does not match orderByParent", {
         elementId: el.id,
         parentKey,
@@ -71,11 +78,20 @@ export function validateInvariants(board: BoardDocument): void {
   }
 
   // 3. No non-root order key may reference an element that is itself a container
-  //    child forming a cycle. Walk parent chain to root; a revisit is a cycle.
-  for (const el of Object.values(elements)) {
-    let cursor: ID | undefined = el.parentId;
+  //    child forming a cycle. Memoized O(N) walk: any node proven to reach root
+  //    is marked verified so subsequent chains terminate immediately.
+  const verified = new Set<ID>();
+  for (let i = 0; i < allElements.length; i++) {
+    const el = allElements[i]!;
+    if (el.parentId === undefined) {
+      verified.add(el.id);
+      continue;
+    }
+    if (verified.has(el.id)) continue;
     const path = new Set<ID>([el.id]);
+    let cursor: ID | undefined = el.parentId;
     while (cursor !== undefined) {
+      if (verified.has(cursor)) break;
       if (path.has(cursor)) {
         reject("invariant_violation", "parent cycle detected", {
           elementId: el.id,
@@ -85,5 +101,6 @@ export function validateInvariants(board: BoardDocument): void {
       path.add(cursor);
       cursor = elements[cursor]?.parentId;
     }
+    for (const id of path) verified.add(id);
   }
 }

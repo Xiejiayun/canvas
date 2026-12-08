@@ -60,6 +60,13 @@ const examples = [
   { label: "绘制架构图", icon: Workflow, prompt: "绘制一个清晰的应用架构图，展示前端、API、服务与数据库的关系。" },
 ];
 const previewKey = (session: HomeSession) => JSON.stringify([session.sessionId, session.updatedAt, session.prototypeCount, session.generationActivity]);
+const PREVIEW_CACHE_MAX_ENTRIES = 64;
+const PREVIEW_CACHE_TTL_MS = 2 * 60_000;
+
+interface CachedPreviewEntry {
+  snapshot: WorkspaceSnapshot | undefined;
+  storedAt: number;
+}
 
 export function HomePage(props: HomePageProps) {
   const scope = `${props.authUser?.actorId ?? props.authUser?.email ?? "local"}:${props.libraryScope ?? props.state.projectId ?? "personal"}`;
@@ -89,6 +96,7 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
     });
   }, []);
   const previewRequests = useRef(new Map<string, Promise<WorkspaceSnapshot | undefined>>());
+  const previewCache = useRef(new Map<string, CachedPreviewEntry>());
   const mounted = useRef(true);
   const composer = useRef<HTMLTextAreaElement>(null);
   const main = useRef<HTMLElement>(null);
@@ -130,22 +138,68 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
     const summary = availableSessions.find(session => session.sessionId === sessionId);
     if (summary === undefined || loadSessionPreview === undefined) return Promise.resolve(undefined);
     const key = previewKey(summary);
+    const cached = previewCache.current.get(key);
+    if (cached !== undefined) {
+      if (Date.now() - cached.storedAt < PREVIEW_CACHE_TTL_MS) {
+        // Refresh LRU recency.
+        previewCache.current.delete(key);
+        previewCache.current.set(key, cached);
+        if (mounted.current) {
+          setMetadata(previous => previous[key] !== undefined ? previous : { ...previous, [key]: cached.snapshot === undefined ? null : canvasCategoryCounts(cached.snapshot.prototypes) });
+        }
+        return Promise.resolve(cached.snapshot);
+      }
+      previewCache.current.delete(key);
+    }
     let request = previewRequests.current.get(key);
     if (request === undefined) {
       request = loadSessionPreview(sessionId).then(snapshot => {
-        if (mounted.current) setMetadata(previous => ({ ...previous, [key]: snapshot === undefined ? null : canvasCategoryCounts(snapshot.prototypes) }));
+        if (snapshot !== undefined) {
+          if (previewCache.current.size >= PREVIEW_CACHE_MAX_ENTRIES) {
+            const oldestKey = previewCache.current.keys().next().value;
+            if (oldestKey !== undefined) previewCache.current.delete(oldestKey);
+          }
+          previewCache.current.set(key, { snapshot, storedAt: Date.now() });
+        } else {
+          if (previewCache.current.size >= PREVIEW_CACHE_MAX_ENTRIES) {
+            const oldestKey = previewCache.current.keys().next().value;
+            if (oldestKey !== undefined) previewCache.current.delete(oldestKey);
+          }
+          previewCache.current.set(key, { snapshot: undefined, storedAt: Date.now() });
+        }
+        if (mounted.current) {
+          setMetadata(previous => ({ ...previous, [key]: snapshot === undefined ? null : canvasCategoryCounts(snapshot.prototypes) }));
+        }
         return snapshot;
-      }, () => { if (mounted.current) setMetadata(previous => ({ ...previous, [key]: null })); return undefined; });
+      }, () => {
+        if (previewCache.current.size >= PREVIEW_CACHE_MAX_ENTRIES) {
+          const oldestKey = previewCache.current.keys().next().value;
+          if (oldestKey !== undefined) previewCache.current.delete(oldestKey);
+        }
+        previewCache.current.set(key, { snapshot: undefined, storedAt: Date.now() });
+        if (mounted.current) setMetadata(previous => ({ ...previous, [key]: null }));
+        return undefined;
+      }).finally(() => {
+        if (previewRequests.current.get(key) === request) previewRequests.current.delete(key);
+      });
       previewRequests.current.set(key, request);
     }
     return request;
   }, [availableSessions, loadSessionPreview]);
 
-  const categoryCountsFor = useCallback((session: HomeSession) => session.prototypeCount === 0 ? canvasCategoryCounts([]) : session.sessionId === currentSessionId && currentPreviewReady && session.prototypeCount === state.prototypes.length ? currentCategoryCounts : metadata[previewKey(session)], [currentSessionId, currentPreviewReady, state.prototypes.length, currentCategoryCounts, metadata]);
+  const categoryCountsFor = useCallback((session: HomeSession) => {
+    if (session.prototypeCount === 0) return canvasCategoryCounts([]);
+    if (session.sessionId === currentSessionId && currentPreviewReady && session.prototypeCount === state.prototypes.length) {
+      return currentCategoryCounts;
+    }
+    if (session.categoryCounts !== undefined) return session.categoryCounts;
+    return metadata[previewKey(session)];
+  }, [currentSessionId, currentPreviewReady, state.prototypes.length, currentCategoryCounts, metadata]);
   useEffect(() => {
     if (category === "all" || loadSessionPreview === undefined) return;
     let cancelled = false;
     const pending = availableSessions.filter(session => categoryCountsFor(session) === undefined);
+    if (pending.length === 0) return;
     const worker = async () => { while (!cancelled) { const session = pending.shift(); if (session === undefined) return; await loadPreview(session.sessionId); } };
     void Promise.all([worker(), worker(), worker()]);
     return () => { cancelled = true; };
@@ -166,7 +220,10 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
   const focusComposer = () => { navigate("home"); window.requestAnimationFrame(() => composer.current?.focus()); };
   const retryPreviews = () => {
     const keys = failedPreviews.map(previewKey);
-    keys.forEach(key => previewRequests.current.delete(key));
+    keys.forEach(key => {
+      previewRequests.current.delete(key);
+      previewCache.current.delete(key);
+    });
     setMetadata(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => !keys.includes(key))));
     setPreviewAttempts(previous => ({ ...previous, ...Object.fromEntries(keys.map(key => [key, (previous[key] ?? 0) + 1])) }));
   };
@@ -243,6 +300,7 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
       setFavorites(next);
       writeCanvasFavorites(preferenceScope, next);
       previewRequests.current.delete(previewKey(deleteTarget));
+      previewCache.current.delete(previewKey(deleteTarget));
       setDeleteTarget(undefined);
       setNotice("画布已删除。");
       window.requestAnimationFrame(() => main.current?.querySelector<HTMLButtonElement>(".home-recent-card, .home-empty button")?.focus());

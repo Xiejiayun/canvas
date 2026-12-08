@@ -89,3 +89,84 @@ test("reorderChildren must be a permutation of current children", () => {
     CommandRejected,
   );
 });
+
+test("replay and reduceMany match step-by-step reduce across creates, transforms, updates, reparents, and deletes", () => {
+  resetSeq();
+  const base = emptyBoard();
+  const log = [
+    tx([createOp(frameInput("f1")), createOp(frameInput("f2"))]),
+    tx([
+      createOp(shapeInput("s1", "f1"), "f1"),
+      createOp(shapeInput("s2", "f1"), "f1"),
+      createOp(shapeInput("s3")),
+    ]),
+    tx([
+      {
+        operationId: "op-t1",
+        schemaVersion: 1,
+        type: "transformElements",
+        transforms: [
+          { elementId: "s1", transform: { x: 10, y: 20, scaleX: 1, scaleY: 1, rotation: 0 } },
+        ],
+      },
+      {
+        operationId: "op-u1",
+        schemaVersion: 1,
+        type: "updateElementFields",
+        elementId: "s2",
+        fields: { opacity: 0.5, width: 200 },
+      },
+    ]),
+    tx([
+      {
+        operationId: "op-rep",
+        schemaVersion: 1,
+        type: "reparentElements",
+        moves: [{ elementId: "s1", newParentId: "f2", index: 0 }],
+      },
+    ]),
+    tx([
+      {
+        operationId: "op-del",
+        schemaVersion: 1,
+        type: "deleteElements",
+        elementIds: ["f1"],
+      },
+    ]),
+  ];
+  const baseSnapshot = JSON.stringify(base);
+  const replayed = replay(base, log);
+  assert.equal(JSON.stringify(base), baseSnapshot, "base board must not be mutated");
+
+  let stepByStep = emptyBoard();
+  for (const entry of log) {
+    stepByStep = reduce(stepByStep, entry.operations, {
+      actorId: entry.actor.actorId,
+      acceptedBoardSequence: entry.boardSequence,
+      acceptedAt: entry.acceptedAt,
+      allowElementRestore: entry.source === "undo" || entry.source === "redo",
+    }).board;
+  }
+  assert.deepEqual(replayed, stepByStep);
+});
+
+test("replay rejects parent cycle introduced mid-log", () => {
+  resetSeq();
+  const base = emptyBoard();
+  const log = [
+    tx([createOp(frameInput("f1")), createOp(frameInput("f2", "f1"), "f1")]),
+    tx([
+      {
+        operationId: "op-cycle",
+        schemaVersion: 1,
+        type: "reparentElements",
+        moves: [{ elementId: "f1", newParentId: "f2" }],
+      },
+    ]),
+  ];
+  assert.throws(() => replay(base, log), (e: unknown) => {
+    assert.ok(e instanceof CommandRejected);
+    assert.equal(e.rejection.code, "invariant_violation");
+    return true;
+  });
+});

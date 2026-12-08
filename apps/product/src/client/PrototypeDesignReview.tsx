@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { evaluateUiPrototype, resolveUiPresentation, type UiExperience } from "@societas/prototype-artifacts";
+import { evaluateUiPrototype, resolveUiPresentation, type UiExperience } from "@societas/prototype-artifacts/light";
 import { Check, ChevronRight, X } from "lucide-react";
 
 import type { UiNode, UiNodeEdit, UiPrototype } from "./model";

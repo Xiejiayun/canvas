@@ -14,6 +14,31 @@ describe("durable Web canvas catalog", () => {
       await expect(createCanvasSessionsClient("project-1", fetcher).list()).rejects.toThrow();
     }
   });
+  it("retains optional categoryCounts and rejects malformed counts", async () => {
+    const categoryCounts = { app: 1, web: 2, diagram: 0, poster: 1, scene: 0 };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ canvases: [{ ...first, categoryCounts: { ...categoryCounts, extra: 99 } }] }));
+    expect(await createCanvasSessionsClient("project-1", fetcher).list()).toEqual([{ ...first, categoryCounts }]);
+    for (const invalid of [null, {}, { ...categoryCounts, app: -1 }, { ...categoryCounts, web: 1.5 }, { ...categoryCounts, scene: "0" }]) {
+      fetcher.mockResolvedValue(Response.json({ canvases: [{ ...first, categoryCounts: invalid }] }));
+      await expect(createCanvasSessionsClient("project-1", fetcher).list()).rejects.toThrow();
+    }
+  });
+
+  it("reuses cached canvas list on 304 Not Modified and clears cache after mutations", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ canvases: [first] }), { status: 200, headers: { "content-type": "application/json", etag: 'W/"list-v1"' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 304 }))
+      .mockResolvedValueOnce(Response.json({ deleted: true, canvasId: first.canvasId }))
+      .mockResolvedValueOnce(Response.json({ canvases: [] }));
+    const client = createCanvasSessionsClient("project-1", fetcher);
+    expect(await client.list()).toEqual([first]);
+    expect(await client.list()).toEqual([first]);
+    expect(fetcher.mock.calls[1]![1]?.headers).toEqual({ "if-none-match": 'W/"list-v1"' });
+    await client.delete(first.canvasId);
+    expect(await client.list()).toEqual([]);
+    expect(fetcher.mock.calls[3]![1]?.headers).toBeUndefined();
+  });
+
   it("preserves multiple records and their server ordering", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ canvases: [second, first] }));
     expect(await createCanvasSessionsClient("project-1", fetcher).list()).toEqual([second, first]);

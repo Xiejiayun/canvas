@@ -4,7 +4,12 @@ import {
   type BoardTransaction,
   type Precondition,
 } from "@societas/board-schema";
-import { reduce, validateInvariants } from "@societas/operations";
+import {
+  cloneBoardDocument,
+  reduceMany,
+  validateInvariants,
+  type ReduceBatchEntry,
+} from "@societas/operations";
 
 import { rejectBoardReadModel } from "./errors.js";
 import type {
@@ -50,10 +55,6 @@ const ENTITY_STATE_KEYS = new Set([
 const ENTITY_STATE_TYPES = new Set(["artifact", "context", "designSystem"]);
 const ISO_DATE_TIME =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
-
-function clone<T>(value: T): T {
-  return structuredClone(value);
-}
 
 function recordAt(value: unknown, path: string): RecordValue {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -289,7 +290,7 @@ function parseOptions(
     baseDocument:
       baseDocument === undefined
         ? undefined
-        : clone(baseDocument as BoardDocument),
+        : cloneBoardDocument(baseDocument as BoardDocument),
     entityStates,
   };
 }
@@ -338,27 +339,30 @@ export function buildBoardReadModel(
   }
   const parsedTransactions = transactions.map(transactionAt).sort(compareTransactions);
   const parsedOptions = parseOptions(options);
-  const uniqueTransactions: BoardTransaction[] = [];
+  const uniqueTransactions: Array<{ transaction: BoardTransaction; sortedIndex: number }> = [];
   const seenTransactionIds = new Set<string>();
-  for (const transaction of parsedTransactions) {
+  for (let i = 0; i < parsedTransactions.length; i++) {
+    const transaction = parsedTransactions[i]!;
     if (seenTransactionIds.has(transaction.transactionId)) continue;
     seenTransactionIds.add(transaction.transactionId);
-    uniqueTransactions.push(transaction);
+    uniqueTransactions.push({ transaction, sortedIndex: i });
   }
 
-  const fallbackBoardId = uniqueTransactions[0]?.boardId ?? "board-read-model:empty";
-  let document = parsedOptions.baseDocument ?? emptyDocument(fallbackBoardId);
-  validateInvariants(document);
-  let currentRevision = document.boardRevision;
+  const fallbackBoardId = uniqueTransactions[0]?.transaction.boardId ?? "board-read-model:empty";
+  const baseDocument = parsedOptions.baseDocument ?? emptyDocument(fallbackBoardId);
+  validateInvariants(baseDocument);
+  let currentRevision = baseDocument.boardRevision;
+  const batchEntries: ReduceBatchEntry[] = new Array(uniqueTransactions.length);
 
-  for (const [index, transaction] of uniqueTransactions.entries()) {
-    const path = `$[${parsedTransactions.indexOf(transaction)}]`;
-    if (transaction.boardId !== document.id) {
+  for (let index = 0; index < uniqueTransactions.length; index++) {
+    const { transaction, sortedIndex } = uniqueTransactions[index]!;
+    const path = `$[${sortedIndex}]`;
+    if (transaction.boardId !== baseDocument.id) {
       rejectBoardReadModel(
         "invalid_value",
         "transaction boardId must match the read-model board",
         `${path}.boardId`,
-        { expectedBoardId: document.id, actualBoardId: transaction.boardId },
+        { expectedBoardId: baseDocument.id, actualBoardId: transaction.boardId },
       );
     }
     if (
@@ -402,39 +406,56 @@ export function buildBoardReadModel(
         `${path}.boardSequence`,
       );
     }
-    document = reduce(document, transaction.operations, {
-      allowElementRestore: transaction.source === "undo" || transaction.source === "redo",
-      actorId: transaction.actor.actorId,
-      acceptedBoardSequence: transaction.boardSequence,
-      acceptedAt: transaction.acceptedAt,
-    }).board;
+    batchEntries[index] = {
+      operations: transaction.operations,
+      ctx: {
+        allowElementRestore: transaction.source === "undo" || transaction.source === "redo",
+        actorId: transaction.actor.actorId,
+        acceptedBoardSequence: transaction.boardSequence,
+        acceptedAt: transaction.acceptedAt,
+      },
+    };
     currentRevision = transaction.afterBoardRevision;
   }
 
-  const internalDocument = clone(document);
-  const states = new Map(
-    parsedOptions.entityStates.map((state) => [
-      stateKey(state.entityType, state.entityId),
-      clone(state),
-    ]),
-  );
+  // `baseDocument` is already freshly created or cloned in `parseOptions` and validated above.
+  const workingDocument = batchEntries.length === 0
+    ? baseDocument
+    : reduceMany(baseDocument, batchEntries, { baseValidated: true, cloneBase: false });
+
+  // Snapshot element revisions & board metadata into an isolated internal index so
+  // caller mutations to `model.document` cannot affect `elementRevision`/`entityRevision`
+  // without paying for a second full-document deep clone.
+  const boardId = workingDocument.id;
+  const boardRevision = workingDocument.boardRevision;
+  const elementRevisions = new Map<string, number>();
+  for (const id in workingDocument.elements) {
+    if (Object.hasOwn(workingDocument.elements, id)) {
+      elementRevisions.set(id, workingDocument.elements[id]!.elementRevision);
+    }
+  }
+  const states = new Map<string, EntityReadState>();
+  for (let i = 0; i < parsedOptions.entityStates.length; i++) {
+    const state = parsedOptions.entityStates[i]!;
+    states.set(stateKey(state.entityType, state.entityId), { ...state });
+  }
   const elementRevision = (id: string): number | undefined =>
-    internalDocument.elements[id]?.elementRevision;
+    elementRevisions.get(id);
   const entityRevision = (
     entityType: Precondition["entityType"],
     entityId: string,
   ): number | undefined => {
-    if (entityType === "element") return elementRevision(entityId);
-    if (entityType === "board" && entityId === internalDocument.id) {
-      return internalDocument.boardRevision;
+    if (entityType === "element") return elementRevisions.get(entityId);
+    if (entityType === "board" && entityId === boardId) {
+      return boardRevision;
     }
     return undefined;
   };
 
   return {
-    boardSequence: internalDocument.boardRevision,
-    boardRevision: internalDocument.boardRevision,
-    document: clone(internalDocument),
+    boardSequence: boardRevision,
+    boardRevision,
+    document: workingDocument,
     elementRevision,
     entityRevision,
     entityRevisionId: (entityType, entityId) =>

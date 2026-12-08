@@ -32,9 +32,136 @@ export interface ReduceContext {
   allowElementRestore?: boolean;
 }
 
-// Deterministic structural clone (no structuredClone dependency for portability).
-function cloneBoard(board: BoardDocument): BoardDocument {
-  return JSON.parse(JSON.stringify(board)) as BoardDocument;
+// Lightweight deterministic plain-JSON deep clone for individual values/elements
+// (avoids serializing/parsing the entire board document via JSON.stringify/parse).
+function clonePlain<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    const out = new Array<unknown>(value.length);
+    for (let i = 0; i < value.length; i++) out[i] = clonePlain(value[i]);
+    return out as unknown as T;
+  }
+  const src = value as Record<string, unknown>;
+  const dst: Record<string, unknown> = {};
+  for (const key in src) {
+    if (!Object.hasOwn(src, key)) continue;
+    const child = src[key];
+    if (child !== undefined) dst[key] = clonePlain(child);
+  }
+  return dst as T;
+}
+
+function cloneElement(el: BoardElement): BoardElement {
+  if (el.type === "unknown") {
+    return clonePlain(el);
+  }
+  // All known element variants are flat records of primitives + a flat Transform2D object.
+  // Omit explicit undefined properties to match JSON.parse(JSON.stringify(...)) canonical keys.
+  const src = el as unknown as Record<string, unknown>;
+  const dst: Record<string, unknown> = {};
+  for (const key in src) {
+    if (!Object.hasOwn(src, key)) continue;
+    const val = src[key];
+    if (val === undefined) continue;
+    dst[key] = key === "transform" ? { ...(val as Record<string, unknown>) } : val;
+  }
+  return dst as unknown as BoardElement;
+}
+
+function cloneBoardDeep(board: BoardDocument): BoardDocument {
+  const elements: Record<ID, BoardElement> = {};
+  for (const id in board.elements) {
+    if (Object.hasOwn(board.elements, id)) {
+      elements[id] = cloneElement(board.elements[id]!);
+    }
+  }
+  const orderByParent: Record<string, ID[]> = {};
+  for (const key in board.orderByParent) {
+    if (Object.hasOwn(board.orderByParent, key)) {
+      orderByParent[key] = board.orderByParent[key]!.slice();
+    }
+  }
+  const next: BoardDocument = {
+    ...board,
+    elements,
+    orderByParent,
+  };
+  if (board.deletedElementRevisions !== undefined) {
+    next.deletedElementRevisions = { ...board.deletedElementRevisions };
+  }
+  return next;
+}
+
+// Copy-on-write view over a base BoardDocument so single-transaction `reduce()`
+// only clones touched elements and touched parent order arrays (O(touched + shallow keys)
+// instead of deep-cloning all N elements via JSON.parse(JSON.stringify(board))).
+interface MutableBoardScope {
+  board: BoardDocument;
+  clonedElements: Set<ID> | undefined;
+  clonedOrders: Set<string> | undefined;
+  clonedDeletedRevisions: boolean;
+}
+
+function createCopyOnWriteScope(source: BoardDocument): MutableBoardScope {
+  return {
+    board: {
+      ...source,
+      elements: { ...source.elements },
+      orderByParent: { ...source.orderByParent },
+    },
+    clonedElements: new Set<ID>(),
+    clonedOrders: new Set<string>(),
+    clonedDeletedRevisions: false,
+  };
+}
+
+function createOwnedMutableScope(ownedBoard: BoardDocument): MutableBoardScope {
+  return {
+    board: ownedBoard,
+    clonedElements: undefined,
+    clonedOrders: undefined,
+    clonedDeletedRevisions: true,
+  };
+}
+
+function ensureMutableElement(scope: MutableBoardScope, id: ID): BoardElement {
+  const existing = scope.board.elements[id];
+  if (existing === undefined) {
+    reject("invalid_dependency", "operation targets missing element", {
+      elementId: id,
+    });
+  }
+  if (scope.clonedElements !== undefined && !scope.clonedElements.has(id)) {
+    const cloned = cloneElement(existing);
+    scope.board.elements[id] = cloned;
+    scope.clonedElements.add(id);
+    return cloned;
+  }
+  return existing;
+}
+
+function ensureMutableOrder(scope: MutableBoardScope, key: ID | typeof ROOT_PARENT): ID[] | undefined {
+  const existing = scope.board.orderByParent[key];
+  if (existing === undefined) return undefined;
+  if (scope.clonedOrders !== undefined && !scope.clonedOrders.has(key)) {
+    const copy = existing.slice();
+    scope.board.orderByParent[key] = copy;
+    scope.clonedOrders.add(key);
+    return copy;
+  }
+  return existing;
+}
+
+function ensureMutableDeletedRevisions(scope: MutableBoardScope): Record<ID, number> {
+  if (!scope.clonedDeletedRevisions) {
+    scope.board.deletedElementRevisions = scope.board.deletedElementRevisions === undefined
+      ? {}
+      : { ...scope.board.deletedElementRevisions };
+    scope.clonedDeletedRevisions = true;
+  } else if (scope.board.deletedElementRevisions === undefined) {
+    scope.board.deletedElementRevisions = {};
+  }
+  return scope.board.deletedElementRevisions;
 }
 
 function parentKeyOf(el: BoardElement): ID | typeof ROOT_PARENT {
@@ -42,23 +169,28 @@ function parentKeyOf(el: BoardElement): ID | typeof ROOT_PARENT {
 }
 
 function removeFromOrder(
-  board: BoardDocument,
+  scope: MutableBoardScope,
   key: ID | typeof ROOT_PARENT,
   id: ID,
 ): void {
-  const order = board.orderByParent[key];
+  const order = ensureMutableOrder(scope, key);
   if (order === undefined) return;
   const idx = order.indexOf(id);
   if (idx >= 0) order.splice(idx, 1);
 }
 
 function insertIntoOrder(
-  board: BoardDocument,
+  scope: MutableBoardScope,
   key: ID | typeof ROOT_PARENT,
   id: ID,
   index?: number,
 ): void {
-  const order = (board.orderByParent[key] ??= []);
+  let order = ensureMutableOrder(scope, key);
+  if (order === undefined) {
+    order = [];
+    scope.board.orderByParent[key] = order;
+    scope.clonedOrders?.add(key);
+  }
   if (index === undefined || index < 0 || index > order.length) {
     order.push(id);
   } else {
@@ -117,12 +249,19 @@ function validateOperationBase(op: unknown): asserts op is BoardOperation {
   }
 }
 
+interface TouchedParents {
+  checkedElements: Set<ID>;
+  reparented: boolean;
+}
+
 function applyOperation(
-  board: BoardDocument,
+  scope: MutableBoardScope,
   op: BoardOperation,
   ctx: ReduceContext,
+  touched?: TouchedParents,
 ): void {
   validateOperationBase(op);
+  const { board } = scope;
   switch (op.type) {
     case "createElement": {
       const input = op.element;
@@ -131,7 +270,7 @@ function applyOperation(
           elementId: input.id,
         });
       }
-      if (Object.hasOwn(board.deletedElementRevisions ?? {}, input.id)) {
+      if (board.deletedElementRevisions !== undefined && Object.hasOwn(board.deletedElementRevisions, input.id)) {
         reject("invalid_dependency", "deleted element IDs may only be restored from accepted history", { elementId: input.id });
       }
       const parentId = op.parentId ?? input.parentId;
@@ -139,25 +278,36 @@ function applyOperation(
       // it enters canonical state: required fields, base+transform, no extra keys,
       // unknown types only via the explicit envelope. parentId is validated as it
       // will actually be stored (op.parentId overrides input.parentId).
-      const resolvedInput: Record<string, unknown> = {
-        ...(input as unknown as Record<string, unknown>),
-        ...(parentId !== undefined ? { parentId } : {}),
-      };
-      validateNewElement(resolvedInput);
-      const element = {
-        ...input,
-        ...(parentId !== undefined ? { parentId } : {}),
-        elementRevision: 1,
-        createdBy: ctx.actorId,
-        updatedBy: ctx.actorId,
-      } as BoardElement;
+      const hasParentId = parentId !== undefined;
+      if (!hasParentId) {
+        validateNewElement(input as unknown as Record<string, unknown>);
+      } else if (parentId === input.parentId) {
+        validateNewElement(input as unknown as Record<string, unknown>);
+      } else {
+        const resolvedInput: Record<string, unknown> = {
+          ...(input as unknown as Record<string, unknown>),
+          parentId,
+        };
+        validateNewElement(resolvedInput);
+      }
+      const element = cloneElement(input as unknown as BoardElement);
+      if (hasParentId) element.parentId = parentId;
+      element.elementRevision = 1;
+      element.createdBy = ctx.actorId;
+      element.updatedBy = ctx.actorId;
       board.elements[element.id] = element;
-      insertIntoOrder(board, parentKeyOf(element), element.id, op.index);
+      scope.clonedElements?.add(element.id);
+      insertIntoOrder(scope, parentKeyOf(element), element.id, op.index);
+      // Check if an element was created with a parentId that gets created later in the same op list,
+      // or with a non-container/missing parent; also record self-parenting.
+      if (touched !== undefined && hasParentId) {
+        touched.checkedElements.add(element.id);
+      }
       break;
     }
 
     case "updateElementFields": {
-      const el = requireElement(board, op.elementId);
+      const el = ensureMutableElement(scope, op.elementId);
       const allow = allowedFieldsFor(el.type);
       if (allow === undefined) {
         reject("unknown_element_write", "element type is read-only", {
@@ -182,9 +332,9 @@ function applyOperation(
 
     case "transformElements": {
       for (const t of op.transforms) {
-        const el = requireElement(board, t.elementId);
+        const el = ensureMutableElement(scope, t.elementId);
         validateTransform(t.elementId, t.transform);
-        el.transform = t.transform;
+        el.transform = { ...t.transform };
         touch(el, ctx);
       }
       break;
@@ -197,21 +347,28 @@ function applyOperation(
         if (toDelete.has(id)) return;
         toDelete.add(id);
         const children = board.orderByParent[id];
-        if (children !== undefined) for (const c of [...children]) collect(c);
+        if (children !== undefined) {
+          for (let i = 0; i < children.length; i++) collect(children[i]!);
+        }
       };
       for (const id of op.elementIds) {
         requireElement(board, id);
         collect(id);
       }
-      for (const id of toDelete) {
-        const el = board.elements[id];
-        if (el === undefined) continue;
-        removeFromOrder(board, parentKeyOf(el), id);
-        const deletedRevision = el.elementRevision + 1;
-        if (!Number.isSafeInteger(deletedRevision)) reject("invalid_field_value", "element revision exhausted", { elementId: id });
-        (board.deletedElementRevisions ??= {})[id] = deletedRevision;
-        delete board.orderByParent[id];
-        delete board.elements[id];
+      if (toDelete.size > 0) {
+        const deletedRevs = ensureMutableDeletedRevisions(scope);
+        for (const id of toDelete) {
+          const el = board.elements[id];
+          if (el === undefined) continue;
+          removeFromOrder(scope, parentKeyOf(el), id);
+          const deletedRevision = el.elementRevision + 1;
+          if (!Number.isSafeInteger(deletedRevision)) reject("invalid_field_value", "element revision exhausted", { elementId: id });
+          deletedRevs[id] = deletedRevision;
+          delete board.orderByParent[id];
+          scope.clonedOrders?.delete(id);
+          delete board.elements[id];
+          scope.clonedElements?.delete(id);
+        }
       }
       break;
     }
@@ -245,21 +402,35 @@ function applyOperation(
         delete input["createdBy"];
         delete input["updatedBy"];
         validateNewElement(input);
-        const restored = JSON.parse(JSON.stringify(element)) as BoardElement;
+        const restored = clonePlain(element) as BoardElement;
         restored.elementRevision = expectedDeletedRevision + 1;
         restored.updatedBy = ctx.actorId;
         board.elements[restored.id] = restored;
-        delete board.deletedElementRevisions![restored.id];
-        insertIntoOrder(board, parentKeyOf(restored), restored.id, index);
+        scope.clonedElements?.add(restored.id);
+        const deletedRevs = ensureMutableDeletedRevisions(scope);
+        delete deletedRevs[restored.id];
+        insertIntoOrder(scope, parentKeyOf(restored), restored.id, index);
+        if (touched !== undefined && restored.parentId !== undefined) {
+          touched.checkedElements.add(restored.id);
+        }
       }
-      if (Object.keys(board.deletedElementRevisions ?? {}).length === 0) delete board.deletedElementRevisions;
+      if (board.deletedElementRevisions !== undefined) {
+        let hasAny = false;
+        for (const k in board.deletedElementRevisions) {
+          if (Object.hasOwn(board.deletedElementRevisions, k)) {
+            hasAny = true;
+            break;
+          }
+        }
+        if (!hasAny) delete board.deletedElementRevisions;
+      }
       break;
     }
 
     case "reparentElements": {
       for (const move of op.moves) {
-        const el = requireElement(board, move.elementId);
-        removeFromOrder(board, parentKeyOf(el), el.id);
+        const el = ensureMutableElement(scope, move.elementId);
+        removeFromOrder(scope, parentKeyOf(el), el.id);
         if (move.newParentId !== undefined) {
           const parent = requireElement(board, move.newParentId);
           if (!isContainerType(parent.type)) {
@@ -269,10 +440,14 @@ function applyOperation(
             });
           }
           el.parentId = move.newParentId;
+          if (touched !== undefined) {
+            touched.checkedElements.add(el.id);
+            touched.reparented = true;
+          }
         } else {
           delete el.parentId;
         }
-        insertIntoOrder(board, parentKeyOf(el), el.id, move.index);
+        insertIntoOrder(scope, parentKeyOf(el), el.id, move.index);
         touch(el, ctx);
       }
       break;
@@ -285,22 +460,29 @@ function applyOperation(
           parentKey: op.parentKey,
         });
       }
-      const before = [...existing].sort();
-      const after = [...op.orderedChildIds].sort();
-      if (
-        before.length !== after.length ||
-        before.some((id, i) => id !== after[i])
-      ) {
+      if (existing.length !== op.orderedChildIds.length) {
         reject("invalid_dependency", "reorder must be a permutation of children", {
           parentKey: op.parentKey,
         });
       }
-      board.orderByParent[op.parentKey] = [...op.orderedChildIds];
+      const existingSet = new Set(existing);
+      const seenAfter = new Set<ID>();
+      for (let i = 0; i < op.orderedChildIds.length; i++) {
+        const id = op.orderedChildIds[i]!;
+        if (!existingSet.has(id) || seenAfter.has(id)) {
+          reject("invalid_dependency", "reorder must be a permutation of children", {
+            parentKey: op.parentKey,
+          });
+        }
+        seenAfter.add(id);
+      }
+      board.orderByParent[op.parentKey] = op.orderedChildIds.slice();
+      scope.clonedOrders?.add(op.parentKey);
       break;
     }
 
     case "replaceArtifactRevision": {
-      const el = requireElement(board, op.elementId) as BoardElement & {
+      const el = ensureMutableElement(scope, op.elementId) as BoardElement & {
         artifactId?: ID;
         artifactRevisionId?: ID;
       };
@@ -334,23 +516,42 @@ function applyOperation(
   }
 }
 
-export interface ReduceResult {
-  board: BoardDocument;
+function validateTouchedInvariants(board: BoardDocument, touched: TouchedParents): void {
+  const { elements } = board;
+  for (const elementId of touched.checkedElements) {
+    const el = elements[elementId];
+    if (el === undefined || el.parentId === undefined) continue;
+    const parent = elements[el.parentId];
+    if (parent === undefined) {
+      reject("invariant_violation", "parent element does not exist", {
+        elementId: el.id,
+        parentId: el.parentId,
+      });
+    }
+    if (!isContainerType(parent.type)) {
+      reject("invariant_violation", "parent is not a container type", {
+        elementId: el.id,
+        parentId: el.parentId,
+        parentType: parent.type,
+      });
+    }
+    // Walk parent chain to detect any cycle introduced by reparenting/creation.
+    const path = new Set<ID>([el.id]);
+    let cursor: ID | undefined = el.parentId;
+    while (cursor !== undefined) {
+      if (path.has(cursor)) {
+        reject("invariant_violation", "parent cycle detected", {
+          elementId: el.id,
+          cycleAt: cursor,
+        });
+      }
+      path.add(cursor);
+      cursor = elements[cursor]?.parentId;
+    }
+  }
 }
 
-// Apply a logical command's operations atomically onto a fresh copy. Assumes
-// board preconditions already passed. Returns the new board with boardRevision
-// advanced to the accepted boardSequence (derived projection, batch-7 R71).
-//
-// boardRevision is a monotonic projection of accepted order, so an accepted
-// sequence must be strictly greater than the current boardRevision. Rejecting a
-// non-monotonic sequence prevents a smaller sequence from rolling the projection
-// backward (fix for the sequence-rollback gap).
-export function reduce(
-  board: BoardDocument,
-  operations: BoardOperation[],
-  ctx: ReduceContext,
-): ReduceResult {
+function assertMonotonicSequence(board: BoardDocument, ctx: ReduceContext): void {
   // acceptedBoardSequence is server-derived, but a bad internal value must not
   // pollute canonical state: NaN/Infinity/fractional all pass a bare `<=` and
   // would be written straight into boardRevision. Require a safe, strictly
@@ -368,12 +569,98 @@ export function reduce(
       },
     );
   }
-  const next = cloneBoard(board);
-  for (const op of operations) {
-    applyOperation(next, op, ctx);
+}
+
+export interface ReduceResult {
+  board: BoardDocument;
+}
+
+export interface ReduceBatchEntry {
+  operations: BoardOperation[];
+  ctx: ReduceContext;
+}
+
+// Fast-path batch reducer for replay & read-model builders.
+// Clones the base board once, validates base invariants once, applies each
+// transaction in-place with O(touched) invariant checks per transaction, and
+// runs a full whole-document invariant check at completion. Input base is never
+// mutated; any failing transaction rejects immediately at the exact transaction.
+export function reduceMany(
+  base: BoardDocument,
+  entries: readonly ReduceBatchEntry[],
+  options?: { baseValidated?: boolean; cloneBase?: boolean },
+): BoardDocument {
+  const working = options?.cloneBase === false ? base : cloneBoardDeep(base);
+  if (options?.baseValidated !== true) {
+    validateInvariants(working);
   }
-  validateInvariants(next);
-  next.boardRevision = ctx.acceptedBoardSequence;
-  next.updatedAt = ctx.acceptedAt;
-  return { board: next };
+  const scope = createOwnedMutableScope(working);
+  const touched: TouchedParents = { checkedElements: new Set<ID>(), reparented: false };
+  for (let i = 0; i < entries.length; i++) {
+    const { operations, ctx } = entries[i]!;
+    assertMonotonicSequence(working, ctx);
+    touched.checkedElements.clear();
+    touched.reparented = false;
+    for (let j = 0; j < operations.length; j++) {
+      applyOperation(scope, operations[j]!, ctx, touched);
+    }
+    if (touched.checkedElements.size > 0) {
+      validateTouchedInvariants(working, touched);
+    }
+    working.boardRevision = ctx.acceptedBoardSequence;
+    working.updatedAt = ctx.acceptedAt;
+  }
+  if (entries.length > 0) {
+    validateInvariants(working);
+  }
+  return working;
+}
+
+// Apply a single transaction directly onto an already-cloned, already-valid
+// mutable board document (used by `replay()` when preconditions must be
+// evaluated against intermediate states between transactions).
+export function reduceInPlaceValidated(
+  working: BoardDocument,
+  operations: BoardOperation[],
+  ctx: ReduceContext,
+): void {
+  assertMonotonicSequence(working, ctx);
+  const scope = createOwnedMutableScope(working);
+  const touched: TouchedParents = { checkedElements: new Set<ID>(), reparented: false };
+  for (let i = 0; i < operations.length; i++) {
+    applyOperation(scope, operations[i]!, ctx, touched);
+  }
+  if (touched.checkedElements.size > 0) {
+    validateTouchedInvariants(working, touched);
+  }
+  working.boardRevision = ctx.acceptedBoardSequence;
+  working.updatedAt = ctx.acceptedAt;
+}
+
+export function cloneBoardDocument(board: BoardDocument): BoardDocument {
+  return cloneBoardDeep(board);
+}
+
+// Apply a logical command's operations atomically onto a fresh copy. Assumes
+// board preconditions already passed. Returns the new board with boardRevision
+// advanced to the accepted boardSequence (derived projection, batch-7 R71).
+//
+// boardRevision is a monotonic projection of accepted order, so an accepted
+// sequence must be strictly greater than the current boardRevision. Rejecting a
+// non-monotonic sequence prevents a smaller sequence from rolling the projection
+// backward (fix for the sequence-rollback gap).
+export function reduce(
+  board: BoardDocument,
+  operations: BoardOperation[],
+  ctx: ReduceContext,
+): ReduceResult {
+  assertMonotonicSequence(board, ctx);
+  const scope = createCopyOnWriteScope(board);
+  for (let i = 0; i < operations.length; i++) {
+    applyOperation(scope, operations[i]!, ctx);
+  }
+  validateInvariants(scope.board);
+  scope.board.boardRevision = ctx.acceptedBoardSequence;
+  scope.board.updatedAt = ctx.acceptedAt;
+  return { board: scope.board };
 }

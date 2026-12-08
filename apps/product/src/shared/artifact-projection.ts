@@ -1,6 +1,6 @@
-import { diagramSvgNodeShape as diagramNodeShape, diagramSvgNodeStyle as canvasLightDiagramNodeStyle, resolveUiPresentation, validatePrototypeArtifactDocument,
-  type PrototypeArtifactDocument, type HtmlPrototypeDocument, type UiExperience, type UiPage as ArtifactUiPage } from "@societas/prototype-artifacts";
-import type { NativeArtifactDocument, ArtifactDocumentRead } from "@societas/editable-artifact-contracts";
+import { diagramSvgNodeShape as diagramNodeShape, diagramSvgNodeStyle as canvasLightDiagramNodeStyle, resolveUiPresentation, validatePrototypeArtifactDocumentLight,
+  type PrototypeArtifactDocument, type HtmlPrototypeDocument, type UiExperience, type UiPage as ArtifactUiPage } from "@societas/prototype-artifacts/light";
+import type { NativeArtifactDocument, ArtifactDocumentRead } from "@societas/editable-artifact-contracts/browser";
 import { isLegacyPrototype } from "../client/model";
 import type { Prototype, UiNode, DiagramNode, DiagramEdge, DiagramType } from "../client/model";
 
@@ -115,7 +115,7 @@ export function prototypeFromRevision(input: RevisionPayload, placed: PlacementP
   if (document.kind === "scene") return { ...base, kind: "scene", width: placed.width || 720, height: placed.height || 480, document: structuredClone(document) };
   if (document.kind === "unsupported") return { ...base, kind: "unsupported", width: placed.width || 720, height: placed.height || 480, document: structuredClone(document.envelope) };
   if (document.kind === "html") {
-    validatePrototypeArtifactDocument(document);
+    validatePrototypeArtifactDocumentLight(document);
     return { ...base, kind: document.preset, ...(document.deviceFrame === undefined ? {} : { deviceFrame: document.deviceFrame }), html: { entrypoint: document.entrypoint, files: structuredClone(document.files), ...(document.purpose === undefined ? {} : { purpose: document.purpose }) }, defaultViewport: { ...document.defaultViewport }, activePageId: document.entrypoint,
       pages: [{ id: document.entrypoint, name: document.name, ...document.defaultViewport, background: "#ffffff", nodes: [] }] };
   }
@@ -202,6 +202,6 @@ export function prototypeDocumentForContext(prototype: Prototype): PrototypeArti
     prototype,
     prototype.artifactUpdatedAt ?? prototype.artifactCreatedAt ?? fallbackTimestamp,
   );
-  validatePrototypeArtifactDocument(document);
+  validatePrototypeArtifactDocumentLight(document);
   return document;
 }
