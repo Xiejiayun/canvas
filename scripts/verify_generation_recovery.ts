@@ -179,6 +179,7 @@ async function acceptance() {
     await page.screenshot({ path: resolve(output, "05-home-completed.png") });
     check("Home discovers the interrupted task, updates its expired lease, and replaces attention with a completed artifact count");
     for (const kind of ["poster", "scene"] as const) {
+      const editsBeforeRequest = nativeEdits;
       const failed = await fetch(`${backend}/api/projects/${encodeURIComponent(access.projectId)}/generations?boardId=${canvasId}`, { method: "POST",
         headers: { "content-type": "application/json", "x-canvas-artifact-capabilities": JSON.stringify(ARTIFACT_CLIENT_CAPABILITIES) },
         body: JSON.stringify({ idempotencyKey: `manual-${kind}`, intent: `Create an editable ${kind} for manual continuation`, kind, scope: "project", anchor: { x: 1400, y: kind === "poster" ? 0 : 900 } }) });
@@ -190,7 +191,7 @@ async function acceptance() {
       const open = page.getByRole("button", { name: "Open saved draft", exact: true });
       await open.waitFor({ timeout: 30_000 });
       const beforeTakeover = nativeEdits;
-      assert.equal(beforeTakeover, kind === "poster" ? 2 : 4, "each controlled rejection receives one bounded repair");
+      assert.equal(beforeTakeover - editsBeforeRequest, kind === "poster" ? 3 : 2, "controlled render rejection uses the initial generation plus two Poster repairs or one Scene repair");
       const takeover = page.waitForResponse(response => response.url().includes("/takeover") && response.request().method() === "POST");
       await open.click();
       const takeoverResponse = await takeover; assert.equal(takeoverResponse.status(), 201);
