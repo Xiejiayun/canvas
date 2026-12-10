@@ -138,7 +138,7 @@ test("PostgresBoardHistoryFacade.list avoids write-blocking advisory lock and ba
   assert.equal(queries.length, 7);
 });
 
-test("PostgresWorkflowRunStore splits run header and event queries and batches listBranchRuns", async () => {
+test("PostgresWorkflowRunStore batches header and event queries in one read snapshot", async () => {
   const graph: WorkflowGraphDocument = {
     graphId: "graph-1",
     projectId: "project-1",
@@ -185,6 +185,9 @@ test("PostgresWorkflowRunStore splits run header and event queries and batches l
     async query(rawText): Promise<SqlResult> {
       const text = rawText.replace(/\s+/g, " ").trim();
       queries.push(text);
+      if (text === "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY") {
+        return { rowCount: 0, rows: [] };
+      }
       if (text.includes("WHERE wr.project_id = $1 AND wr.run_id = $2")) {
         return {
           rowCount: 1,
@@ -270,15 +273,17 @@ test("PostgresWorkflowRunStore splits run header and event queries and batches l
   const store = new PostgresWorkflowRunStore(client);
   const loaded = await store.getRunSnapshot("project-1", "run-branch-1");
   assert.equal(loaded?.run.runId, "run-branch-1");
-  assert.equal(queries.length, 2, "getRunSnapshot should run 1 header query + 1 events query without LEFT JOIN duplication");
-  assert.ok(!queries[0]!.includes("LEFT JOIN workflow_run_event"));
+  assert.equal(queries[0], "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  assert.equal(queries.length, 3, "getRunSnapshot should set isolation then read 1 header + 1 event query without LEFT JOIN duplication");
+  assert.ok(!queries[1]!.includes("LEFT JOIN workflow_run_event"));
 
   queries.length = 0;
   const branches = await store.listBranchRuns("project-1", "run-base");
   assert.equal(branches.length, 2);
   assert.deepEqual(branches.map((b) => b.run.runId), ["run-branch-1", "run-branch-2"]);
-  assert.equal(queries.length, 2, "listBranchRuns must batch headers + events in 2 queries total");
-  assert.ok(queries[1]!.includes("run_id = ANY($2::text[])"));
+  assert.equal(queries[0], "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  assert.equal(queries.length, 3, "listBranchRuns must set isolation then batch headers + events in 2 data queries");
+  assert.ok(queries[2]!.includes("run_id = ANY($2::text[])"));
 });
 
 test("recoverUndoLineageProjection chunks outbox recovery across bounded transactions", async () => {

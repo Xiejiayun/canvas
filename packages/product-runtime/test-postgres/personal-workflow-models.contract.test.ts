@@ -75,7 +75,8 @@ test("real personal connections run List and Table with isolated credentials, du
           const paused = commitPause; commitPause = undefined; paused.reached.release(); await paused.resume.promise;
         }
         const result = await tx.query(query, params);
-        if (beforeCommitPause?.armed && query.includes("ORDER BY we.sequence ASC FOR UPDATE OF wr")) {
+        // Pause after the run header is locked, before output authority is checked.
+        if (beforeCommitPause?.armed && query.includes("FROM workflow_run wr") && query.includes("WHERE wr.project_id = $1 AND wr.run_id = $2 FOR UPDATE OF wr")) {
           const paused = beforeCommitPause; beforeCommitPause = undefined; paused.reached.release(); await paused.resume.promise;
         }
         return result;

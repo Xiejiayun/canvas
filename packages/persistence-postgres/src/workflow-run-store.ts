@@ -498,7 +498,8 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
             "workflow run idempotency key was reused with a different request",
           );
         }
-        const durable = await loadStoredRun(tx, input.run.projectId, replayRow["run_id"] as string, false);
+        // The idempotency lock does not exclude workers appending to this run.
+        const durable = await loadStoredRun(tx, input.run.projectId, replayRow["run_id"] as string, true);
         if (durable === undefined || canonicalWorkflowValue(durable.run) !== canonicalWorkflowValue(input.run)) {
           throw new PostgresCodecError(
             "workflow run idempotency record points to divergent state",
@@ -570,54 +571,62 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
   async getRunSnapshot(projectId: string, runId: string): Promise<WorkflowRunSnapshot | undefined> {
     requiredString(projectId, "projectId");
     requiredString(runId, "runId");
-    return structuredClone((await loadStoredRun(this.client, projectId, runId, false))?.snapshot);
+    return this.client.transaction(async (tx) => {
+      // Header and events must describe one commit without blocking active workers.
+      await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      return structuredClone((await loadStoredRun(tx, projectId, runId, false))?.snapshot);
+    });
   }
 
   async listBranchRuns(projectId: string, baseRunId: string): Promise<WorkflowRunSnapshot[]> {
     requiredString(projectId, "projectId");
     requiredString(baseRunId, "baseRunId");
-    const headerResult = await this.client.query(
-      `${RUN_HEADER_SELECT}
-       WHERE wr.project_id = $1 AND wr.document->'branch'->>'baseRunId' = $2
-       ORDER BY wr.created_at ASC, wr.run_id ASC`,
-      [projectId, baseRunId],
-    );
-    if (headerResult.rows.length === 0) return [];
-    const runIds = headerResult.rows.map((row) => requiredString(row["run_id"], "workflow_run.run_id"));
-    const eventResult = await this.client.query(
-      `SELECT run_id, sequence AS event_sequence, event_id AS run_event_id,
-              event AS run_event, event_hash AS run_event_hash,
-              observed_at AS run_event_observed_at
-       FROM workflow_run_event
-       WHERE project_id = $1 AND run_id = ANY($2::text[])
-       ORDER BY run_id ASC, sequence ASC`,
-      [projectId, runIds],
-    );
-    const eventsByRunId = new Map<string, WorkflowRunEvent[]>();
-    for (const eventRow of eventResult.rows) {
-      const eventRunId = requiredString(eventRow["run_id"], "workflow_run_event.run_id");
-      let list = eventsByRunId.get(eventRunId);
-      if (list === undefined) {
-        list = [];
-        eventsByRunId.set(eventRunId, list);
+    return this.client.transaction(async (tx) => {
+      // Keep all branch headers and their complete event logs on one read snapshot.
+      await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      const headerResult = await tx.query(
+        `${RUN_HEADER_SELECT}
+         WHERE wr.project_id = $1 AND wr.document->'branch'->>'baseRunId' = $2
+         ORDER BY wr.created_at ASC, wr.run_id ASC`,
+        [projectId, baseRunId],
+      );
+      if (headerResult.rows.length === 0) return [];
+      const runIds = headerResult.rows.map((row) => requiredString(row["run_id"], "workflow_run.run_id"));
+      const eventResult = await tx.query(
+        `SELECT run_id, sequence AS event_sequence, event_id AS run_event_id,
+                event AS run_event, event_hash AS run_event_hash,
+                observed_at AS run_event_observed_at
+         FROM workflow_run_event
+         WHERE project_id = $1 AND run_id = ANY($2::text[])
+         ORDER BY run_id ASC, sequence ASC`,
+        [projectId, runIds],
+      );
+      const eventsByRunId = new Map<string, WorkflowRunEvent[]>();
+      for (const eventRow of eventResult.rows) {
+        const eventRunId = requiredString(eventRow["run_id"], "workflow_run_event.run_id");
+        let list = eventsByRunId.get(eventRunId);
+        if (list === undefined) {
+          list = [];
+          eventsByRunId.set(eventRunId, list);
+        }
+        list.push(decodeEvent(eventRow, eventRunId));
       }
-      list.push(decodeEvent(eventRow, eventRunId));
-    }
-    const branches: WorkflowRunSnapshot[] = [];
-    for (const row of headerResult.rows) {
-      const runId = requiredString(row["run_id"], "workflow_run.run_id");
-      const run = decodeRun(row);
-      const graph = decodeGraph(row);
-      const stored = verifyStoredRun(row, run, graph, eventsByRunId.get(runId) ?? []);
-      if (stored.run.branch?.baseRunId !== baseRunId) {
-        throw new PostgresCodecError(
-          "workflow branch index points to divergent lineage",
-          "workflow_run.document.branch.baseRunId",
-        );
+      const branches: WorkflowRunSnapshot[] = [];
+      for (const row of headerResult.rows) {
+        const runId = requiredString(row["run_id"], "workflow_run.run_id");
+        const run = decodeRun(row);
+        const graph = decodeGraph(row);
+        const stored = verifyStoredRun(row, run, graph, eventsByRunId.get(runId) ?? []);
+        if (stored.run.branch?.baseRunId !== baseRunId) {
+          throw new PostgresCodecError(
+            "workflow branch index points to divergent lineage",
+            "workflow_run.document.branch.baseRunId",
+          );
+        }
+        branches.push(structuredClone(stored.snapshot));
       }
-      branches.push(structuredClone(stored.snapshot));
-    }
-    return branches;
+      return branches;
+    });
   }
 
   async listRunEvents(projectId: string, runId: string, afterSequence = 0): Promise<WorkflowRunEvent[]> {
@@ -678,6 +687,7 @@ export class PostgresWorkflowRunStore implements WorkflowRunExecutionStore {
          RETURNING lease_token, lease_version, owner, heartbeat_at, expires_at`,
         [input.projectId, runId, input.leaseToken, input.owner, window.now, window.leaseUntil],
       );
+      // The eligible-run query already holds this run's row lock until commit.
       const stored = await loadStoredRun(tx, input.projectId, runId, false);
       if (stored === undefined || leaseResult.rows[0] === undefined) {
         throw new PostgresCodecError(

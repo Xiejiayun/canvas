@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  createWorkflowRunEvent,
   WorkflowRunEngine,
   type WorkflowBlockExecutionInput,
   type WorkflowGraphDocument,
   type WorkflowPortOutput,
   type WorkflowRun,
+  type WorkflowRunSnapshot,
 } from "@societas/workflow-graph";
 
 import {
@@ -18,8 +20,9 @@ import {
   WorkflowBranchDecisionStoreError,
   WorkflowRunStoreError,
   type SqlClient,
+  type SqlExecutor,
 } from "../src/index.js";
-import type { PostgresContractHarness } from "./harness.js";
+import { waitForCondition, type PostgresContractHarness } from "./harness.js";
 
 const NOW = "2026-07-31T12:00:00.000Z";
 
@@ -100,7 +103,128 @@ async function expectCode(action: Promise<unknown>, code: WorkflowRunStoreError[
   });
 }
 
+function afterRunHeader(client: SqlClient, afterRead: (executor: SqlExecutor) => Promise<void>): SqlClient {
+  let armed = true;
+  const observe = (executor: SqlExecutor): SqlExecutor => ({
+    async query(text, params) {
+      const result = await executor.query(text, params);
+      if (armed && text.includes("wr.document AS run_document")) {
+        armed = false;
+        await afterRead(executor);
+      }
+      return result;
+    },
+  });
+  return {
+    ...observe(client),
+    transaction: (work) => client.transaction((tx) => work(observe(tx))),
+  };
+}
+
 export function registerWorkflowRunContracts(harness: PostgresContractHarness): void {
+  for (const method of ["snapshot", "branches"] as const) {
+    test(`[${method === "snapshot" ? "WR08" : "WR09"}] ${method} reads stay consistent while another pool commits between header and events`, async () => {
+      await harness.withDatabase(async (database) => {
+        await saveGraph(new PostgresWorkflowGraphStore(database.client), graph());
+        const store = new PostgresWorkflowRunStore(database.client);
+        await store.createRun({ run: run(), idempotencyKey: "base-1" });
+        const branches = [1, 2].map((number) => run({
+          runId: `branch-run-${number}`,
+          branch: { branchId: `branch-${number}`, baseRunId: "run-1", rootBlockId: "input", rerunMode: "downstream", reusedBlocks: [] },
+        }));
+        const initial = await Promise.all(branches.map((branch) => store.createRun({ run: branch, idempotencyKey: branch.runId })));
+        const writerPool = database.createPool(1);
+        try {
+          // A locking read must fail this test instead of hanging the interleaving.
+          await writerPool.query("SET statement_timeout = '5s'");
+          const writer = new PostgresWorkflowRunStore(createPgSqlClient(writerPool));
+          const committed: WorkflowRunSnapshot[] = [];
+          const reader = new PostgresWorkflowRunStore(afterRunHeader(database.client, async () => {
+            for (const branch of branches) {
+              committed.push(await writer.appendEvent({
+                projectId: "project-1", runId: branch.runId,
+                event: { type: "run_started", eventId: `started-${branch.runId}`, observedAt: "2026-07-31T12:00:01.000Z" },
+              }));
+            }
+          }));
+          const read = (target: PostgresWorkflowRunStore) => method === "snapshot"
+            ? target.getRunSnapshot("project-1", branches[0]!.runId).then((snapshot) => [snapshot])
+            : target.listBranchRuns("project-1", "run-1");
+          assert.deepEqual(await read(reader), method === "snapshot" ? initial.slice(0, 1) : initial);
+          assert.equal(committed.length, 2, "both writers must commit before the event read resumes");
+          assert.deepEqual(await read(store), method === "snapshot" ? committed.slice(0, 1) : committed);
+        } finally {
+          await writerPool.end();
+        }
+      });
+    });
+  }
+
+  test("[WR10] complete event reads reject a durable event beyond the stored projection", async () => {
+    await harness.withDatabase(async (database) => {
+      await saveGraph(new PostgresWorkflowGraphStore(database.client), graph());
+      const store = new PostgresWorkflowRunStore(database.client);
+      await store.createRun({ run: run(), idempotencyKey: "base-1" });
+      const branch = run({
+        runId: "branch-run-1",
+        branch: { branchId: "branch-1", baseRunId: "run-1", rootBlockId: "input", rerunMode: "downstream", reusedBlocks: [] },
+      });
+      await store.createRun({ run: branch, idempotencyKey: "branch-1" });
+      const event = createWorkflowRunEvent(branch.runId, 1, {
+        type: "run_started", eventId: "unprojected-start", observedAt: "2026-07-31T12:00:01.000Z",
+      });
+      await database.pool.query(
+        `INSERT INTO workflow_run_event (project_id, run_id, sequence, event_id, event, event_hash, observed_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [branch.projectId, branch.runId, event.sequence, event.eventId, event, event.eventHash, event.observedAt],
+      );
+      const isProjectionError = (error: unknown) => error instanceof PostgresCodecError && error.field === "workflow_run.snapshot";
+      await assert.rejects(store.getRunSnapshot("project-1", branch.runId), isProjectionError);
+      await assert.rejects(store.listBranchRuns("project-1", "run-1"), isProjectionError);
+      await assert.rejects(store.createRun({ run: branch, idempotencyKey: "branch-1" }), isProjectionError);
+    });
+  });
+
+  test("[WR11] create replay excludes an append between its header and event reads", async () => {
+    await harness.withDatabase(async (database) => {
+      await saveGraph(new PostgresWorkflowGraphStore(database.client), graph());
+      const store = new PostgresWorkflowRunStore(database.client);
+      const input = { run: run(), idempotencyKey: "start-1" };
+      const initial = await store.createRun(input);
+      const writerPool = database.createPool(1);
+      let append: Promise<{ snapshot: WorkflowRunSnapshot } | { error: unknown }> | undefined;
+      try {
+        await writerPool.query("SET statement_timeout = '10s'");
+        const writerPid = (await writerPool.query("SELECT pg_backend_pid() AS pid")).rows[0].pid as number;
+        const writer = new PostgresWorkflowRunStore(createPgSqlClient(writerPool));
+        let finished = false;
+        const reader = new PostgresWorkflowRunStore(afterRunHeader(database.client, async (tx) => {
+          const readerPid = (await tx.query("SELECT pg_backend_pid() AS pid")).rows[0]!["pid"] as number;
+          append = writer.appendEvent({
+            projectId: "project-1", runId: "run-1",
+            event: { type: "run_started", eventId: "concurrent-start", observedAt: "2026-07-31T12:00:01.000Z" },
+          }).then((snapshot) => { finished = true; return { snapshot }; }, (error: unknown) => { finished = true; return { error }; });
+          let blocked = false;
+          await waitForCondition(async () => {
+            blocked = (await database.pool.query("SELECT $1 = ANY(pg_blocking_pids($2)) AS blocked", [readerPid, writerPid])).rows[0].blocked === true;
+            return blocked || finished;
+          }, () => "append neither waited for the replay nor completed");
+          assert.equal(blocked, true, "the replay must hold the run stable until both reads finish");
+          assert.equal(finished, false);
+        }));
+        assert.deepEqual(await reader.createRun(input), initial);
+        assert.ok(append);
+        const result = await append;
+        if ("error" in result) throw result.error;
+        assert.equal(result.snapshot.highWaterSequence, 1);
+        assert.deepEqual(await store.getRunSnapshot("project-1", "run-1"), result.snapshot);
+      } finally {
+        await append;
+        await writerPool.end();
+      }
+    });
+  });
+
   test("[WR01] creates, replays, and recovers a queued run pinned to one graph revision", async () => {
     await harness.withDatabase(async (database) => {
       await saveGraph(new PostgresWorkflowGraphStore(database.client), graph());
