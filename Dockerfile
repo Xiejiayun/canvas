@@ -18,6 +18,8 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
 
 COPY tsconfig.base.json eslint.config.mjs ./
 COPY apps/product apps/product
+# Product also imports platform-neutral snapshot helpers shared with Desktop.
+COPY apps/desktop/src/shared apps/desktop/src/shared
 COPY packages packages
 # Install source-backed workspace packages before building the compiled artifact.
 # Re-inject after compilation so deployment cannot retain manifest-only copies.
