@@ -83,7 +83,7 @@ async function main() {
     const url = `http://127.0.0.1:${address.port}/app-review-acceptance?canvasId=${config.boardId}&view=canvas`;
     browser = await chromium.launch({ headless: true });
     let context = await browser.newContext({ viewport: { width: 1500, height: 1000 } }), page = await context.newPage(); recordErrors(page);
-    const drawer = () => page.getByRole("complementary", { name: "Artifact version history" });
+    const drawer = () => page.getByRole("dialog", { name: "Artifact version history", exact: true });
     const panel = () => drawer().locator(".native-user-review");
     const openHistory = async () => {
       await page.locator('[data-prototype="review-app-card"]').waitFor({ timeout: 90_000 });
@@ -95,7 +95,7 @@ async function main() {
     const verifyPreviewAndExport = async (version: number, revisionId: string) => {
       assert.ok((await drawer().getByRole("link", { name: "HTML", exact: true }).getAttribute("href"))?.includes(`/${revisionId}/export.html`));
       await drawer().getByRole("button", { name: "Preview", exact: true }).click();
-      const frame = page.getByRole("dialog").frameLocator("iframe").frameLocator("#canvas-html-app");
+      const frame = page.getByRole("dialog", { name: "Versioned proposal preview", exact: true }).frameLocator("iframe").frameLocator("#canvas-html-app");
       await frame.getByRole("button", { name: "Try proposal", exact: true }).click(); assert.equal(await frame.locator("output").innerText(), `Proposal ${version} works`);
       await page.getByRole("button", { name: "Close preview", exact: true }).click();
       const downloadPromise = page.waitForEvent("download"); await drawer().getByRole("link", { name: "HTML", exact: true }).click();
