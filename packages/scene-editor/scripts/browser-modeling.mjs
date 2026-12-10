@@ -100,7 +100,10 @@ export async function runModelingChecks(page, output) {
     assert.ok(extrusion); assert.ok(Object.keys(content.scene.sketchConstraints[extrusion.sketchId].constraints).length > 10);
     await field('轮廓名称').fill('Editable sketch'); await field('轮廓名称').press('Tab');
     assert.equal(await page.evaluate(() => globalThis.sceneBrowserTest.canClose()), false);
-    await button('收起属性面板').click(); await button('属性').click();
+    await button('收起属性面板').click();
+    assert.equal(await page.evaluate(() => globalThis.sceneBrowserTest.canClose()), false);
+    assert.equal(await button('保存').isDisabled(), true);
+    await button('属性').click();
     assert.equal(await field('轮廓名称').inputValue(), 'Editable sketch');
     await button('应用轮廓').click();
     assert.equal((await document()).scene.sketches[extrusion.sketchId].name, 'Editable sketch');
