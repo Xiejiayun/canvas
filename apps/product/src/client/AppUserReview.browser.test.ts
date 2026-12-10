@@ -64,14 +64,15 @@ it("keeps App decisions with the selected saved version and actor through late r
     page.on("requestfailed", (request: { url(): string; failure(): unknown }) => loadingEvents.push({ type: "requestfailed", url: request.url(), failure: request.failure() }));
     page.on("response", (response: { status(): number; url(): string }) => { if (response.status() >= 400) loadingEvents.push({ type: "response", status: response.status(), url: response.url() }); });
     await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: 60_000 });
-    const drawer = page.getByRole("complementary", { name: "Artifact version history" });
+    const drawer = page.getByRole("dialog", { name: "Artifact version history", exact: true });
     const panel = drawer.locator(".native-user-review"), ready = panel.getByRole("button", { name: "标记可用", exact: true });
     const openReview = async () => { await panel.locator("summary").waitFor(); if (!await panel.evaluate((element: HTMLDetailsElement) => element.open)) await panel.locator("summary").click(); await expect.poll(() => ready.isEnabled()).toBe(true); };
     await openReview(); expect(await panel.textContent()).toContain("已保存版本 v1");
     expect(await drawer.getByRole("link", { name: "HTML", exact: true }).getAttribute("href")).toContain("/r1/export.html");
     await drawer.getByRole("button", { name: "Preview", exact: true }).click();
-    await page.getByRole("dialog").frameLocator("iframe").frameLocator("#canvas-html-app").getByRole("button", { name: "Try local demo" }).click();
-    expect(await page.getByRole("dialog").frameLocator("iframe").frameLocator("#canvas-html-app").locator("output").innerText()).toBe("Version 1 works");
+    const preview = page.getByRole("dialog", { name: "Saved App 1 preview", exact: true });
+    await preview.frameLocator("iframe").frameLocator("#canvas-html-app").getByRole("button", { name: "Try local demo" }).click();
+    expect(await preview.frameLocator("iframe").frameLocator("#canvas-html-app").locator("output").innerText()).toBe("Version 1 works");
     await page.getByRole("button", { name: "Close preview" }).click();
     await ready.click(); await expect.poll(() => panel.locator("summary").innerText()).toContain("可用");
     await page.screenshot({ path: resolve(output, "01-selected-saved-version.png") });
