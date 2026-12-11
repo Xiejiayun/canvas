@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type ReactNode,
 } from "react";
 import {
@@ -165,26 +164,28 @@ function forgetRun(projectId: string, graphId: string): void {
   if (typeof window !== "undefined") window.localStorage.removeItem(workflowRunStorageKey(projectId, graphId));
 }
 
-function handleOffset(index: number, count: number): CSSProperties {
-  return { top: `${((index + 1) / (count + 1)) * 100}%` };
-}
-
 export const WorkflowBlockNode = memo(function WorkflowBlockNode({ data, selected }: NodeProps<WorkflowFlowNode>) {
   const { block, status } = data;
   const Icon = BLOCK_ICONS[block.kind];
   const ports = WORKFLOW_BLOCK_PORTS[block.kind];
   return <article className={`workflow-block kind-${block.kind} status-${status}${selected ? " selected" : ""}`}>
-    {ports.inputs.map((port, index) => <span className="workflow-port input" style={handleOffset(index, ports.inputs.length)} key={port.portId}>
-      <Handle type="target" position={Position.Left} id={`in:${port.portId}`} title={`${port.portId} · accepts ${port.accepts.join(", ")}`} />
-      <i>{port.portId}{port.required ? " *" : ""}</i>
-    </span>)}
     <header><span><Icon size={15} /></span><div><small>{workflowBlockLabel(block.kind)}</small><strong>{block.label}</strong></div><em>{status}</em></header>
     <p>{workflowConfigSummary(block)}</p>
+    <div className="workflow-block-ports">
+      <div className="workflow-port-column inputs">
+        {ports.inputs.map((port) => <span className="workflow-port input" key={port.portId}>
+          <Handle type="target" position={Position.Left} id={`in:${port.portId}`} title={`${port.portId} · accepts ${port.accepts.join(", ")}`} />
+          <i>{port.portId}{port.required ? " *" : ""}</i>
+        </span>)}
+      </div>
+      <div className="workflow-port-column outputs">
+        {ports.outputs.map((port) => <span className="workflow-port output" key={port.portId}>
+          <i>{port.portId}</i>
+          <Handle type="source" position={Position.Right} id={`out:${port.portId}`} title={`${port.portId} · provides ${port.provides}`} />
+        </span>)}
+      </div>
+    </div>
     <footer><span>{ports.inputs.length} in</span><span>{ports.outputs.length} out</span></footer>
-    {ports.outputs.map((port, index) => <span className="workflow-port output" style={handleOffset(index, ports.outputs.length)} key={port.portId}>
-      <i>{port.portId}</i>
-      <Handle type="source" position={Position.Right} id={`out:${port.portId}`} title={`${port.portId} · provides ${port.provides}`} />
-    </span>)}
   </article>;
 });
 
@@ -1608,7 +1609,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   }, [changeGraph, editingDisabled]);
   const miniMapNodeColor = useCallback((node: WorkflowFlowNode) => {
     const status = blockStatuses.get(node.id);
-    return status === "succeeded" ? "#34d399" : status === "failed" ? "#f87171" : status === "running" ? "#60a5fa" : "#94a3b8";
+    return status === "succeeded" ? "#16a34a" : status === "failed" ? "#dc2626" : status === "running" ? "#2563eb" : "#848e87";
   }, [blockStatuses]);
 
   return <section className="workflow-studio" aria-labelledby="workflow-title">
@@ -1656,7 +1657,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
         onNodesDelete={onFlowNodesDelete}
         onEdgesDelete={onFlowEdgesDelete}
         onConnect={connect}
-      ><Background variant={BackgroundVariant.Dots} gap={22} size={1.2} /><MiniMap pannable zoomable maskColor="rgb(226 232 240 / 55%)" nodeColor={miniMapNodeColor} /><Controls showInteractive={false} /></ReactFlow>}
+      ><Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="#cfd6ce" /><MiniMap pannable zoomable maskColor="rgb(245 246 244 / 72%)" nodeColor={miniMapNodeColor} /><Controls showInteractive={false} /></ReactFlow>}
       <div className={`workflow-save-state${hasUnsavedChanges ? " dirty" : ""}`}><i />{hasUnsavedChanges ? "Unsaved changes" : graph === undefined ? "No graph" : `Saved · v${graph.version}`}</div>
       {error === undefined && modelError === undefined && researchError === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{error ?? modelError ?? researchError}</span><button type="button" onClick={() => { setError(undefined); setModelError(undefined); setResearchError(undefined); }} aria-label="Dismiss workflow error">×</button></div>}
     </section>

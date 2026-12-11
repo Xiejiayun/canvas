@@ -238,7 +238,7 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
   }} onWheel={event => event.stopPropagation()}>
     <header className="native-artifact-host__toolbar">
       <div><strong>{document.name}</strong><span>{session?.historical ? "历史版本 · 只读" : dirty ? "有未保存的修改" : "已保存版本"}{checkpointAt === undefined ? "" : " · 本机恢复点已更新"}</span></div>
-      {!readOnly && <button type="button" disabled={busy || !session || session.recoveryConflict} onClick={() => void save(false)}>保存版本</button>}
+      {!readOnly && <button type="button" className="native-artifact-host__primary" disabled={busy || !session || session.recoveryConflict} onClick={() => void save(false)}>保存版本</button>}
       {!readOnly && props.previousPlacement && <button type="button" disabled={busy || !session || session.recoveryConflict} onClick={() => void save(true)}>保存并保留旧版</button>}
       {document.kind === "scene" && props.readOnly !== true && props.onCreatePosterFromScene && <button type="button" disabled={busy || !session || session.recoveryConflict} title="使用此实例已保存版本的默认视角；未提交编辑会保留为本机草稿。" onClick={() => void createPosterFromScene()}>{converting ? "正在创建海报…" : "从已保存版本创建海报"}</button>}
       {window.canvasDesktop === undefined && props.readOnly !== true && <button type="button" disabled={busy} aria-expanded={exportOpen} onClick={() => setExportOpen(value => !value)}>导出已保存版本</button>}
