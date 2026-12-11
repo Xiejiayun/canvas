@@ -1778,7 +1778,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     return () => window.removeEventListener("keydown", handler);
   }, [assistantOpen, boardHistoryOpen, canComment, commentPlacementActive, commentsOpen, deleteSelection, designReviewOpen, dispatch, focusPrompt, historyOpen, historyPreview, htmlEditorPrototype, membersOpen, memoryOpen, nativeEditorPrototypeId, organizerOpen, preview, readOnly, redo, resourcesOpen, shareLinksOpen, state.selection.prototypeId, undo, view]);
 
-  return <HtmlAppEditingProvider prototypeId={inlineHtmlEditor ? htmlEditorPrototype.id : undefined}><div className={`session-shell canvas-skill-shell antialiased${commentsOpen ? " comments-open" : ""}${assistantOpen || (generationInteractions?.length ?? 0) > 0 ? " assistant-open" : ""}${inlineHtmlEditor ? " editing-html-app" : ""}`}>
+  return <HtmlAppEditingProvider prototypeId={inlineHtmlEditor ? htmlEditorPrototype.id : undefined}><div className={`session-shell canvas-skill-shell antialiased${commentsOpen ? " comments-open" : ""}${assistantOpen || (generationInteractions?.length ?? 0) > 0 ? " assistant-open" : ""}${inlineHtmlEditor ? " editing-html-app" : ""}${memoryOpen || organizerOpen || historyOpen || boardHistoryOpen || resourcesOpen || membersOpen || shareLinksOpen || commentsOpen ? " drawer-open" : ""}`}>
     <a className="skip-link" href="#workspace-main">Skip to main content</a>
     <header className="workspace-topbar">
       <div className="workspace-titlebar">
