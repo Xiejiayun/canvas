@@ -235,44 +235,70 @@
   box-shadow: var(--ui-shadow-lg, 0 18px 46px rgb(22 28 24 / 14%));
 }
 
-.html-app-inline-editor .html-app-editor > header {
-  flex-wrap: nowrap;
+.html-app-inline-editor .prototype-design-review.html-app-editor > header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  padding: 12px 14px;
-  gap: 8px;
+  padding: 11px 12px 10px;
+  gap: 6px;
 }
 
-.html-app-inline-editor .html-app-editor-title {
-  order: 0;
-  flex: 1;
-  min-width: 0;
+.html-app-inline-editor .prototype-design-review.html-app-editor .html-app-editor-title {
+  display: contents;
 }
 
-.html-app-inline-editor .html-app-editor-title small {
-  display: block;
+.html-app-inline-editor .prototype-design-review.html-app-editor .html-app-editor-title small {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 2px 7px;
+  border: 1px solid var(--ui-line, #e3e7e1);
+  border-radius: var(--ui-radius-pill, 999px);
+  background: var(--ui-panel, #f5f6f4);
+  color: var(--ui-muted, #636d66);
+  font-size: var(--ui-text-xs, 11px);
+  font-weight: 560;
+  letter-spacing: 0;
+  text-transform: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.html-app-inline-editor .prototype-design-review.html-app-editor .html-app-editor-title h2 {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  margin: 4px 0 0;
+  padding-inline: 2px;
+  color: var(--ui-ink, #161c18);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.html-app-inline-editor .html-app-editor-title h2 {
-  margin-top: 2px;
-  font-size: 14px;
-}
-
-.html-app-inline-editor .html-app-editor header .html-app-back-action {
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
+.html-app-inline-editor .prototype-design-review.html-app-editor header .html-app-back-action {
+  grid-column: 1;
+  grid-row: 1;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
   padding: 0;
   border-color: var(--ui-line, #e3e7e1);
   background: var(--ui-surface-subtle, #f9faf8);
 }
 
-.html-app-inline-editor .html-app-editor header :is(.html-app-assistant-action, .html-app-preview-action) {
-  min-height: 32px;
-  padding: 0 9px;
-  gap: 5px;
+.html-app-inline-editor .prototype-design-review.html-app-editor header :is(.html-app-assistant-action, .html-app-preview-action) {
+  grid-column: 3;
+  grid-row: 1;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 7px;
+  gap: 4px;
   font-size: var(--ui-text-xs, 11px);
   border-color: var(--ui-line, #e3e7e1);
   background: var(--ui-bg, #ffffff);
@@ -355,18 +381,27 @@
     box-shadow: var(--ui-shadow-lg, 0 16px 44px rgb(22 28 24 / 15%));
   }
 
-  .html-app-inline-editor .html-app-editor > header {
+  .html-app-inline-editor .prototype-design-review.html-app-editor > header {
+    display: flex;
     flex-wrap: nowrap;
     padding: 8px 12px;
+    gap: 8px;
   }
 
-  .html-app-inline-editor .html-app-editor-title {
+  .html-app-inline-editor .prototype-design-review.html-app-editor .html-app-editor-title {
+    display: block;
     order: 0;
     flex: 1;
+    min-width: 0;
   }
 
-  .html-app-inline-editor .html-app-editor-title small {
+  .html-app-inline-editor .prototype-design-review.html-app-editor .html-app-editor-title small {
     display: none;
+  }
+
+  .html-app-inline-editor .prototype-design-review.html-app-editor .html-app-editor-title h2 {
+    margin: 0;
+    font-size: 14px;
   }
 
   .html-app-inline-editor .html-app-editor header .html-app-collapse-action {
