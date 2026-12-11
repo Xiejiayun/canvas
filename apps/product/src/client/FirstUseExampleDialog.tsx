@@ -22,7 +22,7 @@ export function FirstUseExampleDialog({ onClose, onReturn }: { onClose(): void; 
     try { downloadGeneratedSourceFile({ path: "canvas-running-example.html", content: renderHtmlPrototypeHtml(firstUseExample) }); }
     catch { setDownloadError("示例暂时无法下载，请重新打开示例后再试。"); }
   };
-  return <dialog ref={dialog} className="first-use-dialog" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} onCancel={event => { event.preventDefault(); onClose(); }}>
+  return <dialog ref={dialog} className="first-use-dialog" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} onCancel={event => { event.preventDefault(); onClose(); }} onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <header className="first-use-header"><div><span className="first-use-label">交互原型示例</span><h2 id={`${id}-title`}>先体验一个可以操作的想法</h2></div><button ref={closeButton} type="button" className="first-use-close" aria-label="关闭交互示例" onClick={onClose}><X size={20} aria-hidden="true" /></button></header>
     <div className="first-use-body">
       <section className="first-use-intro" aria-label="示例介绍">
