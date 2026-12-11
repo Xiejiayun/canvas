@@ -349,15 +349,17 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const [entryPurpose, setEntryPurpose] = useState<GenerationOutputChoice>("auto");
   // The next Home brief is independent of the workspace a prior request loads.
   const [entryIntent, setEntryIntent] = useState("");
-  const entryDraft = useRef({ intent: entryIntent, images: entryImages, output: entryPurpose });
+  // Match the normalized brief retained for retry, including during preparation.
+  const entryBrief = entryIntent.trim();
+  const entryDraft = useRef({ intent: entryBrief, images: entryImages, output: entryPurpose });
   const entryOutputSubmitted = useRef(false);
-  useLayoutEffect(() => { entryDraft.current = { intent: entryIntent, images: entryImages, output: entryPurpose }; }, [entryIntent, entryImages, entryPurpose]);
+  useLayoutEffect(() => { entryDraft.current = { intent: entryBrief, images: entryImages, output: entryPurpose }; }, [entryBrief, entryImages, entryPurpose]);
   const activeHomeSubmission = useRef<string | undefined>(undefined);
   const dispatchEntry = useCallback((action: Parameters<typeof workspaceReducer>[1]) => {
     if (action.type === "setIntent") {
       // Keep an unchanged retained draft retryable, but do not carry its output
       // override into a new brief. A fresh explicit choice belongs to that brief.
-      if (entryOutputSubmitted.current && action.value !== entryDraft.current.intent) {
+      if (entryOutputSubmitted.current && action.value.trim() !== entryDraft.current.intent.trim()) {
         entryOutputSubmitted.current = false;
         setEntryPurpose("auto");
       }

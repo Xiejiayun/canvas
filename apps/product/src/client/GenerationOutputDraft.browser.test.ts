@@ -106,7 +106,9 @@ it("keeps explicit Home output for its retained request and uses Auto for the ne
     await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
     expect(await output.inputValue()).toBe("poster"); expect(await prompt.inputValue()).toBe(original);
     // The unchanged draft remains a retry of the original request, including
-    // its chosen output and canvas identity.
+    // its chosen output and canvas identity, even with surrounding whitespace.
+    await prompt.fill(`  ${original}  `);
+    expect(await output.inputValue()).toBe("poster");
     await create.click();
     await expect.poll(() => test.generations.length).toBe(2);
     expect(test.generations[1]).toEqual(test.generations[0]); expect(test.creations).toHaveLength(1);
@@ -118,14 +120,32 @@ it("keeps explicit Home output for its retained request and uses Auto for the ne
     expect(test.generations[2]).toMatchObject({ kind: "scene" });
     await page.getByText("Controlled saved draft review failure", { exact: true }).first().waitFor();
     await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    // Whitespace edited while preparation is pending still describes the same
+    // retained request. Its output must be consumed when that request is ready.
+    const pendingBrief = "创建一张等待准备的摩托车海报";
+    await prompt.fill(pendingBrief); await output.selectOption("poster");
+    test.control.holdContext = true; test.control.contextHeld = false;
+    await create.click(); await expect.poll(() => test.control.contextHeld).toBe(true);
+    await prompt.fill(`  ${pendingBrief}  `);
+    test.control.releaseContext!(); await expect.poll(() => test.generations.length).toBe(4);
+    expect(test.generations[3]).toMatchObject({ intent: pendingBrief, kind: "poster" });
+    await page.getByText("Controlled saved draft review failure", { exact: true }).first().waitFor();
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    expect(await prompt.inputValue()).toBe(`  ${pendingBrief}  `); expect(await output.inputValue()).toBe("poster");
+    await prompt.fill("创建一个3D的摩托车模型，使用红色车身");
+    expect(await output.inputValue()).toBe("auto"); await create.click();
+    await expect.poll(() => test.generations.length).toBe(5);
+    expect(test.generations[4]).toMatchObject({ kind: "scene" });
+    await page.getByText("Controlled saved draft review failure", { exact: true }).first().waitFor();
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
     // A previous acknowledgement must not erase a newer choice made while its
     // context/retention work was pending.
     await prompt.fill("创建一张摩托车海报"); await output.selectOption("poster");
-    test.control.holdContext = true;
+    test.control.holdContext = true; test.control.contextHeld = false;
     await create.click(); await expect.poll(() => test.control.contextHeld).toBe(true);
     await prompt.fill("另一份新的三维场景需求"); await output.selectOption("scene");
-    test.control.releaseContext!(); await expect.poll(() => test.generations.length).toBe(4);
-    expect(test.generations[3]).toMatchObject({ intent: "创建一张摩托车海报", kind: "poster" });
+    test.control.releaseContext!(); await expect.poll(() => test.generations.length).toBe(6);
+    expect(test.generations[5]).toMatchObject({ intent: "创建一张摩托车海报", kind: "poster" });
     await page.getByText("Controlled saved draft review failure", { exact: true }).first().waitFor();
     await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
     expect(await prompt.inputValue()).toBe("另一份新的三维场景需求"); expect(await output.inputValue()).toBe("scene");
