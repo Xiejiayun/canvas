@@ -39,7 +39,7 @@ export function CanvasDeleteDialog({ session, onDelete, onClose, onDeleted }: {
     });
   };
 
-  return <dialog ref={dialog} className="canvas-delete-dialog" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} onCancel={event => { event.preventDefault(); if (!pending.current) onClose(); }}>
+  return <dialog ref={dialog} className="canvas-delete-dialog" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} onCancel={event => { event.preventDefault(); if (!pending.current) onClose(); }} onMouseDown={event => { if (event.target === event.currentTarget && !pending.current) onClose(); }}>
     <form onSubmit={submit}>
       <span className="canvas-delete-icon"><Trash2 size={22} aria-hidden="true" /></span>
       <h2 id={`${id}-title`}>删除这个画布？</h2>

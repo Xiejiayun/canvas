@@ -1,46 +1,332 @@
-.model-connection-web-backdrop { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; }
-.model-connection-web-backdrop:not([open]) { display: none; }
-.model-connection-web-backdrop::backdrop { background: transparent; }
-.desktop-settings-dialog.model-connection-dialog { width: min(560px, 100%); max-height: calc(100dvh - 48px); }
-.desktop-settings-dialog.model-connection-dialog > header { padding: 22px 24px 20px; }
-.desktop-settings-dialog.model-connection-dialog > header > div { min-width: 0; }
-.desktop-settings-dialog.model-connection-dialog > header > div > span { flex-shrink: 0; }
-.desktop-settings-dialog.model-connection-dialog header > button { flex-shrink: 0; }
-.desktop-settings-dialog.model-connection-dialog .model-connection-provider { padding: 20px 24px 0; }
-.desktop-settings-dialog.model-connection-dialog form { gap: 16px; }
-.desktop-settings-dialog.model-connection-dialog form.copilot-connection { padding-top: 10px; }
-.desktop-settings-dialog.model-connection-dialog .copilot-connection-description { margin: 0; color: var(--ui-muted, #6e7681); font-size: 12px; line-height: 1.5; }
-.desktop-settings-dialog.model-connection-dialog .model-connection-loading { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ui-muted, #6e7681); font-size: 12px; line-height: 1.5; }
+/* Model connection & GitHub Copilot modal refinement using canonical --ui-* tokens. */
+
+.model-connection-web-backdrop {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  background: var(--ui-scrim, rgb(22 28 24 / 36%));
+  backdrop-filter: blur(4px);
+}
+.model-connection-web-backdrop:not([open]) {
+  display: none;
+}
+.model-connection-web-backdrop::backdrop {
+  background: transparent;
+}
+
+.desktop-settings-dialog.model-connection-dialog {
+  width: min(560px, 100%);
+  max-height: calc(100dvh - 48px);
+  border-color: var(--ui-line, #e3e7e1);
+  border-radius: var(--ui-radius-xl, 20px);
+  box-shadow: var(--ui-shadow-modal, 0 24px 64px rgb(22 28 24 / 22%), 0 4px 16px rgb(22 28 24 / 8%));
+}
+.desktop-settings-dialog.model-connection-dialog > header {
+  padding: 20px 24px 18px;
+  border-bottom-color: var(--ui-line, #e3e7e1);
+}
+.desktop-settings-dialog.model-connection-dialog > header > div {
+  min-width: 0;
+}
+.desktop-settings-dialog.model-connection-dialog > header > div > span {
+  flex-shrink: 0;
+  border-radius: var(--ui-radius, 12px);
+  background: var(--ui-accent, #1f3a2e);
+  color: var(--ui-on-accent, #ffffff);
+  box-shadow: var(--ui-shadow-xs, 0 1px 2px rgb(22 28 24 / 8%));
+}
+.desktop-settings-dialog.model-connection-dialog header > button {
+  flex-shrink: 0;
+  border: 1px solid var(--ui-line, #e3e7e1);
+  border-radius: var(--ui-radius-md, 10px);
+  background: var(--ui-bg, #ffffff);
+  color: var(--ui-muted, #636d66);
+}
+.desktop-settings-dialog.model-connection-dialog header > button:hover {
+  border-color: var(--ui-line-strong, #c7d0c7);
+  background: var(--ui-surface-hover, #eff3ee);
+  color: var(--ui-ink, #161c18);
+}
+.desktop-settings-dialog.model-connection-dialog header > button:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+.desktop-settings-dialog.model-connection-dialog .model-connection-provider {
+  padding: 18px 24px 0;
+}
+.desktop-settings-dialog.model-connection-dialog .model-connection-provider > label {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--ui-line-subtle, #edf0eb);
+}
+.desktop-settings-dialog.model-connection-dialog form {
+  gap: 15px;
+  padding: 18px 24px 22px;
+}
+.desktop-settings-dialog.model-connection-dialog form.copilot-connection {
+  padding-top: 14px;
+}
+
+.desktop-settings-dialog.model-connection-dialog input:not([type="checkbox"]),
+.desktop-settings-dialog.model-connection-dialog select {
+  border-color: var(--ui-input-border, #cfd6ce);
+  border-radius: var(--ui-radius-md, 10px);
+  background: var(--ui-bg, #ffffff);
+  color: var(--ui-ink, #161c18);
+  transition:
+    border-color var(--ui-duration-fast, 130ms) var(--ui-ease, cubic-bezier(.2, .8, .2, 1)),
+    box-shadow var(--ui-duration-fast, 130ms) var(--ui-ease, cubic-bezier(.2, .8, .2, 1));
+}
+.desktop-settings-dialog.model-connection-dialog select {
+  appearance: none;
+  padding-right: 36px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23636d66' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 15px 15px;
+  cursor: pointer;
+}
+.desktop-settings-dialog.model-connection-dialog select:disabled {
+  cursor: not-allowed;
+}
+.desktop-settings-dialog.model-connection-dialog input:not([type="checkbox"]):hover:not(:disabled),
+.desktop-settings-dialog.model-connection-dialog select:hover:not(:disabled),
+.desktop-settings-dialog.model-connection-dialog .desktop-secret-input:hover {
+  border-color: var(--ui-input-hover, #b5c1b7);
+}
+.desktop-settings-dialog.model-connection-dialog input:focus,
+.desktop-settings-dialog.model-connection-dialog select:focus {
+  border-color: var(--ui-focus, #3d6b56);
+  box-shadow: 0 0 0 3px var(--ui-focus-ring, rgb(31 58 46 / 16%));
+}
+.desktop-settings-dialog.model-connection-dialog .desktop-secret-input {
+  border-color: var(--ui-input-border, #cfd6ce);
+  border-radius: var(--ui-radius-md, 10px);
+  background: var(--ui-bg, #ffffff);
+  transition:
+    border-color var(--ui-duration-fast, 130ms) var(--ui-ease, cubic-bezier(.2, .8, .2, 1)),
+    box-shadow var(--ui-duration-fast, 130ms) var(--ui-ease, cubic-bezier(.2, .8, .2, 1));
+}
+.desktop-settings-dialog.model-connection-dialog .desktop-secret-input:focus-within {
+  border-color: var(--ui-focus, #3d6b56);
+  box-shadow: 0 0 0 3px var(--ui-focus-ring, rgb(31 58 46 / 16%));
+}
+
+.desktop-settings-dialog.model-connection-dialog .copilot-connection-description {
+  margin: 0;
+  color: var(--ui-muted, #636d66);
+  font-size: var(--ui-text-sm, 12px);
+  line-height: 1.5;
+}
+.desktop-settings-dialog.model-connection-dialog .model-connection-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--ui-muted, #636d66);
+  font-size: var(--ui-text-sm, 12px);
+  line-height: 1.4;
+}
+
 /* A request indicator must remain visibly active, including under reduced motion. */
-.desktop-settings-dialog.model-connection-dialog .spin { flex-shrink: 0; transform-origin: center; animation: authSpin .8s linear infinite !important; }
-.desktop-settings-dialog.model-connection-dialog button[aria-busy="true"] { opacity: 1; cursor: progress; }
-.desktop-settings-dialog.model-connection-dialog .copilot-account { padding: 14px 16px 6px; border: 1px solid var(--ui-line, #dfe5db); border-radius: 12px; background: var(--ui-panel, #f7faf5); }
-.desktop-settings-dialog.model-connection-dialog .copilot-account .desktop-connected-account { grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; padding: 0 0 12px; border: 0; border-radius: 0; background: transparent; }
-.desktop-settings-dialog.model-connection-dialog .desktop-connected-account > span { width: 40px; height: 40px; background: var(--ui-accent-soft, #e8eee5); color: var(--ui-accent, #344d3b); }
-.desktop-settings-dialog.model-connection-dialog .desktop-connected-account small { color: var(--ui-muted, #6e7681); font-size: 11px; text-transform: none; }
-.desktop-settings-dialog.model-connection-dialog .desktop-connected-account strong { overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
-.desktop-settings-dialog.model-connection-dialog .desktop-connected-account p { overflow: visible; color: var(--ui-muted, #6e7681); font-size: 12px; line-height: 1.5; white-space: normal; }
-.desktop-settings-dialog.model-connection-dialog .copilot-account-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; border-top: 1px solid var(--ui-line, #dfe5db); }
-.desktop-settings-dialog.model-connection-dialog .copilot-account-actions button { display: inline-flex; min-height: 36px; align-items: center; justify-content: center; gap: 6px; padding: 4px 0; border: 0; border-radius: 4px; background: transparent; color: var(--ui-muted, #6e7681); font: inherit; font-size: 12px; cursor: pointer; }
-.desktop-settings-dialog.model-connection-dialog .copilot-account-actions button:hover:not(:disabled) { color: var(--ui-ink, #202722); text-decoration: underline; text-underline-offset: 3px; }
-.desktop-settings-dialog.model-connection-dialog .copilot-account-actions button:disabled { opacity: .48; cursor: not-allowed; }
-.desktop-settings-dialog.model-connection-dialog .copilot-account-actions button[aria-busy="true"] { opacity: 1; cursor: progress; }
-.desktop-settings-dialog.model-connection-dialog .copilot-account-actions .copilot-disconnect { margin-left: auto; }
-.desktop-settings-dialog.model-connection-dialog .desktop-security-note { align-items: flex-start; padding: 0; border-radius: 0; background: transparent; color: var(--ui-muted, #6e7681); font-size: 11px; line-height: 1.55; }
-.desktop-settings-dialog.model-connection-dialog .desktop-security-note > svg { flex-shrink: 0; margin-top: 1px; }
-.desktop-settings-dialog.model-connection-dialog .model-connection-help { color: var(--ui-muted, #6e7681); font-size: 12px; line-height: 1.55; }
-.desktop-settings-dialog.model-connection-dialog .model-connection-help summary { width: fit-content; cursor: pointer; }
-.desktop-settings-dialog.model-connection-dialog .model-connection-help summary:focus-visible { outline: 2px solid #7c9675; outline-offset: 3px; }
-.desktop-settings-dialog.model-connection-dialog .model-connection-help p { margin: 8px 0 0; overflow-wrap: anywhere; }
-.desktop-settings-dialog.model-connection-dialog footer { gap: 10px; padding-top: 16px; border-top: 1px solid var(--ui-line, #dfe5db); }
-.desktop-settings-dialog.model-connection-dialog footer button { min-height: 42px; }
+.desktop-settings-dialog.model-connection-dialog .spin {
+  flex-shrink: 0;
+  transform-origin: center;
+  animation: authSpin .8s linear infinite !important;
+}
+.desktop-settings-dialog.model-connection-dialog button[aria-busy="true"] {
+  opacity: 1;
+  cursor: progress;
+}
+
+.desktop-settings-dialog.model-connection-dialog .copilot-account {
+  padding: 14px 16px 6px;
+  border: 1px solid var(--ui-accent-line, #c5d7cb);
+  border-radius: var(--ui-radius, 12px);
+  background: var(--ui-surface-subtle, #f9faf8);
+}
+.desktop-settings-dialog.model-connection-dialog .copilot-account .desktop-connected-account {
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  gap: 12px;
+  padding: 0 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.desktop-settings-dialog.model-connection-dialog .desktop-connected-account > span {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--ui-accent-line, #c5d7cb);
+  background: var(--ui-accent-soft, #eaf1ec);
+  color: var(--ui-accent, #1f3a2e);
+}
+.desktop-settings-dialog.model-connection-dialog .desktop-connected-account small {
+  color: var(--ui-muted, #636d66);
+  font-size: var(--ui-text-xs, 11px);
+  text-transform: none;
+}
+.desktop-settings-dialog.model-connection-dialog .desktop-connected-account strong {
+  overflow-wrap: anywhere;
+  color: var(--ui-ink, #161c18);
+  font-size: var(--ui-text-md, 14px);
+  font-weight: 600;
+}
+.desktop-settings-dialog.model-connection-dialog .desktop-connected-account p {
+  overflow: visible;
+  color: var(--ui-muted, #636d66);
+  font-size: var(--ui-text-sm, 12px);
+  line-height: 1.5;
+  white-space: normal;
+}
+.desktop-settings-dialog.model-connection-dialog .desktop-connected-account > svg {
+  color: var(--ui-success-fg, #16653e);
+}
+.desktop-settings-dialog.model-connection-dialog .copilot-account-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  border-top: 1px solid var(--ui-line, #e3e7e1);
+}
+.desktop-settings-dialog.model-connection-dialog .copilot-account-actions button {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: var(--ui-radius-xs, 6px);
+  background: transparent;
+  color: var(--ui-ink-secondary, #434d46);
+  font: inherit;
+  font-size: var(--ui-text-sm, 12px);
+  font-weight: 540;
+  cursor: pointer;
+}
+.desktop-settings-dialog.model-connection-dialog .copilot-account-actions button:hover:not(:disabled) {
+  color: var(--ui-accent, #1f3a2e);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.desktop-settings-dialog.model-connection-dialog .copilot-account-actions button:disabled {
+  opacity: .48;
+  cursor: not-allowed;
+}
+.desktop-settings-dialog.model-connection-dialog .copilot-account-actions button[aria-busy="true"] {
+  opacity: 1;
+  cursor: progress;
+}
+.desktop-settings-dialog.model-connection-dialog .copilot-account-actions .copilot-disconnect {
+  margin-left: auto;
+}
+.desktop-settings-dialog.model-connection-dialog .copilot-account-actions .copilot-disconnect:hover:not(:disabled) {
+  color: var(--ui-danger-fg, #b42318);
+}
+
+.desktop-settings-dialog.model-connection-dialog .desktop-security-note {
+  align-items: flex-start;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ui-muted, #636d66);
+  font-size: var(--ui-text-xs, 11px);
+  line-height: 1.55;
+}
+.desktop-settings-dialog.model-connection-dialog .desktop-security-note > svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--ui-accent, #1f3a2e);
+}
+.desktop-settings-dialog.model-connection-dialog .desktop-settings-error {
+  border: 1px solid var(--ui-danger-border, #f5c2c2);
+  background: var(--ui-danger-bg, #fef2f2);
+  color: var(--ui-danger-fg, #b42318);
+}
+.desktop-settings-dialog.model-connection-dialog .desktop-settings-success {
+  border: 1px solid var(--ui-success-border, #b7e3cb);
+  background: var(--ui-success-bg, #edf8f2);
+  color: var(--ui-success-fg, #16653e);
+}
+
+.desktop-settings-dialog.model-connection-dialog .model-connection-help {
+  padding: 10px 12px;
+  border: 1px solid var(--ui-line, #e3e7e1);
+  border-radius: var(--ui-radius-md, 10px);
+  background: var(--ui-surface-subtle, #f9faf8);
+  color: var(--ui-ink-secondary, #434d46);
+  font-size: var(--ui-text-sm, 12px);
+  line-height: 1.55;
+}
+.desktop-settings-dialog.model-connection-dialog .model-connection-help summary {
+  width: fit-content;
+  color: var(--ui-ink, #161c18);
+  font-weight: 560;
+  cursor: pointer;
+}
+.desktop-settings-dialog.model-connection-dialog .model-connection-help summary:focus-visible {
+  outline: 2px solid var(--ui-focus, #3d6b56);
+  outline-offset: 2px;
+}
+.desktop-settings-dialog.model-connection-dialog .model-connection-help p {
+  margin: 8px 0 0;
+  color: var(--ui-muted, #636d66);
+  overflow-wrap: anywhere;
+}
+
+.desktop-settings-dialog.model-connection-dialog footer {
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ui-line, #e3e7e1);
+}
+.desktop-settings-dialog.model-connection-dialog footer button {
+  min-height: 40px;
+  border-radius: var(--ui-radius-md, 10px);
+  font-size: var(--ui-text-base, 13px);
+  font-weight: 580;
+}
+.desktop-settings-dialog.model-connection-dialog footer button:not(.secondary):disabled:not([aria-busy="true"]) {
+  border-color: var(--ui-line, #e3e7e1);
+  background: var(--ui-panel, #f5f6f4);
+  color: var(--ui-muted, #636d66);
+  opacity: 1;
+}
+.desktop-settings-dialog.model-connection-dialog footer button.secondary {
+  border-color: var(--ui-line-strong, #c7d0c7);
+  background: var(--ui-bg, #ffffff);
+  color: var(--ui-ink, #161c18);
+}
+.desktop-settings-dialog.model-connection-dialog footer button.secondary:hover:not(:disabled) {
+  background: var(--ui-surface-hover, #eff3ee);
+}
 
 @media (max-width: 600px) {
-  .desktop-settings-dialog.model-connection-dialog { max-height: calc(100dvh - 48px); border-radius: 16px; }
-  .desktop-settings-dialog.model-connection-dialog > header { gap: 12px; padding: 18px; }
-  .desktop-settings-dialog.model-connection-dialog .model-connection-provider { padding: 18px 18px 0; }
-  .desktop-settings-dialog.model-connection-dialog form { padding: 18px; }
-  .desktop-settings-dialog.model-connection-dialog .copilot-account { padding-inline: 12px; }
-  .desktop-settings-dialog.model-connection-dialog .copilot-account-actions { gap: 0 16px; }
-  .desktop-settings-dialog.model-connection-dialog footer button { flex: 1 1 auto; padding-inline: 12px; }
+  .desktop-settings-dialog.model-connection-dialog {
+    max-height: calc(100dvh - 48px);
+    border-radius: var(--ui-radius-lg, 16px);
+  }
+  .desktop-settings-dialog.model-connection-dialog > header {
+    gap: 12px;
+    padding: 16px 18px;
+  }
+  .desktop-settings-dialog.model-connection-dialog .model-connection-provider {
+    padding: 16px 18px 0;
+  }
+  .desktop-settings-dialog.model-connection-dialog form {
+    padding: 16px 18px 18px;
+  }
+  .desktop-settings-dialog.model-connection-dialog .copilot-account {
+    padding-inline: 12px;
+  }
+  .desktop-settings-dialog.model-connection-dialog .copilot-account-actions {
+    gap: 0 16px;
+  }
+  .desktop-settings-dialog.model-connection-dialog footer button {
+    flex: 1 1 auto;
+    padding-inline: 12px;
+  }
 }

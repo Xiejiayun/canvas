@@ -63,7 +63,7 @@ export function SavedUserReviewPanel(props: Props) {
       {props.dirty ? <p>请先保存当前修改，再验收这一版本。</p> : props.readOnly ? <p>需要项目编辑权限才能记录验收。</p> : null}
       <label>验收备注<textarea aria-label="验收备注" value={note} maxLength={2000} disabled={props.disabled || props.readOnly || pending} placeholder="选择“需要修改”时，请说明修改内容" onChange={event => setNote(event.target.value)} /></label>
       <div className="native-user-review__actions">
-        <button type="button" disabled={disabled} onClick={() => void submit("ready")}>{pending ? "正在记录…" : "标记可用"}</button>
+        <button type="button" className="native-user-review__approve" disabled={disabled} onClick={() => void submit("ready")}>{pending ? "正在记录…" : "标记可用"}</button>
         <button type="button" disabled={disabled || !note.trim()} onClick={() => void submit("needs_changes")}>需要修改</button>
         {latest && latest.decision !== "withdrawn" && <button type="button" disabled={disabled} onClick={() => void submit("withdrawn")}>撤回我的验收</button>}
         <button type="button" disabled={loading || pending || props.disabled} onClick={() => { setError(""); setReload(value => value + 1); }}>重新读取验收</button>

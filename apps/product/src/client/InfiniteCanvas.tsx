@@ -447,11 +447,11 @@ const PresenceCursorNode = memo(function PresenceCursorNode({ data }: NodeProps<
 
 // eslint-disable-next-line react-refresh/only-export-components -- shared with the focused minimap regression test
 export function canvasMiniMapNodeColor(node: Pick<Node, "type" | "data">): string {
-  if (node.type === "frame") return "#dbeafe";
-  if (node.type === "comment") return (node.data as CommentNodeData).thread.status === "open" ? "#4f46e5" : "#94a3b8";
+  if (node.type === "frame") return "#dde6df";
+  if (node.type === "comment") return (node.data as CommentNodeData).thread.status === "open" ? "#1f3a2e" : "#848e87";
   if (node.type === "presence") return (node.data as PresenceCursorNodeData).color;
   const prototype = (node.data as PrototypeNodeData).prototype;
-  return prototype.kind === "diagram" ? "#93c5fd" : prototype.kind === "mobile" ? "#c4b5fd" : "#86efac";
+  return prototype.kind === "diagram" ? "#7fa696" : prototype.kind === "mobile" ? "#5f8c78" : "#8db099";
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- visible collaboration chrome has a focused regression test
@@ -857,8 +857,8 @@ export const InfiniteCanvas = memo(function InfiniteCanvas({ onOpenNative, onDro
     onNodeClick={onNodeClick}
     onNodeDragStop={onNodeDragStop}
     onMove={onMove} onMoveEnd={onMoveEnd}
-  ><CanvasInitializationState initialViewportReady={initialViewportReady} virtualizationEnabled={!editorActive} /><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#bfd0ec" />
-    {showMiniMap ? <MiniMap pannable zoomable position="bottom-right" nodeStrokeWidth={3} nodeColor={canvasMiniMapNodeColor} maskColor="rgb(241 245 249 / 72%)" /> : null}
+  ><CanvasInitializationState initialViewportReady={initialViewportReady} virtualizationEnabled={!editorActive} /><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#cfd6ce" />
+    {showMiniMap ? <MiniMap pannable zoomable position="bottom-right" nodeStrokeWidth={3} nodeColor={canvasMiniMapNodeColor} maskColor="rgb(245 246 244 / 76%)" /> : null}
     <Controls showInteractive={false} position="bottom-right" />
   </ReactFlow>{shouldShowPresenceTray(presenceStatus, collaborators.length, agentJobs.length) ? <aside className="canvas-presence-tray" aria-label="Live collaboration">
     {presenceStatus === "disabled" ? null : <div className={`presence-connection ${presenceStatus}`}><i /><span>{presenceStatus === "live" ? `${presence.length} online` : presenceStatus === "retrying" ? "Reconnecting" : "Connecting"}</span></div>}

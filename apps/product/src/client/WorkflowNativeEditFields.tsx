@@ -24,7 +24,7 @@ export function WorkflowNativeEditFields({ block, targets, disabled, onChange }:
     </select></label>
     <small>Each run uses the selected saved version. Save editor changes before selecting it. Historical versions must be forked first.</small>
     {config.revisionId === "" ? null : <p className="workflow-native-version">Fixed version: <code>{config.revisionId}</code></p>}
-    {current !== undefined && current.revisionId !== config.revisionId ? <div role="status"><p>This placement has a newer saved version. The configured base is unchanged.</p><button type="button" disabled={disabled || !current.editable} onClick={() => choose(current)}>Use current saved version</button></div> : null}
+    {current !== undefined && current.revisionId !== config.revisionId ? <div className="workflow-native-status" role="status"><p>This placement has a newer saved version. The configured base is unchanged.</p><button type="button" disabled={disabled || !current.editable} onClick={() => choose(current)}>Use current saved version</button></div> : null}
     {config.revisionId !== "" && current === undefined ? <p role="status">Open the target canvas to inspect this saved selection. The server checks its availability before editing.</p> : null}
     <label>Edit instructions<textarea aria-label="Native edit instructions" disabled={disabled} rows={5} maxLength={20_000} value={config.intent} placeholder="Describe the changes to this Poster or Scene" onChange={event => onChange({ ...block, config: { ...config, intent: event.target.value } })} /></label>
     <label>Edit scope<select aria-label="Native edit scope" disabled={disabled || selected === undefined || !selected.editable} value={config.scope} onChange={event => {

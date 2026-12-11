@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, CheckCircle2, Clock3, LoaderCircle, LockKeyhole, LogOut, RefreshCw, XCircle } from "lucide-react";
+import { ArrowRight, CheckCircle2, Clock3, Eye, LoaderCircle, LockKeyhole, LogOut, MessageSquare, PencilLine, RefreshCw, XCircle } from "lucide-react";
 
 import type { AuthUser } from "./auth-client";
 import { CanvasBrandIcon } from "./CanvasBrandIcon";
@@ -28,10 +28,11 @@ const ROLE_OPTIONS: Array<{
   role: RequestedWorkspaceRole;
   title: string;
   description: string;
+  icon: typeof PencilLine;
 }> = [
-  { role: "editor", title: "Editor", description: "Create, edit, run Agents, and manage Canvas content." },
-  { role: "commenter", title: "Commenter", description: "Review the workspace and participate in discussions." },
-  { role: "viewer", title: "Viewer", description: "Inspect the workspace without changing its content." },
+  { role: "editor", title: "Editor", description: "Create, edit, run Agents, and manage Canvas content.", icon: PencilLine },
+  { role: "commenter", title: "Commenter", description: "Review the workspace and participate in discussions.", icon: MessageSquare },
+  { role: "viewer", title: "Viewer", description: "Inspect the workspace without changing its content.", icon: Eye },
 ];
 const ACCESS_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -69,10 +70,13 @@ export function AccessRequestScreen({
       </div>}
       <fieldset className="access-role-picker" disabled={busy || pending !== undefined}>
         <legend>Requested role</legend>
-        {ROLE_OPTIONS.map((option) => <button type="button" key={option.role} className={selectedRole === option.role ? "selected" : ""} aria-pressed={selectedRole === option.role} onClick={() => onRoleChange(option.role)}><span>{option.title.slice(0, 1)}</span><div><strong>{option.title}</strong><small>{option.description}</small></div>{selectedRole === option.role ? <CheckCircle2 size={17} /> : null}</button>)}
+        {ROLE_OPTIONS.map((option) => {
+          const RoleIcon = option.icon;
+          return <button type="button" key={option.role} className={selectedRole === option.role ? "selected" : ""} aria-pressed={selectedRole === option.role} onClick={() => onRoleChange(option.role)}><span><RoleIcon size={15} aria-hidden="true" /></span><div><strong>{option.title}</strong><small>{option.description}</small></div>{selectedRole === option.role ? <CheckCircle2 size={17} aria-hidden="true" /> : null}</button>;
+        })}
       </fieldset>
       {message === undefined ? null : <p className="access-message" role="alert">{message}</p>}
-      <footer><button type="button" className="access-refresh" disabled={busy} onClick={onRefresh}>{busy ? <LoaderCircle size={15} /> : <RefreshCw size={15} />}Check access</button><button type="button" className="access-submit" disabled={busy || pending !== undefined} onClick={onRequest}>{busy ? <LoaderCircle size={15} /> : <ArrowRight size={15} />}{pending === undefined ? "Send request" : "Request pending"}</button></footer>
+      <footer><button type="button" className="access-refresh" disabled={busy} onClick={onRefresh}>{busy ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}Check access</button><button type="button" className="access-submit" disabled={busy || pending !== undefined} onClick={onRequest}>{busy ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <ArrowRight size={15} aria-hidden="true" />}{pending === undefined ? "Send request" : "Request pending"}</button></footer>
       <small className="access-project-id">Workspace · {access.projectId}</small>
     </section>
   </main>;
@@ -277,11 +281,11 @@ function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAcce
     ).finally(() => setBusy(false));
   };
 
-  if (state.status === "loading") return <main className="access-shell"><div className="access-loading"><LoaderCircle size={23} /><strong>Checking workspace access…</strong></div></main>;
-  if (state.status === "error") return <main className="access-shell"><section className="access-card access-failure"><div className="access-intro"><span><XCircle size={22} /></span><small>Access check unavailable</small><h1>Canvas could not verify membership</h1><p>{state.message}</p></div><footer><button type="button" className="access-refresh" disabled={busy} onClick={checkAccess}>{busy ? <LoaderCircle size={15} /> : <RefreshCw size={15} />}Try again</button><button type="button" onClick={() => void onSignOut()}><LogOut size={15} />Sign out</button></footer></section></main>;
+  if (state.status === "loading") return <main className="access-shell"><div className="access-loading"><LoaderCircle size={23} className="spin" aria-hidden="true" /><strong>Checking workspace access…</strong></div></main>;
+  if (state.status === "error") return <main className="access-shell"><section className="access-card access-failure"><div className="access-intro"><span><XCircle size={22} aria-hidden="true" /></span><small>Access check unavailable</small><h1>Canvas could not verify membership</h1><p>{state.message}</p></div><footer><button type="button" className="access-refresh" disabled={busy} onClick={checkAccess}>{busy ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}Try again</button><button type="button" onClick={() => void onSignOut()}><LogOut size={15} aria-hidden="true" />Sign out</button></footer></section></main>;
   if (state.access.membership !== undefined) {
     if (state.access.membership.actor.actorId !== user.actorId) {
-      return <main className="access-shell"><section className="access-card"><p role="alert">Your Canvas account changed. Reload to open its workspace.</p><button type="button" onClick={() => window.location.reload()}>Reload Canvas</button></section></main>;
+      return <main className="access-shell"><section className="access-card access-failure"><div className="access-intro"><span><LockKeyhole size={22} aria-hidden="true" /></span><small>Session updated</small><h1>Account changed</h1><p role="alert">Your Canvas account changed. Reload to open its workspace.</p></div><footer><button type="button" className="access-submit" onClick={() => window.location.reload()}><RefreshCw size={15} aria-hidden="true" />Reload Canvas</button></footer></section></main>;
     }
     return children(state.access.membership);
   }
