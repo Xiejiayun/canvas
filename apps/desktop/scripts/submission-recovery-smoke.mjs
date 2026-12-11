@@ -176,9 +176,17 @@ try {
   await page.getByRole("button", { name: "刷新本机记录", exact: true }).click();
   await recordCard("Resume with a question").getByRole("button", { name: "继续原提交", exact: true }).click();
   await page.getByRole("button", { name: "Ask Canvas", exact: true }).click();
+  // Ask Canvas focuses its composer on requestAnimationFrame. Wait for that
+  // focus before filling a different input so the queued focus cannot steal it.
+  await page.waitForFunction(() => window.document.activeElement === window.document.querySelector('textarea[name="canvas-prompt"]'));
+  const recoveredPrompt = page.locator('textarea[name="canvas-prompt"]');
+  const composerBeforeAnswer = await recoveredPrompt.inputValue();
   const question = page.getByRole("region", { name: "Question from Canvas", exact: true });
   await question.waitFor();
-  await question.getByRole("textbox", { name: "Your answer", exact: true }).fill("Product managers");
+  const answer = question.getByRole("textbox", { name: "Your answer", exact: true });
+  await answer.fill("Product managers");
+  assert.equal(await answer.inputValue(), "Product managers");
+  assert.equal(await recoveredPrompt.inputValue(), composerBeforeAnswer);
   assert.deepEqual(await application.evaluate(() => globalThis.recoveryQuestionFixture.responses), []);
   await page.screenshot({ path: join(output, "05-recovery-question.png") });
   await question.getByRole("button", { name: "Send answer", exact: true }).click();
