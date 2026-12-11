@@ -44,7 +44,6 @@
   color: var(--ui-ink);
   background: var(--ui-bg);
   font-synthesis: none;
-  text-rendering: optimizeLegibility;
 }
 
 * { box-sizing: border-box; }
@@ -59,7 +58,8 @@ button:focus-visible, summary:focus-visible, a:focus-visible, input:focus-visibl
   outline: 2px solid var(--ui-focus);
   outline-offset: 2px;
 }
-button, .session-card, .prompt-examples button { transition: border-color .16s ease, background-color .16s ease, color .16s ease, box-shadow .16s ease, transform .16s ease; }
+button { transition: border-color .16s ease, background-color .16s ease, color .16s ease; }
+.session-card, .prompt-examples button { transition: border-color .16s ease, background-color .16s ease, color .16s ease, box-shadow .16s ease, transform .16s ease; }
 ::selection { background: rgb(38 58 45 / 16%); color: var(--ui-ink); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .session-loading { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; gap: 12px; background: var(--ui-panel); color: var(--ui-muted); font-size: 13px; font-weight: 600; letter-spacing: .02em; }

@@ -75,6 +75,29 @@ function mergeEvents(current: LifecycleEvent[], incoming: LifecycleEvent[]): Lif
   );
 }
 
+function deepEqualJson(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== typeof right || left === null || right === null || typeof left !== "object") return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+      if (!deepEqualJson(left[i], right[i])) return false;
+    }
+    return true;
+  }
+  const leftObj = left as Record<string, unknown>;
+  const rightObj = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftObj);
+  const rightKeys = Object.keys(rightObj);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (let i = 0; i < leftKeys.length; i += 1) {
+    const key = leftKeys[i]!;
+    if (!Object.prototype.hasOwnProperty.call(rightObj, key)) return false;
+    if (!deepEqualJson(leftObj[key], rightObj[key])) return false;
+  }
+  return true;
+}
+
 export function operatorReducer(state: OperatorState, action: OperatorAction): OperatorState {
   switch (action.type) {
     case "context": {
@@ -109,6 +132,13 @@ export function operatorReducer(state: OperatorState, action: OperatorAction): O
       return { ...state, busy: action.action, rejection: undefined };
     case "taskLoaded": {
       const changedTask = action.taskAttempt.task.task.id !== state.taskId;
+      if (!changedTask
+        && state.busy === undefined
+        && state.rejection === undefined
+        && state.selected !== undefined
+        && deepEqualJson(state.selected, action.taskAttempt)) {
+        return state;
+      }
       return {
         ...state,
         taskId: action.taskAttempt.task.task.id,
@@ -125,16 +155,25 @@ export function operatorReducer(state: OperatorState, action: OperatorAction): O
         rejection: undefined,
       };
     }
-    case "eventsLoaded":
+    case "eventsLoaded": {
+      const nextAfterSequence = action.append && action.nextAfterSequence === null
+        ? state.afterSequence
+        : action.nextAfterSequence;
+      if (action.append
+        && action.events.length === 0
+        && nextAfterSequence === state.afterSequence
+        && state.busy === undefined
+        && state.rejection === undefined) {
+        return state;
+      }
       return {
         ...state,
         events: action.append ? mergeEvents(state.events, action.events) : structuredClone(action.events),
-        afterSequence: action.append && action.nextAfterSequence === null
-          ? state.afterSequence
-          : action.nextAfterSequence,
+        afterSequence: nextAfterSequence,
         busy: undefined,
         rejection: undefined,
       };
+    }
     case "candidateSetsLoaded":
       return {
         ...state,
@@ -149,6 +188,9 @@ export function operatorReducer(state: OperatorState, action: OperatorAction): O
         rejection: undefined,
       };
     case "orchestrationRunsLoaded":
+      if (state.rejection === undefined && deepEqualJson(state.orchestrationRuns, action.runs)) {
+        return state;
+      }
       return {
         ...state,
         orchestrationRuns: structuredClone(action.runs),

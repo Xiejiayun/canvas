@@ -338,8 +338,9 @@ function placeWithoutOverlaps(prototypes: Prototype[]): Prototype[] {
 
 function placeWorkspacePrototypes(prototypes: Prototype[]): Prototype[] {
   const rootPrototypes = prototypes.filter((prototype) => prototype.frameId === undefined && prototype.boardElementId === undefined);
+  if (rootPrototypes.length === 0) return prototypes;
   const root = new Map(placeWithoutOverlaps(rootPrototypes).map((prototype) => [prototype.id, prototype]));
-  return prototypes.map((prototype) => root.get(prototype.id) ?? structuredClone(prototype));
+  return prototypes.map((prototype) => root.get(prototype.id) ?? prototype);
 }
 
 export function createInitialWorkspaceState(input?: WorkspaceSnapshotInput): WorkspaceState {
@@ -722,12 +723,57 @@ function completedGeneration(prototype: Prototype | undefined, pending: Prototyp
   };
 }
 
-function localEditContent(prototype: Prototype): string {
-  return JSON.stringify(Object.fromEntries(Object.entries(prototype).filter(([key]) => !["x", "y", "locked", "frameId", "bookmarked", "activePageId"].includes(key))));
+const LOCAL_EDIT_IGNORED_KEYS = new Set(["x", "y", "locked", "frameId", "bookmarked", "activePageId"]);
+const WORKSPACE_CONTENT_IGNORED_KEYS = new Set(["activePageId"]);
+
+function structuralEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== typeof right || left === null || right === null || typeof left !== "object") return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+      if (!structuralEqual(left[i], right[i])) return false;
+    }
+    return true;
+  }
+  const leftObj = left as Record<string, unknown>;
+  const rightObj = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftObj);
+  const rightKeys = Object.keys(rightObj);
+  let leftDefined = 0;
+  for (let i = 0; i < leftKeys.length; i += 1) {
+    const key = leftKeys[i]!;
+    if (leftObj[key] === undefined) continue;
+    leftDefined += 1;
+    if (!structuralEqual(leftObj[key], rightObj[key])) return false;
+  }
+  let rightDefined = 0;
+  for (let i = 0; i < rightKeys.length; i += 1) {
+    if (rightObj[rightKeys[i]!] !== undefined) rightDefined += 1;
+  }
+  return leftDefined === rightDefined;
 }
 
-function workspacePrototypeContent(prototype: Prototype | undefined): string {
-  return JSON.stringify(Object.fromEntries(Object.entries(prototype ?? {}).filter(([key]) => key !== "activePageId")));
+function prototypesEqualIgnoring(left: Prototype | undefined, right: Prototype | undefined, ignored: ReadonlySet<string>): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  const leftObj = left as unknown as Record<string, unknown>;
+  const rightObj = right as unknown as Record<string, unknown>;
+  const leftKeys = Object.keys(leftObj);
+  const rightKeys = Object.keys(rightObj);
+  let leftCount = 0;
+  for (let i = 0; i < leftKeys.length; i += 1) {
+    const key = leftKeys[i]!;
+    if (ignored.has(key) || leftObj[key] === undefined) continue;
+    leftCount += 1;
+    if (!structuralEqual(leftObj[key], rightObj[key])) return false;
+  }
+  let rightCount = 0;
+  for (let i = 0; i < rightKeys.length; i += 1) {
+    const key = rightKeys[i]!;
+    if (!ignored.has(key) && rightObj[key] !== undefined) rightCount += 1;
+  }
+  return leftCount === rightCount;
 }
 
 function reconcileWorkspace(state: WorkspaceState, snapshot: WorkspaceSnapshot, basePrototypes?: Prototype[]): WorkspaceState {
@@ -746,7 +792,7 @@ function reconcileWorkspace(state: WorkspaceState, snapshot: WorkspaceSnapshot, 
       || prototype.artifactRevisionId.startsWith("development:")
       || (basePrototypes !== undefined && (
         !bases.has(prototype.id)
-        || workspacePrototypeContent(prototype) !== workspacePrototypeContent(bases.get(prototype.id))
+        || !prototypesEqualIgnoring(prototype, bases.get(prototype.id), WORKSPACE_CONTENT_IGNORED_KEYS)
         || state.pendingSavePrototypeIds.includes(prototype.id)
         || state.saveInFlight?.prototypeId === prototype.id
         || state.saveErrorPrototypeIds.includes(prototype.id)
@@ -798,7 +844,8 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "newSession": return createInitialWorkspaceState();
     case "sessionLoaded": {
       if (state.stage !== "entry") return state;
-      const prototypes = placeWorkspacePrototypes(normalizeWorkspaceSnapshot(action.snapshot).prototypes);
+      const snapshot = action.snapshot as WorkspaceSnapshot;
+      const prototypes = placeWorkspacePrototypes(snapshot.prototypes);
       const selected = prototypes.reduce<Prototype | undefined>((best, prototype) => best === undefined || countSelectableObjects([prototype]) > countSelectableObjects([best]) ? prototype : best, undefined);
       return withComputedSyncStatus({
         ...state,
@@ -942,7 +989,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         const revised = authoritative.get(current.boardElementId);
         if (
           revised?.id !== current.id
-          || localEditContent(current) !== localEditContent(base)
+          || !prototypesEqualIgnoring(current, base, LOCAL_EDIT_IGNORED_KEYS)
           || state.pendingSavePrototypeIds.includes(current.id)
           || state.saveInFlight?.prototypeId === current.id
         ) {
@@ -1141,7 +1188,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       if (pending === undefined || !state.busyGenerationIds.includes(action.placeholderId)) return state;
       const removePending = (prototypes: Prototype[]) => prototypes.filter((prototype) => prototype.id !== action.placeholderId);
       const baseState = { ...state, prototypes: removePending(state.prototypes), past: state.past.map((snapshot) => ({ ...snapshot, prototypes: removePending(snapshot.prototypes) })), future: state.future.map((snapshot) => ({ ...snapshot, prototypes: removePending(snapshot.prototypes) })), busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId) };
-      if (current === undefined || action.prototype.id !== current.id || localEditContent(current) !== localEditContent(action.basePrototype)) {
+      if (current === undefined || action.prototype.id !== current.id || !prototypesEqualIgnoring(current, action.basePrototype, LOCAL_EDIT_IGNORED_KEYS)) {
         return withComputedSyncStatus({ ...baseState, selection: current === undefined ? { nodeIds: [] } : { prototypeId: current.id, nodeIds: [] }, conversations: [...state.conversations, action.prompt, { ...action.response, text: "This artifact changed while the edit was running. Submit the edit again using its latest content." }] });
       }
       const completed = completedGeneration({ ...action.prototype, x: current.x, y: current.y, locked: current.locked, frameId: current.frameId, bookmarked: current.bookmarked, ...((current.kind === "mobile" || current.kind === "web") && (action.prototype.kind === "mobile" || action.prototype.kind === "web") && action.prototype.pages.some((page) => page.id === current.activePageId) ? { activePageId: current.activePageId } : {}) }, pending)!;

@@ -27,17 +27,86 @@ export function consumeCompletedPrototypeFit(
   return true;
 }
 
+function shallowDataEqual(left: Record<string, unknown>, right: Record<string, unknown>): boolean {
+  if (left === right) return true;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (let i = 0; i < leftKeys.length; i += 1) {
+    const key = leftKeys[i]!;
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+    const a = left[key];
+    const b = right[key];
+    if (Object.is(a, b)) continue;
+    if (Array.isArray(a) && Array.isArray(b) && a.length === b.length) {
+      let arraysEqual = true;
+      for (let j = 0; j < a.length; j += 1) {
+        const ai = a[j];
+        const bi = b[j];
+        if (Object.is(ai, bi)) continue;
+        if (typeof ai === "object" && ai !== null && typeof bi === "object" && bi !== null && !Array.isArray(ai) && !Array.isArray(bi)) {
+          const ak = Object.keys(ai as Record<string, unknown>);
+          const bk = Object.keys(bi as Record<string, unknown>);
+          if (ak.length === bk.length && ak.every((k) => Object.prototype.hasOwnProperty.call(bi, k) && Object.is((ai as Record<string, unknown>)[k], (bi as Record<string, unknown>)[k]))) continue;
+        }
+        arraysEqual = false;
+        break;
+      }
+      if (arraysEqual) continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function nodePropsUnchanged<NodeType extends Node>(existing: NodeType, candidate: NodeType): boolean {
+  return existing.id === candidate.id
+    && existing.type === candidate.type
+    && existing.position.x === candidate.position.x
+    && existing.position.y === candidate.position.y
+    && existing.selected === candidate.selected
+    && existing.draggable === candidate.draggable
+    && existing.selectable === candidate.selectable
+    && existing.focusable === candidate.focusable
+    && existing.dragHandle === candidate.dragHandle
+    && existing.width === candidate.width
+    && existing.height === candidate.height
+    && existing.parentId === candidate.parentId
+    && existing.extent === candidate.extent
+    && existing.zIndex === candidate.zIndex
+    && existing.hidden === candidate.hidden
+    && shallowDataEqual(existing.data, candidate.data);
+}
+
 export function preserveNodeMeasurements<NodeType extends Node>(current: NodeType[], mapped: NodeType[]): NodeType[] {
-  const previous = new Map(current.map((node) => [node.id, node]));
-  return mapped.map((node) => {
+  const previous = new Map<string, NodeType>();
+  for (let i = 0; i < current.length; i += 1) {
+    const node = current[i]!;
+    previous.set(node.id, node);
+  }
+  let sameAsCurrent = current.length === mapped.length;
+  const next = mapped.map((node, index) => {
     const existing = previous.get(node.id);
     const measured = existing?.measured;
+    const validMeasured = typeof measured?.width === "number" && Number.isFinite(measured.width) && measured.width > 0
+      && typeof measured.height === "number" && Number.isFinite(measured.height) && measured.height > 0;
     if (node.measured !== undefined || existing === undefined || existing.type !== node.type
-      || existing.width !== node.width || existing.height !== node.height
-      || typeof measured?.width !== "number" || !Number.isFinite(measured.width) || measured.width <= 0
-      || typeof measured.height !== "number" || !Number.isFinite(measured.height) || measured.height <= 0) return node;
+      || existing.width !== node.width || existing.height !== node.height || !validMeasured) {
+      if (existing !== undefined && existing.measured === node.measured && existing.dragging === node.dragging && nodePropsUnchanged(existing, node)) {
+        if (sameAsCurrent && current[index] !== existing) sameAsCurrent = false;
+        return existing;
+      }
+      if (sameAsCurrent && current[index] !== node) sameAsCurrent = false;
+      return node;
+    }
+    if (existing.dragging === node.dragging && nodePropsUnchanged(existing, node)) {
+      if (sameAsCurrent && current[index] !== existing) sameAsCurrent = false;
+      return existing;
+    }
+    sameAsCurrent = false;
     return { ...node, measured };
   });
+  return sameAsCurrent ? current : next;
 }
 
 export function canvasNodesInitialized(nodes: Iterable<{ hidden?: boolean; measured?: Node["measured"]; internals: { handleBounds?: unknown } }>): boolean {

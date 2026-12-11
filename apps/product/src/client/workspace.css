@@ -1,7 +1,4 @@
-@import "tailwindcss/utilities";
-@source "../../node_modules/konsta/react";
-
-/* Workspace shell — Tailwind theme/preflight come from styles.css; konsta utilities load only with WorkspaceShell. */
+/* Workspace shell — Tailwind theme/preflight come from styles.css; konsta utilities load lazily with LegacyMobileKonsta. */
 .session-shell { display: grid; width: 100%; height: 100%; grid-template-columns: minmax(0, 1fr); background: var(--ui-panel, #f6f6f5); }
 .session-loading { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; gap: 12px; background: var(--ui-panel, #f6f6f5); color: var(--ui-muted, #68716b); font-size: 13px; font-weight: 600; letter-spacing: .02em; }
 .session-loading::before { width: 22px; height: 22px; border: 2px solid var(--ui-accent-soft, #e8eee4); border-top-color: var(--ui-accent, #263a2d); border-radius: 50%; content: ""; animation: workspaceSpin .8s linear infinite; }
@@ -53,7 +50,7 @@
 .react-flow__attribution { border: 1px solid var(--ui-line, #e2e6df); border-radius: 6px 0 0; background: rgb(255 255 255 / 88%) !important; color: var(--ui-muted, #68716b); opacity: .75; }
 
 /* Prototype surfaces */
-.prototype-frame { overflow: hidden; border: 1px solid var(--ui-line, #e2e6df); border-radius: 0; background: var(--ui-bg, #fff); box-shadow: 0 8px 24px rgb(32 39 34 / 10%); transition: border-color .18s, box-shadow .18s, transform .18s; }
+.prototype-frame { overflow: hidden; border: 1px solid var(--ui-line, #e2e6df); border-radius: 0; background: var(--ui-bg, #fff); box-shadow: 0 8px 24px rgb(32 39 34 / 10%); transition: border-color .18s; contain: style; }
 .prototype-frame:hover { border-color: #b6c3b5; }
 .prototype-frame.selected { border-color: var(--ui-accent, #263a2d); box-shadow: 0 0 0 2px rgb(38 58 45 / 16%), 0 12px 28px rgb(32 39 34 / 12%); }
 .prototype-frame.focused { border-color: var(--ui-accent, #263a2d); box-shadow: 0 0 0 3px rgb(38 58 45 / 18%), 0 12px 28px rgb(32 39 34 / 12%); }
@@ -92,7 +89,7 @@
 .image-placeholder small { display: -webkit-box; overflow: hidden; font-size: inherit; text-overflow: ellipsis; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .interaction-dot { position: absolute; right: 7px; bottom: 7px; width: 7px !important; height: 7px; padding: 0 !important; border: 2px solid white; border-radius: 50%; background: var(--brand-strong); box-shadow: 0 0 0 1px rgb(32 205 214 / 25%); }
 .blank-surface { position: relative; display: grid; place-items: center; overflow: hidden; background: #fafbfc; color: #94a3b8; font-size: 10px; letter-spacing: .03em; }
-.blank-surface::before { position: absolute; width: 160%; height: 1px; background: linear-gradient(90deg, transparent, rgb(37 99 235 / 18%), transparent); content: ""; animation: generationScan 2.4s ease-in-out infinite; }
+.blank-surface::before { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, transparent, rgb(37 99 235 / 18%), transparent) center top / 100% 1px no-repeat; content: ""; animation: generationScan 2.4s ease-in-out infinite; }
 .blank-surface.editable { position: relative; background: #fafbfc; color: #8b919d; }
 .blank-surface.editable::before { display: none; }
 .blank-surface.generation-surface { box-sizing: border-box; padding: 48px 32px; background-color: #fff; background-image: linear-gradient(rgb(37 99 235 / 4.5%) 1px, transparent 1px), linear-gradient(90deg, rgb(37 99 235 / 4.5%) 1px, transparent 1px); background-size: 20px 20px; color: #111827; font-family: "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif; letter-spacing: normal; }
@@ -169,7 +166,7 @@
 @keyframes workspaceSpin { to { transform: rotate(1turn); } }
 @keyframes tooltipIn { from { opacity: 0; transform: translateX(-4px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes promptIn { from { opacity: 0; transform: translate(-50%, 12px) scale(.985); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
-@keyframes generationScan { 0% { top: 8%; opacity: 0; } 18% { opacity: 1; } 82% { opacity: 1; } 100% { top: 92%; opacity: 0; } }
+@keyframes generationScan { 0% { transform: translateY(8%); opacity: 0; } 18% { opacity: 1; } 82% { opacity: 1; } 100% { transform: translateY(92%); opacity: 0; } }
 @keyframes backdropIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes modalIn { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @keyframes workspacePulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }

@@ -1,6 +1,6 @@
 import { getDeviceFrame } from "@societas/prototype-artifacts/light";
 import { DeviceFramePicker, DevicePreviewStage } from "./DeviceFrame";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Copy, Cpu, Download, FolderPlus, GitBranch, History, Image, KeyRound, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, Minus, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Settings2, Shapes, Share2, Trash2, TriangleAlert, Type, Undo2, UserRound, X } from "lucide-react";
 import {
@@ -182,7 +182,28 @@ function WorkspaceNavButton({ label, active, disabled, onClick, children }: { la
   return <Tooltip.Root><Tooltip.Trigger asChild><button type="button" className={active ? "active" : ""} disabled={disabled} onClick={onClick} aria-label={label} aria-pressed={active === undefined ? undefined : active}>{children}</button></Tooltip.Trigger><Tooltip.Portal><Tooltip.Content className="rail-tooltip" side="bottom" sideOffset={9}><span>{label}</span><Tooltip.Arrow className="rail-tooltip-arrow" /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>;
 }
 
-export function CanvasToolDock({ undoDescription, redoDescription, onUndo, onRedo, canUndo, canRedo, onDeleteSelection, state, selected, readOnly, contentReadOnly = readOnly, draftActionPending, modifierLabel, dispatch, onFocusPrompt, onAddNode, onKeep, onRevert, onReview }: {
+const CONTEXT_DOCUMENT_CACHE = new WeakMap<Prototype, ReturnType<typeof prototypeDocumentForContext>>();
+const EMPTY_PROJECT_CONTEXT_PROJECTION_CACHE = new WeakMap<ProjectContextRevision, ReturnType<typeof buildPromptContextProjection>>();
+
+function cachedPrototypeDocumentForContext(prototype: Prototype): ReturnType<typeof prototypeDocumentForContext> {
+  const cached = CONTEXT_DOCUMENT_CACHE.get(prototype);
+  if (cached !== undefined) return cached;
+  const computed = prototypeDocumentForContext(prototype);
+  CONTEXT_DOCUMENT_CACHE.set(prototype, computed);
+  return computed;
+}
+
+function cachedEmptyPromptContextProjection(projectContext: ProjectContextRevision): ReturnType<typeof buildPromptContextProjection> {
+  const cached = EMPTY_PROJECT_CONTEXT_PROJECTION_CACHE.get(projectContext);
+  if (cached !== undefined) return cached;
+  const computed = buildPromptContextProjection(projectContext, []);
+  EMPTY_PROJECT_CONTEXT_PROJECTION_CACHE.set(projectContext, computed);
+  return computed;
+}
+
+const WORKSPACE_SHORTCUT_KEYS = new Set(["escape", "k", "f", "enter", "delete", "backspace", "v", "c", "z", "y", "d"]);
+
+export const CanvasToolDock = memo(function CanvasToolDock({ undoDescription, redoDescription, onUndo, onRedo, canUndo, canRedo, onDeleteSelection, state, selected, readOnly, contentReadOnly = readOnly, draftActionPending, modifierLabel, dispatch, onFocusPrompt, onAddNode, onKeep, onRevert, onReview }: {
   state: WorkspaceState;
   selected?: Prototype;
   readOnly: boolean;
@@ -204,10 +225,31 @@ export function CanvasToolDock({ undoDescription, redoDescription, onUndo, onRed
   redoDescription?: string;
 }) {
   const htmlApp = isHtmlPrototype(selected);
-  const connectionSource = selected?.kind === "web" || selected?.kind === "mobile" ? selected.pages.flatMap((page) => page.nodes).find((node) => node.id === state.selection.nodeIds[0]) : undefined;
-  const sourcePage = selected?.kind === "web" || selected?.kind === "mobile" ? selected.pages.find((page) => page.nodes.some((node) => node.id === state.selection.nodeIds[0])) : undefined;
-  const targetPage = selected?.kind === "web" || selected?.kind === "mobile" ? selected.pages.find((page) => page.nodes.some((node) => node.id === state.selection.nodeIds[1])) : undefined;
-  const canConnect = selected?.kind === "diagram" || (connectionSource?.kind === "component" && connectionSource.controlType !== "input" && sourcePage !== undefined && targetPage !== undefined && sourcePage.id !== targetPage.id);
+  const canConnect = useMemo(() => {
+    if (state.selection.nodeIds.length < 2) return false;
+    if (selected?.kind === "diagram") return true;
+    if (selected?.kind !== "web" && selected?.kind !== "mobile") return false;
+    const firstId = state.selection.nodeIds[0];
+    const secondId = state.selection.nodeIds[1];
+    let connectionSource: UiNode | undefined;
+    let sourcePageId: string | undefined;
+    let targetPageId: string | undefined;
+    for (let i = 0; i < selected.pages.length; i += 1) {
+      const page = selected.pages[i]!;
+      for (let j = 0; j < page.nodes.length; j += 1) {
+        const node = page.nodes[j]!;
+        if (sourcePageId === undefined && node.id === firstId) {
+          connectionSource = node;
+          sourcePageId = page.id;
+        }
+        if (targetPageId === undefined && node.id === secondId) {
+          targetPageId = page.id;
+        }
+      }
+      if (sourcePageId !== undefined && targetPageId !== undefined) break;
+    }
+    return connectionSource?.kind === "component" && connectionSource.controlType !== "input" && sourcePageId !== undefined && targetPageId !== undefined && sourcePageId !== targetPageId;
+  }, [selected, state.selection.nodeIds]);
   return <div className="canvas-tool-dock" role="group" aria-label="Canvas tools">
     <button className={state.tool === "select" ? "active" : ""} type="button" title="Select · V" aria-label="Select" aria-pressed={state.tool === "select"} onClick={() => dispatch({ type: "setTool", tool: "select" })}><MousePointer2 size={17} /></button>
     <button type="button" title={`Ask Canvas · ${modifierLabel} K`} aria-label="Ask Canvas" onClick={onFocusPrompt}><CanvasBrandIcon size={17} /></button>
@@ -229,7 +271,7 @@ export function CanvasToolDock({ undoDescription, redoDescription, onUndo, onRed
       <button className="danger" type="button" aria-label="Delete selection" disabled={readOnly || state.selection.prototypeId === undefined} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); if (onDeleteSelection !== undefined) onDeleteSelection(); else dispatch({ type: "deleteSelection" }); }}><Trash2 size={16} /><span>Delete selection</span></button>
     </div></details>
   </div>;
-}
+});
 
 export function WorkspaceRoleBadge({ access }: { access: WorkspaceAccess }) {
   const capabilityLabel = access.capabilities.edit ? "Can edit" : access.capabilities.comment ? "Can comment" : "Read only";
@@ -241,7 +283,7 @@ function referenceQuery(prompt: string): string | undefined {
   return match?.[1]?.toLowerCase();
 }
 
-function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, onGenerateVariants, variantGenerationMessage, generationImageUpload, inputRef, readOnly = false }: Pick<WorkspaceShellProps, "state" | "operator" | "projectContext" | "dispatch" | "onPrompt" | "onGenerateVariants" | "variantGenerationMessage" | "generationImageUpload"> & { inputRef: RefObject<HTMLTextAreaElement | null>; readOnly?: boolean }) {
+const CanvasChatbox = memo(function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, onGenerateVariants, variantGenerationMessage, generationImageUpload, inputRef, readOnly = false }: Pick<WorkspaceShellProps, "state" | "operator" | "projectContext" | "dispatch" | "onPrompt" | "onGenerateVariants" | "variantGenerationMessage" | "generationImageUpload"> & { inputRef: RefObject<HTMLTextAreaElement | null>; readOnly?: boolean }) {
   const [prompt, setPrompt] = useState("");
   const [output, setOutput] = useState<GenerationOutputChoice>("auto");
   const creating = state.promptScope === "canvas" || state.promptScope === "generate-here";
@@ -275,14 +317,26 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
     () => state.prototypes.filter((prototype) => prototype.boardElementId !== undefined && prototype.artifactRevisionId !== undefined),
     [state.prototypes],
   );
-  const resolvedReferences = useMemo(() => references.flatMap((reference) => {
-    const prototype = state.prototypes.find((item) => item.boardElementId === reference.boardElementId);
-    return prototype?.artifactRevisionId === undefined ? [] : [{
-      label: prototype.title,
-      boardElementId: reference.boardElementId,
-      artifactRevisionId: prototype.artifactRevisionId,
-    }];
-  }), [references, state.prototypes]);
+  const resolvedReferenceEntries = useMemo(() => {
+    if (references.length === 0) return [];
+    const byBoardElementId = new Map<string, Prototype>();
+    for (let i = 0; i < state.prototypes.length; i += 1) {
+      const item = state.prototypes[i]!;
+      if (item.boardElementId !== undefined) byBoardElementId.set(item.boardElementId, item);
+    }
+    return references.flatMap((reference) => {
+      const prototype = byBoardElementId.get(reference.boardElementId);
+      return prototype?.artifactRevisionId === undefined ? [] : [{
+        reference: {
+          label: prototype.title,
+          boardElementId: reference.boardElementId,
+          artifactRevisionId: prototype.artifactRevisionId,
+        },
+        prototype,
+      }];
+    });
+  }, [references, state.prototypes]);
+  const resolvedReferences = useMemo(() => resolvedReferenceEntries.map((entry) => entry.reference), [resolvedReferenceEntries]);
   const suggestions = query === undefined || resolvedReferences.length >= MAX_ARTIFACT_REFERENCE_PINS ? [] : referenceable.filter((prototype) =>
     prototype.title.toLowerCase().includes(query)
     && !resolvedReferences.some((reference) => reference.boardElementId === prototype.boardElementId),
@@ -290,15 +344,13 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
 
   const promptContext = useMemo(() => {
     if (projectContext === undefined) return undefined;
-    const sources = resolvedReferences.flatMap((reference) => {
-      const prototype = state.prototypes.find((item) =>
-        item.boardElementId === reference.boardElementId
-        && item.artifactRevisionId === reference.artifactRevisionId,
-      );
-      return prototype === undefined ? [] : [{ ...reference, document: prototypeDocumentForContext(prototype) }];
-    });
+    if (resolvedReferenceEntries.length === 0) return cachedEmptyPromptContextProjection(projectContext);
+    const sources = resolvedReferenceEntries.map(({ reference, prototype }) => ({
+      ...reference,
+      document: cachedPrototypeDocumentForContext(prototype),
+    }));
     return buildPromptContextProjection(projectContext, sources);
-  }, [projectContext, resolvedReferences, state.prototypes]);
+  }, [projectContext, resolvedReferenceEntries]);
   const selected = currentPrototype(state);
   const scopeDescription = [
     `scope=${state.promptScope}`,
@@ -379,7 +431,7 @@ function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, on
       </details>
     </footer>
   </form>;
-}
+});
 
 function GenerationCompletionIcon({ kind }: { kind: GenerationCompletionKind }) {
   if (kind === "review") return <UserRound size={14} />;
@@ -435,17 +487,58 @@ function AgentNodeStatusIcon({ status }: { status: string }) {
   return <Circle size={8} />;
 }
 
-function AgentOrchestration({ operator, onInspectAgentArtifact }: Pick<WorkspaceShellProps, "operator" | "onInspectAgentArtifact">) {
+const AgentOrchestration = memo(function AgentOrchestration({ operator, onInspectAgentArtifact }: Pick<WorkspaceShellProps, "operator" | "onInspectAgentArtifact">) {
   const orchestration = operator.orchestrationRuns.at(-1);
-  if (orchestration === undefined) return null;
-  const { run, observation } = orchestration;
-  const completed = observation.nodeObservations.filter((node) => node.status === "succeeded" || node.status === "skipped").length;
-  const attempts = observation.nodeObservations.reduce((total, node) => total + node.attemptIds.length, 0);
-  const usage = observation.nodeObservations.reduce((total, node) => ({
-    tokens: total.tokens + node.usage.inputTokens + node.usage.outputTokens,
-    costMicros: total.costMicros + node.usage.costMicros,
-    wallClockMs: total.wallClockMs + node.usage.wallClockMs,
-  }), { tokens: 0, costMicros: 0, wallClockMs: 0 });
+  const indexed = useMemo(() => {
+    if (orchestration === undefined) return undefined;
+    const { run, observation } = orchestration;
+    const observedByNodeId = new Map(observation.nodeObservations.map((node) => [node.nodeId, node]));
+    const personaById = new Map(run.personas.map((persona) => [persona.personaId, persona]));
+    const artifactByNodeId = new Map<string, (typeof observation.intermediateArtifacts)[number]>();
+    for (let i = 0; i < observation.intermediateArtifacts.length; i += 1) {
+      const item = observation.intermediateArtifacts[i]!;
+      if (!artifactByNodeId.has(item.nodeId)) artifactByNodeId.set(item.nodeId, item);
+    }
+    const findingsByReviewer = new Map<string, (typeof observation.findings)>();
+    const resolvedFindings: typeof observation.findings = [];
+    for (let i = 0; i < observation.findings.length; i += 1) {
+      const finding = observation.findings[i]!;
+      let list = findingsByReviewer.get(finding.reviewerNodeId);
+      if (list === undefined) {
+        list = [];
+        findingsByReviewer.set(finding.reviewerNodeId, list);
+      }
+      list.push(finding);
+      if (finding.status === "resolved") resolvedFindings.push(finding);
+    }
+    let completed = 0;
+    let attempts = 0;
+    let tokens = 0;
+    let costMicros = 0;
+    let wallClockMs = 0;
+    for (let i = 0; i < observation.nodeObservations.length; i += 1) {
+      const node = observation.nodeObservations[i]!;
+      if (node.status === "succeeded" || node.status === "skipped") completed += 1;
+      attempts += node.attemptIds.length;
+      tokens += node.usage.inputTokens + node.usage.outputTokens;
+      costMicros += node.usage.costMicros;
+      wallClockMs += node.usage.wallClockMs;
+    }
+    return {
+      run,
+      observation,
+      observedByNodeId,
+      personaById,
+      artifactByNodeId,
+      findingsByReviewer,
+      resolvedFindings,
+      completed,
+      attempts,
+      usage: { tokens, costMicros, wallClockMs },
+    };
+  }, [orchestration]);
+  if (orchestration === undefined || indexed === undefined) return null;
+  const { run, observation, observedByNodeId, personaById, artifactByNodeId, findingsByReviewer, resolvedFindings, completed, attempts, usage } = indexed;
   return <section className="agent-orchestration" aria-label="Agent orchestration" aria-live="polite">
     <header><div><strong>Swarm plan</strong><small>revision {orchestration.observationVersion} · {completed}/{run.phaseDag.length} nodes</small></div><span className={observation.status}>{observation.status}</span></header>
     <div className="agent-run-metrics">
@@ -455,15 +548,13 @@ function AgentOrchestration({ operator, onInspectAgentArtifact }: Pick<Workspace
       <span><strong>${(usage.costMicros / 1_000_000).toFixed(2)}</strong> cost</span>
     </div>
     <ol className="agent-task-tree">{run.phaseDag.map((node) => {
-      const observed = observation.nodeObservations.find((candidate) => candidate.nodeId === node.nodeId);
-      const persona = run.personas.find((candidate) => candidate.personaId === node.personaId);
+      const observed = observedByNodeId.get(node.nodeId);
+      const persona = personaById.get(node.personaId);
       const route = observed?.attemptRoutes.at(-1);
-      const artifact = observation.intermediateArtifacts.find((candidate) => candidate.nodeId === node.nodeId);
+      const artifact = artifactByNodeId.get(node.nodeId);
       const artifactState = artifact === undefined ? undefined : operator.orchestrationArtifacts[artifact.artifactRef];
-      const reviewedFindings = observation.findings.filter((finding) => finding.reviewerNodeId === node.nodeId);
-      const repairedFindings = node.phase === "repair"
-        ? observation.findings.filter((finding) => finding.status === "resolved")
-        : [];
+      const reviewedFindings = findingsByReviewer.get(node.nodeId) ?? [];
+      const repairedFindings = node.phase === "repair" ? resolvedFindings : [];
       const depth = node.nodeId === run.rootNodeId ? "root" : node.parentNodeId === run.rootNodeId ? "child" : "grandchild";
       return <li key={node.nodeId} className={observed?.status ?? "blocked"} data-depth={depth}>
         <div className="agent-node-line">
@@ -496,9 +587,9 @@ function AgentOrchestration({ operator, onInspectAgentArtifact }: Pick<Workspace
     {observation.handoffs.length === 0 ? null : <details className="agent-lineage"><summary><Link2 size={11} />{observation.handoffs.length} handoff{observation.handoffs.length === 1 ? "" : "s"}</summary><ul>{observation.handoffs.map((handoff) => <li key={handoff.handoffId}><strong>{handoff.fromNodeId} → {handoff.toNodeId}</strong><span>{handoff.summary}</span><small>{handoff.artifactRefs.length} artifacts · {handoff.sourceRefs.length} sources</small></li>)}</ul></details>}
     {observation.sources.length === 0 ? null : <details className="agent-lineage"><summary>{observation.sources.length} sources</summary><ul>{observation.sources.map((source) => <li key={source.sourceRef}><strong>{source.title}</strong><span>{source.uri}</span><small>{source.nodeId}</small></li>)}</ul></details>}
   </section>;
-}
+});
 
-function AgentActivity({ operator, mutationDisabled = false, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: Pick<WorkspaceShellProps, "operator" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { mutationDisabled?: boolean }) {
+const AgentActivity = memo(function AgentActivity({ operator, mutationDisabled = false, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: Pick<WorkspaceShellProps, "operator" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { mutationDisabled?: boolean }) {
   const task = operator.selected?.task.task;
   const attempt = operator.selected?.attempt.attempt;
   if (task === undefined || attempt === undefined) return null;
@@ -543,9 +634,9 @@ function AgentActivity({ operator, mutationDisabled = false, onPreviewCandidate,
     {active ? <button className="agent-secondary" type="button" disabled={mutationDisabled || operator.busy !== undefined} onClick={onCancelAgentTask}>Cancel task</button> : null}
     {failed ? <button className="agent-secondary" type="button" disabled={mutationDisabled || operator.busy !== undefined} onClick={onRetryAgentTask}>Retry task</button> : null}
   </section>;
-}
+});
 
-export function CanvasAssistant({ submissionRecovery, generationImageUpload, generationInteractions = [], onGenerationInteractionResponse, onResumeGeneration, onTakeOverGeneration, state, operator, projectContext, workspaceAccess, dispatch, onPrompt, onGenerateVariants, variantGenerationMessage, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact, inputRef, onClose }: Pick<WorkspaceShellProps, "submissionRecovery" | "generationImageUpload" | "generationInteractions" | "onGenerationInteractionResponse" | "onResumeGeneration" | "onTakeOverGeneration" | "state" | "operator" | "projectContext" | "workspaceAccess" | "dispatch" | "onPrompt" | "onGenerateVariants" | "variantGenerationMessage" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { inputRef: RefObject<HTMLTextAreaElement | null>; onClose?(): void }) {
+export const CanvasAssistant = memo(function CanvasAssistant({ submissionRecovery, generationImageUpload, generationInteractions = [], onGenerationInteractionResponse, onResumeGeneration, onTakeOverGeneration, state, operator, projectContext, workspaceAccess, dispatch, onPrompt, onGenerateVariants, variantGenerationMessage, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact, inputRef, onClose }: Pick<WorkspaceShellProps, "submissionRecovery" | "generationImageUpload" | "generationInteractions" | "onGenerationInteractionResponse" | "onResumeGeneration" | "onTakeOverGeneration" | "state" | "operator" | "projectContext" | "workspaceAccess" | "dispatch" | "onPrompt" | "onGenerateVariants" | "variantGenerationMessage" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { inputRef: RefObject<HTMLTextAreaElement | null>; onClose?(): void }) {
   const activeId = state.busyGenerationIds.at(-1);
   const latestPrototype = state.prototypes.at(-1);
   const selectedSourcePrototype = currentPrototype(state) ?? latestPrototype;
@@ -599,7 +690,7 @@ export function CanvasAssistant({ submissionRecovery, generationImageUpload, gen
     </div>
     <CanvasChatbox generationImageUpload={generationImageUpload} state={state} operator={operator} projectContext={projectContext} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={onGenerateVariants} variantGenerationMessage={variantGenerationMessage} inputRef={inputRef} readOnly={workspaceAccess?.capabilities.edit !== true} />
   </aside>;
-}
+});
 
 function memoryDraft(context: ProjectContextRevision): ProjectMemoryDraft {
   return {
@@ -626,8 +717,12 @@ export function ProjectMemoryDrawer({ context, status = "idle", message, onClose
   const [draft, setDraft] = useState<ProjectMemoryDraft | undefined>(() => context === undefined ? undefined : memoryDraft(context));
   const [raw, setRaw] = useState<MemoryRawDrafts>(() => initialMemoryRawDrafts(context === undefined ? undefined : memoryDraft(context)));
   const durable = useMemo(() => context === undefined ? undefined : memoryDraft(context), [context]);
+  const durableJson = useMemo(() => durable === undefined ? undefined : JSON.stringify(durable), [durable]);
   const effectiveDraft = useMemo(() => draft === undefined ? undefined : materializeMemoryDraft(draft, raw), [draft, raw]);
-  const dirty = effectiveDraft !== undefined && durable !== undefined && JSON.stringify(effectiveDraft) !== JSON.stringify(durable);
+  const dirty = useMemo(
+    () => effectiveDraft !== undefined && durableJson !== undefined && JSON.stringify(effectiveDraft) !== durableJson,
+    [durableJson, effectiveDraft],
+  );
   const invalidRationale = effectiveDraft?.semanticRationale.some((entry) => entry.topic.trim() === "" || entry.rationale.trim() === "") ?? false;
   const invalidAccessibility = effectiveDraft === undefined
     || !Number.isFinite(effectiveDraft.accessibilityPolicy.minimumContrastRatio)
@@ -705,7 +800,15 @@ function CanvasOrganizerDrawer({ state, pending, message, dispatch, onClose, onO
   const [query, setQuery] = useState("");
   const index = useMemo(() => buildCanvasSearchIndex(state.prototypes, state.frames), [state.frames, state.prototypes]);
   const matches = useMemo(() => searchCanvas(index, query), [index, query]);
-  const bookmarks = index.filter((entry) => entry.bookmarked && (entry.kind === "frame" || entry.kind === "surface"));
+  const bookmarks = useMemo(() => index.filter((entry) => entry.bookmarked && (entry.kind === "frame" || entry.kind === "surface")), [index]);
+  const boardElementIdSet = useMemo(() => {
+    const ids = new Set<string>();
+    for (let i = 0; i < state.prototypes.length; i += 1) {
+      const elementId = state.prototypes[i]!.boardElementId;
+      if (elementId !== undefined) ids.add(elementId);
+    }
+    return ids;
+  }, [state.prototypes]);
   const selected = currentPrototype(state);
   const base = (scope: string) => state.boardRevision === undefined ? undefined : {
     idempotencyKey: nextClientId(`canvas-${scope}`),
@@ -774,7 +877,7 @@ function CanvasOrganizerDrawer({ state, pending, message, dispatch, onClose, onO
     </>}
     </section>
     <section className="canvas-frame-list"><header><strong>Frames</strong><span>{state.frames.length}</span></header>{state.frames.length === 0 ? <p>Create a Frame from the selected surface.</p> : state.frames.map((frame) => {
-      const canDelete = frame.childElementIds.every((elementId) => state.prototypes.some((prototype) => prototype.boardElementId === elementId));
+      const canDelete = frame.childElementIds.every((elementId) => boardElementIdSet.has(elementId));
       return <article key={frame.id}><div><input name={`frame-name-${frame.id}`} autoComplete="off" defaultValue={frame.name} aria-label={`Name ${frame.name}`} onBlur={(event) => { const name = event.currentTarget.value.trim(); if (name !== "" && name !== frame.name) updateFrame(frame, { name }); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /><small>{frame.childElementIds.length} surfaces</small></div><div><button type="button" disabled={pending} onClick={() => onNavigate(frame.id)} aria-label={`Jump to ${frame.name}`}><LocateFixed size={13} /></button><button type="button" disabled={pending} onClick={() => updateFrame(frame, { collapsed: !frame.collapsed })}>{frame.collapsed ? "Expand" : "Collapse"}</button><button type="button" disabled={pending} className={frame.bookmarked ? "active" : ""} onClick={() => updateFrame(frame, { bookmarked: !frame.bookmarked })} aria-label={`${frame.bookmarked ? "Remove bookmark from" : "Bookmark"} ${frame.name}`}><Bookmark size={13} fill={frame.bookmarked ? "currentColor" : "none"} /></button><button type="button" disabled={pending || !canDelete} onClick={() => deleteFrame(frame)} aria-label={`Delete ${frame.name}`}><Trash2 size={13} /></button></div></article>;
     })}</section>
     <footer><span>{pending ? <><LoaderCircle className="spin" size={13} />Saving organization…</> : "Frames and bookmarks persist with the Board."}</span>{message === undefined ? null : <p role="alert">{message}</p>}</footer>
@@ -812,13 +915,20 @@ export function ArtifactHistoryDrawer({ projectId, actorId, history, status, mes
   onReload(): void;
   onClose(): void;
 }) {
-  const revisions = history === undefined ? [] : [...history.revisions].reverse();
-  const selected = history?.revisions.find((revision) => revision.revisionId === selectedRevisionId)
-    ?? revisions[0];
-  const current = history?.revisions.find((revision) => revision.revisionId === history.currentRevisionId);
-  const restoredFrom = history?.revisions.find((revision) => revision.revisionId === selected?.restoredFromRevisionId);
-  const selectedMetrics = selected === undefined ? undefined : historyMetrics(selected.prototype);
-  const currentMetrics = current === undefined ? undefined : historyMetrics(current.prototype);
+  const { revisions, revisionById } = useMemo(() => {
+    if (history === undefined) return { revisions: [] as ArtifactHistoryRevision[], revisionById: new Map<string, ArtifactHistoryRevision>() };
+    const map = new Map<string, ArtifactHistoryRevision>();
+    for (let i = 0; i < history.revisions.length; i += 1) {
+      const rev = history.revisions[i]!;
+      map.set(rev.revisionId, rev);
+    }
+    return { revisions: [...history.revisions].reverse(), revisionById: map };
+  }, [history]);
+  const selected = (selectedRevisionId === undefined ? undefined : revisionById.get(selectedRevisionId)) ?? revisions[0];
+  const current = history === undefined ? undefined : revisionById.get(history.currentRevisionId);
+  const restoredFrom = selected?.restoredFromRevisionId === undefined ? undefined : revisionById.get(selected.restoredFromRevisionId);
+  const selectedMetrics = useMemo(() => selected === undefined ? undefined : historyMetrics(selected.prototype), [selected]);
+  const currentMetrics = useMemo(() => current === undefined ? undefined : historyMetrics(current.prototype), [current]);
   const restorePending = selected !== undefined
     && selected.revisionId === restoreRevisionId
     && selected.revisionId !== history?.currentRevisionId;
@@ -1255,8 +1365,14 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     if (isHtmlPrototype(htmlEditorPrototype) && htmlEditorDirty) { setHtmlEditorNavigationBlocked(true); onViewChange("canvas"); }
     else leave();
   };
-  const reviewPage = selected?.kind === "web" || selected?.kind === "mobile" ? selected.pages.find((page) => page.nodes.some((node) => state.selection.nodeIds.includes(node.id))) : undefined;
+  const reviewPage = designReviewOpen && (selected?.kind === "web" || selected?.kind === "mobile")
+    ? selected.pages.find((page) => page.nodes.some((node) => state.selection.nodeIds.includes(node.id)))
+    : undefined;
   const reviewNode = reviewPage?.nodes.find((node) => state.selection.nodeIds.includes(node.id));
+  const workflowTargets = useMemo(
+    () => view === "workflow" ? workflowNativeTargets(state.boardId, state.prototypes) : undefined,
+    [state.boardId, state.prototypes, view],
+  );
   const presenceSelection = useMemo(() => ({
     ...(state.selection.prototypeId === undefined ? {} : { prototypeId: state.selection.prototypeId }),
     nodeIds: state.selection.nodeIds,
@@ -1315,14 +1431,45 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     void boardHistory.list(visibleBoardHistory.nextBeforeSequence).then((next) => setBoardHistoryPage((current) => current?.boardRevision === next.boardRevision ? { ...next, entries: [...current.entries, ...next.entries.filter((item) => !current.entries.some((existing) => existing.originalTransactionId === item.originalTransactionId))] } : current), (error: unknown) => setBoardHistoryMessage(error instanceof Error ? error.message : "Earlier history could not be loaded.")).finally(() => setBoardHistoryLoadingMore(false));
   };
   const localUndo = boardHistory === undefined || state.hasLocalOnlyChanges || state.pendingSavePrototypeIds.length > 0 || state.saveErrorPrototypeIds.length > 0;
-  const undoEntry = visibleBoardHistory?.nextUndo === undefined ? visibleBoardHistory?.entries.filter((entry) => entry.nextAction === "undo").sort((left, right) => right.lastActionSequence - left.lastActionSequence)[0] : visibleBoardHistory.nextUndo;
-  const redoEntry = visibleBoardHistory?.nextRedo === undefined ? visibleBoardHistory?.entries.filter((entry) => entry.nextAction === "redo").sort((left, right) => right.lastActionSequence - left.lastActionSequence)[0] : visibleBoardHistory.nextRedo;
+  const { undoEntry, redoEntry } = useMemo(() => {
+    if (visibleBoardHistory === undefined) return { undoEntry: undefined, redoEntry: undefined };
+    let nextUndo = visibleBoardHistory.nextUndo;
+    let nextRedo = visibleBoardHistory.nextRedo;
+    if (nextUndo === undefined || nextRedo === undefined) {
+      for (let i = 0; i < visibleBoardHistory.entries.length; i += 1) {
+        const entry = visibleBoardHistory.entries[i]!;
+        if (visibleBoardHistory.nextUndo === undefined && entry.nextAction === "undo" && (nextUndo == null || entry.lastActionSequence > nextUndo.lastActionSequence)) nextUndo = entry;
+        if (visibleBoardHistory.nextRedo === undefined && entry.nextAction === "redo" && (nextRedo == null || entry.lastActionSequence > nextRedo.lastActionSequence)) nextRedo = entry;
+      }
+    }
+    return { undoEntry: nextUndo, redoEntry: nextRedo };
+  }, [visibleBoardHistory]);
   const historyActionPending = applyingCandidate || state.saveInFlight !== undefined || (!localUndo && boardHistoryLoading);
   const canUndo = !historyActionPending && (localUndo ? state.past.length > 0 : undoEntry?.available === true);
   const canRedo = !historyActionPending && (localUndo ? state.future.length > 0 : redoEntry?.available === true);
   const undo = useCallback(() => { if (readOnly || !canUndo) return; if (localUndo) dispatch({ type: "undo" }); else if (undoEntry?.available) applyBoardHistory(undoEntry); }, [applyBoardHistory, canUndo, dispatch, localUndo, readOnly, undoEntry]);
   const redo = useCallback(() => { if (readOnly || !canRedo) return; if (localUndo) dispatch({ type: "redo" }); else if (redoEntry?.available) applyBoardHistory(redoEntry); }, [applyBoardHistory, canRedo, dispatch, localUndo, readOnly, redoEntry]);
-  const addNode = (kind: "text" | "shape" | "image") => dispatch({ type: "addNode", node: nodeTemplate(kind) });
+  const addNode = useCallback((kind: "text" | "shape" | "image") => dispatch({ type: "addNode", node: nodeTemplate(kind) }), [dispatch]);
+  const htmlEditorOpen = isHtmlPrototype(htmlEditorPrototype);
+  const dockReviewRef = useRef({ selected, htmlEditorOpen });
+  useLayoutEffect(() => {
+    dockReviewRef.current = { selected, htmlEditorOpen };
+  }, [htmlEditorOpen, selected]);
+  const handleDockReview = useCallback(() => {
+    const { selected: currentSelected, htmlEditorOpen: currentHtmlEditorOpen } = dockReviewRef.current;
+    if (isNativePrototype(currentSelected)) { openNative(currentSelected); return; }
+    if (isHtmlPrototype(currentSelected)) {
+      setHtmlEditorPrototypeId((current) => currentHtmlEditorOpen ? current : currentSelected.id);
+      dispatch({ type: "focusPrototype", prototypeId: currentSelected.id });
+      setDesignReviewOpen(false);
+    } else if (!currentHtmlEditorOpen) setDesignReviewOpen(true);
+  }, [dispatch, openNative]);
+  const handleAssistantGenerateVariants = useCallback(() => {
+    if (htmlEditorDirtyRef.current || nativeEditorOpenRef.current) return;
+    setHtmlEditorPrototypeId(undefined);
+    onGenerateVariants(() => !htmlEditorDirtyRef.current && !nativeEditorOpenRef.current);
+  }, [onGenerateVariants]);
+  const handleAssistantClose = useCallback(() => setAssistantOpen(false), []);
   const focusPrompt = useCallback(() => {
     setAssistantOpen(true);
     window.requestAnimationFrame(() => promptRef.current?.focus());
@@ -1539,9 +1686,21 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
+      if (view !== "canvas") return;
+      const lowerKey = event.key.toLowerCase();
+      if (!WORKSPACE_SHORTCUT_KEYS.has(lowerKey)) return;
       const target = event.target as HTMLElement | null;
-      const openDetails = [...document.querySelectorAll<HTMLDetailsElement>(".workspace-more-menu[open], .dock-menu[open], .chatbox-options[open]")];
-      const anyOverlayOpen = memoryOpen
+      const htmlEditorOpen = isHtmlPrototype(htmlEditorPrototype);
+      const isEditableTarget = Boolean(target?.matches("input,textarea,select,[contenteditable='true']") || target?.closest("[data-keyboard-owner]"));
+      if (htmlEditorOpen) {
+        if (!((event.metaKey || event.ctrlKey) && lowerKey === "k")) return;
+      } else if (isEditableTarget) {
+        return;
+      }
+      const openDetails = lowerKey === "escape"
+        ? [...document.querySelectorAll<HTMLDetailsElement>(".workspace-more-menu[open], .dock-menu[open], .chatbox-options[open]")]
+        : [];
+      const anyKnownOverlayOpen = memoryOpen
         || organizerOpen
         || historyOpen
         || boardHistoryOpen
@@ -1552,18 +1711,22 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
         || designReviewOpen
         || preview !== undefined
         || historyPreview !== undefined
-        || nativeEditorPrototypeId !== undefined
-        || document.querySelector('[role="dialog"], dialog[open]') !== null;
+        || nativeEditorPrototypeId !== undefined;
+      const anyOverlayOpen = anyKnownOverlayOpen
+        || (lowerKey !== "escape" && !((event.metaKey || event.ctrlKey) && (lowerKey === "k" || lowerKey === "f"))
+          && document.querySelector('[role="dialog"], dialog[open]') !== null);
       const action = resolveWorkspaceShortcut(event, {
         view,
-        htmlEditorOpen: isHtmlPrototype(htmlEditorPrototype),
+        htmlEditorOpen,
         anyOverlayOpen,
         hasOpenDetails: openDetails.length > 0,
         readOnly,
         canComment,
         hasSelectedPrototype: state.selection.prototypeId !== undefined,
-        isEditableTarget: Boolean(target?.matches("input,textarea,select,[contenteditable='true']") || target?.closest("[data-keyboard-owner]")),
-        isInteractiveControlTarget: Boolean(target?.closest('button,summary,a,[role="button"]')),
+        isEditableTarget,
+        isInteractiveControlTarget: lowerKey === "enter" || lowerKey === "delete" || lowerKey === "backspace"
+          ? Boolean(target?.closest('button,summary,a,[role="button"]'))
+          : false,
       });
       if (action === undefined) return;
       if (action === "close-details") {
@@ -1646,13 +1809,13 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
       <div className="workspace-telemetry"><span className="telemetry-runtime"><Cpu size={13} />{serverFeaturesAvailable ? "Ready" : "Local"}</span><span className="telemetry-surfaces"><Layers3 size={13} />{state.prototypes.length} surfaces</span>{!hasCollaborators ? null : <span className={`workspace-presence-status ${livePresence.status}`} title="People in this canvas"><Radio size={13} />{livePresence.members.length} online</span>}{!serverFeaturesAvailable || workspaceAccess === undefined || (workspaceAccess.role === "owner" && !hasCollaborators) ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <button className="workspace-account-button" type="button" title={authUser.email} aria-label={onOpenDesktopAccount === undefined ? `Sign out ${authUser.email}` : `Manage ${authUser.email}`} onClick={() => { leaveWorkspace(() => { if (onOpenDesktopAccount !== undefined) onOpenDesktopAccount(); else void onSignOut?.(); }); }}>{authUser.displayName.slice(0, 1)}</button>}{!collaborationAvailable ? null : <button className="workspace-share" type="button" aria-label="Share" title="Share" disabled={state.projectId === undefined} onClick={() => { setShareLinksOpen(true); setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); setResourcesOpen(false); setBoardHistoryOpen(false); }}><Share2 size={14} /><span>Share</span></button>}</div>
     </header>
     <main className="session-canvas" id="workspace-main" data-view={view}>
-      {serverFeaturesAvailable && view === "workflow" && state.projectId !== undefined ? <ErrorBoundary title="Workflow Studio"><WorkflowStudio projectId={state.projectId} api={workflowApi} readOnly={readOnly} nativeTargets={workflowNativeTargets(state.boardId, state.prototypes)} /></ErrorBoundary> : null}<section className="canvas-workspace" hidden={view !== "canvas" || (isHtmlPrototype(htmlEditorPrototype) && !inlineHtmlEditor)}>
+      {serverFeaturesAvailable && view === "workflow" && state.projectId !== undefined ? <ErrorBoundary title="Workflow Studio"><WorkflowStudio projectId={state.projectId} api={workflowApi} readOnly={readOnly} nativeTargets={workflowTargets} /></ErrorBoundary> : null}<section className="canvas-workspace" hidden={view !== "canvas" || (isHtmlPrototype(htmlEditorPrototype) && !inlineHtmlEditor)}>
         <NativeArtifactThumbnails scope={nativeArtifacts?.scope} port={nativeArtifacts?.port} enabled={view === "canvas" && nativeEditorPrototypeId === undefined && htmlEditorPrototypeId === undefined && preview === undefined && historyPreview === undefined}>
         <InfiniteCanvas onOpenNative={canvasOpenNative} onDropResource={handleDropResource} onMovePrototype={handleMovePrototype} state={state} dispatch={dispatch} readOnly={readOnly} navigationTarget={navigationTarget} comments={commentThreads ?? EMPTY_COMMENT_THREADS} activeCommentId={activeCommentId} commentPlacementActive={commentPlacementActive} canComment={canComment} presence={livePresence.members} selfActorId={livePresence.selfActorId} presenceStatus={livePresence.status} agentJobs={livePresence.agentJobs} onPresenceCursor={livePresence.setCursor} onPresenceViewport={livePresence.setViewport} onPlaceComment={handlePlaceComment} onSelectComment={handleSelectComment} onToggleFrame={handleToggleFrame} onBookmarkFrame={handleBookmarkFrame} onMoveFrame={handleMoveFrame} /></NativeArtifactThumbnails>
-        <CanvasToolDock undoDescription={localUndo ? undefined : boardHistoryUnavailableMessage(undoEntry)} redoDescription={localUndo ? undefined : boardHistoryUnavailableMessage(redoEntry)} contentReadOnly={readOnly || isHistoricalPrototype(selected)} onUndo={undo} onRedo={redo} canUndo={canUndo && state.saveInFlight === undefined} canRedo={canRedo && state.saveInFlight === undefined} onDeleteSelection={deleteSelection} state={state} selected={selected} readOnly={readOnly} draftActionPending={draftActionPending} modifierLabel={modifierLabel} dispatch={dispatch} onFocusPrompt={focusPrompt} onAddNode={addNode} onKeep={onKeep} onRevert={onRevert} onReview={() => { if (isNativePrototype(selected)) { openNative(selected); return; } if (isHtmlPrototype(selected)) { setHtmlEditorPrototypeId((current) => isHtmlPrototype(htmlEditorPrototype) ? current : selected.id); dispatch({ type: "focusPrototype", prototypeId: selected.id }); setDesignReviewOpen(false); } else if (!isHtmlPrototype(htmlEditorPrototype)) setDesignReviewOpen(true); }} />
+        <CanvasToolDock undoDescription={localUndo ? undefined : boardHistoryUnavailableMessage(undoEntry)} redoDescription={localUndo ? undefined : boardHistoryUnavailableMessage(redoEntry)} contentReadOnly={readOnly || isHistoricalPrototype(selected)} onUndo={undo} onRedo={redo} canUndo={canUndo && state.saveInFlight === undefined} canRedo={canRedo && state.saveInFlight === undefined} onDeleteSelection={deleteSelection} state={state} selected={selected} readOnly={readOnly} draftActionPending={draftActionPending} modifierLabel={modifierLabel} dispatch={dispatch} onFocusPrompt={focusPrompt} onAddNode={addNode} onKeep={onKeep} onRevert={onRevert} onReview={handleDockReview} />
         {selected === undefined ? null : <aside className="selection-hud" aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>Active surface</small><strong>{selected.title}</strong></div><kbd>↵ Focus</kbd></aside>}
       </section>
-      <CanvasAssistant submissionRecovery={nativeEditorPrototypeId !== undefined || htmlEditorPrototypeId !== undefined ? undefined : submissionRecovery} generationImageUpload={generationImageUpload} generationInteractions={generationInteractions} onGenerationInteractionResponse={onGenerationInteractionResponse} onResumeGeneration={onResumeGeneration} onTakeOverGeneration={openSavedNativeDraft} state={state} operator={operator} projectContext={projectContext} workspaceAccess={workspaceAccess} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={() => { if (htmlEditorDirtyRef.current || nativeEditorOpenRef.current) return; setHtmlEditorPrototypeId(undefined); onGenerateVariants(() => !htmlEditorDirtyRef.current && !nativeEditorOpenRef.current); }} variantGenerationMessage={htmlEditorDirty ? "Save or reset the open editor before creating variants." : nativeEditorPrototypeId !== undefined ? "Close the native editor before creating variants." : variantGenerationMessage} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} onClose={() => setAssistantOpen(false)} />
+      <CanvasAssistant submissionRecovery={nativeEditorPrototypeId !== undefined || htmlEditorPrototypeId !== undefined ? undefined : submissionRecovery} generationImageUpload={generationImageUpload} generationInteractions={generationInteractions} onGenerationInteractionResponse={onGenerationInteractionResponse} onResumeGeneration={onResumeGeneration} onTakeOverGeneration={openSavedNativeDraft} state={state} operator={operator} projectContext={projectContext} workspaceAccess={workspaceAccess} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={handleAssistantGenerateVariants} variantGenerationMessage={htmlEditorDirty ? "Save or reset the open editor before creating variants." : nativeEditorPrototypeId !== undefined ? "Close the native editor before creating variants." : variantGenerationMessage} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} onClose={handleAssistantClose} />
       {!isHistoricalPrototype(selected) || selected === undefined ? null : <div className="historical-placement-notice"><span>This placement pins a historical revision.</span>{onResourceAction === undefined ? null : <button type="button" disabled={readOnly} onClick={() => { void runResourceAction({ operation: "fork", source: { artifactId: selected.artifactId, revisionId: selected.artifactRevisionId! } }).catch(() => undefined); }}><GitBranch size={14} />Fork to edit</button>}</div>}
       {workspaceToasts.length === 0 ? null : <div className="workspace-toast-stack" aria-live="polite">{workspaceToasts.map((toast) => <div key={toast.id} className={`workspace-toast ${toast.className}`} role="alert"><span>{toast.message}</span><button type="button" className="workspace-toast-dismiss" onClick={toast.onDismiss} aria-label="Dismiss notification"><X size={13} /></button></div>)}</div>}
 
