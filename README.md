@@ -21,6 +21,10 @@ and APIs for workflow and agent integrations.
   geometry, with their native editors, instead of falling back to a diagram.
   Choose Poster or 3D Scene in the output selector to set the type explicitly;
   Auto infers it from the prompt, while the App options select Design or Prototype.
+  Output choices apply to the current brief. After submitting from Home, editing
+  the brief returns the output to Auto unless you choose a type again; an unchanged
+  retained request keeps its original type for retry. The Canvas composer returns
+  to Auto when its submitted draft is acknowledged and cleared.
   Text briefs use built-in fonts, vector artwork, parametric 3D sources and
   verified quality-object meshes;
   attached-image generation is currently rejected explicitly. Add imported media

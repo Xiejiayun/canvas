@@ -388,7 +388,7 @@ const CanvasChatbox = memo(function CanvasChatbox({ state, operator, projectCont
       // The acknowledgement belongs to the captured draft, not whatever the
       // user has typed, attached or pinned while storage/network work was pending.
       if (latest.prompt === captured.prompt && latest.images === captured.images && latest.references === captured.references && latest.output === captured.output) {
-        setImages([]); setPrompt(""); setReferences([]); setPreviewOpen(false);
+        setImages([]); setPrompt(""); setReferences([]); setOutput("auto"); setPreviewOpen(false);
         if (optionsRef.current !== null) optionsRef.current.open = false;
       }
     } catch (error) {
