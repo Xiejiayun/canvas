@@ -160,7 +160,7 @@
 .workflow-port .react-flow__handle { position: static; width: 10px; height: 10px; border: 2px solid #fff; background: #5f83b6; box-shadow: 0 0 0 1px #7894b8; transform: none; }
 .workflow-port .react-flow__handle.connectingto, .workflow-port .react-flow__handle:hover { background: #2563eb; box-shadow: 0 0 0 3px rgb(37 99 235 / 16%); }
 
-.workflow-save-state { position: absolute; z-index: 8; bottom: 16px; left: 16px; display: inline-flex; min-height: 28px; align-items: center; gap: 6px; padding: 0 9px; border: 1px solid #d8e1ed; border-radius: 9px; background: rgb(255 255 255 / 92%); color: #64748b; font-size: 8px; font-weight: 700; box-shadow: 0 7px 20px rgb(15 23 42 / 8%); backdrop-filter: blur(10px); }
+.workflow-save-state { position: absolute; z-index: 8; bottom: 16px; left: 16px; display: inline-flex; min-height: 28px; align-items: center; gap: 6px; padding: 0 9px; border: 1px solid #d8e1ed; border-radius: 9px; background: rgb(255 255 255 / 96%); color: #64748b; font-size: 8px; font-weight: 700; box-shadow: 0 7px 20px rgb(15 23 42 / 8%); }
 .workflow-save-state i { width: 6px; height: 6px; border-radius: 50%; background: #10b981; }
 .workflow-save-state.dirty { color: #9a6700; }
 .workflow-save-state.dirty i { background: #f59e0b; }
@@ -324,7 +324,7 @@
 .workflow-image-result { display: grid; gap: 7px; overflow: hidden; padding: 7px; border: 1px solid #eadcef; border-radius: 10px; background: #fff; }
 .workflow-image-preview { position: relative; display: grid; min-height: 130px; place-items: center; overflow: hidden; border-radius: 8px; background: repeating-conic-gradient(#f3eef5 0 25%, #fff 0 50%) 50% / 16px 16px; }
 .workflow-image-preview img { display: block; width: 100%; max-height: 220px; object-fit: contain; }
-.workflow-image-preview > span { position: absolute; top: 6px; right: 6px; padding: 3px 6px; border-radius: 99px; background: rgb(255 255 255 / 88%); color: #7e2288; font-size: 7px; font-weight: 760; text-transform: capitalize; backdrop-filter: blur(6px); }
+.workflow-image-preview > span { position: absolute; top: 6px; right: 6px; padding: 3px 6px; border-radius: 99px; background: rgb(255 255 255 / 94%); color: #7e2288; font-size: 7px; font-weight: 760; text-transform: capitalize; }
 .workflow-image-result > header { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
 .workflow-image-result > header > div { display: grid; gap: 1px; }
 .workflow-image-result > header strong { color: #4b3a54; font-size: 9px; }
@@ -400,7 +400,7 @@
 
 /* Production workflow refinement */
 .workflow-studio { grid-template-columns: 248px minmax(0, 1fr) 332px; grid-template-rows: 68px minmax(0, 1fr); background: var(--ui-panel, #f6f6f5); color: var(--ui-ink, #202722); }
-.workflow-toolbar { min-height: 68px; grid-template-columns: minmax(220px, 1fr) minmax(220px, 320px) auto; gap: 16px; padding: 10px 14px; border-color: var(--ui-line, #e2e6df); background: var(--ui-bg, #fff); box-shadow: 0 5px 18px rgb(32 39 34 / 5%); }
+.workflow-toolbar { min-height: 68px; grid-template-columns: minmax(220px, 1fr) minmax(220px, 320px) auto; gap: 16px; padding: 10px 14px; border-color: var(--ui-line, #e2e6df); background: var(--ui-bg, #fff); box-shadow: 0 5px 18px rgb(32 39 34 / 5%); backdrop-filter: none; }
 .workflow-toolbar > div:first-child > span { width: 38px; height: 38px; border-color: var(--ui-line, #e2e6df); border-radius: 10px; background: var(--ui-accent-soft, #e8eee4); color: var(--ui-accent, #263a2d); }
 .workflow-toolbar > div:first-child > div { gap: 2px; }
 .workflow-toolbar small { color: var(--ui-muted, #68716b); font-size: 11px; letter-spacing: .05em; }

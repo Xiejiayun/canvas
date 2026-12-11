@@ -171,7 +171,10 @@ export const CanvasThumbnail = memo(function CanvasThumbnail({ sessionId, title,
   const content = prototypes ?? loaded?.snapshot?.prototypes;
   const identityProjectId = prototypes === undefined ? loaded?.snapshot?.projectId : workspaceIdentity?.projectId;
   const identityBoardId = prototypes === undefined ? loaded?.snapshot?.boardId : workspaceIdentity?.boardId;
-  const selected = content?.find(item => (prototypeKind === undefined || item.kind === prototypeKind) && (item.status === "draft" || item.status === "kept") && (item.kind !== "blank" || item.nodes.length > 0));
+  const selected = useMemo(
+    () => content?.find(item => (prototypeKind === undefined || item.kind === prototypeKind) && (item.status === "draft" || item.status === "kept") && (item.kind !== "blank" || item.nodes.length > 0)),
+    [content, prototypeKind],
+  );
   const requiresRenderer = visible && needsLazyRenderer(selected);
   useEffect(() => {
     if (!requiresRenderer || renderers !== undefined) return;
@@ -205,15 +208,23 @@ export const CanvasThumbnail = memo(function CanvasThumbnail({ sessionId, title,
     }
     return () => { for (const cleanup of cleanups) cleanup(); };
   }, [pages]);
-  const mobile = pages[0]?.kind === "mobile";
-  const stackOffset = mobile ? 52 : 0;
-  const width = Math.max(1, ...pages.map((page, index) => page.width + index * stackOffset));
-  const height = Math.max(1, ...pages.map((page, index) => page.height + index * stackOffset / 2));
-  // Mobile covers show a recognizable first screen. The lower content is intentionally
-  // cropped; additional real pages sit behind it without shrinking the main page.
-  const scale = Math.max(0, mobile
-    ? Math.min(1, 188 / Math.max(1, pages[0]!.width), (available.width - 52) / width)
-    : Math.min(1, (available.width - 28) / width, (available.height - 24) / height));
+  const { stackOffset, width, height, scale } = useMemo(() => {
+    const mobile = pages[0]?.kind === "mobile";
+    const offset = mobile ? 52 : 0;
+    let maxW = 1;
+    let maxH = 1;
+    for (let i = 0; i < pages.length; i += 1) {
+      const page = pages[i]!;
+      maxW = Math.max(maxW, page.width + i * offset);
+      maxH = Math.max(maxH, page.height + i * offset / 2);
+    }
+    // Mobile covers show a recognizable first screen. The lower content is intentionally
+    // cropped; additional real pages sit behind it without shrinking the main page.
+    const nextScale = Math.max(0, mobile
+      ? Math.min(1, 188 / Math.max(1, pages[0]!.width), (available.width - 52) / maxW)
+      : Math.min(1, (available.width - 28) / maxW, (available.height - 24) / maxH));
+    return { stackOffset: offset, width: maxW, height: maxH, scale: nextScale };
+  }, [available.height, available.width, pages]);
   const status = loaded?.failed || rendererFailed || preview.failed || failedPages === pages || content === undefined && loadSessionPreview === undefined && prototypeCount > 0
     ? "unavailable"
     : activityLabel !== undefined ? "activity"

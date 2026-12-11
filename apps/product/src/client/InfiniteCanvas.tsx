@@ -1,7 +1,7 @@
 import { NativeArtifactCard } from "./NativeArtifactPreview";
 import { diagramEdgeAnchors as diagramAnchors, resolveUiPresentation, type UiExperience } from "@societas/prototype-artifacts/light";
 import { LegacyMobileProvider, LegacyMobileWidget } from "./LegacyMobileKonsta";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type Dispatch, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type Dispatch, type DragEvent as ReactDragEvent, type FocusEvent as ReactFocusEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { applyNodeChanges, Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useNodesState, useReactFlow, useStore, useStoreApi, type Node, type NodeChange, type NodeProps, type ReactFlowInstance, type Viewport as FlowViewport } from "@xyflow/react";
 import { Bot, Bookmark, ChevronDown, ChevronRight, CircleAlert, ImageIcon, MessageSquareText, MousePointer2 } from "lucide-react";
 
@@ -29,6 +29,7 @@ interface CanvasProps {
   state: WorkspaceState;
   dispatch: Dispatch<WorkspaceAction>;
   readOnly?: boolean;
+  showMiniMap?: boolean;
   navigationTarget?: CanvasNavigationTarget;
   onToggleFrame(frame: CanvasFrame): void;
   onBookmarkFrame(frame: CanvasFrame): void;
@@ -396,6 +397,17 @@ function PrototypeNodeComponent({ data, selected }: NodeProps<PrototypeFlowNode>
   </article>;
 }
 
+function presenceSelectionsEqual(before: PresenceSelectionVisual[], after: PresenceSelectionVisual[]): boolean {
+  if (before === after) return true;
+  if (before.length !== after.length) return false;
+  for (let i = 0; i < before.length; i += 1) {
+    const prev = before[i]!;
+    const next = after[i]!;
+    if (prev.actorId !== next.actorId || prev.displayName !== next.displayName || prev.color !== next.color || prev.nodeCount !== next.nodeCount) return false;
+  }
+  return true;
+}
+
 const PrototypeNode = memo(PrototypeNodeComponent, (previous, next) => {
   if (previous.selected !== next.selected) return false;
   const before = previous.data;
@@ -408,15 +420,7 @@ const PrototypeNode = memo(PrototypeNodeComponent, (previous, next) => {
     && before.onOpenNative === after.onOpenNative
     && before.dispatch === after.dispatch
     && before.startNodeDrag === after.startNodeDrag
-    && before.presenceSelections.length === after.presenceSelections.length
-    && before.presenceSelections.every((selection, index) => {
-      const candidate = after.presenceSelections[index];
-      return candidate !== undefined
-        && selection.actorId === candidate.actorId
-        && selection.displayName === candidate.displayName
-        && selection.color === candidate.color
-        && selection.nodeCount === candidate.nodeCount;
-    });
+    && presenceSelectionsEqual(before.presenceSelections, after.presenceSelections);
 });
 
 const FrameNode = memo(function FrameNode({ data }: NodeProps<FrameFlowNode>) {
@@ -462,7 +466,38 @@ const EMPTY_PRESENCE_MEMBERS: ProjectMemberPresence[] = [];
 const EMPTY_AGENT_JOBS: AgentJobPresence[] = [];
 const NOOP_SELECT_COMMENT = () => undefined;
 
-export const InfiniteCanvas = memo(function InfiniteCanvas({ onOpenNative, onDropResource, state, dispatch, readOnly = false, navigationTarget, onToggleFrame, onBookmarkFrame, onMoveFrame, onMovePrototype, comments = EMPTY_COMMENTS, activeCommentId, commentPlacementActive = false, canComment = false, onPlaceComment, onSelectComment, presence = EMPTY_PRESENCE_MEMBERS, selfActorId, presenceStatus = "disabled", agentJobs = EMPTY_AGENT_JOBS, onPresenceCursor, onPresenceViewport }: CanvasProps) {
+function canvasPropsEqual(previous: CanvasProps, next: CanvasProps): boolean {
+  return previous.state.prototypes === next.state.prototypes
+    && previous.state.frames === next.state.frames
+    && previous.state.selection.prototypeId === next.state.selection.prototypeId
+    && previous.state.selection.nodeIds === next.state.selection.nodeIds
+    && previous.state.focusedPrototypeId === next.state.focusedPrototypeId
+    && previous.state.busyGenerationIds === next.state.busyGenerationIds
+    && previous.dispatch === next.dispatch
+    && previous.readOnly === next.readOnly
+    && previous.showMiniMap === next.showMiniMap
+    && previous.navigationTarget === next.navigationTarget
+    && previous.onOpenNative === next.onOpenNative
+    && previous.onDropResource === next.onDropResource
+    && previous.onToggleFrame === next.onToggleFrame
+    && previous.onBookmarkFrame === next.onBookmarkFrame
+    && previous.onMoveFrame === next.onMoveFrame
+    && previous.onMovePrototype === next.onMovePrototype
+    && previous.comments === next.comments
+    && previous.activeCommentId === next.activeCommentId
+    && previous.commentPlacementActive === next.commentPlacementActive
+    && previous.canComment === next.canComment
+    && previous.onPlaceComment === next.onPlaceComment
+    && previous.onSelectComment === next.onSelectComment
+    && previous.presence === next.presence
+    && previous.selfActorId === next.selfActorId
+    && previous.presenceStatus === next.presenceStatus
+    && previous.agentJobs === next.agentJobs
+    && previous.onPresenceCursor === next.onPresenceCursor
+    && previous.onPresenceViewport === next.onPresenceViewport;
+}
+
+export const InfiniteCanvas = memo(function InfiniteCanvas({ onOpenNative, onDropResource, state, dispatch, readOnly = false, showMiniMap = false, navigationTarget, onToggleFrame, onBookmarkFrame, onMoveFrame, onMovePrototype, comments = EMPTY_COMMENTS, activeCommentId, commentPlacementActive = false, canComment = false, onPlaceComment, onSelectComment, presence = EMPTY_PRESENCE_MEMBERS, selfActorId, presenceStatus = "disabled", agentJobs = EMPTY_AGENT_JOBS, onPresenceCursor, onPresenceViewport }: CanvasProps) {
   const [nodePreview, setNodePreview] = useState<NodePreviewProjection>();
   const [editorActive, setEditorActive] = useState(false);
   const [initialViewportReady, setInitialViewportReady] = useState(false);
@@ -767,48 +802,67 @@ export const InfiniteCanvas = memo(function InfiniteCanvas({ onOpenNative, onDro
     dispatch({ type: "setViewport", viewport });
   }, [dispatch, onPresenceViewport, presenceStatus]);
 
-  return <section className={`infinite-canvas${commentPlacementActive ? " placing-comment" : ""}`} aria-label="Infinite prototype canvas" onDragOver={(event) => {
+  const initStateRef = useRef({ nodes, selectedPrototypeId: state.selection.prototypeId, busyCount: state.busyGenerationIds.length });
+  useLayoutEffect(() => {
+    initStateRef.current = { nodes, selectedPrototypeId: state.selection.prototypeId, busyCount: state.busyGenerationIds.length };
+  }, [nodes, state.busyGenerationIds.length, state.selection.prototypeId]);
+  const onInit = useCallback(async (instance: ReactFlowInstance<CanvasFlowNode>) => {
+    flow.current = instance;
+    const { nodes: currentNodes, selectedPrototypeId, busyCount } = initStateRef.current;
+    const selected = currentNodes.find((node) => node.id === selectedPrototypeId);
+    if (selected !== undefined && isPrototypeFlowNode(selected)) {
+      lastFittedPrototypeId.current = selected.id;
+      // The initial fit also consumes an already completed prototype. Otherwise
+      // its viewport update can trigger a competing completed-generation fit.
+      if (isLegacyPrototype(selected.data.prototype)) {
+        consumeCompletedPrototypeFit(lastResolvedPrototypeId, selected.data.prototype, busyCount > 0);
+      }
+      await fitPrototype(selected, { padding: 0.18, maxZoom: 0.9 });
+    }
+    // React Flow's viewportInitialized precedes onInit and our full fit chain.
+    setInitialViewportReady(true);
+  }, [fitPrototype]);
+  const handleDragOver = useCallback((event: ReactDragEvent<HTMLElement>) => {
     if (!readOnly && onDropResource !== undefined && event.dataTransfer.types.includes(RESOURCE_DRAG_TYPE)) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; }
-  }} onDrop={(event) => {
+  }, [onDropResource, readOnly]);
+  const handleDrop = useCallback((event: ReactDragEvent<HTMLElement>) => {
     if (readOnly || onDropResource === undefined || flow.current === undefined) return;
     const source = parseResourceDrag(event.dataTransfer.getData(RESOURCE_DRAG_TYPE));
     if (source === undefined) return;
     event.preventDefault();
     onDropResource(source, flow.current.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
-  }} onFocusCapture={(event) => { if (event.target instanceof HTMLElement && event.target.isContentEditable) setEditorActive(true); }} onBlurCapture={(event) => { if (event.target instanceof HTMLElement && event.target.isContentEditable) setEditorActive(false); }} onPointerMove={(event) => {
+  }, [onDropResource, readOnly]);
+  const handleFocusCapture = useCallback((event: ReactFocusEvent<HTMLElement>) => {
+    if (event.target instanceof HTMLElement && event.target.isContentEditable) setEditorActive(true);
+  }, []);
+  const handleBlurCapture = useCallback((event: ReactFocusEvent<HTMLElement>) => {
+    if (event.target instanceof HTMLElement && event.target.isContentEditable) setEditorActive(false);
+  }, []);
+  const handlePointerMove = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     if (presenceStatus === "disabled" || onPresenceCursor === undefined || flow.current === undefined) return;
     const current = performance.now();
     if (current - lastPresenceCursorAt.current < 80) return;
     lastPresenceCursorAt.current = current;
     onPresenceCursor(flow.current.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
-  }} onPointerLeave={() => { if (presenceStatus !== "disabled") onPresenceCursor?.(undefined); }}><ReactFlow<CanvasFlowNode>
+  }, [onPresenceCursor, presenceStatus]);
+  const handlePointerLeave = useCallback(() => {
+    if (presenceStatus !== "disabled") onPresenceCursor?.(undefined);
+  }, [onPresenceCursor, presenceStatus]);
+
+  return <section className={`infinite-canvas${commentPlacementActive ? " placing-comment" : ""}`} aria-label="Infinite prototype canvas" onDragOver={handleDragOver} onDrop={handleDrop} onFocusCapture={handleFocusCapture} onBlurCapture={handleBlurCapture} onPointerMove={handlePointerMove} onPointerLeave={handlePointerLeave}><ReactFlow<CanvasFlowNode>
     nodes={nodes} nodeTypes={nodeTypes} onNodesChange={onNodesChange} minZoom={0.1} maxZoom={2.4} defaultViewport={state.viewport as FlowViewport} onlyRenderVisibleElements={!editorActive}
     nodesConnectable={false} elementsSelectable={false} deleteKeyCode={null} elevateNodesOnSelect selectionOnDrag={false}
     onPaneClick={onPaneClick}
-    onInit={async (instance) => {
-      flow.current = instance;
-      const selected = nodes.find((node) => node.id === state.selection.prototypeId);
-      if (selected !== undefined && isPrototypeFlowNode(selected)) {
-        lastFittedPrototypeId.current = selected.id;
-        // The initial fit also consumes an already completed prototype. Otherwise
-        // its viewport update can trigger a competing completed-generation fit.
-        if (isLegacyPrototype(selected.data.prototype)) {
-          consumeCompletedPrototypeFit(lastResolvedPrototypeId, selected.data.prototype, state.busyGenerationIds.length > 0);
-        }
-        await fitPrototype(selected, { padding: 0.18, maxZoom: 0.9 });
-      }
-      // React Flow's viewportInitialized precedes onInit and our full fit chain.
-      setInitialViewportReady(true);
-    }}
+    onInit={onInit}
     onNodeClick={onNodeClick}
     onNodeDragStop={onNodeDragStop}
     onMove={onMove} onMoveEnd={onMoveEnd}
   ><CanvasInitializationState initialViewportReady={initialViewportReady} virtualizationEnabled={!editorActive} /><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#bfd0ec" />
-    <MiniMap pannable zoomable position="bottom-right" nodeStrokeWidth={3} nodeColor={canvasMiniMapNodeColor} maskColor="rgb(241 245 249 / 72%)" />
+    {showMiniMap ? <MiniMap pannable zoomable position="bottom-right" nodeStrokeWidth={3} nodeColor={canvasMiniMapNodeColor} maskColor="rgb(241 245 249 / 72%)" /> : null}
     <Controls showInteractive={false} position="bottom-right" />
   </ReactFlow>{shouldShowPresenceTray(presenceStatus, collaborators.length, agentJobs.length) ? <aside className="canvas-presence-tray" aria-label="Live collaboration">
     {presenceStatus === "disabled" ? null : <div className={`presence-connection ${presenceStatus}`}><i /><span>{presenceStatus === "live" ? `${presence.length} online` : presenceStatus === "retrying" ? "Reconnecting" : "Connecting"}</span></div>}
     {collaborators.length === 0 ? null : <div className="presence-members">{collaborators.slice(0, 5).map((member) => <button key={member.actorId} type="button" style={{ "--presence-color": presenceColor(member.actorId) } as CSSProperties} title={`Follow ${member.displayName}'s viewport`} onClick={() => void flow.current?.setViewport(member.viewport, { duration: 400 })}><span>{member.displayName.slice(0, 1).toUpperCase()}</span><small>{member.displayName}</small></button>)}</div>}
     {agentJobs.length === 0 ? null : <div className="presence-agent-jobs">{agentJobs.slice(0, 3).map((job) => <span key={job.jobId} title={`${job.type} · ${job.status}`}><Bot size={13} /><strong>{job.type}</strong><small>{job.status}</small></span>)}</div>}
   </aside> : null}</section>;
-});
+}, canvasPropsEqual);

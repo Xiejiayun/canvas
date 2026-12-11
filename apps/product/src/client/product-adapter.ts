@@ -727,8 +727,11 @@ function artifactHistory(value: unknown, projectId: string): ArtifactHistory {
     throw new Error("Product API returned malformed artifact history.");
   }
   const revisions = revisionsValue.map((item) => historyRevision(item, artifactId, projectId, kind));
-  if (new Set(revisions.map((item) => item.revisionId)).size !== revisions.length) {
-    throw new Error("Product API returned duplicate artifact revisions.");
+  const revisionIndexById = new Map<string, number>();
+  for (let i = 0; i < revisions.length; i += 1) {
+    const id = revisions[i]!.revisionId;
+    if (revisionIndexById.has(id)) throw new Error("Product API returned duplicate artifact revisions.");
+    revisionIndexById.set(id, i);
   }
   revisions.forEach((item, index) => {
     if (index > 0 && item.revisionNumber !== revisions[index - 1]!.revisionNumber + 1) {
@@ -738,7 +741,7 @@ function artifactHistory(value: unknown, projectId: string): ArtifactHistory {
       throw new Error("Product API returned invalid artifact revision lineage.");
     }
     if (item.restoredFromRevisionId !== undefined) {
-      const sourceIndex = revisions.findIndex((candidate) => candidate.revisionId === item.restoredFromRevisionId);
+      const sourceIndex = revisionIndexById.get(item.restoredFromRevisionId) ?? -1;
       if (sourceIndex < 0 || sourceIndex >= index || item.restoredFromRevisionId === item.parentRevisionId || item.status !== "kept") {
         throw new Error("Product API returned invalid artifact Restore provenance.");
       }
@@ -828,6 +831,17 @@ export function workspaceSnapshotFromBody(
   const intent = canvas === undefined ? "" : canvas["intent"];
   if (typeof intent !== "string") throw new Error("Workspace canvas prompt is invalid.");
   const conversations = [...(current?.conversations ?? [])];
+  const conversationIds = new Set(conversations.map((entry) => entry.id));
+  const placementsByArtifactId = new Map<string, Prototype[]>();
+  for (let i = 0; i < prototypes.length; i += 1) {
+    const prototype = prototypes[i]!;
+    let list = placementsByArtifactId.get(prototype.artifactId);
+    if (list === undefined) {
+      list = [];
+      placementsByArtifactId.set(prototype.artifactId, list);
+    }
+    list.push(prototype);
+  }
   const generations = body["generations"];
   if (Array.isArray(generations)) for (const value of generations) {
     const run = object(value);
@@ -839,8 +853,11 @@ export function workspaceSnapshotFromBody(
       || !(kind === "mobile" || kind === "web" || kind === "diagram" || isNativeGenerationKind(kind) || isDiagramType(kind))) throw new Error("Saved generation is invalid.");
     const progress = run["progress"] === undefined ? undefined : parseGenerationProgress(run["progress"]);
     const promptId = `${generationId}:prompt`;
-    if (!conversations.some((entry) => entry.id === promptId)) conversations.push({ id: promptId, role: "user", text: prompt, createdAt });
-    const placements = prototypes.filter((prototype) => prototype.artifactId === prototypeId);
+    if (!conversationIds.has(promptId)) {
+      conversationIds.add(promptId);
+      conversations.push({ id: promptId, role: "user", text: prompt, createdAt });
+    }
+    const placements = placementsByArtifactId.get(prototypeId) ?? [];
     const completed = placements.length === 1 ? placements[0] : placements.find((prototype) => prototype.id === run["placementId"]);
     if (completed !== undefined) {
       completed.generationId = generationId;
@@ -849,7 +866,10 @@ export function workspaceSnapshotFromBody(
     }
     if (status === "completed") {
       const resultId = `${generationId}:result`;
-      if (!conversations.some((entry) => entry.id === resultId)) conversations.push({ id: resultId, role: "assistant", text: progress?.warnings?.some(warning => warning.code === "generation_native_manual_takeover") ? "Saved the existing draft for manual editing. Review its unfinished checks before using it." : "Created an editable Draft.", createdAt: updatedAt, ...(progress === undefined ? {} : { generationProgress: progress }) });
+      if (!conversationIds.has(resultId)) {
+        conversationIds.add(resultId);
+        conversations.push({ id: resultId, role: "assistant", text: progress?.warnings?.some(warning => warning.code === "generation_native_manual_takeover") ? "Saved the existing draft for manual editing. Review its unfinished checks before using it." : "Created an editable Draft.", createdAt: updatedAt, ...(progress === undefined ? {} : { generationProgress: progress }) });
+      }
       continue;
     }
     if (placements.length > 0) continue;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode } from "react";
 import { ArrowRight, ArrowUpRight, House, ImagePlus, Layers, LayoutGrid, LoaderCircle, LogOut, Menu, PanelsTopLeft, Plus, RefreshCw, Search, Settings2, Smartphone, Star, Trash2, Workflow, X } from "lucide-react";
 import { version as canvasVersion } from "../../../../package.json";
 import type { AuthUser } from "./auth-client";
@@ -12,7 +12,7 @@ import { GenerationImageAttachments, type GenerationImageAttachmentsProps } from
 import { GenerationOutputControl, type GenerationOutputChoice } from "./GenerationPurposeControl";
 import type { GenerationImageAttachment } from "./generation-image-attachments";
 import { canvasActivityLabel, canvasCategoryCounts, canvasUpdatedLabel, compactCanvasTitle, readCanvasFavorites, writeCanvasFavorites, type HomeCategory, type HomeSession } from "./home-library";
-import type { WorkspaceSnapshot } from "./model";
+import type { Prototype, WorkspaceSnapshot } from "./model";
 import type { WorkspaceState, workspaceReducer } from "./workspace-state";
 import { recoverableLazy } from "./recoverable-lazy";
 import "./home.css";
@@ -60,14 +60,46 @@ const examples = [
   { label: "探索设计方向", icon: Layers, prompt: "为一款 TODO App 探索三种视觉方向，方便比较和选择。" },
   { label: "绘制架构图", icon: Workflow, prompt: "绘制一个清晰的应用架构图，展示前端、API、服务与数据库的关系。" },
 ];
-const previewKey = (session: HomeSession) => JSON.stringify([session.sessionId, session.updatedAt, session.prototypeCount, session.generationActivity]);
+const EMPTY_CATEGORY_COUNTS = canvasCategoryCounts([]);
+const previewKey = (session: HomeSession) => {
+  const activity = session.generationActivity;
+  return `${session.sessionId}\u0000${session.updatedAt}\u0000${session.prototypeCount}\u0000${activity === undefined ? "" : `${activity.running}:${activity.interrupted}:${activity.failed}`}`;
+};
 const PREVIEW_CACHE_MAX_ENTRIES = 64;
 const PREVIEW_CACHE_TTL_MS = 2 * 60_000;
+const MAX_CONCURRENT_PREVIEW_LOADS = 4;
 
 interface CachedPreviewEntry {
   snapshot: WorkspaceSnapshot | undefined;
   storedAt: number;
 }
+
+const HomeProjectCard = memo(function HomeProjectCard({ session, sessionPreviewKey, previewAttempt, category, categoryCounts, isFavorite, openingSession, nativeThumbnailSource, onNativePreviewRetry, nativePreviewRetry, workspaceIdentity, prototypes, loadPreview, onOpenSession, onToggleFavorite, onRequestDelete }: {
+  session: HomeSession;
+  sessionPreviewKey: string;
+  previewAttempt: number;
+  category: HomeCategory;
+  categoryCounts: ReturnType<typeof canvasCategoryCounts> | null | undefined;
+  isFavorite: boolean;
+  openingSession: boolean;
+  nativeThumbnailSource?: HomeNativeThumbnailResolver;
+  onNativePreviewRetry: NativePreviewRetryListener;
+  nativePreviewRetry?: () => void;
+  workspaceIdentity?: { projectId: string; boardId?: string };
+  prototypes?: Prototype[];
+  loadPreview?: (sessionId: string) => Promise<WorkspaceSnapshot | undefined>;
+  onOpenSession(sessionId?: string): void;
+  onToggleFavorite(sessionId: string): void;
+  onRequestDelete?: (session: HomeSession) => void;
+}) {
+  const knownCategories = categoryCounts == null ? [] : (Object.keys(categoryCounts) as Exclude<HomeCategory, "all">[]).filter(key => categoryCounts[key] > 0);
+  const matchingCount = category !== "all" && knownCategories.length > 1 ? categoryCounts?.[category] : undefined;
+  const kindLabel = matchingCount !== undefined ? `含 ${matchingCount} 个${category === "app" ? " App" : categoryLabels[category]}` : knownCategories.length === 1 ? categoryLabels[knownCategories[0]!] : knownCategories.length > 1 ? "混合内容" : undefined;
+  const activityLabel = canvasActivityLabel(session.generationActivity);
+  const compactTitle = compactCanvasTitle(session.title);
+  const updatedLabel = canvasUpdatedLabel(session.updatedAt);
+  return <article className="home-project"><button className="home-recent-card" type="button" title={session.title} disabled={openingSession} onClick={() => onOpenSession(session.sessionId)}><CanvasThumbnail key={`${sessionPreviewKey}:${previewAttempt}`} sessionId={session.sessionId} title={session.title} prototypeCount={session.prototypeCount} activityLabel={activityLabel} prototypeKind={category === "all" ? undefined : category === "app" ? "mobile" : category} locale="zh" nativeThumbnailSource={nativeThumbnailSource} onNativePreviewRetry={onNativePreviewRetry} workspaceIdentity={workspaceIdentity} prototypes={prototypes} loadSessionPreview={loadPreview} /><span className="recent-card-copy"><strong>{compactTitle}</strong><span className="recent-card-meta">{kindLabel === undefined ? null : <><span>{kindLabel}</span><span aria-hidden="true">·</span></>}<span>{session.prototypeCount === 0 ? activityLabel === undefined ? "尚未生成" : "暂无成品" : `${matchingCount === undefined ? "" : "共 "}${session.prototypeCount} 个作品`}</span>{updatedLabel === "" ? null : <><span aria-hidden="true">·</span><time dateTime={session.updatedAt}>{updatedLabel}</time></>}</span>{activityLabel === undefined ? null : <span className="recent-card-activity">{activityLabel}</span>}</span></button>{nativePreviewRetry === undefined ? null : <button type="button" className="home-preview-retry" aria-label={`重新生成预览 ${compactTitle}`} onClick={nativePreviewRetry}><RefreshCw size={14} aria-hidden="true" />重新生成预览</button>}<div className="home-project-actions"><button type="button" className="home-favorite" aria-pressed={isFavorite} aria-label={`${isFavorite ? "取消收藏" : "收藏"} ${compactTitle}`} onClick={() => onToggleFavorite(session.sessionId)}><Star size={16} aria-hidden="true" /></button>{onRequestDelete === undefined ? null : <button type="button" className="home-delete" aria-label={`删除 ${compactTitle}`} title="删除画布" disabled={openingSession} onClick={() => onRequestDelete(session)}><Trash2 size={16} aria-hidden="true" /></button>}</div></article>;
+});
 
 export function HomePage(props: HomePageProps) {
   const scope = `${props.authUser?.actorId ?? props.authUser?.email ?? "local"}:${props.libraryScope ?? props.state.projectId ?? "personal"}`;
@@ -98,6 +130,8 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
   }, []);
   const previewRequests = useRef(new Map<string, Promise<WorkspaceSnapshot | undefined>>());
   const previewCache = useRef(new Map<string, CachedPreviewEntry>());
+  const previewInFlightCount = useRef(0);
+  const previewWaitQueue = useRef<Array<() => void>>([]);
   const mounted = useRef(true);
   const composer = useRef<HTMLTextAreaElement>(null);
   const main = useRef<HTMLElement>(null);
@@ -114,18 +148,26 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
   const hasSession = state.prototypes.length > 0;
   const currentSessionId = activeSessionId ?? state.boardId ?? state.projectId;
   // A catalog refresh can observe completion before the open workspace does.
-  const currentPreviewReady = state.prototypes.every(prototype => prototype.status === "draft" || prototype.status === "kept");
+  const currentPreviewReady = useMemo(() => state.prototypes.every(prototype => prototype.status === "draft" || prototype.status === "kept"), [state.prototypes]);
   const availableSessions = useMemo<HomeSession[]>(() => sessions ?? (hasSession && state.projectId !== undefined ? [{ sessionId: currentSessionId ?? state.projectId, title: state.projectName, updatedAt: state.history.at(-1)?.createdAt ?? "", prototypeCount: state.prototypes.length }] : []), [sessions, hasSession, state.projectId, currentSessionId, state.projectName, state.history, state.prototypes.length]);
   const availableSessionsRef = useRef(availableSessions);
   useLayoutEffect(() => { availableSessionsRef.current = availableSessions; }, [availableSessions]);
+  const sessionPreviewKeys = useMemo(() => {
+    const keys = new Map<string, string>();
+    for (let i = 0; i < availableSessions.length; i += 1) {
+      const session = availableSessions[i]!;
+      keys.set(session.sessionId, previewKey(session));
+    }
+    return keys;
+  }, [availableSessions]);
   const currentCategoryCounts = useMemo(() => canvasCategoryCounts(state.prototypes), [state.prototypes]);
   const workspaceIdentity = useMemo(
     () => state.projectId === undefined ? undefined : { projectId: state.projectId, boardId: state.boardId },
     [state.boardId, state.projectId],
   );
   useEffect(() => {
-    const activeKeys = new Set(availableSessions.map(previewKey));
-    const activeIds = new Set(availableSessions.map(session => session.sessionId));
+    const activeKeys = new Set(sessionPreviewKeys.values());
+    const activeIds = new Set(sessionPreviewKeys.keys());
     const timer = window.setTimeout(() => {
       setMetadata(previous => {
         const entries = Object.entries(previous);
@@ -144,7 +186,7 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
       });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [availableSessions]);
+  }, [sessionPreviewKeys]);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { if (notice === undefined) return; const timer = window.setTimeout(() => setNotice(undefined), 4500); return () => window.clearTimeout(timer); }, [notice]);
   useEffect(() => {
@@ -182,48 +224,50 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
     }
     let request = previewRequests.current.get(key);
     if (request === undefined) {
-      request = loadSessionPreview(sessionId).then(snapshot => {
-        if (snapshot !== undefined) {
+      const execute = async (): Promise<WorkspaceSnapshot | undefined> => {
+        if (previewInFlightCount.current >= MAX_CONCURRENT_PREVIEW_LOADS) {
+          await new Promise<void>(resolve => { previewWaitQueue.current.push(resolve); });
+        }
+        previewInFlightCount.current += 1;
+        try {
+          const snapshot = await loadSessionPreview(sessionId);
           if (previewCache.current.size >= PREVIEW_CACHE_MAX_ENTRIES) {
             const oldestKey = previewCache.current.keys().next().value;
             if (oldestKey !== undefined) previewCache.current.delete(oldestKey);
           }
           previewCache.current.set(key, { snapshot, storedAt: Date.now() });
-        } else {
+          if (mounted.current) {
+            setMetadata(previous => ({ ...previous, [key]: snapshot === undefined ? null : canvasCategoryCounts(snapshot.prototypes) }));
+          }
+          return snapshot;
+        } catch {
           if (previewCache.current.size >= PREVIEW_CACHE_MAX_ENTRIES) {
             const oldestKey = previewCache.current.keys().next().value;
             if (oldestKey !== undefined) previewCache.current.delete(oldestKey);
           }
           previewCache.current.set(key, { snapshot: undefined, storedAt: Date.now() });
+          if (mounted.current) setMetadata(previous => ({ ...previous, [key]: null }));
+          return undefined;
+        } finally {
+          previewInFlightCount.current -= 1;
+          previewWaitQueue.current.shift()?.();
+          if (previewRequests.current.get(key) === request) previewRequests.current.delete(key);
         }
-        if (mounted.current) {
-          setMetadata(previous => ({ ...previous, [key]: snapshot === undefined ? null : canvasCategoryCounts(snapshot.prototypes) }));
-        }
-        return snapshot;
-      }, () => {
-        if (previewCache.current.size >= PREVIEW_CACHE_MAX_ENTRIES) {
-          const oldestKey = previewCache.current.keys().next().value;
-          if (oldestKey !== undefined) previewCache.current.delete(oldestKey);
-        }
-        previewCache.current.set(key, { snapshot: undefined, storedAt: Date.now() });
-        if (mounted.current) setMetadata(previous => ({ ...previous, [key]: null }));
-        return undefined;
-      }).finally(() => {
-        if (previewRequests.current.get(key) === request) previewRequests.current.delete(key);
-      });
+      };
+      request = execute();
       previewRequests.current.set(key, request);
     }
     return request;
   }, [loadSessionPreview]);
 
   const categoryCountsFor = useCallback((session: HomeSession) => {
-    if (session.prototypeCount === 0) return canvasCategoryCounts([]);
+    if (session.prototypeCount === 0) return EMPTY_CATEGORY_COUNTS;
     if (session.sessionId === currentSessionId && currentPreviewReady && session.prototypeCount === state.prototypes.length) {
       return currentCategoryCounts;
     }
     if (session.categoryCounts !== undefined) return session.categoryCounts;
-    return metadata[previewKey(session)];
-  }, [currentSessionId, currentPreviewReady, state.prototypes.length, currentCategoryCounts, metadata]);
+    return metadata[sessionPreviewKeys.get(session.sessionId) ?? previewKey(session)];
+  }, [currentSessionId, currentPreviewReady, state.prototypes.length, currentCategoryCounts, metadata, sessionPreviewKeys]);
   useEffect(() => {
     if (category === "all" || loadSessionPreview === undefined) return;
     let cancelled = false;
@@ -234,34 +278,70 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
     return () => { cancelled = true; };
   }, [category, availableSessions, categoryCountsFor, loadPreview, loadSessionPreview]);
 
+  const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
   const normalizedQuery = query.trim().toLocaleLowerCase();
-  const matching = availableSessions.filter(session => (view !== "favorites" || favorites.includes(session.sessionId)) && (!normalizedQuery || session.title.toLocaleLowerCase().includes(normalizedQuery)) && (category === "all" || (categoryCountsFor(session)?.[category] ?? 0) > 0));
   const overview = view === "home" && category === "all" && !normalizedQuery;
-  const visible = overview ? matching.slice(0, 6) : matching;
-  const unknownCategories = category === "all" ? [] : availableSessions.filter(session => categoryCountsFor(session) == null);
-  const loadingCategories = loadSessionPreview !== undefined && unknownCategories.some(session => metadata[previewKey(session)] === undefined);
-  const unavailableCategories = unknownCategories.length > 0 && !loadingCategories;
-  const failedPreviews = availableSessions.filter(session => metadata[previewKey(session)] === null);
-  const favoriteCount = availableSessions.filter(session => favorites.includes(session.sessionId)).length;
-  const shortcuts = availableSessions.filter(session => favorites.includes(session.sessionId)).slice(0, 4);
-  const recentShortcuts = shortcuts.length > 0 ? shortcuts : availableSessions.slice(0, 4);
+  const { matching, visible, loadingCategories, unavailableCategories, failedPreviews, favoriteCount, shortcuts, recentShortcuts } = useMemo(() => {
+    const nextMatching: HomeSession[] = [];
+    const nextUnknown: HomeSession[] = [];
+    const nextFailed: HomeSession[] = [];
+    const nextShortcuts: HomeSession[] = [];
+    let nextLoadingCategories = false;
+    let nextFavoriteCount = 0;
+    for (let i = 0; i < availableSessions.length; i += 1) {
+      const session = availableSessions[i]!;
+      const isFav = favoriteSet.has(session.sessionId);
+      if (isFav) {
+        nextFavoriteCount += 1;
+        if (nextShortcuts.length < 4) nextShortcuts.push(session);
+      }
+      const key = sessionPreviewKeys.get(session.sessionId) ?? previewKey(session);
+      if (metadata[key] === null) nextFailed.push(session);
+      const counts = category === "all" ? undefined : categoryCountsFor(session);
+      if (category !== "all" && counts == null) {
+        nextUnknown.push(session);
+        if (loadSessionPreview !== undefined && metadata[key] === undefined) nextLoadingCategories = true;
+      }
+      if ((view !== "favorites" || isFav)
+        && (!normalizedQuery || session.title.toLocaleLowerCase().includes(normalizedQuery))
+        && (category === "all" || (counts?.[category] ?? 0) > 0)) {
+        nextMatching.push(session);
+      }
+    }
+    return {
+      matching: nextMatching,
+      visible: overview ? nextMatching.slice(0, 6) : nextMatching,
+      unknownCategories: nextUnknown,
+      loadingCategories: nextLoadingCategories,
+      unavailableCategories: nextUnknown.length > 0 && !nextLoadingCategories,
+      failedPreviews: nextFailed,
+      favoriteCount: nextFavoriteCount,
+      shortcuts: nextShortcuts,
+      recentShortcuts: nextShortcuts.length > 0 ? nextShortcuts : availableSessions.slice(0, 4),
+    };
+  }, [availableSessions, category, categoryCountsFor, favoriteSet, loadSessionPreview, metadata, normalizedQuery, overview, sessionPreviewKeys, view]);
   const navigate = (next: LibraryView) => { setView(next); setCategory("all"); setQuery(""); setMenuOpen(false); main.current?.scrollTo({ top: 0 }); };
   const focusComposer = () => { navigate("home"); window.requestAnimationFrame(() => composer.current?.focus()); };
   const retryPreviews = () => {
-    const keys = failedPreviews.map(previewKey);
+    const keys = failedPreviews.map(session => sessionPreviewKeys.get(session.sessionId) ?? previewKey(session));
+    const keySet = new Set(keys);
     keys.forEach(key => {
       previewRequests.current.delete(key);
       previewCache.current.delete(key);
     });
-    setMetadata(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => !keys.includes(key))));
+    setMetadata(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => !keySet.has(key))));
     setPreviewAttempts(previous => ({ ...previous, ...Object.fromEntries(keys.map(key => [key, (previous[key] ?? 0) + 1])) }));
   };
   const startNew = () => { navigate("home"); onNewSession?.(); window.requestAnimationFrame(() => composer.current?.focus()); };
-  const toggleFavorite = (sessionId: string) => {
-    const next = favorites.includes(sessionId) ? favorites.filter(id => id !== sessionId) : [...favorites, sessionId];
-    setFavorites(next);
-    if (!writeCanvasFavorites(preferenceScope, next)) setNotice("当前浏览器无法保存收藏，本次使用仍可用。");
-  };
+  const toggleFavorite = useCallback((sessionId: string) => {
+    setFavorites(current => {
+      const next = current.includes(sessionId) ? current.filter(id => id !== sessionId) : [...current, sessionId];
+      if (!writeCanvasFavorites(preferenceScope, next)) setNotice("当前浏览器无法保存收藏，本次使用仍可用。");
+      return next;
+    });
+  }, [preferenceScope]);
+  const requestDelete = useMemo(() => onDeleteSession === undefined ? undefined : (session: HomeSession) => setDeleteTarget(session), [onDeleteSession]);
+  const cardLoadPreview = loadSessionPreview === undefined ? undefined : loadPreview;
   const closeExample = (returnToComposer = false) => { exampleFocus.current = returnToComposer ? "composer" : "opener"; setExampleOpen(false); };
   const submit = (event: FormEvent<HTMLFormElement>) => { if (openingSession || preparingSubmission || imagesBusy || !state.intent.trim()) { event.preventDefault(); return; } onCreate(event); };
 
@@ -314,12 +394,8 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
         {unavailableCategories || failedPreviews.length > 0 ? <div className="home-catalog-warning" role="status"><span>{category === "all" ? `有 ${failedPreviews.length} 个画布的预览暂时不可用，仍可点击打开。` : "部分画布暂时无法识别类型，可在“全部”中查看。"}</span><span>{failedPreviews.length === 0 ? null : <button type="button" onClick={retryPreviews}>重试读取</button>}{category === "all" ? null : <button type="button" onClick={() => setCategory("all")}>查看全部</button>}</span></div> : null}
         <p className="sr-only" role="status">{matching.length} 个匹配的画布，当前显示 {visible.length} 个</p>
         {visible.length > 0 ? <SharedNativeThumbnailStoreProvider><div className="home-recent-grid">{visible.map(session => {
-          const categoryCounts = categoryCountsFor(session);
-          const knownCategories = categoryCounts == null ? [] : (Object.keys(categoryCounts) as Exclude<HomeCategory, "all">[]).filter(key => categoryCounts[key] > 0);
-          const matchingCount = category !== "all" && knownCategories.length > 1 ? categoryCounts?.[category] : undefined;
-          const kindLabel = matchingCount !== undefined ? `含 ${matchingCount} 个${category === "app" ? " App" : categoryLabels[category]}` : knownCategories.length === 1 ? categoryLabels[knownCategories[0]!] : knownCategories.length > 1 ? "混合内容" : undefined;
-          const activityLabel = canvasActivityLabel(session.generationActivity);
-          return <article className="home-project" key={session.sessionId}><button className="home-recent-card" type="button" title={session.title} disabled={openingSession} onClick={() => onOpenSession(session.sessionId)}><CanvasThumbnail key={`${previewKey(session)}:${previewAttempts[previewKey(session)] ?? 0}`} sessionId={session.sessionId} title={session.title} prototypeCount={session.prototypeCount} activityLabel={activityLabel} prototypeKind={category === "all" ? undefined : category === "app" ? "mobile" : category} locale="zh" nativeThumbnailSource={nativeThumbnailSource} onNativePreviewRetry={onNativePreviewRetry} workspaceIdentity={workspaceIdentity} prototypes={currentPreviewReady && session.prototypeCount === state.prototypes.length && session.sessionId === currentSessionId ? state.prototypes : undefined} loadSessionPreview={loadSessionPreview === undefined ? undefined : loadPreview} /><span className="recent-card-copy"><strong>{compactCanvasTitle(session.title)}</strong><span className="recent-card-meta">{kindLabel === undefined ? null : <><span>{kindLabel}</span><span aria-hidden="true">·</span></>}<span>{session.prototypeCount === 0 ? activityLabel === undefined ? "尚未生成" : "暂无成品" : `${matchingCount === undefined ? "" : "共 "}${session.prototypeCount} 个作品`}</span>{canvasUpdatedLabel(session.updatedAt) === "" ? null : <><span aria-hidden="true">·</span><time dateTime={session.updatedAt}>{canvasUpdatedLabel(session.updatedAt)}</time></>}</span>{activityLabel === undefined ? null : <span className="recent-card-activity">{activityLabel}</span>}</span></button>{nativePreviewRetries[session.sessionId] === undefined ? null : <button type="button" className="home-preview-retry" aria-label={`重新生成预览 ${compactCanvasTitle(session.title)}`} onClick={nativePreviewRetries[session.sessionId]}><RefreshCw size={14} aria-hidden="true" />重新生成预览</button>}<div className="home-project-actions"><button type="button" className="home-favorite" aria-pressed={favorites.includes(session.sessionId)} aria-label={`${favorites.includes(session.sessionId) ? "取消收藏" : "收藏"} ${compactCanvasTitle(session.title)}`} onClick={() => toggleFavorite(session.sessionId)}><Star size={16} aria-hidden="true" /></button>{onDeleteSession === undefined ? null : <button type="button" className="home-delete" aria-label={`删除 ${compactCanvasTitle(session.title)}`} title="删除画布" disabled={openingSession} onClick={() => setDeleteTarget(session)}><Trash2 size={16} aria-hidden="true" /></button>}</div></article>;
+          const key = sessionPreviewKeys.get(session.sessionId) ?? previewKey(session);
+          return <HomeProjectCard key={session.sessionId} session={session} sessionPreviewKey={key} previewAttempt={previewAttempts[key] ?? 0} category={category} categoryCounts={categoryCountsFor(session)} isFavorite={favoriteSet.has(session.sessionId)} openingSession={openingSession} nativeThumbnailSource={nativeThumbnailSource} onNativePreviewRetry={onNativePreviewRetry} nativePreviewRetry={nativePreviewRetries[session.sessionId]} workspaceIdentity={workspaceIdentity} prototypes={currentPreviewReady && session.prototypeCount === state.prototypes.length && session.sessionId === currentSessionId ? state.prototypes : undefined} loadPreview={cardLoadPreview} onOpenSession={onOpenSession} onToggleFavorite={toggleFavorite} onRequestDelete={requestDelete} />;
         })}</div></SharedNativeThumbnailStoreProvider> : sessionsLoading || loadingCategories || sessionsMessage !== undefined ? null : <div className="home-empty"><span className="home-empty-icon">{normalizedQuery ? <Search size={27} /> : view === "favorites" ? <Star size={27} /> : <ImagePlus size={27} />}</span><h3>{normalizedQuery ? "没有找到匹配的画布" : view === "favorites" ? "把常用画布放在手边" : availableSessions.length > 0 ? "这个类型下还没有作品" : "第一个想法，从这里开始"}</h3><p>{normalizedQuery ? "试试其他关键词，或查看全部画布。" : view === "favorites" ? "点击画布旁的星标，下次更快找到它。" : availableSessions.length > 0 ? "切换其他类型，继续发现你的作品。" : "描述你想创作的内容，生成的作品会保存在这里。"}</p><button type="button" onClick={() => availableSessions.length > 0 ? navigate("all") : focusComposer()}>{availableSessions.length > 0 ? "查看全部画布" : "开始一个想法"}<ArrowRight size={15} aria-hidden="true" /></button></div>}
       </section>
       <footer className="home-footer"><span>每个想法，都可以继续生长。</span><span>Canvas v{canvasVersion}</span></footer>

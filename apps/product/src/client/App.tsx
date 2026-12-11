@@ -57,6 +57,8 @@ const DesktopAccountDialog = recoverableLazy(() => import("./DesktopAccountDialo
 const DRAFT_AUTOSAVE_DELAY_MS = 600;
 const MAX_CACHED_DESKTOP_BASES = 32;
 const MAX_CACHED_NATIVE_EDIT_ATTEMPTS = 32;
+const MAX_CACHED_ATTEMPTS = 32;
+const MAX_CACHED_PREVIEW_ADAPTERS = 48;
 
 function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
   if (map.has(key)) map.delete(key);
@@ -238,9 +240,11 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const canvasSessions = useMemo(() => createCanvasSessionsClient(webProjectId), [webProjectId]);
   const previewInFlight = useRef(new Map<string, Promise<WorkspaceSnapshot | undefined>>());
   const previewCache = useRef(new Map<string, { snapshot: WorkspaceSnapshot; storedAt: number }>());
+  const previewAdapters = useRef(new Map<string, ProductAdapter>());
   useEffect(() => {
     previewInFlight.current.clear();
     previewCache.current.clear();
+    previewAdapters.current.clear();
   }, [webProjectId, usesWebCanvases]);
   const loadSessionPreview = useCallback(async (sessionId: string): Promise<WorkspaceSnapshot | undefined> => {
     const cacheKey = `${isCanvasDesktop() ? "desktop" : webProjectId}:${sessionId}`;
@@ -263,7 +267,12 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         return normalizeWorkspaceSnapshot(record.snapshot);
       }
       if (usesWebCanvases) {
-        const snapshot = await createHttpProductAdapter({ projectId: webProjectId, boardId: sessionId }).loadWorkspace();
+        let previewAdapter = previewAdapters.current.get(cacheKey);
+        if (previewAdapter === undefined) {
+          previewAdapter = createHttpProductAdapter({ projectId: webProjectId, boardId: sessionId });
+          setBoundedMapEntry(previewAdapters.current, cacheKey, previewAdapter, MAX_CACHED_PREVIEW_ADAPTERS);
+        }
+        const snapshot = await previewAdapter.loadWorkspace();
         if (snapshot !== undefined && (snapshot.projectId !== webProjectId || snapshot.boardId !== sessionId)) throw new Error("预览响应属于另一画布。");
         return snapshot;
       }
@@ -463,9 +472,13 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const [desktopRecoveryBusy, setDesktopRecoveryBusy] = useState<string>();
   const desktopRecoveryLock = useRef(false);
   const [desktopRecoveryMessage, setDesktopRecoveryMessage] = useState<{ accountId: string | null; text: string }>();
+  const desktopRecoveryKey = useMemo(() => {
+    if (!isCanvasDesktop()) return "";
+    return `${desktopRecoveryRevision}|${state.stage}|${desktopSessions.map(session => `${session.sessionId}:${session.localRevision}`).join(",")}`;
+  }, [desktopRecoveryRevision, desktopSessions, state.stage]);
   const desktopRecovery = useDesktopSubmissionRecovery(effectiveAuthUser?.actorId ?? null,
     state.stage === "entry" ? undefined : activeDesktopSessionId,
-    JSON.stringify([desktopRecoveryRevision, state.stage, desktopSessions.map(session => [session.sessionId, session.localRevision])]));
+    desktopRecoveryKey);
   const resourceLibrary = useMemo(() => ({ sessionId: state.sessionId, api: isCanvasDesktop()
     ? state.projectId === undefined || activeDesktopSessionId === undefined || window.canvasDesktop?.artifacts === undefined ? undefined : createDesktopResourceLibraryApi(state.projectId, activeDesktopSessionId, window.canvasDesktop.artifacts)
     : usesWebCanvases && state.projectId !== undefined && state.boardId !== undefined ? createResourceLibraryApi(state.projectId, state.boardId) : undefined }), [activeDesktopSessionId, usesWebCanvases, state.projectId, state.boardId, state.sessionId]).api;
@@ -1662,7 +1675,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     let attempt = candidateApplyAttempts.current.get(attemptKey);
     if (attempt === undefined) {
       attempt = createCandidateApplyAttempt(lifecycleApi, boardId, candidate.id, { idempotencyKey: nextClientId("candidate-apply"), expectedBaseBoardSequence: candidate.baseBoardSequence });
-      candidateApplyAttempts.current.set(attemptKey, attempt);
+      setBoundedMapEntry(candidateApplyAttempts.current, attemptKey, attempt, MAX_CACHED_ATTEMPTS);
     }
     void attempt.run().then(async (result) => {
       if (requestId !== candidateApplyRequest.current) return;
@@ -2026,7 +2039,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
             const latest = recoveryWorkspace.current;
             const anchor = { x: 120, y: 80 + Math.max(40, ...latest.prototypes.map(prototype => prototype.y + (latest.frames.find(frame => frame.id === prototype.frameId)?.y ?? 0) + prototypeSize(prototype).height + 42), ...latest.frames.map(frame => frame.y + frame.height)) };
             attempt = createSceneToPosterAttempt({ source: revision, port: nativePort, placement: { placementId: nextClientId("placement"), ...anchor, width: 640, height: 480 } });
-            sceneToPosterAttempts.current.set(key, attempt);
+            setBoundedMapEntry(sceneToPosterAttempts.current, key, attempt, MAX_CACHED_ATTEMPTS);
           }
           const receipt = await attempt.run();
           await refreshNative(receipt);
@@ -2051,7 +2064,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
             const latest = recoveryWorkspace.current;
             const anchor = { x: 120, y: 80 + Math.max(40, ...latest.prototypes.map(prototype => prototype.y + (latest.frames.find(frame => frame.id === prototype.frameId)?.y ?? 0) + prototypeSize(prototype).height + 42), ...latest.frames.map(frame => frame.y + frame.height)) };
             attempt = { mutation: { operation: "create", mutationId: nextClientId("native-create"), clientTimestamp: timestamp, document, resources: [], placement: { placementId: nextClientId("placement"), ...anchor, width: 720, height: 480 } } };
-            nativeCreateAttempts.current.set(key, attempt);
+            setBoundedMapEntry(nativeCreateAttempts.current, key, attempt, MAX_CACHED_ATTEMPTS);
           }
           const receipt = attempt.receipt ??= await nativePort.mutate(attempt.mutation);
           await refreshNative(receipt);

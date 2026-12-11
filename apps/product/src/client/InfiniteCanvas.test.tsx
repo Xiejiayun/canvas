@@ -5,7 +5,8 @@ import type { Node } from "@xyflow/react";
 import { clampZoom, fitViewport } from "./canvas-viewport";
 import { BlankView, canvasMiniMapNodeColor, shouldShowPresenceTray, uiNodeViewPropsEqual } from "./InfiniteCanvas";
 import { createBlankPrototype, createMobilePrototype, createPlaceholder, generationStatusForPhase } from "./model";
-import { canonicalNodeChanges, consumeCanvasNavigationTarget, consumeCompletedPrototypeFit, createLatestFrameScheduler, createTransformDragPreview, exceedsNodeDragThreshold, projectNodePreview, shouldDispatchNodeSelection, shouldFitFocusedPrototype } from "./react-flow-adapter";
+import { canonicalNodeChanges, consumeCanvasNavigationTarget, consumeCompletedPrototypeFit, createLatestFrameScheduler, createTransformDragPreview, exceedsNodeDragThreshold, preserveNodeMeasurements, projectNodePreview, shouldDispatchNodeSelection, shouldFitFocusedPrototype } from "./react-flow-adapter";
+import { initialOperatorState, operatorReducer } from "./operator-state";
 
 describe("infinite canvas viewport", () => {
   it("consumes navigation once across presence-driven node remaps and permits a new explicit request", () => {
@@ -246,5 +247,50 @@ describe("infinite canvas viewport", () => {
     expect(shouldShowPresenceTray("retrying", 0, 0)).toBe(true);
     expect(shouldShowPresenceTray("live", 1, 0)).toBe(true);
     expect(shouldShowPresenceTray("disabled", 0, 1)).toBe(true);
+  });
+
+  it("preserves existing node references when mapped nodes have identical properties", () => {
+    const sharedData = { label: "card" };
+    const existing: Node[] = [
+      { id: "n1", type: "prototype", position: { x: 10, y: 20 }, width: 320, height: 240, selected: false, draggable: true, data: sharedData, measured: { width: 320, height: 240 } },
+      { id: "n2", type: "prototype", position: { x: 400, y: 20 }, width: 320, height: 240, selected: false, draggable: true, data: { label: "other" }, measured: { width: 320, height: 240 } },
+    ];
+    const unchangedMapped: Node[] = [
+      { id: "n1", type: "prototype", position: { x: 10, y: 20 }, width: 320, height: 240, selected: false, draggable: true, data: sharedData },
+      { id: "n2", type: "prototype", position: { x: 400, y: 20 }, width: 320, height: 240, selected: false, draggable: true, data: existing[1]!.data },
+    ];
+    expect(preserveNodeMeasurements(existing, unchangedMapped)).toBe(existing);
+
+    const movedMapped: Node[] = [
+      unchangedMapped[0]!,
+      { ...unchangedMapped[1]!, position: { x: 420, y: 20 } },
+    ];
+    const merged = preserveNodeMeasurements(existing, movedMapped);
+    expect(merged).not.toBe(existing);
+    expect(merged[0]).toBe(existing[0]);
+    expect(merged[1]).not.toBe(existing[1]);
+    expect(merged[1]?.measured).toEqual({ width: 320, height: 240 });
+  });
+
+  it("bails out of no-op operator poll reducers without cloning state", () => {
+    const base = operatorReducer(initialOperatorState, {
+      type: "eventsLoaded",
+      events: [],
+      nextAfterSequence: 5,
+      append: false,
+    });
+    const emptyAppend = operatorReducer(base, {
+      type: "eventsLoaded",
+      events: [],
+      nextAfterSequence: null,
+      append: true,
+    });
+    expect(emptyAppend).toBe(base);
+
+    const emptyRuns = operatorReducer(base, {
+      type: "orchestrationRunsLoaded",
+      runs: [],
+    });
+    expect(emptyRuns).toBe(base);
   });
 });

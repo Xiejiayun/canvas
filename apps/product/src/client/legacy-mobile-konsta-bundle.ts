@@ -1,3 +1,4 @@
 import "konsta/react/theme.css";
+import "./legacy-mobile-konsta.css";
 
-export * from "konsta/react";
+export { BlockTitle, Button, Card, Chip, KonstaProvider } from "konsta/react";

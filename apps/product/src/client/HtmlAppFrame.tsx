@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
 import { AlertCircle, LoaderCircle, RotateCcw } from "lucide-react";
 import { subscribeFrameChannel } from "./frame-message-bus";
@@ -6,7 +6,7 @@ import { htmlAppFrameState, type HtmlAppFrameState } from "./html-app-frame-stat
 import { HtmlAppEditingActionsContext, htmlAppSourceKey } from "./html-app-editing";
 import "./html-app.css";
 
-export function HtmlAppFrame({ document, title, className = "", style, tabIndex, children, editPrototypeId, onEscape }: {
+export const HtmlAppFrame = memo(function HtmlAppFrame({ document, title, className = "", style, tabIndex, children, editPrototypeId, onEscape }: {
   document: HtmlPrototypeDocument;
   title: string;
   className?: string;
@@ -21,6 +21,10 @@ export function HtmlAppFrame({ document, title, className = "", style, tabIndex,
   const editing = useContext(HtmlAppEditingActionsContext);
   const [channel, setChannel] = useState(() => globalThis.crypto.randomUUID());
   const [received, setReceived] = useState<{ source: string; generation: number; state: HtmlAppFrameState }>();
+  const onEscapeRef = useRef(onEscape);
+  onEscapeRef.current = onEscape;
+  const receiveRef = useRef(editing?.receive);
+  receiveRef.current = editing?.receive;
   const forwardEscape = onEscape !== undefined;
   const prepared = useMemo(() => {
     try { return { html: renderHtmlPrototypeHtml(document, { runtimeChannel: channel, forwardEscape, ...(editPrototypeId === undefined ? {} : { liveContentEditor: true }) }) }; }
@@ -42,14 +46,24 @@ export function HtmlAppFrame({ document, title, className = "", style, tabIndex,
   useEffect(() => {
     if (source === undefined) return;
     const unsubscribe = subscribeFrameChannel(channel, (event) => {
-      if (onEscape !== undefined && frame.current?.contentWindow != null && event.source === frame.current.contentWindow && event.data?.type === "canvas-html-escape") { onEscape(); return; }
-      const next = htmlAppFrameState(event, frame.current?.contentWindow ?? null, channel);
+      const contentWindow = frame.current?.contentWindow ?? null;
+      if (contentWindow === null || event.source !== contentWindow) return;
+      const escapeHandler = onEscapeRef.current;
+      if (escapeHandler !== undefined && event.data?.type === "canvas-html-escape") { escapeHandler(); return; }
+      if (editPrototypeId !== undefined) {
+        const message = event.data;
+        if (message?.type === "canvas-html-content-state" && typeof message.pagePath === "string" && Array.isArray(message.ids) && message.ids.every((id: unknown) => typeof id === "string")) {
+          receiveRef.current?.(editPrototypeId, { pagePath: message.pagePath, ids: message.ids, ...(typeof message.selectedId === "string" ? { selectedId: message.selectedId } : {}) });
+          return;
+        }
+      }
+      const next = htmlAppFrameState(event, contentWindow, channel);
       if (next !== undefined) setReceived({ source, generation, state: next });
     });
     frame.current?.contentWindow?.postMessage({ type: "canvas-html-request-state", channel }, "*");
     return unsubscribe;
-  }, [source, channel, generation, onEscape]);
-  const register = editing?.register, receive = editing?.receive;
+  }, [source, channel, generation, editPrototypeId]);
+  const register = editing?.register;
   const editEnabled = editPrototypeId !== undefined && editing?.prototypeId === editPrototypeId;
   useEffect(() => {
     if (editPrototypeId === undefined || register === undefined || source === undefined) return;
@@ -60,15 +74,9 @@ export function HtmlAppFrame({ document, title, className = "", style, tabIndex,
   }, [register, editPrototypeId, source, channel, generation]);
   useEffect(() => {
     if (editPrototypeId === undefined || source === undefined) return;
-    const unsubscribe = subscribeFrameChannel(channel, (event) => {
-      const message = event.data;
-      if (event.source !== frame.current?.contentWindow || message?.type !== "canvas-html-content-state" || typeof message.pagePath !== "string" || !Array.isArray(message.ids) || !message.ids.every((id: unknown) => typeof id === "string")) return;
-      receive?.(editPrototypeId, { pagePath: message.pagePath, ids: message.ids, ...(typeof message.selectedId === "string" ? { selectedId: message.selectedId } : {}) });
-    });
     frame.current?.contentWindow?.postMessage({ type: "canvas-html-edit-mode", channel, enabled: editEnabled }, "*");
-    return unsubscribe;
-  }, [editPrototypeId, editEnabled, receive, source, channel, generation]);
-  const retry = () => setChannel(globalThis.crypto.randomUUID());
+  }, [editPrototypeId, editEnabled, source, channel, generation]);
+  const retry = useCallback(() => setChannel(globalThis.crypto.randomUUID()), []);
   return <div className={`html-app-frame ${className}`.trim()} style={style} data-app-state={state.status} aria-busy={state.status === "loading"}>
     {source === undefined ? null : <iframe key={generation} ref={frame} title={title} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" srcDoc={source} tabIndex={state.status === "ready" ? tabIndex : -1} inert={state.status !== "ready"} aria-hidden={state.status !== "ready" || undefined}
       onLoad={() => { frame.current?.contentWindow?.postMessage({ type: "canvas-html-request-state", channel }, "*"); if (editPrototypeId !== undefined) frame.current?.contentWindow?.postMessage({ type: "canvas-html-edit-mode", channel, enabled: editEnabled }, "*"); }}
@@ -82,4 +90,4 @@ export function HtmlAppFrame({ document, title, className = "", style, tabIndex,
     </div>}
     {children}
   </div>;
-}
+});

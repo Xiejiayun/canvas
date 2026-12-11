@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import {
   applyNodeChanges,
@@ -429,7 +430,16 @@ export function BufferedDelimitedTextarea({
   />;
 }
 
-export function WorkflowBlockInspector({
+function LazyJsonDetails({ summary, value, children }: { summary: string; value: unknown; children?: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const formatted = useMemo(() => open ? JSON.stringify(value, null, 2) : "", [open, value]);
+  return <details onToggle={(event) => setOpen(event.currentTarget.open)}><summary>{summary}</summary>{open ? <pre>{formatted}</pre> : null}{children}</details>;
+}
+
+const WORKFLOW_FIT_VIEW_OPTIONS = { padding: 0.28, maxZoom: 1.15 } as const;
+const WORKFLOW_DELETE_KEY_CODES = ["Backspace", "Delete"];
+
+export const WorkflowBlockInspector = memo(function WorkflowBlockInspector({
   block,
   disabled,
   run,
@@ -465,32 +475,39 @@ export function WorkflowBlockInspector({
   onBufferedDirtyChange?(key: string, dirty: boolean): void;
 }) {
   const field = configField(block);
-  const blockRun = run?.blocks.find((candidate) => candidate.blockId === block.blockId);
+  const blockRun = useMemo(() => run?.blocks.find((candidate) => candidate.blockId === block.blockId), [run, block.blockId]);
   const attempt = blockRun?.attempts.at(-1);
   const visibleOutputs = blockRun?.reusedFrom?.outputs ?? attempt?.outputs;
-  const listItems = block.kind === "list"
+  const listItems = useMemo(() => block.kind === "list"
     ? readWorkflowListItems(visibleOutputs?.find((output) => output.portId === "items")?.context.value)
-    : undefined;
-  const tableOutput = block.kind === "table"
+    : undefined, [block.kind, visibleOutputs]);
+  const tableOutput = useMemo(() => block.kind === "table"
     ? visibleOutputs?.find((output) => output.portId === "table")?.context.value
-    : undefined;
-  const table = readWorkflowTable(tableOutput);
-  const deepResearchOutput = block.kind === "deep-research"
+    : undefined, [block.kind, visibleOutputs]);
+  const table = useMemo(() => readWorkflowTable(tableOutput), [tableOutput]);
+  const deepResearchOutput = useMemo(() => block.kind === "deep-research"
     ? visibleOutputs?.find((output) => output.portId === "research")?.context.value
-    : undefined;
-  const deepResearch = readWorkflowDeepResearch(deepResearchOutput);
-  const browserOutput = block.kind === "browser"
+    : undefined, [block.kind, visibleOutputs]);
+  const deepResearch = useMemo(() => readWorkflowDeepResearch(deepResearchOutput), [deepResearchOutput]);
+  const deepResearchSources = useMemo(() => {
+    if (deepResearch === undefined) return undefined;
+    return {
+      webByUrl: new Map(deepResearch.sources.web.map((candidate) => [candidate.url, candidate])),
+      docById: new Map(deepResearch.sources.documents.map((candidate) => [candidate.sourceId, candidate])),
+    };
+  }, [deepResearch]);
+  const browserOutput = useMemo(() => block.kind === "browser"
     ? visibleOutputs?.find((output) => output.portId === "browser")?.context.value
-    : undefined;
-  const browser = readWorkflowBrowser(browserOutput);
-  const imageOutput = block.kind === "image"
+    : undefined, [block.kind, visibleOutputs]);
+  const browser = useMemo(() => readWorkflowBrowser(browserOutput), [browserOutput]);
+  const imageOutput = useMemo(() => block.kind === "image"
     ? visibleOutputs?.find((output) => output.portId === "image")?.context.value
-    : undefined;
-  const images = readWorkflowImages(imageOutput);
-  const deliverableOutput = block.kind === "export"
+    : undefined, [block.kind, visibleOutputs]);
+  const images = useMemo(() => readWorkflowImages(imageOutput), [imageOutput]);
+  const deliverableOutput = useMemo(() => block.kind === "export"
     ? visibleOutputs?.find((output) => output.portId === "export")?.context.value
-    : undefined;
-  const deliverable = readWorkflowDeliverable(deliverableOutput, projectId);
+    : undefined, [block.kind, visibleOutputs]);
+  const deliverable = useMemo(() => readWorkflowDeliverable(deliverableOutput, projectId), [deliverableOutput, projectId]);
   const deliverableTitle = deliverable?.nativeExportId !== undefined ? `${deliverable.format.toUpperCase()} saved-version export ready` : deliverable?.format === "zip"
     ? "React project ready"
     : deliverable?.format === "html"
@@ -629,17 +646,17 @@ export function WorkflowBlockInspector({
     </> : block.kind === "native-edit" ? null : field === undefined ? <label>Export format<select disabled={disabled} value={block.kind === "export" ? block.config.format : "html"} onChange={(event) => {
       if (block.kind === "export") onChange({ ...block, config: { format: event.target.value as typeof block.config.format } });
     }}><option value="html">HTML · self-contained</option><option value="zip">React/Vite ZIP</option><option value="pptx">PowerPoint · editable</option><option value="docx">Word · editable specification</option><option value="xlsx">Excel · formula-bearing workbook</option><option value="pdf">PDF · all pages</option><option value="png">PNG · page / view / contact sheet</option><option value="jpeg">JPEG · Poster page</option><option value="poster">Poster source package</option><option value="glb">GLB · Scene model</option><option value="stl">STL · Scene mesh in mm, Z-up</option><option value="scene">Scene source package</option><option value="json">JSON</option><option value="svg">SVG</option></select></label> : block.kind === "source" ? <label>{field.label}<BufferedDelimitedTextarea key={`${block.blockId}:source-refs`} resetKey={`${block.blockId}:source-refs`} externalValue={field.value} disabled={disabled} rows={5} registry={draftRegistry} onDirtyChange={onBufferedDirtyChange} onCommit={(raw) => onChange(withConfigValue(block, raw))} /></label> : <label>{field.label}<textarea disabled={disabled} rows={5} value={field.value} onChange={(event) => onChange(withConfigValue(block, event.target.value))} /></label>}
-    {block.kind === "export" && <><p className="workflow-image-hint">Poster / Scene exports use the input’s fixed saved revision. Defaults: first Poster page, all pages for PDF (up to 20), or the saved default Scene view. Unsaved editor changes are excluded.</p>{block.config.nativeOptions !== undefined && <details><summary>Saved native export options</summary><pre>{JSON.stringify(block.config.nativeOptions, null, 2)}</pre><button type="button" disabled={disabled} onClick={() => onChange({ ...block, config: { format: block.config.format } })}>Use saved-version defaults</button></details>}</>}
+    {block.kind === "export" && <><p className="workflow-image-hint">Poster / Scene exports use the input’s fixed saved revision. Defaults: first Poster page, all pages for PDF (up to 20), or the saved default Scene view. Unsaved editor changes are excluded.</p>{block.config.nativeOptions !== undefined && <LazyJsonDetails summary="Saved native export options" value={block.config.nativeOptions}><button type="button" disabled={disabled} onClick={() => onChange({ ...block, config: { format: block.config.format } })}>Use saved-version defaults</button></LazyJsonDetails>}</>}
     {block.kind === "prototype" ? <label>App output<select aria-label="Workflow App output" disabled={disabled} value={block.config.purpose ?? "prototype"} onChange={(event) => onChange({ ...block, config: { ...block.config, purpose: event.target.value as "design" | "prototype" } })}><option value="prototype">Prototype</option><option value="design">Design</option></select></label> : null}
-    {blockRun === undefined ? null : <div className={`workflow-block-result status-${blockRun.status}`}><strong>{blockRun.status}</strong><span>{blockRun.reusedFrom === undefined ? attempt === undefined ? "Not attempted" : `Attempt ${attempt.attemptNumber}` : `Reused from #${blockRun.reusedFrom.sourceRunId.slice(-6)}`}</span>{attempt?.error === undefined ? null : <p>{attempt.error.message}</p>}{visibleOutputs?.map((output) => <details key={output.portId}><summary>{output.portId} · {output.context.kind}</summary><pre>{JSON.stringify(output.context.value, null, 2)}</pre></details>)}</div>}
+    {blockRun === undefined ? null : <div className={`workflow-block-result status-${blockRun.status}`}><strong>{blockRun.status}</strong><span>{blockRun.reusedFrom === undefined ? attempt === undefined ? "Not attempted" : `Attempt ${attempt.attemptNumber}` : `Reused from #${blockRun.reusedFrom.sourceRunId.slice(-6)}`}</span>{attempt?.error === undefined ? null : <p>{attempt.error.message}</p>}{visibleOutputs?.map((output) => <LazyJsonDetails key={output.portId} summary={`${output.portId} · ${output.context.kind}`} value={output.context.value} />)}</div>}
     {deliverable === undefined ? null : <div className="workflow-deliverable"><header><div><span><PanelTop size={14} /></span><div><strong>{deliverableTitle}</strong><small>{deliverable.filename} · {(deliverable.sizeBytes / 1_000).toFixed(1)} KB{deliverableCountLabel === undefined ? "" : ` · ${deliverableCountLabel}`}</small></div></div><div>{deliverable.previewUrl === undefined ? null : <a href={deliverable.previewUrl} target="_blank" rel="noopener noreferrer"><Expand size={12} />Preview</a>}<a href={deliverable.downloadUrl} download={deliverable.filename}><Download size={12} />Download</a></div></header>{deliverable.previewUrl === undefined ? <p>Generated from the fixed revision below. Visual review has not been performed.</p> : <div className="workflow-deliverable-preview"><iframe src={deliverable.previewUrl} title={`${block.label} preview`} sandbox="allow-scripts" referrerPolicy="no-referrer" /></div>}<footer><span>{deliverable.builderVersion}</span><code title={deliverable.contentHash}>{deliverable.contentHash.slice(0, 21)}…</code></footer><details><summary>Provenance</summary><dl><div><dt>Artifact</dt><dd>{deliverable.artifactId}</dd></div><div><dt>Revision</dt><dd>{deliverable.revisionId}</dd></div>{deliverable.widthPx === undefined || deliverable.heightPx === undefined ? null : <div><dt>{deliverable.format === "png" || deliverable.format === "pdf" ? "Rendered" : "Source canvas"}</dt><dd>{deliverable.widthPx} × {deliverable.heightPx} px</dd></div>}<div><dt>Source hash</dt><dd>{deliverable.sourceContentHash}</dd></div><div><dt>Output hash</dt><dd>{deliverable.contentHash}</dd></div>{deliverable.nativeExportId === undefined ? null : <><div><dt>Export job</dt><dd>{deliverable.nativeExportId}</dd></div><div><dt>Resource manifest</dt><dd>{deliverable.resourceManifestHash}</dd></div><div><dt>Options hash</dt><dd>{deliverable.optionsHash}</dd></div></>}</dl></details></div>}
     {listItems === undefined ? null : <div className="workflow-list-expand"><p>{listItems.length} durable item{listItems.length === 1 ? " is" : "s are"} ready to materialize as editable flows.</p><div><button type="button" disabled={disabled} onClick={() => onExpandList("prompt")}><MessageSquareText size={13} />Expand to prompts</button><button type="button" disabled={disabled} onClick={() => onExpandList("research")}><Search size={13} />Expand to research</button></div></div>}
     {table === undefined ? null : <div className="workflow-table-output"><header><div><strong>{table.rows.length} row{table.rows.length === 1 ? "" : "s"}</strong><span>{table.columns.length} column{table.columns.length === 1 ? "" : "s"}{table.webSearchUsed ? " · Web enriched" : ""}</span></div><button type="button" onClick={() => downloadTable(block, tableOutput)}><Download size={13} />CSV</button></header><div className="workflow-table-scroll"><table><thead><tr>{table.columns.map((column) => <th key={column.columnId}>{column.label}</th>)}</tr></thead><tbody>{table.rows.map((row) => <tr key={row.rowId}>{row.values.map((value, index) => <td key={table.columns[index]!.columnId}>{value}</td>)}</tr>)}</tbody></table></div>{table.sources.length === 0 ? null : <ul>{table.sources.map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a></li>)}</ul>}</div>}
-    {deepResearch === undefined ? null : <div className="workflow-deep-output"><header><div><strong>{deepResearch.report.title}</strong><span>{deepResearch.plan.steps.length} step{deepResearch.plan.steps.length === 1 ? "" : "s"} · {deepResearch.mode}{deepResearch.webSearchUsed ? " · Web" : ""}{deepResearch.documentSearchUsed ? " · docs" : ""}</span></div><button type="button" onClick={() => downloadDeepResearch(block, deepResearchOutput)}><Download size={13} />Markdown</button></header><p>{deepResearch.report.executiveSummary}</p><details><summary>Research plan</summary><ol>{deepResearch.plan.steps.map((step, index) => <li key={step.stepId}><strong>{step.question}</strong><span>{deepResearch.steps[index]?.summary}</span></li>)}</ol></details>{deepResearch.report.sections.map((section, index) => <details key={`${index}:${section.heading}`} open={index === 0}><summary>{section.heading}</summary><p>{section.body}</p>{section.sourceUrls.length === 0 && section.sourceRefs.length === 0 ? null : <ul>{section.sourceUrls.map((url) => { const source = deepResearch.sources.web.find((candidate) => candidate.url === url); return <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{source?.title ?? url}</a></li>; })}{section.sourceRefs.map((sourceId) => { const source = deepResearch.sources.documents.find((candidate) => candidate.sourceId === sourceId); return <li key={sourceId}><span>{source?.title ?? sourceId}</span></li>; })}</ul>}</details>)}{deepResearch.report.limitations.length === 0 ? null : <details><summary>Limitations</summary><ul>{deepResearch.report.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul></details>}<footer>{deepResearch.sources.web.length} Web source{deepResearch.sources.web.length === 1 ? "" : "s"} · {deepResearch.sources.documents.length} document{deepResearch.sources.documents.length === 1 ? "" : "s"}<span>Planner {deepResearch.plannerModelId} · Writer {deepResearch.writerModelId}</span></footer></div>}
+    {deepResearch === undefined ? null : <div className="workflow-deep-output"><header><div><strong>{deepResearch.report.title}</strong><span>{deepResearch.plan.steps.length} step{deepResearch.plan.steps.length === 1 ? "" : "s"} · {deepResearch.mode}{deepResearch.webSearchUsed ? " · Web" : ""}{deepResearch.documentSearchUsed ? " · docs" : ""}</span></div><button type="button" onClick={() => downloadDeepResearch(block, deepResearchOutput)}><Download size={13} />Markdown</button></header><p>{deepResearch.report.executiveSummary}</p><details><summary>Research plan</summary><ol>{deepResearch.plan.steps.map((step, index) => <li key={step.stepId}><strong>{step.question}</strong><span>{deepResearch.steps[index]?.summary}</span></li>)}</ol></details>{deepResearch.report.sections.map((section, index) => <details key={`${index}:${section.heading}`} open={index === 0}><summary>{section.heading}</summary><p>{section.body}</p>{section.sourceUrls.length === 0 && section.sourceRefs.length === 0 ? null : <ul>{section.sourceUrls.map((url) => { const source = deepResearchSources?.webByUrl.get(url); return <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{source?.title ?? url}</a></li>; })}{section.sourceRefs.map((sourceId) => { const source = deepResearchSources?.docById.get(sourceId); return <li key={sourceId}><span>{source?.title ?? sourceId}</span></li>; })}</ul>}</details>)}{deepResearch.report.limitations.length === 0 ? null : <details><summary>Limitations</summary><ul>{deepResearch.report.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul></details>}<footer>{deepResearch.sources.web.length} Web source{deepResearch.sources.web.length === 1 ? "" : "s"} · {deepResearch.sources.documents.length} document{deepResearch.sources.documents.length === 1 ? "" : "s"}<span>Planner {deepResearch.plannerModelId} · Writer {deepResearch.writerModelId}</span></footer></div>}
     {browser === undefined ? null : <div className={`workflow-browser-output status-${browser.status}`}><header><div><span><Globe2 size={14} /></span><div><strong>{browser.title || "Browser result"}</strong><a href={browser.finalUrl} target="_blank" rel="noopener noreferrer">{browser.finalUrl}</a></div></div><em>{browser.status.replaceAll("_", " ")}</em></header><p>{browser.summary}</p>{browser.pendingAction === undefined ? null : <div className="workflow-browser-confirmation" role="alert"><AlertTriangle size={14} /><div><strong>Action not executed</strong><span>{browser.pendingAction.reason}</span><small>{browser.pendingAction.type.replaceAll("_", " ")} · {browser.pendingAction.target}</small></div></div>}<div className="workflow-browser-stats"><span>{browser.stepsExecuted}/{browser.maxSteps} steps</span><span>{browser.audit.length} audit events</span><span>{(browser.totalBytes / 1_000_000).toFixed(2)} MB images</span><span>{browser.readOnly ? "Read-only" : "Interactive"}</span></div>{browser.visitedUrls.length === 0 ? null : <details><summary>Visited pages ({browser.visitedUrls.length})</summary><ul>{browser.visitedUrls.map((url) => <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{url}</a></li>)}</ul></details>}<details open={browser.status === "confirmation_required"}><summary>Execution audit ({browser.audit.length})</summary><ol>{browser.audit.slice(-50).reverse().map((event) => <li key={event.sequence} className={`status-${event.status}`}><i /><div><strong>{event.action.replaceAll("_", " ")} · {event.status.replaceAll("_", " ")}</strong><span>{event.detail}</span><small>#{event.sequence} · {event.durationMs} ms · {new Date(event.at).toLocaleTimeString()}</small></div></li>)}</ol></details><footer><span>{browser.mode} · {browser.modelId}</span><code title={browser.finalScreenshot.sha256}>{browser.finalScreenshot.sha256.slice(0, 22)}…</code></footer></div>}
-    {images.length === 0 ? null : <div className="workflow-image-results"><header><div><strong>{images.length} image{images.length === 1 ? "" : "s"} ready</strong><span>Durable revisions · protected content URLs</span></div></header><div>{images.map((image, index) => <article key={image.revisionId} className="workflow-image-result"><div className="workflow-image-preview"><img src={image.contentUrl} alt={`${block.label} result ${index + 1}`} width={image.width} height={image.height} loading="lazy" decoding="async" /><span>{image.providerId === "canvas-image-recipe" ? "Local edit" : image.mode}</span></div><header><div><strong>{image.width} × {image.height}</strong><small>{image.mediaType.replace("image/", "")} · {(image.sizeBytes / 1_000_000).toFixed(2)} MB · revision {image.revisionNumber}</small></div><a href={image.contentUrl} download={imageDownloadName(block, image.mediaType, index)}><Download size={13} />Download</a></header><p>{(image.revisedPrompt ?? image.prompt) || "Local image recipe"}</p><footer><span>{image.providerId}</span><code title={image.contentHash}>{image.contentHash.slice(0, 19)}…</code></footer><details><summary>Recipe and provenance</summary><pre>{JSON.stringify({ recipe: image.recipe, provenance: image.provenance, requestId: image.requestId }, null, 2)}</pre></details></article>)}</div></div>}
+    {images.length === 0 ? null : <div className="workflow-image-results"><header><div><strong>{images.length} image{images.length === 1 ? "" : "s"} ready</strong><span>Durable revisions · protected content URLs</span></div></header><div>{images.map((image, index) => <article key={image.revisionId} className="workflow-image-result"><div className="workflow-image-preview"><img src={image.contentUrl} alt={`${block.label} result ${index + 1}`} width={image.width} height={image.height} loading="lazy" decoding="async" /><span>{image.providerId === "canvas-image-recipe" ? "Local edit" : image.mode}</span></div><header><div><strong>{image.width} × {image.height}</strong><small>{image.mediaType.replace("image/", "")} · {(image.sizeBytes / 1_000_000).toFixed(2)} MB · revision {image.revisionNumber}</small></div><a href={image.contentUrl} download={imageDownloadName(block, image.mediaType, index)}><Download size={13} />Download</a></header><p>{(image.revisedPrompt ?? image.prompt) || "Local image recipe"}</p><footer><span>{image.providerId}</span><code title={image.contentHash}>{image.contentHash.slice(0, 19)}…</code></footer><LazyJsonDetails summary="Recipe and provenance" value={{ recipe: image.recipe, provenance: image.provenance, requestId: image.requestId }} /></article>)}</div></div>}
   </section>;
-}
+});
 
 function eventLabel(event: WorkflowRunEvent, blockLabels: ReadonlyMap<string, string>): string {
   if (event.type === "block_started") return `${blockLabels.get(event.blockId) ?? event.blockId} started`;
@@ -648,7 +665,7 @@ function eventLabel(event: WorkflowRunEvent, blockLabels: ReadonlyMap<string, st
   return event.type.replaceAll("_", " ");
 }
 
-function RunPanel({
+const RunPanel = memo(function RunPanel({
   run,
   events,
   blockLabels,
@@ -708,7 +725,7 @@ function RunPanel({
     {comparison === undefined ? null : <div className="workflow-comparison"><header><strong>Branch comparison</strong><span>{comparison.decision?.decision ?? `${comparison.blocks.filter((block) => block.outcome === "changed").length} changed`}</span></header>{comparison.blocks.map((block) => <div key={block.blockId}><span>{blockLabels.get(block.blockId) ?? block.blockId}</span><em className={`outcome-${block.outcome}`}>{block.outcome}</em></div>)}</div>}
     {events.length === 0 ? null : <ol className="workflow-events">{events.slice(-12).reverse().map((event) => <li key={event.eventId}><i /><div><strong>{eventLabel(event, blockLabels)}</strong><small>sequence {event.sequence}</small></div></li>)}</ol>}
   </section>;
-}
+});
 
 const WEEKDAYS = [
   [1, "Mon"], [2, "Tue"], [3, "Wed"], [4, "Thu"], [5, "Fri"], [6, "Sat"], [7, "Sun"],
@@ -1061,13 +1078,16 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     return () => { disposed = true; };
   }, [recoverySource]);
 
+  const lastFittedGraphIdRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (flow === undefined || graphBlockCount === 0) return;
+    if (flow === undefined || graphId === undefined || graphBlockCount === 0) return;
+    if (lastFittedGraphIdRef.current === graphId) return;
+    lastFittedGraphIdRef.current = graphId;
     const frame = window.requestAnimationFrame(() => {
-      void flow.fitView({ padding: 0.28, maxZoom: 1.15 });
+      void flow.fitView(WORKFLOW_FIT_VIEW_OPTIONS);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [flow, graphBlockCount]);
+  }, [flow, graphBlockCount, graphId]);
 
   const monitoredRunId = run?.run.runId;
   // Returning to a completed run starts a fresh observation, even if its ID is
@@ -1203,16 +1223,18 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
             break;
           }
         }
-        runFamilyRef.current = latest;
-        setRunFamily(latest);
-        setRun((current) => {
-          const candidate = latest.find((member) => member.run.runId === current?.run.runId);
-          const next = candidate !== undefined && (current === undefined || candidate.highWaterSequence >= current.highWaterSequence) ? candidate : current;
-          if (next !== undefined && next.highWaterSequence > runEventSequenceRef.current) {
-            runEventSequenceRef.current = next.highWaterSequence;
-          }
-          return next;
-        });
+        if (progressed) {
+          runFamilyRef.current = latest;
+          setRunFamily(latest);
+          setRun((current) => {
+            const candidate = latest.find((member) => member.run.runId === current?.run.runId);
+            const next = candidate !== undefined && (current === undefined || candidate.highWaterSequence >= current.highWaterSequence) ? candidate : current;
+            if (next !== undefined && next.highWaterSequence > runEventSequenceRef.current) {
+              runEventSequenceRef.current = next.highWaterSequence;
+            }
+            return next;
+          });
+        }
         failures = 0;
         if (latest.some(activeRun)) {
           idleTicks = progressed ? 0 : Math.min(idleTicks + 1, 4);
@@ -1248,21 +1270,21 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     };
   }, [api, projectId, activeRunFamilyKey]);
 
-  const selectedBlock = graph?.blocks.find((block) => block.blockId === selectedBlockId);
+  const selectedBlock = useMemo(() => graph?.blocks.find((block) => block.blockId === selectedBlockId), [graph, selectedBlockId]);
   const editingDisabled = readOnly || busy !== undefined || recoveryBlocked || activeRun(run);
-  const imageGenerationRequired = graph?.blocks.some((block) => block.kind === "image" && (
+  const imageGenerationRequired = useMemo(() => graph?.blocks.some((block) => block.kind === "image" && (
     block.config.mode === "generate"
     || block.config.prompt.trim().length > 0
     || (block.config.expand.enabled && block.config.expand.fillMode === "generate")
     || graph.edges.some((edge) => edge.targetBlockId === block.blockId && edge.targetPortId === "instructions")
-  )) ?? false;
-  const runIssue = graph === undefined
+  )) ?? false, [graph]);
+  const runIssue = useMemo(() => graph === undefined
     ? "Create a workflow first."
     : recoveryBlocked
       ? "Load the previous run before starting more work."
     : imageGenerationRequired && !imageCapability.enabled
       ? "Image generation is unavailable for this workflow. Switch Image blocks to Edit with a blank prompt and local-only adjustments."
-      : workflowRunIssue(graph);
+      : workflowRunIssue(graph), [graph, imageCapability.enabled, imageGenerationRequired, recoveryBlocked]);
 
   const changeGraph = useCallback((next: WorkflowGraphDocument) => {
     graphRef.current = next;
@@ -1542,9 +1564,10 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     animated: blockStatuses.get(edge.sourceBlockId) === "running",
   })), [blockStatuses, graph]);
 
-  const connect = (connection: Connection): void => {
+  const connect = useCallback((connection: Connection): void => {
+    const currentGraph = graphRef.current;
     if (
-      graph === undefined
+      currentGraph === undefined
       || editingDisabled
       || connection.source === null
       || connection.target === null
@@ -1552,7 +1575,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       || !connection.targetHandle?.startsWith("in:")
     ) return;
     try {
-      changeGraph(connectWorkflowGraph(graph, {
+      changeGraph(connectWorkflowGraph(currentGraph, {
         edgeId: nextClientId("workflow-edge"),
         sourceBlockId: connection.source,
         sourcePortId: connection.sourceHandle.slice(4),
@@ -1562,7 +1585,31 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     } catch (reason) {
       setError(errorMessage(reason));
     }
-  };
+  }, [changeGraph, editingDisabled]);
+  const onFlowNodeClick = useCallback((_event: unknown, node: WorkflowFlowNode) => setSelectedBlockId(node.id), []);
+  const onFlowPaneClick = useCallback(() => setSelectedBlockId(undefined), []);
+  const onFlowNodeDragStop = useCallback((_event: unknown, node: WorkflowFlowNode) => {
+    const currentGraph = graphRef.current;
+    if (currentGraph === undefined || editingDisabled) return;
+    const block = currentGraph.blocks.find((candidate) => candidate.blockId === node.id);
+    if (block !== undefined) changeGraph(replaceBlock(currentGraph, { ...block, position: node.position }));
+  }, [changeGraph, editingDisabled]);
+  const onFlowNodesDelete = useCallback((deleted: WorkflowFlowNode[]) => {
+    const currentGraph = graphRef.current;
+    if (currentGraph === undefined || editingDisabled) return;
+    changeGraph(removeWorkflowBlocks(currentGraph, deleted.map((node) => node.id)));
+    setSelectedBlockId(undefined);
+  }, [changeGraph, editingDisabled]);
+  const onFlowEdgesDelete = useCallback((deleted: Edge[]) => {
+    const currentGraph = graphRef.current;
+    if (currentGraph === undefined || editingDisabled) return;
+    const deletedIds = new Set(deleted.map((item) => item.id));
+    changeGraph({ ...currentGraph, edges: currentGraph.edges.filter((edge) => !deletedIds.has(edge.edgeId)) });
+  }, [changeGraph, editingDisabled]);
+  const miniMapNodeColor = useCallback((node: WorkflowFlowNode) => {
+    const status = blockStatuses.get(node.id);
+    return status === "succeeded" ? "#34d399" : status === "failed" ? "#f87171" : status === "running" ? "#60a5fa" : "#94a3b8";
+  }, [blockStatuses]);
 
   return <section className="workflow-studio" aria-labelledby="workflow-title">
     <header className="workflow-toolbar">
@@ -1595,31 +1642,21 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
         edges={flowEdges}
         nodeTypes={WORKFLOW_NODE_TYPES}
         fitView
-        fitViewOptions={{ padding: 0.28, maxZoom: 1.15 }}
+        fitViewOptions={WORKFLOW_FIT_VIEW_OPTIONS}
         onInit={setFlow}
         minZoom={0.2}
         maxZoom={1.8}
         nodesDraggable={!editingDisabled}
         nodesConnectable={!editingDisabled}
         elementsSelectable
-        deleteKeyCode={editingDisabled ? null : ["Backspace", "Delete"]}
-        onNodeClick={(_event, node) => setSelectedBlockId(node.id)}
-        onPaneClick={() => setSelectedBlockId(undefined)}
-        onNodeDragStop={(_event, node) => {
-          if (graph === undefined || editingDisabled) return;
-          const block = graph.blocks.find((candidate) => candidate.blockId === node.id);
-          if (block !== undefined) changeGraph(replaceBlock(graph, { ...block, position: node.position }));
-        }}
-        onNodesDelete={(deleted) => {
-          if (graph === undefined || editingDisabled) return;
-          changeGraph(removeWorkflowBlocks(graph, deleted.map((node) => node.id)));
-          setSelectedBlockId(undefined);
-        }}
-        onEdgesDelete={(deleted) => {
-          if (graph !== undefined && !editingDisabled) changeGraph({ ...graph, edges: graph.edges.filter((edge) => !deleted.some((item) => item.id === edge.edgeId)) });
-        }}
+        deleteKeyCode={editingDisabled ? null : WORKFLOW_DELETE_KEY_CODES}
+        onNodeClick={onFlowNodeClick}
+        onPaneClick={onFlowPaneClick}
+        onNodeDragStop={onFlowNodeDragStop}
+        onNodesDelete={onFlowNodesDelete}
+        onEdgesDelete={onFlowEdgesDelete}
         onConnect={connect}
-      ><Background variant={BackgroundVariant.Dots} gap={22} size={1.2} /><MiniMap pannable zoomable maskColor="rgb(226 232 240 / 55%)" nodeColor={(node) => blockStatuses.get(node.id) === "succeeded" ? "#34d399" : blockStatuses.get(node.id) === "failed" ? "#f87171" : blockStatuses.get(node.id) === "running" ? "#60a5fa" : "#94a3b8"} /><Controls showInteractive={false} /></ReactFlow>}
+      ><Background variant={BackgroundVariant.Dots} gap={22} size={1.2} /><MiniMap pannable zoomable maskColor="rgb(226 232 240 / 55%)" nodeColor={miniMapNodeColor} /><Controls showInteractive={false} /></ReactFlow>}
       <div className={`workflow-save-state${hasUnsavedChanges ? " dirty" : ""}`}><i />{hasUnsavedChanges ? "Unsaved changes" : graph === undefined ? "No graph" : `Saved · v${graph.version}`}</div>
       {error === undefined && modelError === undefined && researchError === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{error ?? modelError ?? researchError}</span><button type="button" onClick={() => { setError(undefined); setModelError(undefined); setResearchError(undefined); }} aria-label="Dismiss workflow error">×</button></div>}
     </section>

@@ -222,6 +222,7 @@ function precompressClientAssets(mode: string): Plugin {
 function resolveManualChunk(id: string): string | undefined {
   const normalized = id.replaceAll("\\", "/");
   if (!normalized.includes("/node_modules/")) {
+    if (normalized.endsWith("/src/client/legacy-mobile-konsta-bundle.ts")) return "konsta-vendor";
     if (normalized.includes("/packages/blob-store-contracts/")) return "blob-contracts";
     if (normalized.includes("/packages/poster-core/")) return "poster-core";
     if (normalized.includes("/packages/scene-core/")) return "scene-core";

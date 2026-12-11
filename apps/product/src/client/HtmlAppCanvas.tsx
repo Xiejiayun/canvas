@@ -24,7 +24,12 @@ function cachedPreviewDocument(prototype: UiPrototype) {
 }
 
 export const HtmlAppCanvas = memo(function HtmlAppCanvas({ prototype, focused, onInteract }: { prototype: UiPrototype; focused: boolean; onInteract(): void }) {
-  const viewport = prototype.defaultViewport ?? { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 };
+  const firstPageWidth = prototype.pages[0]?.width ?? 390;
+  const firstPageHeight = prototype.pages[0]?.height ?? 844;
+  const viewport = useMemo(
+    () => prototype.defaultViewport ?? { width: firstPageWidth, height: firstPageHeight },
+    [prototype.defaultViewport, firstPageWidth, firstPageHeight],
+  );
   const result = useMemo(() => cachedPreviewDocument(prototype), [prototype]);
   if (result.document === undefined) return <div className="html-app-canvas html-app-canvas-error" style={viewport}><p className="html-app-canvas-error-message" role="alert">{result.error}</p></div>;
   return <DeviceFrame deviceFrame={prototype.deviceFrame} viewport={viewport}><HtmlAppFrame editPrototypeId={prototype.html?.purpose === "design" ? undefined : prototype.id} className="html-app-canvas nodrag nopan nowheel" style={viewport} document={result.document} title={`${prototype.title} App`} tabIndex={focused ? 0 : -1}>
