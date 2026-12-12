@@ -104,16 +104,48 @@ describe("home canvas library in the browser", () => {
       await page.locator(".home-recent-card").first().waitFor();
       await page.evaluate(`window.setRecentSessions([
         {sessionId:'failed',title:'Failed request',prototypeCount:0,generationActivity:{running:0,interrupted:0,failed:1}},
-        {sessionId:'interrupted',title:'Interrupted request',prototypeCount:0,generationActivity:{running:0,interrupted:1,failed:0}},
-        {sessionId:'running',title:'Running request',prototypeCount:0,generationActivity:{running:1,interrupted:0,failed:0}},
         {sessionId:'poster',title:'Campaign poster',prototypeCount:1},
-        {sessionId:'scene',title:'Living room scene',prototypeCount:1}
+        {sessionId:'interrupted',title:'Interrupted request',prototypeCount:0,generationActivity:{running:0,interrupted:1,failed:0}},
+        {sessionId:'scene',title:'Living room scene',prototypeCount:1,generationActivity:{running:0,interrupted:0,failed:1}},
+        {sessionId:'running',title:'Running request',prototypeCount:0,generationActivity:{running:1,interrupted:0,failed:0}}
       ].map(item=>({...item,updatedAt:'2026-11-02T10:00:00Z'})))`);
       const card = (title: string) => page.locator(".home-recent-card").filter({ has: page.getByText(title, { exact: true }) });
       await expect.poll(() => card("Failed request").textContent()).toContain("生成失败");
       expect(await card("Failed request").textContent()).not.toContain("尚未生成");
       expect(await card("Interrupted request").textContent()).toContain("已中断");
       expect(await card("Running request").textContent()).toContain("正在生成");
+      const geometry = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>(".home-project"), project => {
+        const preview = project.querySelector<HTMLElement>(".recent-card-preview")!.getBoundingClientRect();
+        const title = project.querySelector<HTMLElement>(".recent-card-copy strong")!.getBoundingClientRect();
+        const meta = project.querySelector<HTMLElement>(".recent-card-meta")!.getBoundingClientRect();
+        const actions = project.querySelector<HTMLElement>(".home-project-actions")!.getBoundingClientRect();
+        const activity = project.querySelector<HTMLElement>(".recent-card-activity")?.getBoundingClientRect();
+        return {
+          previewTop: preview.top,
+          previewHeight: preview.height,
+          titleTop: title.top,
+          metaBottom: meta.bottom,
+          actionsTop: actions.top,
+          actionsBottom: actions.bottom,
+          activityInsidePreview: activity === undefined ? true : activity.top >= preview.top && activity.bottom <= preview.bottom && activity.left >= preview.left && activity.right <= preview.right,
+        };
+      }));
+      expect(geometry).toHaveLength(5);
+      for (const item of geometry) {
+        expect(Math.abs(item.previewHeight - geometry[0]!.previewHeight)).toBeLessThanOrEqual(1);
+        expect(item.actionsTop).toBeGreaterThanOrEqual(item.previewTop + item.previewHeight - 1);
+        expect(Math.abs(item.actionsTop - item.titleTop)).toBeLessThanOrEqual(8);
+        expect(item.activityInsidePreview).toBe(true);
+      }
+      if (viewport.width >= 941) {
+        // Cards in the same row must share identical preview, title, metadata, and action alignment.
+        expect(Math.abs(geometry[0]!.titleTop - geometry[1]!.titleTop)).toBeLessThanOrEqual(1);
+        expect(Math.abs(geometry[0]!.titleTop - geometry[2]!.titleTop)).toBeLessThanOrEqual(1);
+        expect(Math.abs(geometry[0]!.metaBottom - geometry[1]!.metaBottom)).toBeLessThanOrEqual(1);
+        expect(Math.abs(geometry[0]!.actionsTop - geometry[1]!.actionsTop)).toBeLessThanOrEqual(1);
+        expect(Math.abs(geometry[3]!.titleTop - geometry[4]!.titleTop)).toBeLessThanOrEqual(1);
+        expect(Math.abs(geometry[3]!.actionsTop - geometry[4]!.actionsTop)).toBeLessThanOrEqual(1);
+      }
       await card("Failed request").click();
       expect(await page.evaluate("window.openedSessions")).toEqual(["failed"]);
       await page.getByRole("button", { name: "海报", exact: true }).click();

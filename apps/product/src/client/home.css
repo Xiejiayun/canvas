@@ -755,10 +755,20 @@
 }
 .home-project {
   position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto;
   min-width: 0;
+  align-content: start;
 }
 .home-recent-card {
-  display: block;
+  position: relative;
+  display: grid;
+  grid-column: 1;
+  grid-row: 1 / -1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: subgrid;
+  align-content: start;
   width: 100%;
   min-width: 0;
   padding: 0;
@@ -778,7 +788,9 @@
 }
 .recent-card-copy {
   display: grid;
+  align-content: start;
   gap: 5px;
+  min-width: 0;
   padding: 10px 72px 0 2px;
 }
 .recent-card-copy strong {
@@ -802,21 +814,36 @@
   font-variant-numeric: tabular-nums;
 }
 .recent-card-activity {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 2;
   display: inline-flex;
   width: fit-content;
-  max-width: 100%;
+  max-width: calc(100% - 20px);
   align-items: center;
   gap: 5px;
-  margin-top: 2px;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border: 1px solid var(--ui-line, #e3e7e1);
   border-radius: var(--ui-radius-pill, 999px);
-  background: var(--ui-panel, #f5f6f4);
+  background: rgb(255 255 255 / 94%);
   color: var(--ui-ink-secondary, #434d46);
+  box-shadow: var(--ui-shadow-xs, 0 1px 3px rgb(22 28 24 / 7%));
   font-size: var(--ui-text-xs, 11px);
   font-weight: 560;
   line-height: 1.35;
   overflow-wrap: anywhere;
+  pointer-events: none;
+  transition: transform var(--ui-duration, 180ms) var(--ui-ease, cubic-bezier(.2, .8, .2, 1));
+}
+.home-recent-card:hover:not(:disabled) .recent-card-activity {
+  transform: translateY(-2px);
+}
+.home-recent-card:active:not(:disabled) .recent-card-activity {
+  transform: translateY(0);
+}
+.home-project:has(.home-preview-retry) .recent-card-activity {
+  max-width: calc(100% - 140px);
 }
 .recent-card-activity.is-running {
   border-color: var(--ui-info-border, #c2daf4);
@@ -857,11 +884,14 @@
   color: var(--ui-accent, #1f3a2e);
 }
 
-/* Action buttons align consistently with the title/meta row right below the preview. */
+/* Action buttons sit in the card copy row right below the preview regardless of preview height or activity badge. */
 .home-project-actions {
-  position: absolute;
-  right: 0;
-  top: calc(var(--canvas-cover-height, 212px) + 10px);
+  grid-column: 1;
+  grid-row: 2;
+  justify-self: end;
+  align-self: start;
+  z-index: 1;
+  margin-top: 8px;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -1211,11 +1241,7 @@
     white-space: nowrap;
   }
   .home-start .home-project-actions {
-    top: auto;
-    bottom: 6px;
-  }
-  .home-start .home-project:has(.recent-card-activity) .home-project-actions {
-    bottom: 29px;
+    margin-top: 7px;
   }
   .home-start .home-footer {
     width: 100%;
@@ -1248,10 +1274,14 @@
   .home-overview .home-recent-grid:not(:has(> .home-project:nth-child(4))) {
     max-height: 280px;
   }
-  .home-overview .home-recent-card {
-    display: grid;
+  .home-overview .home-project {
     height: 100%;
     grid-template-rows: minmax(96px, 1fr) auto;
+    align-content: stretch;
+  }
+  .home-overview .home-recent-card {
+    height: 100%;
+    align-content: stretch;
   }
   .home-overview .recent-card-preview {
     height: 100%;
@@ -1517,9 +1547,8 @@
     min-height: 44px;
   }
   .home-project-actions {
-    right: -6px;
-    top: calc(var(--canvas-cover-height, 212px) + 4px);
-    bottom: auto;
+    margin-top: 4px;
+    margin-right: -6px;
   }
   .recent-card-copy {
     padding-right: 90px;
