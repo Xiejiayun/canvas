@@ -66,7 +66,11 @@ it("keeps App decisions with the selected saved version and actor through late r
     await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: 60_000 });
     const drawer = page.getByRole("dialog", { name: "Artifact version history", exact: true });
     const panel = drawer.locator(".native-user-review"), ready = panel.getByRole("button", { name: "标记可用", exact: true });
-    const openReview = async () => { await panel.locator("summary").waitFor(); if (!await panel.evaluate((element: HTMLDetailsElement) => element.open)) await panel.locator("summary").click(); await expect.poll(() => ready.isEnabled()).toBe(true); };
+    const openReview = async () => {
+      await panel.locator("summary").waitFor();
+      if (!await panel.evaluate((element: HTMLDetailsElement) => element.open)) await panel.locator("summary").click();
+      await expect.poll(() => ready.isEnabled()).toBe(true);
+    };
     await openReview(); expect(await panel.textContent()).toContain("已保存版本 v1");
     expect(await drawer.getByRole("link", { name: "HTML", exact: true }).getAttribute("href")).toContain("/r1/export.html");
     await drawer.getByRole("button", { name: "Preview", exact: true }).click();
@@ -87,13 +91,20 @@ it("keeps App decisions with the selected saved version and actor through late r
     const heldRead = new Promise<void>(resolve => { releaseRead = resolve; });
     await page.route("**/app-user-reviews?*", async (route: { fetch(): Promise<unknown>; fulfill(options: { response: unknown }): Promise<void> }) => { const response = await route.fetch(); readStarted(); await heldRead; await route.fulfill({ response }); readFinished(); }, { times: 1 });
     await panel.getByRole("button", { name: "重新读取验收", exact: true }).click(); await started;
-    await drawer.locator(".artifact-revision-list button").filter({ hasText: "v2" }).click(); await openReview();
+    await drawer.locator(".artifact-revision-list button").filter({ hasText: "v2" }).click();
+    await expect.poll(() => panel.getAttribute("data-review-revision")).toBe("r2");
+    await openReview();
     releaseRead!(); await finished; await page.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
     expect(await panel.locator("summary").innerText()).toContain("待验收"); expect(await panel.getByLabel("验收备注", { exact: true }).inputValue()).toBe("");
     expect(await drawer.getByRole("link", { name: "HTML", exact: true }).getAttribute("href")).toContain("/r2/export.html");
     await page.screenshot({ path: resolve(output, "02-new-version-unreviewed.png") });
     heldWrite = new Promise<void>(resolve => { releaseWrite = resolve; }); await ready.click(); await expect.poll(() => reviews.get("owner:r2")?.decision).toBe("ready");
-    await page.evaluate("window.switchActor('reviewer-b')"); await openReview();
+    // Wait for React to commit the remounted SavedUserReviewPanel for reviewer-b
+    // before openReview() checks element.open; otherwise element.open can read
+    // the still-open previous actor's <details> and leave the new panel closed.
+    await page.evaluate("window.switchActor('reviewer-b')");
+    await expect.poll(() => panel.evaluate((element: HTMLDetailsElement) => element.open)).toBe(false);
+    await openReview();
     const oldWriteResponse = page.waitForResponse((response: BrowserResponse) => response.url().endsWith("/app-user-reviews") && response.request().method() === "POST");
     const oldWriteRefresh = page.waitForResponse((response: BrowserResponse) => response.url().includes("/app-user-reviews?") && response.request().method() === "GET");
     releaseWrite!(); heldWrite = undefined;
