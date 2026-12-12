@@ -72,12 +72,13 @@ async function verifyLinuxSandbox(browser: Browser): Promise<void> {
   if (process.platform !== 'linux') return;
   const session = await browser.newBrowserCDPSession();
   try {
-    const { arguments: args } = await session.send('Browser.getBrowserCommandLine');
-    if (args.some(arg => ['--no-sandbox', '--disable-seccomp-filter-sandbox', '--disable-namespace-sandbox', '--disable-setuid-sandbox'].includes(arg))) throw new Error('Native Chromium sandbox was disabled.');
     const { processInfo } = await session.send('SystemInfo.getProcessInfo');
     const browserProcess = processInfo.find(item => item.type === 'browser');
     const renderers = processInfo.filter(item => item.type === 'renderer');
     if (!browserProcess || !renderers.length) throw new Error('Native Chromium sandbox could not be verified.');
+    const args = (await readFile(`/proc/${browserProcess.id}/cmdline`, 'utf8')).split('\0').filter(Boolean);
+    if (!args.length) throw new Error('Native Chromium sandbox could not be verified.');
+    if (args.some(arg => ['--no-sandbox', '--disable-seccomp-filter-sandbox', '--disable-namespace-sandbox', '--disable-setuid-sandbox'].includes(arg))) throw new Error('Native Chromium sandbox was disabled.');
     const status = async (id: number) => Object.fromEntries((await readFile(`/proc/${id}/status`, 'utf8')).split('\n').flatMap(line => { const at = line.indexOf(':'); return at < 0 ? [] : [[line.slice(0, at), line.slice(at + 1).trim()]]; }));
     const baseline = Number((await status(browserProcess.id))['Seccomp_filters']);
     // Another isolated request may finish between CDP enumeration and /proc read.

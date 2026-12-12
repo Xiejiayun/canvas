@@ -305,9 +305,25 @@ export class FirefoxRenderSession {
     if (probe.type === "fill") { await this.evaluate(inspectionFillScript(probe), true); return; }
     if (probe.type === "select") { await this.evaluate(inspectionSelectScript(probe), true); return; }
     const keys = { Enter: "\uE007", Escape: "\uE00C", Tab: "\uE004", Space: " ", ArrowUp: "\uE013", ArrowDown: "\uE015", ArrowLeft: "\uE012", ArrowRight: "\uE014" };
-    await this.command("input.performActions", { context: this.#context, actions: probe.type === "click"
-      ? [{ type: "pointer", id: "inspection-pointer", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerMove", x: Math.round(point.x), y: Math.round(point.y), origin: "viewport" }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }] }]
-      : [{ type: "key", id: "inspection-keyboard", actions: [{ type: "keyDown", value: keys[probe.key] }, { type: "keyUp", value: keys[probe.key] }] }] });
+    if (probe.type === "click") {
+      // Split pointerDown and pointerUp across a short pause so layout shifts
+      // triggered by focus/blur on mousedown flush before mouseup, matching real
+      // pointer submissions in Firefox.
+      await this.command("input.performActions", { context: this.#context, actions: [{
+        type: "pointer", id: "inspection-pointer", parameters: { pointerType: "mouse" },
+        actions: [
+          { type: "pointerMove", x: Math.round(point.x), y: Math.round(point.y), origin: "viewport" },
+          { type: "pointerDown", button: 0 },
+          { type: "pause", duration: 50 },
+          { type: "pointerUp", button: 0 },
+        ],
+      }] });
+    } else {
+      await this.command("input.performActions", { context: this.#context, actions: [{
+        type: "key", id: "inspection-keyboard",
+        actions: [{ type: "keyDown", value: keys[probe.key] }, { type: "keyUp", value: keys[probe.key] }],
+      }] });
+    }
     await this.command("input.releaseActions", { context: this.#context });
   }
 
