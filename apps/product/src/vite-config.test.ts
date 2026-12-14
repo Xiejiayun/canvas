@@ -17,7 +17,7 @@ import { createInitialWorkspaceState } from "./client/workspace-state";
 import { htmlAppResponse } from "../../../packages/product-runtime/test/fixtures/html-app.js";
 import { htmlDesignBriefFixture, isHtmlDesignRequest } from "../../../packages/product-runtime/test/fixtures/html-design.js";
 
-it("builds the homepage version meta from the same root version displayed by the brand", async () => {
+it("builds the homepage version meta from the same root version displayed in the footer", async () => {
   const directory = await mkdtemp(join(tmpdir(), "canvas-version-build-"));
   try {
     await writeFile(join(directory, "index.html"), "<!doctype html><html><head><title>Canvas</title></head><body></body></html>");
@@ -28,8 +28,9 @@ it("builds the homepage version meta from the same root version displayed by the
     const html = homepage?.type === "asset" ? String(homepage.source) : "";
     expect(html).toContain(`<meta name="canvas-version" content="${canvasVersion}">`);
     expect(html.match(/name="canvas-version"/gu)).toHaveLength(1);
-    const brand = renderToStaticMarkup(createElement(HomePage, { state: createInitialWorkspaceState(), dispatch: () => {}, onCreate: () => {}, onOpenSession: () => {} }));
-    expect(brand).toContain(`<span class="brand-version">v${canvasVersion}</span>`);
+    const homeMarkup = renderToStaticMarkup(createElement(HomePage, { state: createInitialWorkspaceState(), dispatch: () => {}, onCreate: () => {}, onOpenSession: () => {} }));
+    const footer = homeMarkup.match(/<footer\b[^>]*>(.*?)<\/footer>/su)?.[1];
+    expect(footer).toContain(`<span>Canvas v${canvasVersion}</span>`);
   } finally {
     expect(dirname(resolve(directory))).toBe(resolve(tmpdir()));
     await rm(directory, { recursive: true, force: true });
