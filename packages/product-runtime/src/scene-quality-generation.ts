@@ -1,9 +1,9 @@
 import { validateArtifactResourceRef, type ArtifactResourceRef } from '@societas/blob-store-contracts';
 import { SCENE_LIGHT_BUDGET_GUIDANCE } from './scene-modeling.js';
 import {
-  applyOperations, APPEARANCE_PRESETS, cloneDocument, compileQualityAsset, createAssetImport, descendantsOf,
+  applyOperations, APPEARANCE_PRESETS, cloneDocument, compileProfileSolid, compileQualityAsset, createAssetImport, descendantsOf,
   objectSchema, QUALITY_ASSET_LIMITS, QUALITY_OBJECT_SCHEMA, qualityTriangleBudget, SCENE_LIMITS, SceneError, validateSchema, vec3Schema,
-  type Quaternion, type SceneDocument, type SceneOperation, type Schema, type Vec3,
+  solidProfileSchema, type ProfileSolid, type Quaternion, type SceneDocument, type SceneOperation, type Schema, type Vec3,
 } from '@societas/scene-core';
 import {
   createSourcePolicy, parseArtifactResourceBindings, parseNativeArtifactEditScope, validateScopedNativeArtifactEdit,
@@ -23,11 +23,19 @@ export interface SceneModelOperationInput {
 }
 type AssetImport = Extract<SceneOperation, { type: 'importAsset' }>;
 const reference: Schema = { type: 'string', pattern: '^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|\\$[A-Za-z][A-Za-z0-9_-]{0,63}(?:\\.[A-Za-z][A-Za-z0-9_-]{0,63})?)$' };
-const qualityCreationSchema = objectSchema({
-  type: { const: 'createQualityObject' }, alias: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_-]{0,63}$' },
-  ...(QUALITY_OBJECT_SCHEMA.properties as Record<string, Schema>),
+const placementFields = {
+  alias: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_-]{0,63}$' },
   parentId: { anyOf: [reference, { type: 'null' }] }, position: vec3Schema,
   rotation: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number' } },
+};
+const profileCreationSchema = objectSchema({
+  type: { const: 'createProfileSolid' }, ...placementFields,
+  name: { type: 'string', minLength: 1, maxLength: 256 }, profile: solidProfileSchema,
+  height: { type: 'number', exclusiveMinimum: 0 }, baseColor: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' },
+}, ['type', 'alias', 'name', 'profile', 'height']);
+const qualityCreationSchema = objectSchema({
+  type: { const: 'createQualityObject' }, ...placementFields,
+  ...(QUALITY_OBJECT_SCHEMA.properties as Record<string, Schema>),
 }, ['type', 'alias', 'name', 'parts']);
 const stageCreationSchema = objectSchema({
   ...(productStageSchema.properties as Record<string, Schema>), type: { const: 'createProductStage' },
@@ -45,7 +53,10 @@ function resolveReferences(value: unknown, aliases: ReadonlyMap<string, string>,
   return value;
 }
 export function hasSceneQualityOperations(raw: unknown): boolean {
-  return Array.isArray(raw) && raw.some(item => item && typeof item === 'object' && ['createQualityObject', 'createProductStage'].includes((item as { type?: string }).type ?? ''));
+  return Array.isArray(raw) && raw.some(item => item && typeof item === 'object' && ['createProfileSolid', 'createQualityObject', 'createProductStage'].includes((item as { type?: string }).type ?? ''));
+}
+export function sceneProfileOperationsPrompt(): string {
+  return `For new editable solids prefer createProfileSolid in operationsJson. Each request expands to setSketch and createNode (two operations; at most 32 total sketches). Dimensions are metres, profile coordinates [u,v] map to local [u,0,-v], and height extends along +Y before rotation. Position is the base center (local origin for a custom polygon). Do not repeat a polygon's first point. Use ring or frame for actual open holes, rounded-rectangle for tangent corner arcs. Use a unique alias; later ID fields can reference its extrusion as "$alias". Selection edits must set parentId inside the selected subtree. No uploads required. Example: {"type":"createProfileSolid","alias":"tube","name":"Tube","profile":{"type":"ring","radius":0.3,"boreRadius":0.24},"height":0.5}. Schema: ${JSON.stringify(profileCreationSchema)}`;
 }
 // Use the compiler's allocation calculation, which may exceed the final mesh count.
 const roundedBoxTriangles = qualityTriangleBudget({ type: 'rounded-box', size: [1, 1, 1], radius: 0.1 });
@@ -80,7 +91,15 @@ export async function prepareSceneModelOperations(input: SceneModelOperationInpu
   for (const operation of raw) {
     signal?.throwIfAborted();
     const type = operation && typeof operation === 'object' ? (operation as { type?: string }).type : undefined;
-    if (type === 'createQualityObject') {
+    if (type === 'createProfileSolid') {
+      if (baseline.version < 3) throw new SceneError('unsupported_format', 'Editable profiles require a sketch-enabled Scene');
+      validateSchema(operation, profileCreationSchema);
+      const request = resolveReferences(operation, aliases) as ProfileSolid & { alias: string };
+      if (aliases.has(`$${request.alias}`)) throw new SceneError('duplicate_quality_alias', 'Authoring aliases must be unique within the batch');
+      const solid = compileProfileSolid(request, Object.keys(baseline.scene.nodes).length + operations.length);
+      aliases.set(`$${request.alias}`, solid.id);
+      operations.push(...solid.operations);
+    } else if (type === 'createQualityObject') {
       validateSchema(operation, qualityCreationSchema);
       const request = resolveReferences(operation, aliases) as { alias: string; name: string; parts: unknown; parentId?: string | null; position?: Vec3; rotation?: Quaternion };
       if (aliases.has(`$${request.alias}`)) throw new SceneError('duplicate_quality_alias', 'Quality-object aliases must be unique within the batch');

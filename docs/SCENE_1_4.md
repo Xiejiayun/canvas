@@ -31,6 +31,40 @@ pinned upstream. It is not a general CAD kernel, physics engine, or manufacturin
 certification. Boolean ambiguity, unsupported topology and exhausted budgets
 reject atomically, retaining the current document.
 
+## Direct modeling and inspection
+
+The original workflow exposed the sketch kernel mainly through source forms.
+Creating a shape required entering expressions, the measurement panel offered
+coordinates or bounding-box samples rather than surface hits, and saving a
+camera invalidated the render geometry. The Canvas extension addresses these
+at the input, display and resource-lifetime boundaries instead of replacing
+the kernel or changing the persisted document format.
+
+1. In a v3–v10 editor, choose **绘制实体**. Pick a workplane or click **贴合表面**
+   and a visible triangle. A surface supplies the origin and normal, not a live
+   constraint. Orthographic work views align to the corresponding axis plane
+   before drawing; perspective lets you orbit without changing that plane.
+2. Place the base center or use **两点定尺寸** for opposite corners or a center
+   and radius. Rectangles, rounded plates, frames, circles, tubes and regular
+   polygons accept exact dimensions. **自由轮廓** accepts 3–32 distinct vertices
+   and closes the path automatically. Snap points on the local grid, set the
+   height and direction, then check the translucent preview, area and volume.
+3. **创建实体** applies the sketch and extrusion together, with one undo step.
+   Use the inspector's tool selector for the selected extrusion's source sketch
+   or its transform. The reverse direction offsets the base by the height at
+   creation, not via a new constraint. Overlapping bodies do not automatically
+   fuse or subtract. An unfinished drawing blocks save, export and close; Esc
+   leaves point placement first, then cancels the drawing.
+4. Inspect using **白模**, **线框** or **剖切**. The last option clips against a
+   movable X/Y/Z plane across visible model bounds. It does not fill cut faces,
+   change geometry or affect exports. **测量 → 表面两点测距** picks the visible
+   mesh on the retained side, not an analytic curve. Points stay fixed in world
+   space until cleared or closed. Use bounds samples to follow an edited object.
+
+No new dependencies, database migration, document version or asset upload are
+needed for these solids. Existing v1/v2 documents still need an explicit upgrade
+for sketch creation. Viewport-only tools work without granting write access.
+
 ## Editing performance update
 
 The upstream update reduces repeated work when refining a scene. Numeric
@@ -41,10 +75,12 @@ evaluation for their exact baseline and restore captured local poses on cancel.
 Matching extrusions share mesh construction within one evaluation while each
 instance still counts against the geometry budget.
 
-The viewport retains Three objects, geometry and materials for name/lock edits.
-Legacy v1 scenes also retain them for transform and visibility edits. Source,
-material and derived-geometry changes still rebuild; this is deliberately more
-conservative for CAD and assembly documents. Living-room palette imports reuse
+The viewport retains Three objects, geometry and materials for bookmarks,
+name, lock, visibility, eligible transforms and compatible appearance edits.
+Geometry inputs, hierarchy, material identity sets and transforms affecting
+derived geometry remain part of the rebuild key. Identical evaluated extrusion
+meshes share a single geometry allocation per build, not across revisions with
+different source geometry. Living-room palette imports reuse
 the original archive with replacement scene JSON, avoiding recompression, and
 saving avoids copying unchanged history snapshots.
 Archive integrity, resource authorization, draft recovery and save CAS remain
@@ -79,7 +115,10 @@ bodies; an explicit Boolean result or separate export is required. Native ZIP
 preserves editing sources, materials, lights, views and assets.
 
 AI source edits share the domain validators and respect source dependencies and
-selection scope. Quality-object recipes are compiled and verified by trusted
+selection scope. For v3 and later, `createProfileSolid` compiles the same native
+sketch and extrusion as the editor. It counts as two operations, uses metres and
+supports backward references by alias. It never stages model bytes or grants
+permission to edit another subtree. Quality-object recipes are compiled and verified by trusted
 code, then uploaded using the current actor's resource permissions. Only the
 actual upload receipts can become document bindings; model-provided hashes,
 URLs or arbitrary imported assets do not grant access. Checkpoints retain the
@@ -99,7 +138,9 @@ quality assets or the web Canvas. Remote receipts never grant local access.
 ## Validation and release
 
 `pnpm test:e2e` includes the Scene editor's real WebGL browser gate and the
-Product HTTP/PostgreSQL acceptance. These exercise modeling interactions,
+Product HTTP/PostgreSQL acceptance. These exercise real workplane clicks,
+surface orientation, clipped two-point measurement, PNG isolation, compact
+drawing, object filtering, view restoration, modeling interactions,
 upgrade/undo, drafts, pending forms, export reports, nested-version capability
 rejection, immutable exports, history and restart equality. Account/model test
 fixtures are controlled; this does not establish a user's live OAuth or model

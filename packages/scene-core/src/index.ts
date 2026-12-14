@@ -8,6 +8,7 @@ export { evaluateAssembly, resolveNodeTransform, assemblyDependents, assemblyOpe
 export * from './layout.js';
 export * from './parameters.js';
 export * from './sketches.js';
+export * from './profile-solid.js';
 export * from './constraints.js';
 export * from './constraint-solver.js';
 export { booleanDependents, isBooleanOperand } from './booleans.js';

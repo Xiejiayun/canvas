@@ -4,7 +4,7 @@ import type { GenerationInteractionHandler } from "./generation-interaction.js";
 import { GenerationFailure, type NativeValidationCode } from "./generation-failure.js";
 import { NATIVE_FACTUAL_FIDELITY_INSTRUCTIONS } from "./native-factual-fidelity.js";
 import { sceneModelOperationsPrompt } from "./scene-modeling.js";
-import { hasSceneQualityOperations, prepareSceneModelOperations, SCENE_QUALITY_REPAIR_GUIDANCE, sceneQualityOperationsPrompt, type SceneGeneratedResource, type SceneModelOperationInput } from "./scene-quality-generation.js";
+import { hasSceneQualityOperations, prepareSceneModelOperations, SCENE_QUALITY_REPAIR_GUIDANCE, sceneProfileOperationsPrompt, sceneQualityOperationsPrompt, type SceneGeneratedResource, type SceneModelOperationInput } from "./scene-quality-generation.js";
 import { MAX_REJECTED_OPERATIONS_LENGTH, NATIVE_OPERATION_REPAIR_INSTRUCTIONS, nativeOperationRepairSource, replaceRejectedNativeOperations, type NativeOperationRepairSource } from "./native-operation-repair.js";
 import { nativeSceneAppearanceContext } from "./native-scene-appearance-context.js";
 
@@ -80,7 +80,7 @@ function nativeArtifactEditRequest(input: NativeArtifactEditInput): { prompt: st
   if (input.intent.trim() === "" || input.intent.length > 32_000) throw new TypeError("Native edit intent must contain at most 32000 characters.");
   if (input.originalDocument != null && input.originalDocument.kind !== input.document.kind) throw new TypeError("Native edit original source must match the document kind.");
   const operations = input.document.kind === "scene"
-    ? `${sceneModelOperationsPrompt(input.document.content)}${input.stageResource === undefined ? "" : `\n${sceneQualityOperationsPrompt()}`}`
+    ? [sceneModelOperationsPrompt(input.document.content), input.document.content.version >= 3 && sceneProfileOperationsPrompt(), input.stageResource !== undefined && sceneQualityOperationsPrompt()].filter(Boolean).join("\n")
     : `Poster operation forms (each entry includes type): updateText {elementId,text}; updateStyle {elementId,patch}; setTransform {elementId,transform:[a,b,c,d,e,f]}; setLocked {elementId,locked}; setCrop {elementId,crop,fit?}; renamePage {pageId,name}; setBackground {pageId,background}; resizePages {pageIds,width,height,fit:"none"|"contain"}; addElement {pageId,parentId?,elementId,element}; deleteElements {elementIds}; groupElements {elementIds,groupId,name?}; ungroupElements {elementId}; reorderElements {parentId,childIds}; addPage {pageId,name?,background?,afterPageId?,size?}; deletePage {pageId}; reorderPages {pageIds}. Version 4 additionally supports setTextStyle/setTextDefaultStyle {elementId,patch}, setTextRangeStyle {elementId,start,end,patch}, replaceTextRange {elementId,start,end,text}, setTextParagraph {elementId,patch}, setTextFlow {elementId,flow}, setPathGeometry {elementId,geometry}. Copy type-specific structures from existing elements. Paint/style structures depend on the pinned schemaVersion; preserve that version. Do not introduce new fonts or media.`;
   const original = input.originalDocument === undefined
     ? "The pinned document below is the original source for this direct user edit. Preserve its facts except for explicitly requested changes."

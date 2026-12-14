@@ -146,6 +146,9 @@ export function evaluateSketch(sketch: Sketch, parameters: Record<string, number
   if (Math.abs(area - analyticArea) > areaErrorBound + area * 1e-12) failure('geometry_precision', 'Analytic and tessellated areas exceed the declared error bound');
   return { points, loops: normalized, indices, curves: loops, area, analyticArea, areaErrorBound: areaErrorBound + area * 1e-12, maxChordError };
 }
+export function previewSketchExtrusion(sketch: Sketch, height: number): MeshGeometry {
+  return extrudeSketch(sketch, evaluateSketch(sketch), height);
+}
 function extrudeSketch(sketch: Sketch, evaluated: SketchEvaluation, height: number): MeshGeometry {
   if (!Number.isFinite(height) || height < SCENE_PARAMETER_LIMITS.minDimension || height > SCENE_PARAMETER_LIMITS.maxDimension) failure('invalid_dimension', 'Extrusion height is outside the supported positive range');
   const { points, indices: cap } = evaluated, { origin, xAxis, yAxis } = sketch.plane, normal = cross3(xAxis, yAxis), n = points.length;
