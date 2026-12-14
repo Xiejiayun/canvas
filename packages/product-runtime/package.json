@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./development-generation": "./src/development-generation.ts",
+    "./offline-exports": "./src/offline-exports.ts",
     "./prototype-generation-provider": "./src/prototype-generation-provider.ts",
     "./artifact-edit-input": "./src/artifact-edit-input.ts",
     "./artifact-compatibility": "./src/artifact-compatibility.ts",

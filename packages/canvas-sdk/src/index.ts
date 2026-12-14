@@ -420,7 +420,7 @@ export class CanvasClient {
     this.#fetch = options.fetch ?? fetch;
   }
 
-  async #request(method: "GET" | "POST", path: string, input: RequestInput): Promise<{ response: Response; bytes: Uint8Array }> {
+  async #request(method: "GET" | "POST" | "DELETE", path: string, input: RequestInput): Promise<{ response: Response; bytes: Uint8Array }> {
     const controller = new AbortController();
     let timedOut = false;
     const timeout = setTimeout(() => {
@@ -478,7 +478,7 @@ export class CanvasClient {
     }
   }
 
-  async #json<T extends CanvasJsonObject>(method: "GET" | "POST", path: string, body: CanvasJsonObject | undefined, options: CanvasRequestOptions, acceptedStatusCodes?: readonly number[], artifactProtocol = false): Promise<T> {
+  async #json<T extends CanvasJsonObject>(method: "GET" | "POST" | "DELETE", path: string, body: CanvasJsonObject | undefined, options: CanvasRequestOptions, acceptedStatusCodes?: readonly number[], artifactProtocol = false): Promise<T> {
     const result = await this.#request(method, path, {
       ...(body === undefined ? {} : { body }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -489,6 +489,26 @@ export class CanvasClient {
     const mediaType = result.response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
     if (mediaType !== "application/json") throw new CanvasProtocolError("Canvas API JSON route returned an unsupported media type.");
     return jsonFromBytes(result.bytes) as T;
+  }
+
+  listCanvases(projectId: string, options: CanvasRequestOptions = {}): Promise<{ canvases: CanvasJsonObject[] } & CanvasJsonObject> {
+    return this.#json("GET", `/api/v1/projects/${segment(projectId, "projectId")}/canvases`, undefined, options);
+  }
+
+  createCanvas(projectId: string, input: { canvasId: string; title: string; intent: string }, options: CanvasRequestOptions = {}): Promise<CanvasJsonObject> {
+    return this.#json("POST", `/api/v1/projects/${segment(projectId, "projectId")}/canvases`, input, options);
+  }
+
+  deleteCanvas(projectId: string, canvasId: string, options: CanvasRequestOptions = {}): Promise<CanvasJsonObject> {
+    return this.#json("DELETE", `/api/v1/projects/${segment(projectId, "projectId")}/canvases/${segment(canvasId, "canvasId")}`, undefined, options);
+  }
+
+  getCanvas(projectId: string, boardId: string, options: CanvasRequestOptions = {}): Promise<CanvasJsonObject> {
+    return this.#json("GET", `/api/v1/projects/${segment(projectId, "projectId")}/canvas-board?boardId=${segment(boardId, "boardId")}`, undefined, options, undefined, true);
+  }
+
+  organizeCanvas(projectId: string, boardId: string, input: CanvasJsonObject, options: CanvasRequestOptions = {}): Promise<CanvasJsonObject> {
+    return this.#json("POST", `/api/v1/projects/${segment(projectId, "projectId")}/canvas-organization?boardId=${segment(boardId, "boardId")}`, input, options, undefined, true);
   }
 
   listResources(projectId: string, page: CanvasLibraryPageOptions = {}, options: CanvasRequestOptions = {}): Promise<{ schemaVersion: 1; items: CanvasResourceLibraryItem[]; nextCursor?: string } & CanvasJsonObject> {

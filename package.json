@@ -12,6 +12,7 @@
     "artifacts:prepare:cached": "node scripts/prepare_artifacts.mjs --prepare",
     "artifacts:prepare:force": "node scripts/prepare_artifacts.mjs --prepare --force",
     "build": "pnpm artifacts:prepare:cached && pnpm --recursive --filter \"!@societas/poster-core\" --filter \"!@societas/poster-editor\" --filter \"!@societas/scene-editor\" --if-present run build",
+    "build:mcp": "pnpm artifacts:prepare:cached && pnpm --filter @societas/canvas-sdk build && pnpm --filter @societas/browser-runner build && pnpm --filter @societas/mcp build",
     "ci:fast": "node scripts/local_ci.mjs fast",
     "ci:local": "node scripts/local_ci.mjs run",
     "ci:verify": "node scripts/local_ci.mjs verify --require-clean",

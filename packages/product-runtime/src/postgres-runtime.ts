@@ -2053,7 +2053,14 @@ export function createPostgresRuntimeComposition(
         if (isProjectMembershipRequest(raw, config.projectId)) {
           return projectAccessResponse(authorized.access);
         }
-        if (isCanvasCollectionRequest(raw)) return canvasCollection(authorized.identity.actorId)(raw);
+        if (isCanvasCollectionRequest(raw)) {
+          const response = await canvasCollection(authorized.identity.actorId)(raw);
+          if (authorized.identity.authMethod === "api_token" && typeof response.body === "object" && response.body && "canvases" in response.body) {
+            const readOnly = authorized.identity.apiTokenScope === "read" || !authorized.access.capabilities.edit;
+            return { ...response, body: { ...response.body, readOnly } };
+          }
+          return response;
+        }
         if (isNativeExportRequest(raw)) return createNativeExportHandler(nativeExports, nativeExportActor(authorized.identity))(raw);
         if (isAppUserReviewRequest(raw)) {
           const identity = authorized.identity;
@@ -2127,6 +2134,13 @@ export function createPostgresRuntimeComposition(
         }
         const scope = await resolveBoard(raw);
         if (scope === undefined) return boardNotFound();
+        if (revisionRequest.method === "GET" && /^\/api\/projects\/[^/]+\/canvas-board(?:\?|$)/u.test(revisionRequest.path ?? "")) {
+          const snapshot = await adapter.getLatestBoardSnapshot(scope.boardId);
+          if (!snapshot || snapshot.document.projectId !== config.projectId) return boardNotFound();
+          return { statusCode: 200, headers: { "cache-control": "no-store" }, body: {
+            schemaVersion: 1, projectId: config.projectId, boardId: scope.boardId, board: snapshot.document,
+          } };
+        }
         const mutationContext = {
           tenantId: config.tenantId, projectId: config.projectId, boardId: scope.boardId,
           actorId: authorized.identity.actorId, actorType: authorized.identity.authMethod === "service" ? "agent" as const : "human" as const,
@@ -2208,12 +2222,14 @@ export function createPostgresRuntimeComposition(
               };
               const response = requiredRuntimeResponse(await createWorkspaceReadHandler(boundPort, {
                 projectId: config.projectId, boardId: scope.boardId, tenantId: config.tenantId, actorId: authorized.identity.actorId,
+                organizationBoardOnly: authorized.identity.authMethod === "api_token",
                 ...(scope.boardId === config.boardId ? {} : { idempotencyScope: scope.boardId }), enabledModelIds: config.enabledModelIds,
               }, undefined, generationProvider, uiRenderer)(raw));
               if (response.statusCode >= 400) throw new LegacyResponseRollback(response);
               return response;
             });
             if (response.statusCode === 200 && typeof response.body === "object" && response.body !== null && "board" in response.body) {
+              if (authorized.identity.authMethod === "api_token" && "organization" in response.body) return response;
               const canvas = await canvasSummaryFromBody(scope.boardId, response.body as Record<string, unknown>);
               if (canvas !== undefined) return { ...response, body: { ...response.body, canvas: canvasView(canvas) } };
             }

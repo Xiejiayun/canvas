@@ -12,19 +12,21 @@ WORKDIR /workspace
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY patches patches
 COPY apps/mcp/package.json apps/mcp/package.json
-COPY packages/canvas-sdk/package.json packages/canvas-sdk/package.json
+COPY apps/browser-runner/package.json apps/browser-runner/package.json
+COPY --parents packages/*/package.json ./
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
   pnpm install --frozen-lockfile
 
 COPY tsconfig.base.json eslint.config.mjs ./
 COPY apps/mcp apps/mcp
 COPY packages/canvas-sdk packages/canvas-sdk
+COPY packages/editable-artifact-contracts/src/native-exports.ts packages/editable-artifact-contracts/src/native-exports.ts
 # Refresh workspace source, then copy the SDK's generated dist into injected deps.
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
   pnpm install --frozen-lockfile --offline \
   && pnpm --filter @societas/canvas-sdk build \
   && pnpm install --frozen-lockfile --offline --ignore-scripts \
-  && pnpm --filter @societas/mcp build \
+  && pnpm --filter @societas/mcp build:http \
   && pnpm --filter @societas/mcp deploy --prod /opt/mcp
 
 FROM node:24-alpine@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43 AS runtime

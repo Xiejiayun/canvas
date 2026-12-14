@@ -1382,6 +1382,11 @@ describe("product server", { timeout: 10_000 }, () => {
   }
 
   it.each([
+    ["canvas list", "GET", "/api/v1/projects/project-1/canvases", "workspace", "/api/projects/project-1/canvases", undefined],
+    ["canvas create", "POST", "/api/v1/projects/project-1/canvases", "workspace", "/api/projects/project-1/canvases", { canvasId: "c", title: "Project", intent: "" }],
+    ["canvas delete", "DELETE", "/api/v1/projects/project-1/canvases/c", "workspace", "/api/projects/project-1/canvases/c", undefined],
+    ["canvas board", "GET", "/api/v1/projects/project-1/canvas-board?boardId=c", "workspace", "/api/projects/project-1/canvas-board?boardId=c", undefined],
+    ["canvas layout", "POST", "/api/v1/projects/project-1/canvas-organization?boardId=c", "workspace", "/api/projects/project-1/canvas-organization?boardId=c", { action: "move_frame" }],
     ["graph list", "GET", "/api/v1/projects/project-1/graphs", "workflowGraph", "/api/projects/project-1/workflows", undefined],
     ["native export create", "POST", "/api/v1/projects/project-1/artifacts/artifact-1/revisions/revision-1/exports", "workspace", "/api/projects/project-1/artifacts/artifact-1/revisions/revision-1/exports", { schemaVersion: 1, idempotencyKey: "export-1", format: "glb", options: {} }],
     ["native export status", "GET", "/api/v1/projects/project-1/artifact-exports/export-1", "workspace", "/api/projects/project-1/artifact-exports/export-1", undefined],

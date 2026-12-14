@@ -85,7 +85,7 @@ export class FirefoxRenderSession {
   #failure?: Error;
   #starting?: Promise<void>;
   #display?: NativeDisplay;
-  #trustedDocument?: TrustedFirefoxDocument;
+  #trustedDocument: TrustedFirefoxDocument | undefined;
   #initialTrustedNavigation = false;
   readonly runtimeErrors: string[] = [];
 

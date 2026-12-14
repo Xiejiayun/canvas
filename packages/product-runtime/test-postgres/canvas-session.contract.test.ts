@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { Pool } from "pg";
+import { ARTIFACT_CLIENT_CAPABILITIES, type ArtifactPlacementMutationResult } from "@societas/editable-artifact-contracts";
 import { createPgSqlClient } from "@societas/persistence-postgres";
 import type { ProjectContextRevision } from "@societas/project-context";
 import type { DiagramPrototypeDocument } from "@societas/prototype-artifacts";
-import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";
+import { createPostgresRuntimeComposition, hashProjectApiTokenSecret, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity, type ProjectApiTokenAuthenticationPort } from "../src/index.js";
 import { deterministicPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
 import { PostgresGenerationRunStore } from "../src/generation-run-store.js";
 
@@ -17,6 +18,49 @@ function value<T>(response: { statusCode: number; body: unknown }, statusCode = 
   assert.equal(response.statusCode, statusCode, JSON.stringify(response.body));
   return response.body as T;
 }
+
+test("a Project token can create and arrange an Agent-authored App without returning the private workspace", { timeout: 120_000 }, async context => {
+  const container = await startTestPostgres();
+  const config = parseProductRuntimeConfig({ DATABASE_URL: container.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email });
+  let workspace!: ProductRuntimeApiHandler, tokens: ProjectApiTokenAuthenticationPort | undefined;
+  const runtime = new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) {
+    workspace = input.workspaceHandler;
+    tokens = input.apiTokenStore;
+    return { async listen() {}, async close() {} };
+  } }));
+  context.after(async () => { try { await runtime.stop(); } finally { await container.stop(); } });
+  await runtime.start();
+  assert.ok(tokens);
+  const root = `/api/projects/${config.projectId}`;
+  value(await workspace({ method: "GET", path: `${root}/canvases` }, owner));
+  const created = await workspace({ method: "POST", path: `${root}/api-tokens`, body: {
+    name: "Canvas Agent test", scope: "write", expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+  } }, owner);
+  assert.equal(created.statusCode, 201);
+  const tokenHash = hashProjectApiTokenSecret((created.body as { secret: string }).secret);
+  const principal = await tokens.authenticateToken(tokenHash, new Date().toISOString());
+  assert.ok(principal);
+  const identity: ProductRequestIdentity = { actorId: principal.actorId, email: principal.email, displayName: principal.displayName,
+    authMethod: "api_token", apiTokenId: principal.tokenId, apiTokenProjectId: principal.projectId, apiTokenScope: principal.scope };
+  const call = (method: string, path: string, body?: object) => workspace({ method, path: root + path, body, artifactCapabilities: ARTIFACT_CLIENT_CAPABILITIES }, identity);
+  assert.equal(value<{ readOnly: boolean }>(await call("GET", "/canvases")).readOnly, false);
+  value(await call("POST", "/canvases", { canvasId: canvasA, title: "Agent", intent: "" }), 201);
+  const now = new Date().toISOString();
+  const mutation = { operation: "create", clientTimestamp: now, mutationId: "create-agent-app", resources: [],
+    placement: { placementId: "app-one", x: 0, y: 0, width: 1280, height: 800 },
+    document: { schemaVersion: 1, prototypeId: "html-one", name: "My App", kind: "html", preset: "web", purpose: "prototype", createdAt: now, updatedAt: now,
+      defaultViewport: { width: 1280, height: 800 }, entrypoint: "index.html", files: [{ path: "index.html", content: "<!doctype html><html><body>Agent</body></html>" }] } };
+  const saved = value<ArtifactPlacementMutationResult>(await call("POST", `/artifact-mutations?boardId=${canvasA}`, mutation));
+  assert.equal(saved.placement?.id, "app-one");
+  const organize = { action: "set_bookmark", elementId: "app-one", bookmarked: true, expectedBoardRevision: saved.boardRevision, idempotencyKey: "bookmark", clientTimestamp: now };
+  const result = value<{ board: { elements: { "app-one": { bookmarked: boolean } } } }>(await call("POST", `/canvas-organization?boardId=${canvasA}`, organize));
+  assert.equal(result.board.elements["app-one"].bookmarked, true);
+  assert.deepEqual(Object.keys(result).sort(), ["board", "boardId", "organization", "projectId"]);
+  assert.deepEqual(value<{ board: unknown }>(await call("GET", `/canvas-board?boardId=${canvasA}`)).board, result.board);
+  value(await workspace({ method: "POST", path: `${root}/api-tokens/${principal.tokenId}/revoke`, body: { expectedStatus: "active" } }, owner));
+  assert.equal(await tokens.authenticateToken(tokenHash, new Date().toISOString()), undefined);
+  assert.equal((await call("POST", `/artifact-mutations?boardId=${canvasA}`, mutation)).statusCode, 403);
+});
 
 test("Web canvases persist independent boards, scope editing and collaboration, and retain the legacy board across restart", { timeout: 120_000 }, async () => {
   const container = await startTestPostgres();
@@ -62,6 +106,16 @@ test("Web canvases persist independent boards, scope editing and collaboration, 
     assert.equal(second.prototypes.length, 1);
     assert.equal(legacy.prototypes.length, 1);
     const draft = first.prototypes[0]!;
+    const readToken = { ...owner, authMethod: "api_token" as const, apiTokenId: "read-token", apiTokenScope: "read" as const, apiTokenProjectId: config.projectId };
+    const requestBoard = { method: "GET", path: path("/canvas-board", canvasA) };
+    assert.equal(value<{ readOnly: boolean }>(await workspace({ method: "GET", path: path("/canvases") }, readToken)).readOnly, true);
+    assert.equal((await workspace({ method: "DELETE", path: path(`/canvases/${canvasA}`) }, readToken)).statusCode, 403);
+    assert.equal((await workspace({ method: "POST", path: path("/canvas-organization", canvasA), body: {} }, readToken)).statusCode, 403);
+    const board = value<{ boardId: string; board: { boardRevision: number } }>(await workspace(requestBoard, readToken));
+    assert.equal(board.boardId, canvasA);
+    assert.equal(board.board.boardRevision, first.board.boardRevision);
+    assert.deepEqual(Object.keys(board).sort(), ["board", "boardId", "projectId", "schemaVersion"]);
+    assert.equal((await workspace(requestBoard, { ...readToken, apiTokenProjectId: "other-project" })).statusCode, 404);
     assert.notEqual(draft.revision.artifactId, second.prototypes[0]!.revision.artifactId);
     assert.notEqual(draft.revision.artifactId, legacy.prototypes[0]!.revision.artifactId);
     assert.equal((await read("missing-canvas")).statusCode, 404);

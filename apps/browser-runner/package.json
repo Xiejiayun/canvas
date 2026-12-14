@@ -6,6 +6,12 @@
   "files": [
     "dist"
   ],
+  "exports": {
+    "./offline": {
+      "types": "./src/offline.ts",
+      "default": "./dist/offline.js"
+    }
+  },
   "scripts": {
     "build": "tsup && node scripts/build-native-renderer.mjs",
     "lint": "eslint .",

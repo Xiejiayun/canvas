@@ -11,6 +11,26 @@ import {
 
 const TOKEN = `canvas_pat_${"a".repeat(43)}`;
 
+test("canvas lifecycle and layout stay on the versioned token-bound project routes", async () => {
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const client = new CanvasClient({ baseUrl: "https://canvas.example", token: TOKEN, fetch: async (url, init) => {
+    calls.push({ url: String(url), ...(init === undefined ? {} : { init }) });
+    return json({});
+  } });
+  const input = { canvasId: "board 1", title: "Draft", intent: "" };
+  await client.listCanvases("proj");
+  await client.createCanvas("proj", input);
+  await client.getCanvas("proj", input.canvasId);
+  await client.organizeCanvas("proj", input.canvasId, { action: "move_frame" });
+  await client.deleteCanvas("proj", input.canvasId);
+  assert.deepEqual(calls.map(({ url, init }) => `${init?.method} ${url.split("/api/v1/projects/proj/")[1]}`), [
+    "GET canvases", "POST canvases", "GET canvas-board?boardId=board%201", "POST canvas-organization?boardId=board%201", "DELETE canvases/board%201",
+  ]);
+  assert.deepEqual(JSON.parse(String(calls[1]?.init?.body)), input);
+  assert.equal(calls[4]?.init?.body, undefined);
+  assert.ok(calls.every(call => new Headers(call.init?.headers).get("authorization") === `Bearer ${TOKEN}`));
+});
+
 test("native export jobs preserve fixed revisions, replay keys and authenticated bounded downloads", async () => {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   const hash = `sha256:${"a".repeat(64)}`;

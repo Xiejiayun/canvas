@@ -1,78 +1,40 @@
 import {
   CanvasApiError,
   type CanvasArtifactMutation,
-  type CanvasArtifactExport,
   type CanvasArtifactExportFormat,
   type CanvasClient,
   type CreateCanvasAgentTaskInput,
   CanvasProtocolError,
   type CanvasJsonObject,
-  type CanvasJsonValue,
   CanvasTransportError,
   type CanvasWorkflowBlock,
   type CanvasWorkflowEdge,
 } from "@societas/canvas-sdk";
 
-export type CanvasClientPort = Pick<CanvasClient,
-  | "listResources"
-  | "listResourceRevisions"
-  | "getResourceRevision"
-  | "mutateArtifact"
-  | "listBoardHistory"
-  | "mutateBoardHistory"
-  | "listGraphs"
-  | "getGraph"
-  | "createGraph"
-  | "saveGraph"
-  | "startRun"
-  | "getRun"
-  | "listRunEvents"
-  | "cancelRun"
-  | "retryRun"
-  | "createTask"
-  | "getTask"
-  | "listTaskEvents"
-  | "listCandidateSets"
-  | "previewCandidateSet"
-  | "applyCandidateSet"
-  | "listArtifactRevisions"
-  | "getArtifactRevision"
-  | "getArtifactExport"
+import {
+  binaryResult, createAnnotations, idempotencySchema, integer, jsonObject, McpInvalidParamsError,
+  mutateAnnotations, objectSchema, optionalInteger, plainObject, readAnnotations, result,
+  segment, segmentSchema, stringArray, text, type McpToolDefinition, type McpToolResult,
+} from "./tool-support.js";
+import { callWorkspaceTool, localTools, mutationSchema, workspaceTools, type LocalWorkspaceClient, type WorkspaceClient } from "./workspace-tools.js";
+import { callProjectTool, projectTools } from "./project-tools.js";
+
+export { McpInvalidParamsError, type McpToolDefinition, type McpToolResult } from "./tool-support.js";
+export type CanvasClientPort = WorkspaceClient & Pick<CanvasClient,
+  | "listGraphs" | "getGraph" | "createGraph" | "saveGraph" | "startRun" | "getRun" | "listRunEvents" | "cancelRun" | "retryRun"
+  | "createTask" | "getTask" | "listTaskEvents" | "listCandidateSets" | "previewCandidateSet" | "applyCandidateSet"
+  | "createNativeExport" | "getNativeExport" | "cancelNativeExport" | "retryNativeExport" | "downloadNativeExport"
+  | "listSchedules" | "getSchedule" | "createSchedule" | "pauseSchedule" | "resumeSchedule" | "listScheduleTriggers"
+  | "listWebhooks" | "createWebhook" | "disableWebhook" | "listWebhookDeliveries"
 >;
 
-export interface CanvasMcpToolContext {
-  client: CanvasClientPort;
+export type CanvasMcpToolContext = {
   projectId: string;
   signal?: AbortSignal;
-}
+  maxExportBytes?: number;
+  readOnly?: boolean;
+} & ({ mode?: "project"; client: CanvasClientPort } | { mode: "local"; client: LocalWorkspaceClient });
 
-export interface McpToolDefinition {
-  name: string;
-  title: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-  annotations: {
-    readOnlyHint: boolean;
-    destructiveHint: boolean;
-    idempotentHint: boolean;
-    openWorldHint: boolean;
-  };
-}
-
-export interface McpToolResult {
-  content: Array<{ type: "text"; text: string }>;
-  isError?: true;
-}
-
-export class McpInvalidParamsError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "McpInvalidParamsError";
-  }
-}
-
-const segmentSchema = { type: "string", minLength: 1, maxLength: 240 } as const;
-const idempotencySchema = { type: "string", minLength: 1, maxLength: 240 } as const;
 const positionSchema = {
   type: "object",
   properties: { x: { type: "number" }, y: { type: "number" } },
@@ -108,15 +70,7 @@ const graphProperties = {
   edges: { type: "array", items: edgeSchema, maxItems: 1_024 },
   idempotencyKey: idempotencySchema,
 } as const;
-const readAnnotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
-const createAnnotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
-const mutateAnnotations = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
-
-function objectSchema(properties: Record<string, unknown>, required: string[] = []): Record<string, unknown> {
-  return { type: "object", properties, ...(required.length === 0 ? {} : { required }), additionalProperties: false };
-}
-
-export const CANVAS_MCP_TOOLS: readonly McpToolDefinition[] = [
+const legacyTools: readonly McpToolDefinition[] = [
   { name: "list_graphs", title: "List workflow graphs", description: "List current workflow graphs in the authenticated Project.", inputSchema: objectSchema({}), annotations: readAnnotations },
   { name: "get_graph", title: "Get workflow graph", description: "Read one current workflow graph by id.", inputSchema: objectSchema({ graphId: segmentSchema }, ["graphId"]), annotations: readAnnotations },
   { name: "create_graph", title: "Create workflow graph", description: "Create an idempotent server-owned workflow graph in the authenticated Project.", inputSchema: objectSchema(graphProperties, ["blocks", "edges", "idempotencyKey"]), annotations: createAnnotations },
@@ -168,73 +122,23 @@ export const CANVAS_MCP_TOOLS: readonly McpToolDefinition[] = [
   { name: "list_resources", title: "List project resources", description: "Find project resources, fixed versions and placements, including resources not on the current Canvas. Unknown document kinds are read-only.", inputSchema: objectSchema({ limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: { type: "string", maxLength: 4096 } }, []), annotations: readAnnotations },
   { name: "list_resource_revisions", title: "List resource versions", description: "Read a paginated immutable version history for any resource kind.", inputSchema: objectSchema({ artifactId: segmentSchema, limit: { type: "integer", minimum: 1, maximum: 100 }, cursor: { type: "string", maxLength: 4096 } }, ["artifactId"]), annotations: readAnnotations },
   { name: "get_resource_revision", title: "Read resource version", description: "Read the exact editable document envelope or preserve unknown future fields as read-only JSON.", inputSchema: objectSchema({ artifactId: segmentSchema, revisionId: segmentSchema }, ["artifactId", "revisionId"]), annotations: readAnnotations },
-  { name: "mutate_artifact", title: "Change a resource placement", description: "Create, save, place, fork, pin, remove, update, or restore. Pass an explicit placement target with artifactId/revisionId/elementRevision, head CAS for save/restore, and exact resource proofs for create/save. Preserve mutationId when retrying. Historical editing requires fork. Removal preserves resource history.", inputSchema: objectSchema({ boardId: segmentSchema, mutation: { type: "object", properties: { operation: { enum: ["create", "save", "place", "fork", "pin", "remove", "update", "restore"] }, mutationId: idempotencySchema, clientTimestamp: { type: "string" } }, required: ["operation", "mutationId", "clientTimestamp"], additionalProperties: true } }, ["boardId", "mutation"]), annotations: mutateAnnotations },
+  { name: "mutate_artifact", title: "Change a resource placement", description: "create(document, placement, resources); save(target, expectedHeadRevisionId, document, resources); place/fork(source, placement); pin(target, revisionId); update(target, patch); remove(target); restore(target, expectedHeadRevisionId, sourceRevisionId). Use [] for no assets. Fork historical pins before editing; reuse the entire mutation on retry.", inputSchema: objectSchema({ boardId: segmentSchema, mutation: mutationSchema }, ["boardId", "mutation"]), annotations: mutateAnnotations },
   { name: "list_board_history", title: "Read Canvas history", description: "Read the caller's durable Canvas actions and undo/redo availability.", inputSchema: objectSchema({ boardId: segmentSchema, beforeSequence: { type: "integer", minimum: 1 } }, ["boardId"]), annotations: readAnnotations },
   { name: "mutate_board_history", title: "Undo or redo Canvas action", description: "Compensate an exact history transaction. Changes placements while retaining immutable resource versions.", inputSchema: objectSchema({ boardId: segmentSchema, action: { enum: ["undo", "redo"] }, mutationId: idempotencySchema, originalTransactionId: segmentSchema, expectedTransactionId: segmentSchema }, ["boardId", "action", "mutationId", "originalTransactionId", "expectedTransactionId"]), annotations: mutateAnnotations },
 ] as const;
 
-function plainObject(value: unknown, label: string, allowed: readonly string[]): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new McpInvalidParamsError(`${label} must be an object.`);
-  const prototype = Object.getPrototypeOf(value) as unknown;
-  if (prototype !== Object.prototype && prototype !== null) throw new McpInvalidParamsError(`${label} must be a plain object.`);
-  const input = value as Record<string, unknown>;
-  if (Reflect.ownKeys(input).some((key) => typeof key !== "string" || !allowed.includes(key))) {
-    throw new McpInvalidParamsError(`${label} contains an unsupported field.`);
-  }
-  return input;
-}
-
-function text(value: unknown, label: string, maximum = 240): string {
-  if (typeof value !== "string" || value.length === 0 || value.length > maximum) {
-    throw new McpInvalidParamsError(`${label} must be a bounded non-empty string.`);
-  }
-  return value;
-}
-
-function segment(value: unknown, label: string): string {
-  const result = text(value, label);
-  if (result.includes("/")) throw new McpInvalidParamsError(`${label} must be one path segment.`);
-  return result;
-}
-
-function integer(value: unknown, label: string, minimum: number, maximum = Number.MAX_SAFE_INTEGER): number {
-  if (!Number.isSafeInteger(value) || (value as number) < minimum || (value as number) > maximum) {
-    throw new McpInvalidParamsError(`${label} must be an integer from ${minimum} through ${maximum}.`);
-  }
-  return value as number;
-}
-
-function optionalInteger(value: unknown, label: string, minimum: number, maximum = Number.MAX_SAFE_INTEGER): number | undefined {
-  return value === undefined ? undefined : integer(value, label, minimum, maximum);
-}
-
-function stringArray(value: unknown, label: string, maximum: number, segmentValues = true): string[] {
-  if (!Array.isArray(value) || value.length > maximum) throw new McpInvalidParamsError(`${label} must be an array with at most ${maximum} entries.`);
-  return value.map((item, index) => segmentValues ? segment(item, `${label}[${index}]`) : text(item, `${label}[${index}]`, 160));
-}
-
-function jsonValue(value: unknown, label: string, depth = 0, budget = { remaining: 10_000 }): CanvasJsonValue {
-  budget.remaining -= 1;
-  if (budget.remaining < 0 || depth > 32) throw new McpInvalidParamsError(`${label} exceeds the JSON complexity limit.`);
-  if (value === null || typeof value === "boolean" || typeof value === "string") return value;
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new McpInvalidParamsError(`${label} contains a non-finite number.`);
-    return value;
-  }
-  if (Array.isArray(value)) return value.map((item, index) => jsonValue(item, `${label}[${index}]`, depth + 1, budget));
-  if (typeof value !== "object") throw new McpInvalidParamsError(`${label} must contain only JSON values.`);
-  const input = value as Record<string, unknown>;
-  const prototype = Object.getPrototypeOf(input) as unknown;
-  if ((prototype !== Object.prototype && prototype !== null) || Reflect.ownKeys(input).some((key) => typeof key !== "string" || key.length > 240)) {
-    throw new McpInvalidParamsError(`${label} must contain only bounded plain JSON objects.`);
-  }
-  return Object.fromEntries(Object.entries(input).map(([key, item]) => [key, jsonValue(item, `${label}.${key}`, depth + 1, budget)]));
-}
-
-function jsonObject(value: unknown, label: string): CanvasJsonObject {
-  const result = jsonValue(value, label);
-  if (typeof result !== "object" || result === null || Array.isArray(result)) throw new McpInvalidParamsError(`${label} must be a JSON object.`);
-  return result;
+const commonNames = new Set([
+  "list_resources", "list_resource_revisions", "get_resource_revision", "mutate_artifact", "list_board_history", "mutate_board_history",
+  "get_artifact_export", "list_artifact_revisions", "get_artifact_revision",
+]);
+export const CANVAS_MCP_TOOLS = [...workspaceTools, ...legacyTools, ...projectTools];
+const offlineTools = [...workspaceTools, ...localTools, ...legacyTools.filter(tool => commonNames.has(tool.name)).map(tool => tool.name !== "get_artifact_export" ? tool : {
+  ...tool, description: "Export offline Apps (html, zip), structured UI (also pptx, docx, xlsx) or diagrams (svg). Returns bounded base64 bytes.",
+  inputSchema: objectSchema({ artifactId: segmentSchema, revisionId: segmentSchema, format: { enum: ["html", "zip", "svg", "pptx", "docx", "xlsx"] } }, ["artifactId", "revisionId", "format"]),
+})];
+export function toolsFor(context: CanvasMcpToolContext): readonly McpToolDefinition[] {
+  const tools = context.mode === "local" ? offlineTools : CANVAS_MCP_TOOLS;
+  return context.readOnly ? tools.filter(tool => tool.annotations.readOnlyHint) : tools;
 }
 
 function workflowBlocks(value: unknown): CanvasWorkflowBlock[] {
@@ -306,22 +210,6 @@ function exportFormat(value: unknown): CanvasArtifactExportFormat {
   return value;
 }
 
-function exportResult(value: CanvasArtifactExport): CanvasJsonObject {
-  if (value.kind === "inline") return { kind: value.kind, format: value.format, mediaType: value.mediaType, value: value.value };
-  return {
-    kind: value.kind,
-    format: value.format,
-    mediaType: value.mediaType,
-    sizeBytes: value.bytes.byteLength,
-    base64: Buffer.from(value.bytes).toString("base64"),
-    ...(value.filename === undefined ? {} : { filename: value.filename }),
-    ...(value.contentHash === undefined ? {} : { contentHash: value.contentHash }),
-  };
-}
-
-function result(value: CanvasJsonObject): McpToolResult {
-  return { content: [{ type: "text", text: JSON.stringify(value) }] };
-}
 
 function errorResult(error: unknown): McpToolResult {
   let payload: CanvasJsonObject;
@@ -342,7 +230,7 @@ function errorResult(error: unknown): McpToolResult {
   } else {
     payload = { error: { kind: "system", code: "mcp_tool_failed", message: "The Canvas MCP tool failed safely." } };
   }
-  return { content: [{ type: "text", text: JSON.stringify(payload) }], isError: true };
+  return { ...result(payload), isError: true };
 }
 
 export async function callCanvasMcpTool(name: string, rawArguments: unknown, context: CanvasMcpToolContext): Promise<McpToolResult> {
@@ -350,6 +238,9 @@ export async function callCanvasMcpTool(name: string, rawArguments: unknown, con
   const reqOpts = context.signal === undefined ? undefined : { signal: context.signal };
   const trailingOpts: [] | [{ signal: AbortSignal }] = reqOpts === undefined ? [] : [reqOpts];
   try {
+    if (context.readOnly && !toolsFor(context).some(tool => tool.name === name)) throw new CanvasApiError(403, "read_only", "Canvas MCP is running in read-only mode.");
+    const workspace = workspaceTools.find(tool => tool.name === name) ?? (context.mode === "local" ? localTools.find(tool => tool.name === name) : undefined);
+    if (workspace) return await callWorkspaceTool(workspace, args, context, toolsFor(context));
     switch (name) {
       case "list_resources":
       case "list_resource_revisions": {
@@ -362,7 +253,7 @@ export async function callCanvasMcpTool(name: string, rawArguments: unknown, con
         return result(await context.client.getResourceRevision(context.projectId, segment(input["artifactId"], "artifactId"), segment(input["revisionId"], "revisionId"), ...trailingOpts));
       }
       case "mutate_artifact": {
-        const input = plainObject(args, "arguments", ["boardId", "mutation"]), mutation = jsonObject(input["mutation"], "mutation");
+        const input = plainObject(args, "arguments", ["boardId", "mutation"]), mutation = jsonObject(input["mutation"], "mutation", 200_000);
         if (!["create", "save", "place", "fork", "pin", "remove", "update", "restore"].includes(String(mutation["operation"]))) throw new McpInvalidParamsError("Unknown artifact mutation operation.");
         text(mutation["mutationId"], "mutation.mutationId"); text(mutation["clientTimestamp"], "mutation.clientTimestamp");
         return result(await context.client.mutateArtifact(context.projectId, segment(input["boardId"], "boardId"), mutation as unknown as CanvasArtifactMutation, ...trailingOpts));
@@ -376,6 +267,25 @@ export async function callCanvasMcpTool(name: string, rawArguments: unknown, con
         const action = input["action"]; if (action !== "undo" && action !== "redo") throw new McpInvalidParamsError("History action must be undo or redo.");
         return result(await context.client.mutateBoardHistory(context.projectId, segment(input["boardId"], "boardId"), action, { mutationId: text(input["mutationId"], "mutationId"), originalTransactionId: segment(input["originalTransactionId"], "originalTransactionId"), expectedTransactionId: segment(input["expectedTransactionId"], "expectedTransactionId") }, ...trailingOpts));
       }
+      case "list_artifact_revisions": {
+        const input = plainObject(args, "arguments", ["artifactId"]);
+        return result(await context.client.listArtifactRevisions(context.projectId, segment(input["artifactId"], "artifactId"), ...trailingOpts));
+      }
+      case "get_artifact_revision": {
+        const input = plainObject(args, "arguments", ["artifactId", "revisionId"]);
+        return result(await context.client.getArtifactRevision(context.projectId, segment(input["artifactId"], "artifactId"), segment(input["revisionId"], "revisionId"), ...trailingOpts));
+      }
+      case "get_artifact_export": {
+        const input = plainObject(args, "arguments", ["artifactId", "revisionId", "format"]);
+        const output = await context.client.getArtifactExport(context.projectId, segment(input["artifactId"], "artifactId"), segment(input["revisionId"], "revisionId"), exportFormat(input["format"]), ...trailingOpts);
+        return output.kind === "inline" ? result({ kind: output.kind, format: output.format, mediaType: output.mediaType, value: output.value })
+          : binaryResult(output, context.maxExportBytes ?? 8 * 1024 * 1024, { format: output.format });
+      }
+    }
+    if (context.mode === "local") throw new McpInvalidParamsError(`Unknown local Canvas MCP tool: ${name}.`);
+    const extra = projectTools.find(tool => tool.name === name);
+    if (extra) return await callProjectTool(extra, args, context);
+    switch (name) {
       case "list_graphs": {
         plainObject(args, "arguments", []);
         return result(await context.client.listGraphs(context.projectId, ...trailingOpts));
@@ -449,18 +359,6 @@ export async function callCanvasMcpTool(name: string, rawArguments: unknown, con
           },
           ...trailingOpts,
         ));
-      }
-      case "list_artifact_revisions": {
-        const input = plainObject(args, "arguments", ["artifactId"]);
-        return result(await context.client.listArtifactRevisions(context.projectId, segment(input["artifactId"], "artifactId"), ...trailingOpts));
-      }
-      case "get_artifact_revision": {
-        const input = plainObject(args, "arguments", ["artifactId", "revisionId"]);
-        return result(await context.client.getArtifactRevision(context.projectId, segment(input["artifactId"], "artifactId"), segment(input["revisionId"], "revisionId"), ...trailingOpts));
-      }
-      case "get_artifact_export": {
-        const input = plainObject(args, "arguments", ["artifactId", "revisionId", "format"]);
-        return result(exportResult(await context.client.getArtifactExport(context.projectId, segment(input["artifactId"], "artifactId"), segment(input["revisionId"], "revisionId"), exportFormat(input["format"]), ...trailingOpts)));
       }
       default:
         throw new McpInvalidParamsError(`Unknown Canvas MCP tool: ${name}.`);

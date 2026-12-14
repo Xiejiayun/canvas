@@ -27,6 +27,16 @@ Tasks, candidate preview and atomic apply, Artifact revision history, and binary
 or inline exports. See
 [`examples/run-workflow.ts`](./examples/run-workflow.ts) for a complete Run.
 
+Use `listCanvases(projectId)` or `createCanvas(projectId, { canvasId, title,
+intent })` to find or create a canvas. Supply a fresh UUID and reuse the same
+input on retry. Pass `canvasId` as `boardId` to `getCanvas(projectId, boardId)`
+for the board snapshot, then `organizeCanvas(projectId, boardId, change)` for
+frames, moves and bookmarks. Include the current `expectedBoardRevision`,
+`clientTimestamp` and `idempotencyKey` in the change. Refresh after a conflict.
+`deleteCanvas(projectId, canvasId)` deletes the canvas, not a placement; ask
+for confirmation first. Product checks current project access and token scope
+on every request. These methods require the matching Product `/api/v1` routes.
+
 Resource workbench methods (`listResources`, `listResourceRevisions`,
 `getResourceRevision`, `mutateArtifact`, `uploadArtifactResource`,
 `readArtifactResource`, `listBoardHistory`, `mutateBoardHistory`) use the native
@@ -60,6 +70,6 @@ if (current.status === "succeeded") {
 
 Poster supports PNG/JPEG (saved `pageId`, scale 1 or 2), SVG, PDF (ordered
 `pageIds`, screen settings), and `.poster`. Scene supports PNG (saved `viewId`,
-64–2048 pixel dimensions), GLB, and `.scene.zip`. The legacy export methods retain
+64–2048 pixel dimensions), GLB, certified solid STL, and `.scene.zip`. The legacy export methods retain
 their existing format set. Creating jobs requires write scope; reading and
 downloading requires current project membership.

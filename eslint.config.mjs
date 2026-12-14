@@ -19,6 +19,10 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    files: ["apps/mcp/view/**/*.js"],
+    languageOptions: { globals: globals.browser },
+  },
+  {
     files: ["apps/product/src/client/**/*.{ts,tsx}"],
     languageOptions: {
       globals: globals.browser,
