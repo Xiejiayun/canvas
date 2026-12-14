@@ -961,6 +961,7 @@ function versionedInternalPath(rawPath: string): string | undefined {
     return `/api/projects/${artifactExport[1]}/artifacts/${artifactExport[2]}/revisions/${artifactExport[3]}/export.${artifactExport[4]}${query}`;
   }
   const rules: ReadonlyArray<readonly [RegExp, string]> = [
+    [/^\/api\/v1\/projects\/([^/]+)\/(canvases|canvas-board|canvas-organization)(\/.*)?$/u, "/api/projects/$1/$2$3"],
     [/^\/api\/v1\/projects\/([^/]+)\/webhooks(\/.*)?$/u, "/api/projects/$1/webhooks$2"],
     [/^\/api\/v1\/projects\/([^/]+)\/webhook-deliveries$/u, "/api/projects/$1/webhook-deliveries"],
     [/^\/api\/v1\/projects\/([^/]+)\/graphs(\/.*)?$/u, "/api/projects/$1/workflows$2"],
@@ -979,7 +980,7 @@ function versionedInternalPath(rawPath: string): string | undefined {
 
 function registerVersionedRoute(
   app: FastifyInstance,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "DELETE",
   path: string,
   handler: ApiHandler,
   auth: ProductAuthService | undefined,
@@ -1009,9 +1010,14 @@ function registerVersionedRoute(
 }
 
 function registerVersionedApiRoutes(app: FastifyInstance, handlers: ProductApiHandlers, auth?: ProductAuthService): void {
-  const route = (method: "GET" | "POST", path: string, handler: ApiHandler, bodyLimit?: number) => {
+  const route = (method: "GET" | "POST" | "DELETE", path: string, handler: ApiHandler, bodyLimit?: number) => {
     registerVersionedRoute(app, method, path, handler, auth, bodyLimit);
   };
+  route("GET", "/api/v1/projects/:projectId/canvases", handlers.workspace);
+  route("POST", "/api/v1/projects/:projectId/canvases", handlers.workspace);
+  route("DELETE", "/api/v1/projects/:projectId/canvases/:canvasId", handlers.workspace);
+  route("GET", "/api/v1/projects/:projectId/canvas-board", handlers.workspace);
+  route("POST", "/api/v1/projects/:projectId/canvas-organization", handlers.workspace);
   route("GET", "/api/v1/projects/:projectId/webhooks", handlers.workspace);
   route("POST", "/api/v1/projects/:projectId/webhooks", handlers.workspace);
   route("POST", "/api/v1/projects/:projectId/webhooks/:subscriptionId/disable", handlers.workspace);

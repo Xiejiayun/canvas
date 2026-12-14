@@ -73,7 +73,7 @@ async function pdfFromPages(pages: readonly Buffer[]): Promise<Buffer> {
 
 export class PlaywrightUiRenderer implements UiRenderer {
   readonly #options: PlaywrightUiRendererOptions;
-  #browserPromise?: Promise<Browser>;
+  #browserPromise: Promise<Browser> | undefined;
   #active = 0;
   #waiters: Array<() => void> = [];
   #closed = false;

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data: blob:; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data: blob:; media-src data: blob:; frame-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Canvas · 工作台</title>
+  <style>/*STYLE*/</style>
+</head>
+<body>
+  <div id="shell">
+    <div id="workbench" inert>
+      <header>
+        <div class="brand">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="currentColor"/><path fill="white" d="M23 8H11a3 3 0 0 0-3 3v12h5V13h10z"/><path fill="#bdb8ff" d="M16 16h8v5a3 3 0 0 1-3 3h-5z"/></svg>
+          <strong>Canvas</strong>
+        </div>
+        <span class="divider"></span>
+        <select id="boards" aria-label="切换画布"></select>
+        <div id="boardActions" class="row"></div>
+        <span class="spacer"></span><span id="mode"></span><div id="hostActions" class="row"></div>
+      </header>
+      <main>
+        <aside id="sidebar">
+          <nav aria-label="浏览工作区">
+            <button data-tab="layers">图层</button><button data-tab="library">资源</button><button data-tab="history">历史</button>
+          </nav>
+          <div id="panel"></div>
+          <div id="utility"></div>
+        </aside>
+        <section id="stage" aria-label="画布" tabindex="0">
+          <div id="world"></div>
+          <div id="empty"><p>正在连接 Agent…</p></div>
+          <div class="bar" id="tools"></div>
+          <div class="bar" id="zoom"></div>
+          <div id="inspector"></div>
+        </section>
+      </main>
+      <footer><span id="state" role="status">正在连接</span><span class="spacer"></span><span id="stats"></span></footer>
+    </div>
+    <dialog id="modal" aria-labelledby="heading">
+      <div class="dialog-head"><h2 id="heading"></h2><button id="close" aria-label="关闭" type="button">×</button></div>
+      <form id="form"><div id="fields"></div><div id="notice" role="alert" hidden></div><div id="buttons" class="row"></div></form>
+    </dialog>
+    <div id="toast" role="alert" hidden></div>
+  </div>
+  <script>/*SCRIPT*/</script>
+</body>
+</html>

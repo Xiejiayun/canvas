@@ -6,6 +6,7 @@ import { CanvasApiError, type CanvasClientOptions } from "@societas/canvas-sdk";
 
 import type { McpRuntimeConfig } from "../src/config.js";
 import { createMcpHttpServer } from "../src/server.js";
+import { CANVAS_APP_URI } from "../src/resources.js";
 import type { CanvasClientPort } from "../src/tools.js";
 
 const TOKEN = `canvas_pat_${"a".repeat(43)}`;
@@ -107,6 +108,37 @@ test("authenticates stateless MCP requests against the exact Project", async () 
   } finally {
     await close(server);
   }
+});
+
+test("stateless discovery and App resources check per-request headers and project access before reading", async () => {
+  let allowed = true;
+  const server = createMcpHttpServer(config(), { createCanvasClient: () => client(async () => {
+    if (!allowed) throw new CanvasApiError(403, "access_denied", "Revoked");
+    return { graphs: [] };
+  }) });
+  const port = await listen(server);
+  try {
+    const version = "2026-07-28";
+    const _meta = { "io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientCapabilities": {} };
+    const discover = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta } });
+    const resource = JSON.stringify({ jsonrpc: "2.0", id: 2, method: "resources/read", params: { _meta, uri: CANVAS_APP_URI } });
+    const headers = { "mcp-protocol-version": version, "mcp-method": "resources/read", "mcp-name": CANVAS_APP_URI };
+    assert.equal((await send(port, discover, { "mcp-protocol-version": version, "mcp-method": "server/discover" })).statusCode, 200);
+    for (const override of [{ "mcp-name": "other" }, { "mcp-method": "tools/call" }, { "mcp-protocol-version": "2025-11-25" }]) {
+      const mismatch = await send(port, resource, { ...headers, ...override });
+      assert.equal(mismatch.statusCode, 400);
+      assert.equal(JSON.parse(mismatch.body).error.code, -32020);
+    }
+    const missing = JSON.stringify({ jsonrpc: "2.0", id: 3, method: "unknown", params: { _meta } });
+    assert.equal((await send(port, missing, { "mcp-protocol-version": version, "mcp-method": "unknown" })).statusCode, 404);
+    const encoded = `=?base64?${Buffer.from(CANVAS_APP_URI).toString("base64")}?=`;
+    assert.equal((await send(port, resource, { ...headers, "mcp-name": encoded })).statusCode, 200);
+    const response = await send(port, resource, headers);
+    assert.equal(response.statusCode, 200);
+    assert.match(response.body, /ui\/initialize/u);
+    allowed = false;
+    assert.equal((await send(port, resource, headers)).statusCode, 403);
+  } finally { await close(server); }
 });
 
 test("enforces host, origin, media type, protocol version, method, and body bounds", async () => {

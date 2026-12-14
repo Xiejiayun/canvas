@@ -10,6 +10,7 @@
     ".": "./src/index.ts",
     "./metadata": "./src/metadata.ts",
     "./browser": "./src/browser.ts",
+    "./canvas-organization": "./src/canvas-organization.ts",
     "./native-exports": "./src/native-exports.ts"
   },
   "scripts": {

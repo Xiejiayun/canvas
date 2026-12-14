@@ -4,16 +4,32 @@
   "private": true,
   "type": "module",
   "files": [
-    "dist"
+    "dist",
+    "view"
   ],
   "scripts": {
-    "build": "tsup src/index.ts --format esm --platform node --target node24 --out-dir dist --clean",
-    "lint": "eslint src test",
+    "build": "tsup",
+    "build:http": "tsup --env.HTTP_ONLY true",
+    "lint": "eslint src test view",
     "start": "node dist/index.js",
+    "stdio": "node dist/stdio.js",
     "test": "tsx --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@societas/canvas-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@societas/board-schema": "workspace:*",
+    "@societas/browser-protocol": "workspace:*",
+    "@societas/browser-runner": "workspace:*",
+    "@societas/editable-artifact-contracts": "workspace:*",
+    "@societas/operations": "workspace:*",
+    "@societas/poster-core": "workspace:*",
+    "@societas/product-runtime": "workspace:*",
+    "@societas/prototype-artifacts": "workspace:*",
+    "@societas/scene-core": "workspace:*",
+    "fflate": "0.8.2",
+    "playwright": "1.61.1"
   }
 }

@@ -114,3 +114,23 @@ export function parseMcpRuntimeConfig(env: Env): McpRuntimeConfig {
     allowedOrigins: origins(env["MCP_ALLOWED_ORIGINS"], production),
   };
 }
+
+export function parseStdioConfig(argv: string[], env: Env) {
+  const modes = argv.filter(value => value !== "--read-only");
+  const mode = modes[0] ?? "--local";
+  if (modes.length > 1 || (mode !== "--local" && mode !== "--project")) throw new Error("Usage: stdio.js [--local | --project] [--read-only]");
+  const common = {
+    readOnly: argv.includes("--read-only"),
+    requestBodyLimitBytes: integer(env, "MCP_BODY_LIMIT_BYTES", 12 * 1024 * 1024, 1024, 32 * 1024 * 1024),
+    maxExportBytes: integer(env, "MCP_MAX_EXPORT_BYTES", 16 * 1024 * 1024, 1024, 32 * 1024 * 1024),
+    maxConcurrentRequests: integer(env, "MCP_MAX_CONCURRENT_REQUESTS", 8, 1, 256),
+  };
+  if (mode === "--local") return { ...common, mode: "local" as const, home: env.CANVAS_MCP_HOME };
+  const projectId = nonEmpty(env, "CANVAS_PROJECT_ID");
+  if (projectId.length > 240 || /[/\\]/u.test(projectId) || projectId === "." || projectId === "..") throw new Error("Invalid CANVAS_PROJECT_ID");
+  return {
+    ...common, mode: "project" as const, projectId,
+    baseUrl: baseUrl(nonEmpty(env, "CANVAS_BASE_URL"), env.NODE_ENV === "production"), token: nonEmpty(env, "CANVAS_API_TOKEN"),
+    timeoutMs: integer(env, "CANVAS_API_TIMEOUT_MS", 30_000, 1, 300_000),
+  };
+}

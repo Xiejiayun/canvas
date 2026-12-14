@@ -3,7 +3,7 @@ import { CanvasApiError, CanvasClient, type CanvasClientOptions, CanvasProtocolE
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 
 import type { McpRuntimeConfig } from "./config.js";
-import { handleMcpPayload, MCP_LATEST_PROTOCOL_VERSION, MCP_SUPPORTED_PROTOCOL_VERSIONS } from "./protocol.js";
+import { handleMcpPayload, MCP_HANDSHAKE_VERSION, MCP_LATEST_PROTOCOL_VERSION, MCP_SUPPORTED_PROTOCOL_VERSIONS, unsupportedVersion, validateHttpHeaders } from "./protocol.js";
 import type { CanvasClientPort } from "./tools.js";
 
 const TOKEN_PATTERN = /^canvas_pat_[A-Za-z0-9_-]{43}$/u;
@@ -83,10 +83,6 @@ async function readJsonBody(request: IncomingMessage, maximumBytes: number): Pro
   } catch {
     throw new SyntaxError("Invalid JSON");
   }
-}
-
-function protocolVersion(value: string | undefined): boolean {
-  return value === undefined || MCP_SUPPORTED_PROTOCOL_VERSIONS.has(value);
 }
 
 function authenticationFailure(response: ServerResponse, error: unknown): void {
@@ -228,8 +224,8 @@ export function createMcpHttpServer(
       return;
     }
     const requestedProtocolVersion = typeof request.headers["mcp-protocol-version"] === "string" ? request.headers["mcp-protocol-version"] : undefined;
-    if (!protocolVersion(requestedProtocolVersion)) {
-      sendJson(response, 400, { error: "unsupported_mcp_protocol_version", supported: [...MCP_SUPPORTED_PROTOCOL_VERSIONS] });
+    if (requestedProtocolVersion !== undefined && !MCP_SUPPORTED_PROTOCOL_VERSIONS.includes(requestedProtocolVersion)) {
+      sendJson(response, 400, unsupportedVersion(null, requestedProtocolVersion));
       return;
     }
     const token = bearerToken(request.headers.authorization);
@@ -267,6 +263,11 @@ export function createMcpHttpServer(
         return;
       }
       if (abortController.signal.aborted) return;
+      const invalid = validateHttpHeaders(body, request.headers);
+      if (invalid) {
+        sendJson(response, 400, invalid);
+        return;
+      }
       const cacheKey = authProbeKey(token, projectId);
       const nowMs = now();
       const skipAuthProbe = isOnlyLightweightJsonRpc(body) && hasVerifiedAuth(cacheKey, nowMs);
@@ -282,11 +283,13 @@ export function createMcpHttpServer(
         }
       }
       if (abortController.signal.aborted) return;
-      const result = await handleMcpPayload(body, { client, projectId, signal: abortController.signal });
+      const result = await handleMcpPayload(body, { client, projectId, signal: abortController.signal, maxExportBytes: config.maxExportBytes });
       if (abortController.signal.aborted || response.writableEnded) return;
-      const responseHeaders = { "mcp-protocol-version": requestedProtocolVersion ?? MCP_LATEST_PROTOCOL_VERSION };
+      const responseHeaders = { "mcp-protocol-version": requestedProtocolVersion ?? MCP_HANDSHAKE_VERSION };
+      const modernError = requestedProtocolVersion === MCP_LATEST_PROTOCOL_VERSION && result.body && !Array.isArray(result.body) && "error" in result.body ? result.body.error : undefined;
+      const status = !modernError ? result.statusCode : modernError.code === -32601 ? 404 : modernError.code === -32603 ? 500 : 400;
       if (result.body === undefined) sendEmpty(response, result.statusCode, responseHeaders);
-      else sendJson(response, result.statusCode, result.body, responseHeaders);
+      else sendJson(response, status, result.body, responseHeaders);
     } catch {
       if (!response.headersSent && !response.writableEnded) sendJson(response, 500, { jsonrpc: "2.0", id: null, error: { code: -32603, message: "Internal error" } });
       else if (!response.writableEnded) response.end();

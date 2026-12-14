@@ -31,13 +31,65 @@ function client(calls: Array<{ method: string; args: unknown[] }>): CanvasClient
   }) as CanvasClientPort;
 }
 
-test("publishes a unique closed 24-tool surface with mutation annotations", () => {
-  assert.equal(CANVAS_MCP_TOOLS.length, 24);
-  assert.equal(new Set(CANVAS_MCP_TOOLS.map((tool) => tool.name)).size, 24);
+test("publishes a unique closed project tool surface with mutation annotations", () => {
+  assert.equal(CANVAS_MCP_TOOLS.length, 48);
+  assert.equal(new Set(CANVAS_MCP_TOOLS.map((tool) => tool.name)).size, 48);
+  assert.equal(CANVAS_MCP_TOOLS.find(tool => tool.name === "open_canvas")?._meta?.ui.resourceUri, "ui://societas-canvas/workbench-v1.html");
   assert.ok(CANVAS_MCP_TOOLS.every((tool) => tool.inputSchema["additionalProperties"] === false));
   assert.equal(CANVAS_MCP_TOOLS.find((tool) => tool.name === "list_graphs")?.annotations.readOnlyHint, true);
   assert.equal(CANVAS_MCP_TOOLS.find((tool) => tool.name === "save_graph")?.annotations.destructiveHint, true);
   assert.equal(CANVAS_MCP_TOOLS.find((tool) => tool.name === "start_run")?.annotations.idempotentHint, true);
+});
+
+test("automation and native job tools use the authenticated project and scoped arguments", async () => {
+  const calls: Array<{ method: string; args: unknown[] }> = [];
+  const context = { projectId: "project-1", client: client(calls) };
+  const invocations = [
+    ["create_native_export", { artifactId: "poster", revisionId: "rev", format: "poster", options: {}, idempotencyKey: "export" }, "createNativeExport"],
+    ["get_native_export", { exportId: "job" }, "getNativeExport"],
+    ["retry_native_export", { exportId: "job" }, "retryNativeExport"],
+    ["cancel_native_export", { exportId: "job" }, "cancelNativeExport"],
+    ["list_schedules", { graphId: "g" }, "listSchedules"],
+    ["create_schedule", { graphId: "g", name: "Daily", cadence: { kind: "daily", timeOfDay: "09:00", timeZone: "UTC" }, idempotencyKey: "schedule" }, "createSchedule"],
+    ["get_schedule", { scheduleId: "s" }, "getSchedule"],
+    ["pause_schedule", { scheduleId: "s" }, "pauseSchedule"],
+    ["resume_schedule", { scheduleId: "s" }, "resumeSchedule"],
+    ["list_schedule_triggers", { scheduleId: "s" }, "listScheduleTriggers"],
+    ["list_webhooks", {}, "listWebhooks"],
+    ["list_webhook_deliveries", { subscriptionId: "w" }, "listWebhookDeliveries"],
+    ["disable_webhook", { subscriptionId: "w" }, "disableWebhook"],
+  ] as const;
+  for (const [name, args, expected] of invocations) {
+    const result = await callCanvasMcpTool(name, args, context);
+    assert.equal(result.isError, undefined, name);
+    assert.equal(calls.at(-1)?.method, expected);
+    assert.equal(calls.at(-1)?.args[0], context.projectId);
+  }
+  await assert.rejects(callCanvasMcpTool("list_schedules", { projectId: "elsewhere" }, context), McpInvalidParamsError);
+  await assert.rejects(callCanvasMcpTool("create_native_export", { format: "poster", options: { width: 32 }, idempotencyKey: "job" }, context), McpInvalidParamsError);
+  await assert.rejects(callCanvasMcpTool("delete_canvas", { boardId: "one" }, context), McpInvalidParamsError);
+  assert.equal(calls.length, invocations.length);
+});
+
+test("keeps signing material out of tool content and honors read-only Project snapshots", async () => {
+  const api = {
+    listCanvases: async () => ({ canvases: [{ canvasId: "one" }], readOnly: true }),
+    getCanvas: async () => ({ boardId: "one", board: { id: "one" } }),
+    createWebhook: async () => ({ webhook: { name: "Hook" }, secret: "fixture-signing-value" }),
+    downloadNativeExport: async () => ({ bytes: new Uint8Array([1, 2, 3]), mediaType: "model/stl" }),
+  } as unknown as CanvasClientPort;
+  const context = { projectId: "project-1", client: api };
+  const opened = await callCanvasMcpTool("open_canvas", {}, context);
+  assert.equal(opened.structuredContent?.readOnly, true);
+  assert.doesNotMatch(JSON.stringify(opened._meta), /create_webhook/u);
+  const args = { name: "Hook", endpointUrl: "https://events.example/hook", eventTypes: ["workflow.run.started.v1"], idempotencyKey: "hook-1" };
+  const result = await callCanvasMcpTool("create_webhook", args, context);
+  assert.deepEqual(CANVAS_MCP_TOOLS.find(tool => tool.name === "create_webhook")?._meta?.ui.visibility, ["app"]);
+  assert.equal(result._meta?.signingSecret, "fixture-signing-value");
+  assert.doesNotMatch(JSON.stringify([result.content, result.structuredContent]), /fixture-signing-value/u);
+  await assert.rejects(callCanvasMcpTool("create_webhook", { ...args, endpointUrl: "http://events.example" }, context), /HTTPS/u);
+  assert.equal((await callCanvasMcpTool("download_native_export", { exportId: "job" }, context)).structuredContent?.base64, "AQID");
+  await assert.rejects(callCanvasMcpTool("download_native_export", { exportId: "job" }, { ...context, maxExportBytes: 2 }), /MCP_MAX_EXPORT_BYTES/u);
 });
 
 test("resource tools bind project scope and preserve exact version/CAS identities", async () => {

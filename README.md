@@ -124,6 +124,21 @@ Choose the runtime that matches your work:
 | UI development | `pnpm dev` | Vite at `http://localhost:5173`; development UI and model endpoints, without the full authenticated server. |
 | Full Web application | Build and start as described below | Fastify at `http://127.0.0.1:3000`; PostgreSQL-backed sessions, APIs, workers, and authentication. |
 | Desktop | `pnpm desktop:dev` | Electron with local SQLite sessions and encrypted local model credentials. |
+| Your own Agent | `pnpm build:mcp`, then configure the stdio server below | Independent local SQLite workspace, no web sign-in, Product server, or Canvas model provider required. |
+
+### Canvas in your Agent
+
+After installing the workspace, run `pnpm build:mcp`. For local screenshots,
+interaction tests and rendered exports, also run
+`pnpm --filter @societas/mcp exec playwright install chromium`.
+Set your MCP host's command to `node` with the **absolute** path to
+`apps/mcp/dist/stdio.js` and `--local` as arguments. Ask the Agent to call
+`open_canvas`. Hosts with MCP Apps support show the workbench inline; other
+hosts can work directly with the tools and JSON resources.
+
+This workspace is separate from Desktop and hosted projects. To work on a
+hosted project without a browser session, use `--project` with a project API
+token or the authenticated HTTP endpoint. See the [MCP setup and examples](apps/mcp/README.md).
 
 ### UI development
 
@@ -268,7 +283,8 @@ the desktop main process owns local persistence and credentials.
 flowchart LR
   Web[Web editor] --> Product[Product API and workers]
   SDK[TypeScript / Python SDKs] --> Product
-  MCP[MCP server] --> Product
+  MCP[Canvas MCP / MCP Apps] -->|Project token| Product
+  MCP -->|Local stdio| LocalMCP[(Agent SQLite)]
   Product --> DB[(PostgreSQL)]
   Product --> Runner[Browser Runner]
   Product --> Models[Configured model providers]
@@ -282,7 +298,7 @@ flowchart LR
 | [`apps/product`](apps/product) | React/Vite editor, Fastify HTTP server, authentication, and Web APIs. |
 | [`apps/desktop`](apps/desktop) | Electron main/preload processes, local sessions, native integration, and packaging. |
 | [`apps/browser-runner`](apps/browser-runner) | Playwright browser sessions, HTML inspection, and artifact rendering. |
-| [`apps/mcp`](apps/mcp) | MCP tools backed by Product HTTP APIs and project API tokens. |
+| [`apps/mcp`](apps/mcp) | MCP Apps workbench, local stdio workspace, and project tools over stdio or Streamable HTTP. |
 | [`packages/product-runtime`](packages/product-runtime) | Runtime composition, generation providers, workflows, persistence wiring, and workers. |
 | [`packages/prototype-artifacts`](packages/prototype-artifacts), [`packages/artifacts`](packages/artifacts) | HTML/UI/diagram documents, artifact revisions, validation, and render/export contracts. |
 | [`packages/board-schema`](packages/board-schema), [`packages/operations`](packages/operations), [`packages/workflow-graph`](packages/workflow-graph) | Board structure, commands, and workflow definitions. |

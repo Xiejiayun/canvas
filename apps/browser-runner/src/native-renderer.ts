@@ -160,7 +160,7 @@ abstract class NativeRendererBase implements NativeRenderer {
 /** Native data is passive. Only the reviewed packaged module and its fixed assets execute. */
 export class PlaywrightNativeRenderer extends NativeRendererBase {
   protected readonly version = NATIVE_RENDERER_VERSION;
-  #browserPromise?: Promise<Browser>;
+  #browserPromise: Promise<Browser> | undefined;
   async #browser(): Promise<Browser> {
     if (this.#browserPromise === undefined) {
       const launching = chromium.launch({ headless: true, chromiumSandbox: true, env: {},

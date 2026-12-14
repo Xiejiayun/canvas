@@ -166,6 +166,40 @@ importers:
       '@societas/canvas-sdk':
         specifier: workspace:*
         version: link:../../packages/canvas-sdk
+    devDependencies:
+      '@societas/board-schema':
+        specifier: workspace:*
+        version: link:../../packages/board-schema
+      '@societas/browser-protocol':
+        specifier: workspace:*
+        version: link:../../packages/browser-protocol
+      '@societas/browser-runner':
+        specifier: workspace:*
+        version: link:../browser-runner
+      '@societas/editable-artifact-contracts':
+        specifier: workspace:*
+        version: link:../../packages/editable-artifact-contracts
+      '@societas/operations':
+        specifier: workspace:*
+        version: link:../../packages/operations
+      '@societas/poster-core':
+        specifier: workspace:*
+        version: link:../../packages/poster-core
+      '@societas/product-runtime':
+        specifier: workspace:*
+        version: link:../../packages/product-runtime
+      '@societas/prototype-artifacts':
+        specifier: workspace:*
+        version: link:../../packages/prototype-artifacts
+      '@societas/scene-core':
+        specifier: workspace:*
+        version: link:../../packages/scene-core
+      fflate:
+        specifier: 0.8.2
+        version: 0.8.2
+      playwright:
+        specifier: 1.61.1
+        version: 1.61.1
 
   apps/product:
     dependencies:
