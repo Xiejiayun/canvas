@@ -56,9 +56,10 @@ it("shows actual recent canvas content, opens inert thumbnails, and loads only v
     window.addEventListener('message',event=>{if(event.data?.type==='thumbnail-fixture-rendered')window.renderedDocuments.push(event.data);if(event.data?.type==='thumbnail-fixture-clicked')window.thumbnailClicks++});
     const loadSessionPreview=async sessionId=>{window.previewRequests.push(sessionId);if(sessionId==='error')throw Error('Fixture workspace unavailable');if(sessionId==='delayed')return new Promise(resolve=>{window.resolveDelayed=()=>resolve(snapshot('delayed',[fromDocument({...documents[0],files:[{path:'index.html',content:'<h1>Stale response</h1>'}]} )]))});return saved[sessionId]};
     function Test(){const[state,dispatch]=useReducer(workspaceReducer,createInitialWorkspaceState(snapshot('active',[ui]))),[recent,setRecent]=useState(sessions),[active,setActive]=useState('active');
+      const [images,setImages]=useState([]),[purpose,setPurpose]=useState('auto');
       window.setRecentSessions=setRecent;window.useCurrentWorkspaceFallback=()=>{setRecent(undefined);setActive(undefined)};
       window.simulateFailedInitialGeneration=()=>{dispatch({type:'newSession'});dispatch({type:'sessionLoaded',snapshot:{...saved.web,projectId:'active',boardId:'web',prototypes:[{...ui,id:'failed-generation',status:'failed'}]}});setRecent([sessions[0]]);setActive('web')};
-      return React.createElement(IntentEntry,{state,dispatch,sessions:recent,activeSessionId:active,loadSessionPreview,onCreate:event=>event.preventDefault(),onOpenSession:id=>window.openedSessions.push(id),authUser:{displayName:'Canvas designer',email:'designer@example.com'},purpose:'auto',onPurposeChange:()=>{}})}
+      return React.createElement(IntentEntry,{state,dispatch,sessions:recent,activeSessionId:active,loadSessionPreview,onCreate:event=>event.preventDefault(),onOpenSession:id=>window.openedSessions.push(id),authUser:{displayName:'Canvas designer',email:'designer@example.com'},images,onImagesChange:setImages,purpose,onPurposeChange:setPurpose})}
     createRoot(window.document.getElementById('root')).render(React.createElement(Test));`;
   const cacheRoot = resolve(root, "node_modules/.cache/canvas-thumbnail-tests");
   mkdirSync(cacheRoot, { recursive: true });
@@ -148,11 +149,17 @@ it("shows actual recent canvas content, opens inert thumbnails, and loads only v
     await cards.nth(3).frameLocator("iframe").nth(1).getByText("Your favorite places.", { exact: true }).waitFor();
     await cards.nth(3).frameLocator("iframe").nth(2).getByText("Every journey matters.", { exact: true }).waitFor();
     expect(await cards.nth(3).locator("iframe").count()).toBe(3);
+    expect(await cards.count()).toBe(4);
+    expect(await page.evaluate("window.previewRequests.includes('error')")).toBe(false);
+    await page.screenshot({ path: resolve(output, "desktop-recent.png"), animations: "disabled" });
+    await page.getByRole("button", { name: "查看全部", exact: true }).click();
+    await expect.poll(() => cards.count()).toBe(6);
     expect(await cards.nth(4).locator(".recent-card-preview").innerText()).toContain("尚未生成 · 继续创作");
     await cards.nth(5).getByText("预览暂不可用", { exact: true }).waitFor();
     expect((await page.evaluate("window.previewRequests")).sort()).toEqual(["diagram", "error", "mobile", "web"]);
     expect(await cards.locator("iframe").evaluateAll((frames: HTMLIFrameElement[]) => frames.every(frame => frame.tabIndex === -1 && frame.inert && getComputedStyle(frame).pointerEvents === "none"))).toBe(true);
-    await page.screenshot({ path: resolve(output, "desktop-recent.png"), animations: "disabled" });
+    await page.screenshot({ path: resolve(output, "desktop-library.png"), animations: "disabled" });
+    await page.getByRole("button", { name: "首页", exact: true }).click();
 
     const requestsBeforeTyping = await page.evaluate("window.previewRequests.slice()");
     const rendersBeforeTyping = await page.evaluate("window.renderedDocuments.length");
@@ -189,6 +196,7 @@ it("shows actual recent canvas content, opens inert thumbnails, and loads only v
     expect(phoneScreen?.width).toBeGreaterThan(160);
     expect((phoneScreen?.y ?? 0) + (phoneScreen?.height ?? 0)).toBeGreaterThan((phoneCover?.y ?? 0) + (phoneCover?.height ?? 0));
     await mobile.screenshot({ path: resolve(output, "mobile-phone-cover.png"), animations: "disabled" });
+    await mobile.getByRole("button", { name: "查看全部", exact: true }).click();
     await mobileCards.nth(5).scrollIntoViewIfNeeded();
     await mobileCards.nth(5).getByText("预览暂不可用", { exact: true }).waitFor();
     expect(await mobile.evaluate("window.previewRequests.filter(id=>id==='error').length")).toBe(1);

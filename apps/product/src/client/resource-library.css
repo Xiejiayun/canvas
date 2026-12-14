@@ -1,5 +1,3 @@
-/* Project resource library & board history drawers — Quiet Architectural Studio tokens */
-
 .resource-library {
   display: flex;
   flex-direction: column;
@@ -9,10 +7,17 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--ui-line, #e3e7e1);
-  background: var(--ui-surface-subtle, #f9faf8);
-  color: var(--ui-muted, #636d66);
+  margin: 14px 14px 0;
+  padding: 4px 8px 4px 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-subtle);
+  color: var(--ui-muted);
+}
+
+.resource-library-search:focus-within {
+  border-color: var(--ui-focus);
+  box-shadow: 0 0 0 3px var(--ui-focus-ring);
 }
 
 .resource-library-search input {
@@ -74,9 +79,9 @@
   align-items: center;
   gap: 10px;
   padding: 10px 11px;
-  border: 1px solid var(--ui-line-subtle, #edf0eb);
-  border-radius: var(--ui-radius-md, 10px);
-  background: var(--ui-surface-subtle, #f9faf8);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius);
+  background: var(--ui-bg);
   color: var(--ui-ink, #161c18);
   text-align: left;
   cursor: pointer;
@@ -88,9 +93,8 @@
 }
 
 .resource-library-list > button.selected {
-  border-color: var(--ui-accent-line, #c5d7cb);
-  background: var(--ui-accent-soft, #eaf1ec);
-  box-shadow: inset 0 0 0 1px var(--ui-accent-line, #c5d7cb);
+  border-color: var(--ui-accent-line);
+  background: var(--ui-accent-soft);
 }
 
 .resource-library-list > button.selected > svg {
@@ -202,9 +206,9 @@
 }
 
 .resource-version-list button[aria-pressed="true"] {
-  border-color: var(--ui-accent-line, #c5d7cb);
-  background: var(--ui-accent-soft, #eaf1ec);
-  color: var(--ui-accent, #1f3a2e);
+  border-color: var(--ui-line-strong);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
 }
 
 .resource-version-list strong {

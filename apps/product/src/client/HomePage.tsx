@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode } from "react";
-import { ArrowRight, ArrowUpRight, House, ImagePlus, Layers, LayoutGrid, LoaderCircle, LogOut, Menu, PanelsTopLeft, Plus, RefreshCw, Search, Settings2, Smartphone, Star, Trash2, Workflow, X } from "lucide-react";
+import { ArrowRight, ArrowUp, ArrowUpRight, ChevronRight, House, ImagePlus, LayoutGrid, ListFilter, LoaderCircle, LogOut, Menu, PanelsTopLeft, Plus, RefreshCw, Search, Settings2, Smartphone, Star, Trash2, Workflow, X } from "lucide-react";
 import { version as canvasVersion } from "../../../../package.json";
 import type { AuthUser } from "./auth-client";
-import { CanvasBrandIcon } from "./CanvasBrandIcon";
+import { CanvasBrandIcon, CanvasFocusMark } from "./CanvasBrandIcon";
 import { CanvasThumbnail } from "./CanvasThumbnail";
 import { SharedNativeThumbnailStoreProvider } from "./NativeArtifactThumbnails";
 import type { HomeNativeThumbnailResolver } from "./native-home-preview";
@@ -53,11 +53,12 @@ export interface HomePageProps {
 
 type LibraryView = "home" | "all" | "favorites";
 const viewLabels: Record<LibraryView, string> = { home: "首页", all: "全部画布", favorites: "已收藏" };
+const RECENT_LIMIT = 4;
 const categoryLabels: Record<HomeCategory, string> = { all: "全部", app: "App 设计", web: "网站", diagram: "图表", poster: "海报", scene: "3D 场景" };
 const examples = [
-  { label: "设计移动 App", icon: Smartphone, prompt: "设计一款 iOS 跑步 App，包含运动数据、路线记录和训练计划，风格清爽自然。" },
   { label: "制作品牌网站", icon: PanelsTopLeft, prompt: "为独立咖啡品牌设计一个网站，呈现品牌故事、产品系列和门店信息。" },
-  { label: "探索设计方向", icon: Layers, prompt: "为一款 TODO App 探索三种视觉方向，方便比较和选择。" },
+  { label: "设计移动 App", icon: Smartphone, prompt: "设计一款 iOS 跑步 App，包含运动数据、路线记录和训练计划，风格清爽自然。" },
+  { label: "设计活动海报", icon: ImagePlus, prompt: "设计一张周末植物市集的活动海报，用醒目的标题、植物插画和简洁的时间地点信息吸引访客。" },
   { label: "绘制架构图", icon: Workflow, prompt: "绘制一个清晰的应用架构图，展示前端、API、服务与数据库的关系。" },
 ];
 const EMPTY_CATEGORY_COUNTS = canvasCategoryCounts([]);
@@ -113,6 +114,7 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
   const [view, setView] = useState<LibraryView>("home");
   const [category, setCategory] = useState<HomeCategory>("all");
   const [query, setQuery] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [favorites, setFavorites] = useState(() => readCanvasFavorites(preferenceScope));
   const [notice, setNotice] = useState<string>();
@@ -134,6 +136,8 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
   const previewWaitQueue = useRef<Array<() => void>>([]);
   const mounted = useRef(true);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const searchOrigin = useRef<HTMLElement | null>(null);
   const main = useRef<HTMLElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
@@ -190,19 +194,21 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { if (notice === undefined) return; const timer = window.setTimeout(() => setNotice(undefined), 4500); return () => window.clearTimeout(timer); }, [notice]);
   useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
+      if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      event.preventDefault();
+      if (document.activeElement !== search.current) searchOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      search.current?.focus();
+      search.current?.select();
+    };
+    window.addEventListener("keydown", focusSearch);
+    return () => window.removeEventListener("keydown", focusSearch);
+  }, []);
+  useEffect(() => {
     if (!menuOpen) return;
     const focusFrame = window.requestAnimationFrame(() => sidebar.current?.querySelector<HTMLButtonElement>("button")?.focus());
-    const viewport = window.matchMedia("(max-width: 680px)");
-    const closeOnDesktop = () => { if (!viewport.matches) setMenuOpen(false); };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setMenuOpen(false);
-      window.requestAnimationFrame(() => menuButton.current?.focus());
-    };
-    viewport.addEventListener("change", closeOnDesktop);
-    window.addEventListener("keydown", closeOnEscape);
-    return () => { window.cancelAnimationFrame(focusFrame); viewport.removeEventListener("change", closeOnDesktop); window.removeEventListener("keydown", closeOnEscape); };
+    return () => window.cancelAnimationFrame(focusFrame);
   }, [menuOpen]);
 
   const loadPreview = useCallback((sessionId: string) => {
@@ -293,7 +299,7 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
       const isFav = favoriteSet.has(session.sessionId);
       if (isFav) {
         nextFavoriteCount += 1;
-        if (nextShortcuts.length < 4) nextShortcuts.push(session);
+        if (nextShortcuts.length < RECENT_LIMIT) nextShortcuts.push(session);
       }
       const key = sessionPreviewKeys.get(session.sessionId) ?? previewKey(session);
       if (metadata[key] === null) nextFailed.push(session);
@@ -310,17 +316,28 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
     }
     return {
       matching: nextMatching,
-      visible: overview ? nextMatching.slice(0, 6) : nextMatching,
+      visible: overview ? nextMatching.slice(0, RECENT_LIMIT) : nextMatching,
       unknownCategories: nextUnknown,
       loadingCategories: nextLoadingCategories,
       unavailableCategories: nextUnknown.length > 0 && !nextLoadingCategories,
       failedPreviews: nextFailed,
       favoriteCount: nextFavoriteCount,
       shortcuts: nextShortcuts,
-      recentShortcuts: nextShortcuts.length > 0 ? nextShortcuts : availableSessions.slice(0, 4),
+      recentShortcuts: nextShortcuts.length > 0 ? nextShortcuts : availableSessions.slice(0, RECENT_LIMIT),
     };
   }, [availableSessions, category, categoryCountsFor, favoriteSet, loadSessionPreview, metadata, normalizedQuery, overview, sessionPreviewKeys, view]);
-  const navigate = (next: LibraryView) => { setView(next); setCategory("all"); setQuery(""); setMenuOpen(false); main.current?.scrollTo({ top: 0 }); };
+  const closeMenu = () => {
+    setMenuOpen(false);
+    window.requestAnimationFrame(() => menuButton.current?.focus());
+  };
+  const navigate = (next: LibraryView) => {
+    setView(next);
+    setCategory("all");
+    setFiltersOpen(false);
+    setQuery("");
+    if (menuOpen) closeMenu();
+    main.current?.scrollTo({ top: 0 });
+  };
   const focusComposer = () => { navigate("home"); window.requestAnimationFrame(() => composer.current?.focus()); };
   const retryPreviews = () => {
     const keys = failedPreviews.map(session => sessionPreviewKeys.get(session.sessionId) ?? previewKey(session));
@@ -345,50 +362,107 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
   const closeExample = (returnToComposer = false) => { exampleFocus.current = returnToComposer ? "composer" : "opener"; setExampleOpen(false); };
   const submit = (event: FormEvent<HTMLFormElement>) => { if (openingSession || preparingSubmission || imagesBusy || !state.intent.trim()) { event.preventDefault(); return; } onCreate(event); };
 
-  return <div className={`home-shell${menuOpen ? " home-menu-open" : ""}`}>
-    <a className="skip-link" href="#home-main">跳转到主要内容</a>
-    {menuOpen ? <button type="button" className="home-menu-backdrop" aria-label="关闭导航菜单" onClick={() => { setMenuOpen(false); menuButton.current?.focus(); }} /> : null}
-    <aside ref={sidebar} className="session-sidebar" id="home-sidebar" aria-label="工作空间导航" role={menuOpen ? "dialog" : undefined} aria-modal={menuOpen || undefined} onKeyDown={event => {
-      if (!menuOpen) return;
-      if (event.key === "Escape") { event.preventDefault(); setMenuOpen(false); window.requestAnimationFrame(() => menuButton.current?.focus()); }
+  const firstVisit = overview && !sessionsLoading && !sessionsMessage && availableSessions.length === 0;
+  const searching = normalizedQuery.length > 0;
+  const showFilters = view !== "home" || searching || filtersOpen;
+  const navigation = <nav className="home-navigation" aria-label="画布库">
+    {([ ["home", House], ["all", LayoutGrid], ["favorites", Star] ] as const).map(([key, Icon]) => <button type="button" key={key} onClick={() => navigate(key)} aria-current={view === key ? "page" : undefined}>
+      <Icon size={17} aria-hidden="true" /><span>{viewLabels[key]}</span>
+      {key === "home" ? null : <small>{key === "all" ? availableSessions.length : favoriteCount}</small>}
+    </button>)}
+  </nav>;
+  const avatar = authUser === undefined ? <Menu size={20} aria-hidden="true" /> : <span className="home-avatar">{authUser.displayName.slice(0, 1).toUpperCase()}</span>;
+  const newSession = <button className="new-session" type="button" disabled={openingSession || imagesBusy || preparingSubmission} onClick={startNew}><Plus size={17} aria-hidden="true" />新建画布</button>;
+  const example = <button ref={exampleButton} type="button" className="home-example-entry" disabled={openingSession} onClick={() => setExampleOpen(true)}>
+    <Smartphone size={firstVisit ? 20 : 15} aria-hidden="true" />
+    <span><strong>先试试交互示例</strong>{firstVisit ? <small>无需连接模型 · 体验跑步 App 原型</small> : null}</span>
+    <ArrowUpRight size={15} aria-hidden="true" />
+  </button>;
+
+  return <div className="home-shell" lang="zh-CN">
+    <a className="skip-link" href="#home-main" inert={menuOpen}>跳转到主要内容</a>
+    <header className="home-topbar" inert={menuOpen}>
+      <button className="brand-lockup" type="button" onClick={() => navigate("home")} aria-label="Canvas 首页"><CanvasBrandIcon /><strong>Canvas</strong></button>
+      {navigation}
+      <div className="home-utilities">
+        <label className="session-search" title="搜索画布 · Ctrl / ⌘ + K">
+          <Search size={18} aria-hidden="true" />
+          <input ref={search} type="search" name="session-search" autoComplete="off" value={query} placeholder="搜索画布…" aria-label="Search sessions" aria-keyshortcuts="Control+K Meta+K"
+            onChange={event => { setQuery(event.target.value); main.current?.scrollTo({ top: 0 }); }}
+            onBlur={() => { searchOrigin.current = null; }}
+            onKeyDown={event => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              const origin = searchOrigin.current;
+              setQuery("");
+              event.currentTarget.blur();
+              if (origin) window.requestAnimationFrame(() => origin.focus());
+            }} />
+        </label>
+        {onOpenSettings === undefined ? null : <button className="home-settings" type="button" title={modelConfigured === false ? "模型设置 · 需要配置模型" : "模型设置"} aria-label="模型设置" onClick={onOpenSettings}>
+          <Settings2 size={18} aria-hidden="true" />{modelConfigured === false ? <span className="home-setup-dot" aria-label="需要配置模型" /> : null}
+        </button>}
+        {authUser === undefined && onConnectGoogle !== undefined ? <button type="button" className="session-google-connect" aria-label="使用 Google 登录" onClick={onConnectGoogle}><span>使用 Google </span>登录</button> : null}
+        <button ref={menuButton} type="button" className="home-menu-toggle" title={authUser?.displayName ?? "工作空间菜单"} aria-label="展开导航菜单" aria-haspopup="dialog" aria-controls="home-sidebar" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>{avatar}</button>
+      </div>
+    </header>
+    {menuOpen ? <div className="home-menu-backdrop" aria-hidden="true" onClick={closeMenu} /> : null}
+    <aside ref={sidebar} className="session-sidebar" id="home-sidebar" hidden={!menuOpen} aria-label="工作空间导航" role="dialog" aria-modal={menuOpen || undefined} onKeyDown={event => {
+      if (event.key === "Escape") { event.preventDefault(); closeMenu(); }
       if (event.key === "Tab") {
         const controls = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
         if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1)?.focus(); }
         else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0]?.focus(); }
       }
     }}>
-      {menuOpen ? <button type="button" className="home-sidebar-close" aria-label="关闭导航菜单" onClick={() => { setMenuOpen(false); window.requestAnimationFrame(() => menuButton.current?.focus()); }}><X size={18} aria-hidden="true" /></button> : null}
-      <button type="button" className="brand-lockup" onClick={() => navigate("home")} aria-label="Canvas 首页"><CanvasBrandIcon size={34} /><strong>Canvas</strong><span className="brand-version">v{canvasVersion}</span></button>
-      <button className="new-session" type="button" disabled={openingSession || imagesBusy} onClick={startNew}><Plus size={17} aria-hidden="true" />新建画布</button>
-      <nav className="home-navigation" aria-label="画布库">
-        {([ ["home", House], ["all", LayoutGrid], ["favorites", Star] ] as const).map(([key, Icon]) => <button type="button" key={key} onClick={() => navigate(key)} aria-current={view === key ? "page" : undefined}><Icon size={17} aria-hidden="true" /><span>{viewLabels[key]}</span>{key === "home" ? null : <small>{key === "all" ? availableSessions.length : favoriteCount}</small>}</button>)}
-      </nav>
-      {recentShortcuts.length === 0 ? null : <section className="home-shortcuts" aria-label="快捷访问"><h2>{shortcuts.length > 0 ? "已收藏的画布" : "快捷访问"}</h2><div className="session-list">{recentShortcuts.map(session => <button className="session-card" type="button" key={session.sessionId} title={session.title} disabled={openingSession} aria-current={session.sessionId === activeSessionId ? "page" : undefined} onClick={() => onOpenSession(session.sessionId)}><span className="session-color-dot" aria-hidden="true" /><strong>{compactCanvasTitle(session.title)}</strong></button>)}</div></section>}
-      <div className="home-sidebar-bottom">
-        {onOpenSettings === undefined ? null : <button className="home-secondary-nav" type="button" onClick={onOpenSettings}><Settings2 size={17} aria-hidden="true" /><span>模型设置</span>{modelConfigured === false ? <span className="home-setup-dot" aria-label="需要配置模型" /> : null}</button>}
-        {authUser === undefined ? onConnectGoogle === undefined ? <p className="home-local-note">个人工作空间</p> : <button className="session-google-connect" type="button" onClick={onConnectGoogle}><span>G</span><div><strong>使用 Google 登录</strong><small>访问你的个人工作空间</small></div><ArrowUpRight size={15} aria-hidden="true" /></button> : <div className="session-account"><span className="home-avatar">{authUser.displayName.slice(0, 1).toUpperCase()}</span><div><strong>{authUser.displayName}</strong><small title={authUser.email}>个人工作空间</small></div><button type="button" onClick={() => void onSignOut?.()} aria-label="Sign out" title="退出登录"><LogOut size={16} aria-hidden="true" /></button></div>}
+      <div className="session-account">
+        {authUser === undefined ? <CanvasBrandIcon /> : avatar}
+        <div><strong>{authUser?.displayName ?? "个人工作空间"}</strong><small>{authUser?.email ?? `Canvas v${canvasVersion}`}</small></div>
+        <button type="button" className="home-sidebar-close" aria-label="关闭导航菜单" onClick={closeMenu}><X size={18} aria-hidden="true" /></button>
       </div>
+      {newSession}
+      {navigation}
+      {recentShortcuts.length === 0 ? null : <section className="home-shortcuts" aria-label="快捷访问">
+        <h2>{shortcuts.length > 0 ? "已收藏的画布" : "快捷访问"}</h2>
+        <div className="session-list">{recentShortcuts.map(session => <button className="session-card" type="button" key={session.sessionId} title={session.title} disabled={openingSession} aria-current={session.sessionId === activeSessionId ? "page" : undefined} onClick={() => { setMenuOpen(false); onOpenSession(session.sessionId); }}>
+          {shortcuts.length > 0 ? <Star size={15} aria-hidden="true" /> : <PanelsTopLeft size={15} aria-hidden="true" />}<strong>{compactCanvasTitle(session.title)}</strong>
+        </button>)}</div>
+      </section>}
+      {authUser === undefined ? null : <button className="home-sign-out" type="button" onClick={() => { closeMenu(); void onSignOut?.(); }} aria-label="Sign out"><LogOut size={16} aria-hidden="true" />退出登录</button>}
     </aside>
-    <main className={`home-main${view === "home" ? " home-start" : ""}${overview ? " home-overview" : ""}`} id="home-main" ref={main} inert={menuOpen}>
-      <header className="home-topbar"><div className="home-breadcrumb"><button ref={menuButton} className="home-menu-toggle" type="button" aria-controls="home-sidebar" aria-expanded={menuOpen} aria-label={menuOpen ? "收起导航菜单" : "展开导航菜单"} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={20} /> : <Menu size={20} />}</button><span className="home-mobile-brand"><CanvasBrandIcon size={25} />Canvas</span><span className="home-desktop-breadcrumb">工作空间<span>/</span><strong>{viewLabels[view]}</strong></span></div><span className="home-account-label">{authUser === undefined ? "个人工作空间" : authUser.displayName}</span></header>
-      {view !== "home" ? null : <section className="home-hero" aria-labelledby="home-title">
-        <div className="home-intro"><h1 id="home-title">今天，想做点什么？</h1></div>
+    <main className={`home-main${view === "home" && !searching ? " home-start" : ""}${overview ? " home-overview" : ""}${firstVisit ? " home-first-visit" : ""}`} id="home-main" ref={main} inert={menuOpen}>
+      {view !== "home" ? null : <section className="home-hero" aria-labelledby="home-title" hidden={searching}>
+        <div className="home-intro"><CanvasFocusMark /><h1 id="home-title">今天，想做点什么？</h1></div>
         <form className="home-composer" onSubmit={submit} aria-busy={openingSession || imagesBusy || preparingSubmission}>
           <textarea ref={composer} required name="creation-prompt" autoComplete="off" rows={3} value={state.intent} disabled={openingSession} onChange={event => dispatch({ type: "setIntent", value: event.target.value })} onKeyDown={event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); if (!imagesBusy && !openingSession) event.currentTarget.form?.requestSubmit(); } }} placeholder="描述你的想法，或添加一张参考图…" aria-label="Creation prompt" />
           <div className="home-composer-toolbar">
             {onImagesChange === undefined ? <span /> : <GenerationImageAttachments images={images} onChange={onImagesChange} onBusyChange={onImagesBusyChange} upload={imageUpload} disabled={openingSession} pasteTargetRef={composer} compact locale="zh" />}
             {onPurposeChange === undefined ? null : <GenerationOutputControl value={purpose} onChange={onPurposeChange} disabled={openingSession || imagesBusy} compact locale="zh" />}
-            <button className="home-create" type="submit" disabled={!state.intent.trim() || openingSession || imagesBusy || preparingSubmission} aria-label="Create session" title="开始创建 · Ctrl / ⌘ + Enter" aria-keyshortcuts="Control+Enter Meta+Enter">{openingSession || preparingSubmission ? <LoaderCircle size={16} className="home-spinner" aria-hidden="true" /> : null}<span>{imagesBusy ? "准备图片…" : openingSession ? "正在打开…" : preparingSubmission ? "正在保留输入…" : "开始创建"}</span><ArrowUpRight size={17} aria-hidden="true" /></button>
+            <button className="home-create" type="submit" disabled={!state.intent.trim() || openingSession || imagesBusy || preparingSubmission} aria-label="Create session" title="开始创建 · Ctrl / ⌘ + Enter" aria-keyshortcuts="Control+Enter Meta+Enter">
+              {openingSession || preparingSubmission || imagesBusy ? <LoaderCircle size={19} className="home-spinner" aria-hidden="true" /> : <ArrowUp size={21} strokeWidth={2.3} aria-hidden="true" />}
+            </button>
+            <span role="status" className="sr-only">{imagesBusy ? "准备图片…" : openingSession ? "正在打开…" : preparingSubmission ? "正在保留输入…" : ""}</span>
           </div>
         </form>
-        <div className="prompt-examples" aria-label="创作灵感">{examples.map(({ label, icon: Icon, prompt }) => <button type="button" key={label} disabled={openingSession} onClick={() => { dispatch({ type: "setIntent", value: prompt }); composer.current?.focus(); }}><Icon size={14} aria-hidden="true" />{label}</button>)}</div>
-        <button ref={exampleButton} type="button" className={`home-example-entry${availableSessions.length > 0 ? " home-example-compact" : ""}`} disabled={openingSession} onClick={() => setExampleOpen(true)}><Smartphone size={availableSessions.length > 0 ? 16 : 20} aria-hidden="true" /><span><strong>先试试交互示例</strong><small>无需连接模型 · 体验跑步 App 原型</small></span><ArrowUpRight size={16} aria-hidden="true" /></button>
+        <div className="prompt-examples" role="group" aria-label="创作灵感">{examples.map(({ label, icon: Icon, prompt }) => <button type="button" key={label} disabled={openingSession} onClick={() => { dispatch({ type: "setIntent", value: prompt }); composer.current?.focus(); }}><Icon size={15} aria-hidden="true" />{label}</button>)}</div>
+        {firstVisit ? example : null}
       </section>}
       {submissionRecovery}
-      <section className="home-recent" aria-labelledby="home-recent-title">
-        <header><div><h2 id="home-recent-title">{normalizedQuery ? "搜索结果" : view === "home" ? "最近的画布" : viewLabels[view]}</h2><span className="home-catalog-count">{availableSessions.length}</span></div>{view !== "home" ? null : <button type="button" className="home-view-all" onClick={() => navigate("all")}>查看全部<ArrowRight size={15} aria-hidden="true" /></button>}</header>
+      <section className="home-recent" aria-labelledby="home-recent-title" hidden={firstVisit}>
+        <header>
+          <div>
+            <h2 id="home-recent-title">{searching ? "搜索结果" : view === "home" ? "最近的画布" : viewLabels[view]}</h2>
+            <span className="home-catalog-count">{overview ? availableSessions.length : matching.length}</span>
+          </div>
+          {view !== "home" ? newSession : <div>
+            {searching ? null : <button type="button" className="home-filter-toggle" aria-label="筛选作品类型" aria-controls="home-categories" aria-expanded={filtersOpen} title="筛选作品类型" onClick={() => { setFiltersOpen(!filtersOpen); setCategory("all"); }}><ListFilter size={16} aria-hidden="true" /></button>}
+            <button type="button" className="home-view-all" onClick={() => navigate("all")}>查看全部<ChevronRight size={15} aria-hidden="true" /></button>
+          </div>}
+        </header>
         {view !== "favorites" ? null : <p className="home-library-description">收藏保存在此设备上，方便下次继续。</p>}
-        <div className="home-library-toolbar"><div className="home-category-tabs" role="group" aria-label="作品类型">{(Object.keys(categoryLabels) as HomeCategory[]).map(key => <button type="button" key={key} aria-pressed={category === key} onClick={() => setCategory(key)}>{categoryLabels[key]}</button>)}</div><label className="session-search"><Search size={16} aria-hidden="true" /><input type="search" name="session-search" autoComplete="off" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索画布…" aria-label="Search sessions" /></label></div>
+        <div className="home-category-tabs" id="home-categories" role="group" aria-label="作品类型" hidden={!showFilters}>
+          {(Object.keys(categoryLabels) as HomeCategory[]).map(key => <button type="button" key={key} aria-pressed={category === key} onClick={() => { setCategory(key); if (view === "home") setFiltersOpen(true); }}>{categoryLabels[key]}</button>)}
+        </div>
         {sessionsMessage === undefined ? null : <div className="home-catalog-error" role="alert"><span>{sessionsMessage}</span>{onReloadSessions === undefined ? null : <button type="button" onClick={onReloadSessions}>重试</button>}</div>}
         {openingSession ? <p className="home-loading" role="status"><LoaderCircle size={15} className="home-spinner" aria-hidden="true" />正在打开画布…</p> : sessionsLoading || loadingCategories ? <p className="home-loading" role="status"><LoaderCircle size={15} className="home-spinner" aria-hidden="true" />{sessionsLoading ? "正在加载画布…" : "正在读取作品类型…"}</p> : null}
         {unavailableCategories || failedPreviews.length > 0 ? <div className="home-catalog-warning" role="status"><span>{category === "all" ? `有 ${failedPreviews.length} 个画布的预览暂时不可用，仍可点击打开。` : "部分画布暂时无法识别类型，可在“全部”中查看。"}</span><span>{failedPreviews.length === 0 ? null : <button type="button" onClick={retryPreviews}>重试读取</button>}{category === "all" ? null : <button type="button" onClick={() => setCategory("all")}>查看全部</button>}</span></div> : null}
@@ -398,7 +472,7 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
           return <HomeProjectCard key={session.sessionId} session={session} sessionPreviewKey={key} previewAttempt={previewAttempts[key] ?? 0} category={category} categoryCounts={categoryCountsFor(session)} isFavorite={favoriteSet.has(session.sessionId)} openingSession={openingSession} nativeThumbnailSource={nativeThumbnailSource} onNativePreviewRetry={onNativePreviewRetry} nativePreviewRetry={nativePreviewRetries[session.sessionId]} workspaceIdentity={workspaceIdentity} prototypes={currentPreviewReady && session.prototypeCount === state.prototypes.length && session.sessionId === currentSessionId ? state.prototypes : undefined} loadPreview={cardLoadPreview} onOpenSession={onOpenSession} onToggleFavorite={toggleFavorite} onRequestDelete={requestDelete} />;
         })}</div></SharedNativeThumbnailStoreProvider> : sessionsLoading || loadingCategories || sessionsMessage !== undefined ? null : <div className="home-empty"><span className="home-empty-icon">{normalizedQuery ? <Search size={27} /> : view === "favorites" ? <Star size={27} /> : <ImagePlus size={27} />}</span><h3>{normalizedQuery ? "没有找到匹配的画布" : view === "favorites" ? "把常用画布放在手边" : availableSessions.length > 0 ? "这个类型下还没有作品" : "第一个想法，从这里开始"}</h3><p>{normalizedQuery ? "试试其他关键词，或查看全部画布。" : view === "favorites" ? "点击画布旁的星标，下次更快找到它。" : availableSessions.length > 0 ? "切换其他类型，继续发现你的作品。" : "描述你想创作的内容，生成的作品会保存在这里。"}</p><button type="button" onClick={() => availableSessions.length > 0 ? navigate("all") : focusComposer()}>{availableSessions.length > 0 ? "查看全部画布" : "开始一个想法"}<ArrowRight size={15} aria-hidden="true" /></button></div>}
       </section>
-      <footer className="home-footer"><span>每个想法，都可以继续生长。</span><span>Canvas v{canvasVersion}</span></footer>
+      <footer className="home-footer">{!firstVisit && view === "home" && !searching ? example : null}<span>Canvas v{canvasVersion}</span></footer>
     </main>
     {deleteTarget === undefined || onDeleteSession === undefined ? null : <CanvasDeleteDialog session={deleteTarget} onDelete={onDeleteSession} onClose={() => setDeleteTarget(undefined)} onDeleted={() => {
       const next = favorites.filter(id => id !== deleteTarget.sessionId);

@@ -80,6 +80,9 @@ and APIs for workflow and agent integrations.
 - **Keep work available.** Signed-in Web sessions use PostgreSQL; desktop
   sessions use local SQLite. Supported Web generation requests save checkpoints
   so interrupted work can be resumed from its last persisted step.
+  Home shows the four most recent canvases. Open **全部画布** for the full
+  collection or **已收藏** for starred canvases. Press `Ctrl/Cmd+K` on Home to
+  search, `Esc` to return to your draft, and `Ctrl/Cmd+Enter` to submit it.
   Home cards show saved Poster and Scene previews using their actual resources.
   Previews follow the selected category and saved revision; a failed preview has
   a separate retry action, while unfinished generation remains visible.
@@ -135,6 +138,10 @@ OpenAI-compatible connection in **Model Settings** to use a model. Web/Mobile
 HTML generation also requires the [Browser Runner](#browser-runner) environment
 variables in the Vite process; a working model connection alone is insufficient.
 Use the full server to develop authenticated persistence and API flows.
+
+The shared UI tokens in `apps/product/src/client/styles.css` define typography,
+corner radii, color, focus, and elevation. Keep editor chrome scoped to the host:
+changing the Canvas theme must not restyle a user's App, Poster, or Scene.
 
 ### Full Product server
 
@@ -329,7 +336,7 @@ model inference require separately configured accounts.
 
 The root [`package.json`](package.json) is the product version source. Product
 and desktop package versions stay synchronized, and the Web UI displays that
-version beside the Canvas name and in the `canvas-version` meta tag.
+version in the Home footer and in the `canvas-version` meta tag.
 
 ### Release flow
 

@@ -184,8 +184,8 @@ async function openFixture(browser: CdpBrowser, baseUrl: string): Promise<Render
   await browser.navigate(`${baseUrl}/?rendererSpike=1`);
   await pollUntil(browser, `document.readyState === 'complete'`, 20_000);
   const dclMs = await browser.evaluate<number>(`Math.round(performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd ?? -1)`);
-  await pollUntil(browser, `!!document.querySelector('.session-card, .infinite-canvas')`, 15_000);
-  await browser.evaluate(`(() => { const session = document.querySelector('.session-card'); if (session) session.click(); return true; })()`);
+  await pollUntil(browser, `!!document.querySelector('.home-recent-card, .infinite-canvas')`, 15_000);
+  await browser.evaluate(`(() => { const session = document.querySelector('.home-recent-card'); if (session) session.click(); return true; })()`);
   await pollUntil(browser, `!!document.querySelector('.infinite-canvas .react-flow__pane')`, 15_000);
   await pollUntil(browser, `document.querySelectorAll('[data-render-object]').length > 0`, 15_000);
   await browser.evaluate(RENDERER_PERFORMANCE_PROBE_SCRIPT);

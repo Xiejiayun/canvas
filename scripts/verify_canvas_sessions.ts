@@ -93,11 +93,28 @@ async function main() {
   }
   const list = async () => (await api<{ canvases: CanvasSummary[] }>("/canvases")).canvases;
   const workspace = (canvasId: string) => api<WorkspaceRead>(`/workspace?boardId=${encodeURIComponent(canvasId)}`);
+  async function openMenu() {
+    await browser!.evaluate("document.querySelector('.home-menu-toggle').click()");
+    await waitFor("document.querySelector('#home-sidebar:not([hidden]) .new-session')?.getClientRects().length > 0");
+  }
   async function assertLists(count: number) {
-    await waitFor(`document.querySelectorAll('.session-list .session-card').length === ${Math.min(count, 4)} && document.querySelectorAll('.home-recent-card').length === ${count}`);
-    const titles = await browser!.evaluate<{ history: string[]; recent: string[] }>("({history:[...document.querySelectorAll('.session-card strong')].map(node=>node.textContent),recent:[...document.querySelectorAll('.home-recent-card strong')].map(node=>node.textContent)})");
-    assert.deepEqual(titles.history, titles.recent.slice(0, 4), "The four sidebar shortcuts must match the most recent canvases in order.");
-    assert.deepEqual(titles.recent, (await list()).map((canvas) => canvas.title));
+    const limit = Math.min(count, 4);
+    await waitFor(`document.querySelectorAll('.home-overview .home-recent-card').length === ${limit}`);
+    const expected = (await list()).map(canvas => canvas.title);
+    assert.equal(expected.length, count);
+    const visibleTitles = (selector: string) => browser!.evaluate<string[]>(`[...document.querySelectorAll(${JSON.stringify(selector)})].filter(button=>button.getClientRects().length).map(button=>button.title)`);
+    assert.deepEqual(await visibleTitles('.home-recent-card'), expected.slice(0, limit));
+    await openMenu();
+    assert.deepEqual(await visibleTitles('.session-list .session-card'), expected.slice(0, limit), "Shortcuts must match the most recent canvases in order.");
+    await browser!.evaluate("document.querySelector('.home-sidebar-close').click()");
+    await waitFor("document.querySelector('#home-sidebar').hidden");
+    if (count > limit) {
+      await browser!.evaluate("document.querySelector('.home-view-all').click()");
+      await waitFor(`document.querySelectorAll('.home-recent-card').length === ${count}`);
+      assert.deepEqual(await visibleTitles('.home-recent-card'), expected);
+      await browser!.evaluate("document.querySelector('.brand-lockup').click()");
+      await waitFor(`document.querySelectorAll('.home-overview .home-recent-card').length === ${limit}`);
+    }
   }
   async function home(count: number) {
     await browser!.evaluate("document.querySelector('[aria-label=\"Back to sessions\"]').click()");
@@ -120,6 +137,7 @@ async function main() {
     return conversation;
   }
   async function open(canvas: CanvasSummary, from: "history" | "recent") {
+    if (from === "history") await openMenu();
     const selector = from === "history" ? ".session-card" : ".home-recent-card";
     await browser!.evaluate(`([...document.querySelectorAll(${JSON.stringify(selector)})].find(button=>button.querySelector('strong')?.textContent===${JSON.stringify(canvas.title)})).click()`);
     await waitFor(`document.querySelectorAll('.prototype-frame:not(.generating)').length === 1 && new URL(location.href).searchParams.get('canvasId') === ${JSON.stringify(canvas.canvasId)}`);
@@ -246,6 +264,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
           const pendingCanvas = (await list()).find((canvas) => canvas.canvasId === canvasId);
           assert.ok(pendingCanvas);
           assert.equal(pendingCanvas.prototypeCount, 0);
+          await openMenu();
           await browser.evaluate(`([...document.querySelectorAll('.session-card')].find(button=>button.querySelector('strong')?.textContent===${JSON.stringify(pendingCanvas.title)})).click()`);
           await waitFor(`document.querySelector('.prototype-frame.generating')?.dataset.prototype === ${JSON.stringify(placeholderId)} && new URL(location.href).searchParams.get('canvasId') === ${JSON.stringify(canvasId)}`);
           assert.equal((await workspace(canvasId)).prototypes.length, 0);
@@ -354,15 +373,19 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     assert.ok(failedCanvas);
     assert.equal(failedCanvas.prototypeCount, 0);
     const readsBeforeReopen = workspaceReads.get(failedCanvasId) ?? 0;
+    await openMenu();
     await browser.evaluate(`([...document.querySelectorAll('.session-card')].find(button=>button.querySelector('strong')?.textContent===${JSON.stringify(failedCanvas.title)})).click()`);
     await waitFor(`document.querySelector('[aria-label="Back to sessions"]') !== null && document.querySelectorAll('.prototype-frame').length === 0 && document.querySelector('.sync-badge')?.textContent === 'Canvas saved' && new URL(location.href).searchParams.get('canvasId') === ${JSON.stringify(failedCanvasId)}`);
     assert.ok((workspaceReads.get(failedCanvasId) ?? 0) > readsBeforeReopen, "Reopening the failed initial generation must read the saved empty Board through HTTP.");
     await screenshot("10-failed-canvas-reopened-empty.png");
     await home(5);
+    await openMenu();
     await browser.evaluate("document.querySelector('.new-session').click()");
     await waitFor("document.querySelector('[aria-label=\"Creation prompt\"]')?.value === '' && !new URL(location.href).searchParams.has('canvasId')");
     assert.equal((await list()).length, 5, "New session must reset the composer without creating another empty Canvas.");
     const previousCanvas = canvases[0]!;
+    await browser.evaluate("document.querySelector('.home-view-all').click()");
+    await waitFor("document.querySelectorAll('.home-recent-card').length === 5");
     assert.deepEqual(await open(previousCanvas, "recent"), previousCanvas.canvasId === editedCanvas.canvasId ? editedWorkspace : documentsBefore[previousCanvas.canvasId]);
     await home(5);
     await screenshot("11-failure-recovered-home.png");

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="petal" x1="0" x2="1" y1="0" y2=".45">
+      <stop stop-color="#ff9055"/>
+      <stop offset=".58" stop-color="#ff642f"/>
+      <stop offset="1" stop-color="#d8340b"/>
+    </linearGradient>
+    <path id="blade" d="M47 51 35 9Q38 1 50 1L54 50Z" fill="url(#petal)"/>
+    <g id="quarter">
+      <use href="#blade"/>
+      <use href="#blade" transform="rotate(18 50 50)"/>
+      <use href="#blade" transform="rotate(36 50 50)"/>
+      <use href="#blade" transform="rotate(54 50 50)"/>
+      <use href="#blade" transform="rotate(72 50 50)"/>
+    </g>
+  </defs>
+  <use href="#quarter"/>
+  <use href="#quarter" transform="rotate(90 50 50)"/>
+  <use href="#quarter" transform="rotate(180 50 50)"/>
+  <use href="#quarter" transform="rotate(270 50 50)"/>
+  <circle cx="50" cy="50" r="8.5" fill="white"/>
+</svg>

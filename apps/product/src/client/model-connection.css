@@ -33,15 +33,15 @@
 }
 .desktop-settings-dialog.model-connection-dialog > header > div > span {
   flex-shrink: 0;
-  border-radius: var(--ui-radius, 12px);
-  background: var(--ui-accent, #1f3a2e);
-  color: var(--ui-on-accent, #ffffff);
-  box-shadow: var(--ui-shadow-xs, 0 1px 2px rgb(22 28 24 / 8%));
+  border-color: transparent;
+  border-radius: 50%;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
 }
 .desktop-settings-dialog.model-connection-dialog header > button {
   flex-shrink: 0;
-  border: 1px solid var(--ui-line, #e3e7e1);
-  border-radius: var(--ui-radius-md, 10px);
+  border: 1px solid transparent;
+  border-radius: 50%;
   background: var(--ui-bg, #ffffff);
   color: var(--ui-muted, #636d66);
 }
@@ -285,7 +285,7 @@
 }
 .desktop-settings-dialog.model-connection-dialog footer button {
   min-height: 40px;
-  border-radius: var(--ui-radius-md, 10px);
+  border-radius: var(--ui-radius-pill);
   font-size: var(--ui-text-base, 13px);
   font-weight: 580;
 }
@@ -304,21 +304,40 @@
   background: var(--ui-surface-hover, #eff3ee);
 }
 
+@media (min-height: 560px) {
+  .desktop-settings-dialog.model-connection-dialog { scroll-padding-block: 104px 140px; }
+  .desktop-settings-dialog.model-connection-dialog > header,
+  .desktop-settings-dialog.model-connection-dialog footer {
+    position: sticky;
+    z-index: 1;
+    background: var(--ui-bg);
+  }
+  .desktop-settings-dialog.model-connection-dialog > header { top: 0; }
+  .desktop-settings-dialog.model-connection-dialog footer { bottom: 0; padding-block: 12px; }
+  .desktop-settings-dialog.model-connection-dialog form { padding-bottom: 6px; }
+}
+
 @media (max-width: 600px) {
+  .model-connection-web-backdrop { padding: 12px; }
   .desktop-settings-dialog.model-connection-dialog {
-    max-height: calc(100dvh - 48px);
-    border-radius: var(--ui-radius-lg, 16px);
+    max-height: calc(100dvh - 24px);
+    border-radius: var(--ui-radius-xl);
   }
   .desktop-settings-dialog.model-connection-dialog > header {
-    gap: 12px;
-    padding: 16px 18px;
+    gap: 6px;
+    padding: 14px 16px;
   }
+  .desktop-settings-dialog.model-connection-dialog > header > div { gap: 9px; }
+  .desktop-settings-dialog.model-connection-dialog > header > div > span { width: 34px; height: 34px; }
   .desktop-settings-dialog.model-connection-dialog .model-connection-provider {
-    padding: 16px 18px 0;
+    padding: 14px 16px 0;
   }
+  .desktop-settings-dialog.model-connection-dialog .model-connection-provider > label { padding: 0; border: 0; }
   .desktop-settings-dialog.model-connection-dialog form {
-    padding: 16px 18px 18px;
+    gap: 12px;
+    padding: 12px 16px 6px;
   }
+  .desktop-settings-dialog.model-connection-dialog footer { gap: 8px; padding-block: 12px; }
   .desktop-settings-dialog.model-connection-dialog .copilot-account {
     padding-inline: 12px;
   }
@@ -327,6 +346,6 @@
   }
   .desktop-settings-dialog.model-connection-dialog footer button {
     flex: 1 1 auto;
-    padding-inline: 12px;
+    padding-inline: 10px;
   }
 }

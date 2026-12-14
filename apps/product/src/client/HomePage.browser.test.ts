@@ -80,6 +80,7 @@ describe("home canvas library in the browser", () => {
       await page.goto(url);
       await page.locator(".home-recent-card").first().waitFor();
       await page.evaluate("window.finishActiveInBackground()");
+      await page.getByRole("button", { name: "筛选作品类型" }).click();
       await page.getByRole("button", { name: "网站", exact: true }).click();
       await expect.poll(() => page.locator(".home-recent-card").textContent()).toContain("Completed while away");
       await expect.poll(() => page.evaluate("window.previewRequests.includes('active')")).toBe(true);
@@ -109,6 +110,7 @@ describe("home canvas library in the browser", () => {
         {sessionId:'scene',title:'Living room scene',prototypeCount:1,generationActivity:{running:0,interrupted:0,failed:1}},
         {sessionId:'running',title:'Running request',prototypeCount:0,generationActivity:{running:1,interrupted:0,failed:0}}
       ].map(item=>({...item,updatedAt:'2026-11-02T10:00:00Z'})))`);
+      await page.getByRole("button", { name: "查看全部", exact: true }).click();
       const card = (title: string) => page.locator(".home-recent-card").filter({ has: page.getByText(title, { exact: true }) });
       await expect.poll(() => card("Failed request").textContent()).toContain("生成失败");
       expect(await card("Failed request").textContent()).not.toContain("尚未生成");
@@ -218,13 +220,13 @@ describe("home canvas library in the browser", () => {
     { width: 1440, height: 900 },
     { width: 1920, height: 1080 },
     { width: 2048, height: 1176 },
-  ])("fits the default home and all six previews in a $width × $height desktop viewport", async viewport => {
+  ])("centers the prompt above one row of four previews in a $width × $height desktop viewport", async viewport => {
     const page = await browser.newPage({ viewport });
     try {
       await page.goto(url);
       const cards = page.locator(".home-recent-card");
       await cards.first().waitFor({ timeout: 20_000 });
-      await expect.poll(() => cards.count()).toBe(6);
+      await expect.poll(() => cards.count()).toBe(4);
       await page.evaluate(() => document.fonts.ready);
       await expect.poll(() => page.locator(".home-main").evaluate((element: HTMLElement) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
       const layout = await page.evaluate(() => {
@@ -240,6 +242,7 @@ describe("home canvas library in the browser", () => {
             scrollTop: element.scrollTop,
           })),
           controls: [cards[0]!, cards[cards.length - 1]!, document.querySelector(".home-create")!, document.querySelector(".home-example-entry")!, document.querySelector(".home-footer")!].map(bounds),
+          centered: [".home-topbar nav", ".home-intro img", ".home-composer", ".prompt-examples"].map(selector => bounds(document.querySelector(selector)!)),
           previews: Array.from(document.querySelectorAll(".recent-card-preview"), bounds),
         };
       });
@@ -254,8 +257,14 @@ describe("home canvas library in the browser", () => {
         expect(control.bottom).toBeLessThanOrEqual(viewport.height + 1);
         expect(control.right).toBeLessThanOrEqual(viewport.width + 1);
       }
-      expect(layout.previews).toHaveLength(6);
-      for (const preview of layout.previews) expect(preview.height).toBeGreaterThanOrEqual(96);
+      expect(layout.previews).toHaveLength(4);
+      for (const preview of layout.previews) {
+        expect(preview.height).toBeGreaterThanOrEqual(134);
+        expect(Math.abs(preview.top - layout.previews[0]!.top)).toBeLessThanOrEqual(1);
+      }
+      for (const element of layout.centered) expect(Math.abs(element.left + element.right - viewport.width)).toBeLessThanOrEqual(1);
+      expect(await page.getByRole("group", { name: "作品类型" }).isVisible()).toBe(false);
+      expect(await page.getByRole("dialog").isVisible()).toBe(false);
     } finally { await page.close(); }
   }, 60_000);
 
@@ -284,13 +293,51 @@ describe("home canvas library in the browser", () => {
     } finally { await page.close(); }
   }, 60_000);
 
-  it("keeps search, categories, and the full library reachable beyond the six home previews at desktop height", async () => {
+  it.each([320, 390, 768, 1024, 1440])("keeps the draft and keyboard focus when opening and dismissing search at %i px", async width => {
+    const page = await browser.newPage({ viewport: { width, height: 800 }, isMobile: width < 600, hasTouch: width < 600, reducedMotion: "reduce" });
+    try {
+      await page.goto(url);
+      const prompt = page.getByRole("textbox", { name: "Creation prompt" });
+      const search = page.getByRole("searchbox", { name: "Search sessions" });
+      await prompt.waitFor({ timeout: 20_000 });
+      expect(await page.locator(".home-category-tabs").isVisible()).toBe(false);
+      await page.getByRole("button", { name: "设计活动海报" }).click();
+      expect(await prompt.evaluate((element: Element) => document.activeElement === element)).toBe(true);
+      const draft = await prompt.inputValue();
+      expect(draft).toContain("海报");
+      await page.keyboard.press("Control+k");
+      expect(await search.evaluate((element: Element) => document.activeElement === element)).toBe(true);
+      await page.keyboard.type("Cloud");
+      await expect.poll(() => page.locator(".home-recent-card strong").allTextContents()).toEqual(["Cloud deployment"]);
+      expect(await prompt.isVisible()).toBe(false);
+      expect(await page.locator(".home-category-tabs").isVisible()).toBe(true);
+      expect(await search.evaluate((input: HTMLInputElement) => {
+        const bounds = input.getBoundingClientRect();
+        const settings = document.querySelector(".home-settings")!.getBoundingClientRect();
+        return bounds.left >= 0 && bounds.width >= 150 && bounds.right <= settings.left && settings.right <= innerWidth;
+      })).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect.poll(() => prompt.evaluate((element: Element) => document.activeElement === element)).toBe(true);
+      expect(await prompt.inputValue()).toBe(draft);
+      expect(await search.inputValue()).toBe("");
+      expect(await page.locator(".home-recent-card").count()).toBe(4);
+      await page.locator(".home-menu-toggle").click();
+      await page.getByRole("button", { name: "关闭导航菜单" }).waitFor();
+      await page.keyboard.press("Control+k");
+      expect(await search.evaluate((element: Element) => document.activeElement === element)).toBe(false);
+      await page.locator(".session-card").nth(1).click();
+      expect(await page.evaluate("window.openedSessions")).toEqual(["web"]);
+      expect(await page.locator(".session-sidebar").isVisible()).toBe(false);
+    } finally { await page.close(); }
+  }, 60_000);
+
+  it("keeps search, categories, and the full library reachable beyond the four home previews at desktop height", async () => {
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
     try {
       await page.goto(url);
       const cards = page.locator(".home-recent-card");
       await cards.first().waitFor({ timeout: 20_000 });
-      await expect.poll(() => cards.count()).toBe(6);
+      await expect.poll(() => cards.count()).toBe(4);
       const search = page.getByRole("searchbox", { name: "Search sessions", exact: true });
       await search.fill("第七个");
       await expect.poll(() => cards.count()).toBe(1);
@@ -298,6 +345,7 @@ describe("home canvas library in the browser", () => {
       expect(await page.evaluate("window.openedSessions")).toEqual(["hidden-app"]);
 
       await search.fill("");
+      await page.getByRole("button", { name: "筛选作品类型" }).click();
       const types = page.getByRole("group", { name: "作品类型", exact: true });
       await types.getByRole("button", { name: "图表", exact: true }).click();
       await expect.poll(() => cards.locator(".recent-card-copy strong").allTextContents()).toEqual(["Cloud deployment", "第八个 · 支付架构"]);
@@ -357,7 +405,10 @@ describe("home canvas library in the browser", () => {
       expect(bounds!.y).toBeGreaterThanOrEqual(0);
       expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(541);
       await lastCard.click();
-      expect(await page.evaluate("window.openedSessions")).toEqual(["notes"]);
+      expect(await page.evaluate("window.openedSessions")).toEqual(["empty"]);
+      await page.locator(".home-view-all").click();
+      await page.locator(".home-recent-card").nth(5).click();
+      expect(await page.evaluate("window.openedSessions")).toEqual(["empty", "notes"]);
       expect(await main.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
     } finally { await page.close(); }
   }, 60_000);
@@ -370,9 +421,9 @@ describe("home canvas library in the browser", () => {
       await page.goto(url);
       const cards = page.locator(".home-recent-card");
       await cards.first().waitFor({ timeout: 20_000 });
-      await expect.poll(() => cards.count()).toBe(6);
+      await expect.poll(() => cards.count()).toBe(4);
       await page.waitForFunction("window.previewRequests.includes('web')");
-      expect(await page.evaluate("window.previewRequests.some(id=>['hidden-app','hidden-diagram','unavailable'].includes(id))")).toBe(false);
+      expect(await page.evaluate("window.previewRequests.some(id=>['mixed','notes','hidden-app','hidden-diagram','unavailable'].includes(id))")).toBe(false);
       expect(await cards.first().locator(".recent-card-copy strong").textContent()).toBe("任务 App的设计稿");
 
       const search = page.getByRole("searchbox", { name: "Search sessions", exact: true });
@@ -385,9 +436,10 @@ describe("home canvas library in the browser", () => {
       await page.getByRole("heading", { name: "没有找到匹配的画布", exact: true }).waitFor();
       expect(await cards.count()).toBe(0);
       await search.fill("");
-      await expect.poll(() => cards.count()).toBe(6);
+      await expect.poll(() => cards.count()).toBe(4);
 
       await page.evaluate("window.deferHidden=true");
+      await page.getByRole("button", { name: "筛选作品类型" }).click();
       const types = page.getByRole("group", { name: "作品类型", exact: true });
       await types.getByRole("button", { name: "App 设计", exact: true }).click();
       await page.getByText("正在读取作品类型…", { exact: true }).waitFor();
@@ -440,8 +492,9 @@ describe("home canvas library in the browser", () => {
         ]);
       `);
       await page.locator(".home-recent-card").filter({ hasText: "Meta web 1" }).waitFor();
-      // Wait for the initial 6 visible cards' IntersectionObserver callback to fire, then clear the log before testing category filter.
-      await page.waitForFunction("window.previewRequests.includes('hidden-app')");
+      await page.waitForFunction("window.previewRequests.includes('mixed')");
+      expect(await page.evaluate("window.previewRequests.includes('hidden-app')")).toBe(false);
+      await page.getByRole("button", { name: "筛选作品类型" }).click();
       await page.evaluate("window.previewRequests.length = 0");
       await page.getByRole("button", { name: "海报", exact: true }).click();
       await expect.poll(() => page.locator(".home-recent-card .recent-card-copy strong").allTextContents()).toEqual(["Meta offscreen poster"]);

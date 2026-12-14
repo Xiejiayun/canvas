@@ -91,6 +91,14 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
   try {
     const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } }); const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
+    const expectHostTheme = async (kind: "scene" | "poster", accent: string) => {
+      const colors = await page.locator(`.native-artifact-host > .canvas-${kind}-editor`).evaluate((element: Element, property: string) => ({
+        editor: getComputedStyle(element).getPropertyValue(property).trim(),
+        shell: getComputedStyle(element.ownerDocument.documentElement).getPropertyValue("--ui-accent").trim(),
+      }), accent);
+      expect(colors.shell).not.toBe("");
+      expect(colors.editor).toBe(colors.shell);
+    };
     await page.locator('[data-prototype="A"] .native-artifact-card__snapshot').waitFor({ timeout: 60000 });
     await page.locator('[data-prototype="B"] .native-artifact-card__snapshot').waitFor();
     const saveBadge = page.locator(".sync-badge");
@@ -99,6 +107,7 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     expect(await page.locator('[data-prototype="A"] .native-artifact-card__snapshot').getAttribute("src")).toBe(r1Preview);
     await page.locator('[data-prototype="A"]').getByRole("button", { name: "Open Scene" }).click();
     await page.getByTestId("scene-editor").waitFor({ timeout: 60000 });
+    await expectHostTheme("scene", "--accent");
     expect(await page.locator('[data-testid="scene-editor"]').count()).toBe(1);
     expect(await page.getByRole("button", { name: "保存版本", exact: true }).count()).toBe(1);
     expect(await page.locator(".canvas-scene-editor .save-button").count()).toBe(0);
@@ -166,6 +175,7 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     await page.getByRole("button", { name: `选择 ${originalName}`, exact: true }).click(); expect(await name.isDisabled()).toBe(true);
     await page.getByRole("button", { name: "关闭", exact: true }).click();
     await page.locator('[data-prototype="P"]').getByRole("button", { name: "Open Poster" }).click(); await page.getByTestId("poster-editor").waitFor({ timeout: 60000 });
+    await expectHostTheme("poster", "--ud-accent");
     expect(await page.getByRole("button", { name: "保存版本", exact: true }).count()).toBe(1);
     expect(await page.getByRole("button", { name: "导出当前内容", exact: true }).count()).toBe(1);
     await page.getByLabel("页面名称", { exact: true }).fill("Host poster page"); await page.locator(".canvas-poster-editor").focus();

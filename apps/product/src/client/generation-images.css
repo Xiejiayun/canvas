@@ -138,9 +138,7 @@
   font-size: var(--ui-text-sm, 12px);
 }
 
-.home-composer .generation-image-actions > button span {
-  display: inline;
-}
+.home-composer .generation-image-actions > button span { display: none; }
 
 .home-composer .generation-image-list li > button {
   min-width: 24px;
@@ -160,11 +158,13 @@
 }
 
 .home-composer-toolbar .generation-image-actions > button {
-  min-height: 34px;
-  padding: 5px 8px;
+  min-height: 38px;
+  min-width: 38px;
+  padding: 0;
+  justify-content: center;
   border: 0;
-  border-radius: var(--ui-radius-xs, 6px);
-  color: var(--ui-muted, #636d66);
+  border-radius: 50%;
+  color: var(--ui-ink-secondary);
   font-size: var(--ui-text-sm, 12px);
 }
 
@@ -193,9 +193,7 @@
 }
 
 @media (max-width: 680px) {
-  .home-composer-toolbar .generation-image-actions {
-    flex-basis: 100%;
-  }
+  .home-composer-toolbar .generation-image-actions small { display: none; }
 
   .home-composer-toolbar .generation-image-list li {
     max-width: 100%;

@@ -1,3 +1,4 @@
+import { Shapes } from "lucide-react";
 import "./generation-purpose.css";
 
 export type GenerationPurposeChoice = "auto" | "design" | "prototype";
@@ -12,7 +13,7 @@ export function GenerationOutputControl({ value, onChange, disabled = false, com
 }) {
   const description = locale === "zh" ? "自动根据需求选择作品类型，也可以手动指定输出。" : "Choose the output type, or let Auto use your prompt.";
   return <label className={`generation-purpose${compact ? " generation-purpose-compact" : ""}`} title={description}>
-    <span>{locale === "zh" ? "输出" : "Output"}</span>
+    {compact ? <Shapes size={15} aria-hidden="true" /> : <span>{locale === "zh" ? "输出" : "Output"}</span>}
     <select aria-label="Output type" value={value} disabled={disabled} onChange={event => onChange(event.target.value as GenerationOutputChoice)}>
       <option value="auto">{locale === "zh" ? "自动选择" : "Auto"}</option>
       <option value="design">{locale === "zh" ? "网页 / App 设计稿" : "App design"}</option>

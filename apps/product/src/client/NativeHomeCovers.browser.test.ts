@@ -75,6 +75,7 @@ it("renders native Home covers from saved resources with lazy loading, isolated 
     await page.screenshot({ path: resolve(output, "01-native-covers.png") });
     const firstPoster = await pixels(poster);
     await poster.focus(); await page.keyboard.press("Enter"); expect(await page.evaluate("window.opened")).toEqual(["poster"]);
+    await page.getByRole("button", { name: "筛选作品类型" }).click();
     await page.getByRole("button", { name: "海报", exact: true }).click();
     await rendered(mixed, "poster-r1"); expect(await mixed.locator(".recent-card-preview-diagram").count()).toBe(0);
     await page.getByRole("button", { name: "全部", exact: true }).click();

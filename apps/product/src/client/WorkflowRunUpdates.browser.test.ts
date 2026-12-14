@@ -75,6 +75,46 @@ async function openWorkflowFixture(code: string) {
   return { page, errors };
 }
 
+it("focuses an empty workflow on creation, then exposes the graph, library and inspector without clipping tools", async () => {
+  const { page, errors } = await openWorkflowFixture(`import React from'react';import{createRoot}from'react-dom/client';import{WorkflowStudio}from'/src/client/WorkflowStudio.tsx';
+    const api={async listGraphs(){return[]},async listModels(){return{models:[],capabilities:{imageGeneration:{enabled:false}}}},async listResearchSources(){return[]},
+      async createGraph(projectId,{blocks,edges}){return {projectId,graphId:'fixture-graph',boardId:'fixture-board',blocks,edges,version:1,
+        createdBy:'owner',updatedBy:'owner',createdAt:'2026-11-04T00:00:00.000Z',updatedAt:'2026-11-04T00:00:00.000Z'}}};
+    createRoot(document.getElementById('root')).render(<WorkflowStudio projectId="project" api={api}/>);`);
+  const evidence = fileURLToPath(new URL("../../../../output/playwright/focus-workflows", import.meta.url));
+  mkdirSync(evidence, { recursive: true });
+  const create = page.getByRole("button", { name: "Create workflow", exact: true });
+  await create.waitFor({ timeout: 20_000 });
+  expect(await page.locator(".workflow-palette").isVisible()).toBe(false);
+  expect(await page.locator(".workflow-inspector").isVisible()).toBe(false);
+  await page.screenshot({ path: resolve(evidence, "empty.png") });
+  await page.setViewportSize({ width: 320, height: 620 });
+  await create.click();
+  await page.locator(".react-flow__node").first().waitFor();
+  expect(await page.locator(".react-flow__minimap").isVisible()).toBe(false);
+  await expect.poll(() => page.getByRole("button", { name: "Run", exact: true }).isEnabled()).toBe(true);
+  await page.getByRole("button", { name: "Close inspector" }).click();
+  expect(await page.locator(".workflow-inspector").isVisible()).toBe(false);
+  for (const width of [320, 390, 660, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: width < 600 ? 720 : 900 });
+    const toolbar = page.locator(".workflow-toolbar");
+    expect(await toolbar.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    expect(await toolbar.locator("h1").evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    expect(await page.locator(".workflow-palette").isVisible()).toBe(true);
+    expect(await page.locator('select[name="workflow-graph"]').inputValue()).toBe("fixture-graph");
+    expect(await page.locator(".workflow-canvas").evaluate((element: HTMLElement) => element.clientWidth > 250 && element.clientHeight > 300)).toBe(true);
+    if (width === 390 || width === 1440) await page.screenshot({ path: resolve(evidence, `graph-${width}.png`) });
+  }
+  await page.locator(".workflow-palette button").filter({ hasText: "Source" }).click();
+  await page.locator(".react-flow__minimap").waitFor();
+  expect(await page.locator(".react-flow__node").count()).toBe(2);
+  await page.setViewportSize({ width: 390, height: 720 });
+  expect(await page.locator(".react-flow__minimap").isVisible()).toBe(false);
+  await page.getByRole("button", { name: "Close inspector" }).click();
+  expect(await page.locator(".react-flow__controls").isVisible()).toBe(true);
+  expect(errors).toEqual([]);
+}, 60_000);
+
 it("recovers live workflow events after a temporary read failure and catches up after family completion", async () => {
   // The actual WorkflowStudio uses a controlled API here. This checks browser
   // ordering and recovery; the HTTP/PostgreSQL acceptance remains separate.

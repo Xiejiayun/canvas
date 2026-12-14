@@ -309,28 +309,20 @@
 }
 
 .html-app-inline-editor .html-app-editor-tabs {
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--ui-line, #e3e7e1);
-  background: var(--ui-bg, #ffffff);
+  padding-inline: 12px;
 }
 
 .html-app-inline-editor .html-app-editor-tabs-track {
   display: grid;
   width: 100%;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--ui-line, #e3e7e1);
-  border-radius: var(--ui-radius-md, 10px);
-  background: var(--ui-panel, #f5f6f4);
+  gap: 2px;
 }
 
 .html-app-inline-editor .prototype-design-review.html-app-editor .html-app-editor-tabs button {
-  flex: 1;
-  min-height: 30px;
+  min-height: 38px;
   padding: 4px 8px;
-  border-radius: 7px;
-  font-size: var(--ui-text-sm, 12px);
+  font-size: var(--ui-text-sm);
 }
 
 .html-app-inline-editor .html-app-editor > .design-review-content {
@@ -441,7 +433,8 @@
 
 .prototype-design-review.html-app-editor > header {
   align-items: center;
-  padding: 14px 24px;
+  padding: 16px 24px 8px;
+  border-bottom: 0;
 }
 
 .html-app-editor-title {
@@ -463,6 +456,7 @@
   justify-content: center;
   gap: 7px;
   padding: 0 13px;
+  border-radius: var(--ui-radius-pill);
   color: var(--ui-ink, #161c18);
   white-space: nowrap;
 }
@@ -612,29 +606,26 @@
 .html-app-editor-tabs {
   display: flex;
   flex: none;
-  padding: 9px 24px;
-  border-bottom: 1px solid var(--ui-line, #e3e7e1);
-  background: var(--ui-surface-subtle, #f9faf8);
+  padding: 0 24px;
+  border-bottom: 1px solid var(--ui-line);
+  background: var(--ui-bg);
 }
 
 .html-app-editor-tabs-track {
   display: inline-flex;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--ui-line, #e3e7e1);
-  border-radius: var(--ui-radius-md, 10px);
-  background: var(--ui-panel, #f5f6f4);
+  gap: 10px;
 }
 
 .prototype-design-review.html-app-editor .html-app-editor-tabs button {
-  min-height: 30px;
-  padding: 5px 16px;
-  border-color: transparent;
-  border-radius: 7px;
+  position: relative;
+  min-height: 42px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
   background: transparent;
-  color: var(--ui-muted, #636d66);
-  font-size: var(--ui-text-sm, 12px);
-  font-weight: 600;
+  color: var(--ui-muted);
+  font-size: var(--ui-text-base);
+  font-weight: 520;
 }
 
 .prototype-design-review.html-app-editor .html-app-editor-tabs button:hover:not(:disabled):not([aria-pressed="true"]) {
@@ -644,10 +635,20 @@
 }
 
 .prototype-design-review.html-app-editor .html-app-editor-tabs button[aria-pressed="true"] {
-  color: var(--ui-accent, #1f3a2e);
-  background: var(--ui-bg, #ffffff);
-  border-color: var(--ui-line, #e3e7e1);
-  box-shadow: var(--ui-shadow-xs, 0 1px 2px rgb(22 28 24 / 8%));
+  color: var(--ui-ink);
+  font-weight: 650;
+}
+
+.prototype-design-review.html-app-editor .html-app-editor-tabs button[aria-pressed="true"]::after {
+  position: absolute;
+  bottom: -1px;
+  left: 50%;
+  width: 22px;
+  height: 3px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-signal);
+  content: "";
+  transform: translateX(-50%);
 }
 
 .html-app-editor .html-app-save .design-review-primary:disabled {
@@ -875,11 +876,12 @@
   }
 
   .html-app-editor-tabs {
-    padding: 8px 16px;
+    padding: 0 12px;
   }
 
   .html-app-editor-tabs-track {
     width: 100%;
+    gap: 2px;
   }
 
   .html-app-editor-tabs button {

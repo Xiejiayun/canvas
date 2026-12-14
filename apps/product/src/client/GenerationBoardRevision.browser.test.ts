@@ -169,6 +169,30 @@ it("submits an edit against the new board revision immediately after generating 
     await options.click();
     await assistant.locator(".assistant-day").click();
     expect(await page.locator(".chatbox-options").getAttribute("open")).toBeNull();
+    for (const width of [1440, 1200, 1081, 768, 320, 390]) {
+      await page.setViewportSize({ width, height: width > 800 ? 900 : 844 });
+      const layout = await page.evaluate(() => {
+        const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        const menu = rect(".workspace-more-menu summary");
+        const tools = rect(".canvas-tool-dock");
+        const actions = rect(".dock-actions summary");
+        const selection = rect(".selection-hud");
+        return {
+          header: menu.right <= rect(".workspace-telemetry").left && rect(".workspace-telemetry").right <= innerWidth,
+          dock: tools.left >= 0 && actions.right <= innerWidth && tools.bottom <= innerHeight,
+          separate: !selection.width || selection.right <= tools.left || selection.bottom <= tools.top,
+        };
+      });
+      expect(layout, `Workspace at ${width}px`).toEqual({ header: true, dock: true, separate: true });
+      if (width === 1440 || width === 390) await page.screenshot({ path: resolve(output, `workspace-${width}.png`), animations: "disabled" });
+    }
+    await page.getByLabel("More workspace tools", { exact: true }).click();
+    expect(await page.locator(".workspace-more-menu > div").evaluate((panel: HTMLElement) => {
+      const bounds = panel.getBoundingClientRect();
+      return bounds.left >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight;
+    })).toBe(true);
+    await page.keyboard.press("Escape");
+    expect(await page.locator(".workspace-more-menu").getAttribute("open")).toBeNull();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "Ask Canvas", exact: true }).click();
     await prompt.waitFor();
