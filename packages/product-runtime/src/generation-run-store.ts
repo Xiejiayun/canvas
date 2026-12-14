@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   bindSqlClientToTransaction,
+  PlacementMutationError,
   PostgresPrototypeDraftSaveFacade,
   type SqlClient,
+  type SqlExecutor,
   type SqlRow,
 } from "@societas/persistence-postgres";
 import type { WorkspaceProductPort } from "./workspace-handler.js";
@@ -99,6 +101,7 @@ export async function executeDurableGeneration(
   onProgress: ((progress: PrototypeGenerationProgress) => void) | undefined,
   commitDraft: WorkspaceProductPort["commitDraftSave"],
   execute: (execution: GenerationRunExecution) => Promise<{ statusCode: number; body: unknown }>,
+  onClaimed?: () => void,
 ): Promise<{ statusCode: number; body: unknown }> {
   if (store === undefined) return execute({ ...(signal === undefined ? {} : { signal }), ...(onProgress === undefined ? {} : { onProgress }), async saveProviderInput() {}, commitDraft });
   let claimed: GenerationRunClaim;
@@ -142,6 +145,8 @@ export async function executeDurableGeneration(
   }, 10_000);
   heartbeat.unref();
   try {
+    executionSignal.throwIfAborted();
+    onClaimed?.();
     const response = await execute({
       run: claimed.run, signal: executionSignal,
       fence: { ...input, token },
@@ -197,7 +202,8 @@ export async function executeDurableGeneration(
     });
     return response;
   } catch (error) {
-    const failure = error instanceof GenerationRunError ? { code: error.code, message: error.message }
+    const writeForbidden = error instanceof PlacementMutationError && error.code === "project_write_forbidden";
+    const failure = error instanceof GenerationRunError || writeForbidden ? { code: error.code, message: error.message }
       : { code: "generation_interrupted", message: "This task was interrupted. Its saved progress is available to resume." };
     try {
       await enqueue(async () => {
@@ -205,7 +211,7 @@ export async function executeDurableGeneration(
         await store.finish(input, input.generationId, token, "interrupted", failure);
       });
     } catch { /* A newer owner must retain its lease and state. */ }
-    return { statusCode: error instanceof GenerationRunError ? 409 : 503, body: { rejection: failure } };
+    return { statusCode: writeForbidden ? 403 : error instanceof GenerationRunError ? 409 : 503, body: { rejection: failure } };
   } finally {
     await stopHeartbeat();
   }
@@ -229,7 +235,11 @@ export async function commitNativeGeneration<T>(sql: SqlClient, fence: Generatio
 
 /** Generation ownership is fenced in PostgreSQL, including the final Board transaction. */
 export class PostgresGenerationRunStore implements GenerationRunStore {
-  constructor(private readonly sql: SqlClient, private readonly leaseMs = 45_000) {}
+  constructor(
+    private readonly sql: SqlClient,
+    private readonly leaseMs = 45_000,
+    private readonly authorizeDraft?: (tx: SqlExecutor) => Promise<void>,
+  ) {}
   async list(scope: GenerationRunScope) {
     const result = await this.sql.query(`SELECT tenant_id, project_id, board_id, generation_id, prototype_id, actor_id, request, status, failure, created_at, updated_at,
       progress - 'pagePreview' AS progress, checkpoint IS NOT NULL AS has_checkpoint, jsonb_typeof(checkpoint->'nativeDocument') = 'object' AS has_native_draft, CASE WHEN status = 'completed' THEN '{}'::jsonb ELSE page_previews END AS page_previews,
@@ -282,6 +292,7 @@ export class PostgresGenerationRunStore implements GenerationRunStore {
     try { return await this.sql.transaction(async tx => {
       const result = await tx.query(`SELECT generation_id FROM canvas_generation_run WHERE ${runWhere} AND owner_token = $5 AND status = 'running' AND lease_expires_at > clock_timestamp() FOR UPDATE`, [...scopeValues(scope, generationId), token]);
       if (result.rowCount !== 1) throw new GenerationRunError("generation_lease_lost", "The task was taken over by another server. Reload its saved progress.");
+      await this.authorizeDraft?.(tx);
       const saved = await new PostgresPrototypeDraftSaveFacade(bindSqlClientToTransaction(tx)).saveDraft(input);
       // The facade's bound transaction cannot roll back this outer transaction;
       // propagate a conflict across its boundary before returning the result.

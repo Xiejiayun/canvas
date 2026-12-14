@@ -25,6 +25,7 @@ const root = resolve(process.cwd());
 const output = resolve(root, "output/playwright/generation-recovery");
 const identity: ProductRequestIdentity = { actorId: "google:recovery-acceptance", email: "recovery@example.invalid", displayName: "Recovery acceptance", authMethod: "google" };
 const prompt = "为独立咖啡品牌设计一个网站，展示品牌故事、产品系列和门店信息。";
+const detachedPrompt = "Design a coffee shop website while the progress stream is disconnected.";
 
 function document(prototypeId: string, now: string): HtmlPrototypeDocument {
   const page = (title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><link rel="stylesheet" href="style.css"></head><body><nav>COMMON GROUND · COFFEE</nav><main><small>INDEPENDENT COFFEE, SHARED MOMENTS</small><h1>${title}</h1><p>${body}</p><a href="index.html">Our story</a><span>Our stores are coming next.</span></main></body></html>`;
@@ -37,12 +38,22 @@ function document(prototypeId: string, now: string): HtmlPrototypeDocument {
 async function serve() {
   const config = parseProductRuntimeConfig({ DATABASE_URL: process.env["CANVAS_RECOVERY_DATABASE_URL"], NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: identity.email, WORKER_IDLE_BACKOFF_MS: "30", RELAY_POLL_MS: "30" });
   let nativeEdits = 0;
+  let detachedCalls = 0;
+  let notifyDisconnect!: () => void;
+  const disconnected = new Promise<void>(resolveClosed => { notifyDisconnect = resolveClosed; });
   const provider: PrototypeGenerationProvider = { id: "recovery-acceptance", async editNative(input) {
     process.send?.({ type: "native-edit", count: ++nativeEdits });
     try { validateNativeGeneration(input.document, { kind: input.document.kind, prototypeId: input.document.prototypeId }); }
     catch { return nativeGenerationFixture(input); }
     return { document: input.document, providerId: "recovery-acceptance", summary: "Controlled unchanged native repair" };
   }, async generate(input) {
+    if (input.intent === detachedPrompt) {
+      assert.equal(++detachedCalls, 1, "Reopening the saved generation must not call the provider twice");
+      input.onProgress?.({ steps: [{ id: "home", label: "Build page", status: "active" }], sources: [] });
+      await disconnected;
+      input.signal?.throwIfAborted();
+      return { providerId: "recovery-acceptance", document: document(input.prototypeId, input.now), progress: { steps: [{ id: "home", label: "Build page", status: "complete" }], sources: [] } };
+    }
     const saved = input.resumeCheckpoint;
     if (saved !== undefined) {
       assert.equal(saved.document?.kind, "html");
@@ -69,12 +80,17 @@ async function serve() {
   const runtime = new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) {
     const unavailable = async () => { throw new Error("OAuth is outside this acceptance test."); };
     const auth: ProductAuthService = { publicConfig: () => ({ googleEnabled: false, developmentAuth: true, accessRestricted: true }), authenticate: async () => identity, authenticateApiToken: async () => undefined, beginGoogleLogin: unavailable, completeGoogleLogin: unavailable, logout: async () => "", clearStateCookie: () => "" };
-    const workspace: ApiHandler = async (raw, actor, signal, onProgress, onInteraction) => {
+    const workspace: ApiHandler = async (raw, ...args) => {
       if ((raw as { path: string }).path === "/api/account/model-connection") return { statusCode: 200, body: { connection: { version: 1, protocol: "openai-responses", baseUrl: "https://acceptance.invalid", model: "controlled-recovery", timeoutMs: 120_000, hasApiKey: false, verifiedAt: new Date().toISOString(), updatedAt: new Date().toISOString() } } };
-      return input.workspaceHandler(raw, actor, signal, onProgress, onInteraction);
+      return input.workspaceHandler(raw, ...args);
     };
     const absent: ApiHandler = async () => ({ statusCode: 404, body: {} });
     const app = await createProductServer({ serveStatic: false, auth, apiHandlers: { workspace, workflowGraph: input.workflowGraphHandler, workflowRun: input.workflowRunHandler, workflowSchedule: input.workflowScheduleHandler, boardCommand: absent, candidateApply: input.candidateHandler, undoRedo: absent, presence: input.presenceHandler, agentLifecycle: input.handler } });
+    app.addHook("preHandler", async (request, reply) => {
+      if ((request.body as { intent?: string } | undefined)?.intent === detachedPrompt) {
+        reply.raw.once("close", () => { if (!reply.raw.writableEnded) notifyDisconnect(); });
+      }
+    });
     return { async listen() { const address = await app.listen({ host: "127.0.0.1", port: Number(process.env["CANVAS_RECOVERY_PORT"] ?? "0") }); process.send?.({ type: "ready", address }); }, async close() { await app.close(); } };
   } }, { accountModels: { async resolveRoute() { return { providerId: provider.id, modelOrAgentId: "controlled-recovery" }; }, providerFor() { return provider; } },
     nativeExportRenderer: { async render() { throw new NativeExportRenderError("native_render_failed", "Controlled native rejection for manual takeover acceptance"); } },
@@ -241,6 +257,35 @@ async function acceptance() {
       assert.equal(nativeEdits, beforeTakeover, "manual takeover and editing never invoke generation");
       check(`Failed ${kind} discovered from home, opened in the actual native editor, manually saved and reopened in a fresh browser context with its checks still incomplete`);
     }
+    const headers = { "content-type": "application/json", "x-canvas-artifact-capabilities": JSON.stringify(ARTIFACT_CLIENT_CAPABILITIES) };
+    const generationUrl = `${backend}/api/projects/${encodeURIComponent(access.projectId)}/generations?boardId=${canvasId}`;
+    const idempotencyKey = "disconnect-acceptance";
+    const body = JSON.stringify({ idempotencyKey, intent: detachedPrompt, kind: "web", purpose: "design", scope: "project", anchor: { x: 0, y: 1800 } });
+    const signal = AbortSignal.timeout(30_000);
+    const stream = await fetch(generationUrl, { method: "POST", headers: { ...headers, accept: "application/x-ndjson" }, body, signal });
+    const reader = stream.body!.getReader();
+    assert.match(new TextDecoder().decode((await reader.read()).value), /"type":"progress"/u);
+    await reader.cancel();
+    for (;;) {
+      const restored = await (await fetch(`${backend}${scope}`, { headers, signal })).json() as {
+        prototypes: Array<{ revision?: { document: { prototypeId: string } } }>;
+        generations: Array<{ idempotencyKey: string; generationId: string; prototypeId: string; status: string }>;
+      };
+      const matches = restored.generations.filter(run => run.idempotencyKey === idempotencyKey);
+      assert.equal(matches.length, 1);
+      const run = matches[0]!;
+      if (run.status === "running") { await new Promise(resolveWait => setTimeout(resolveWait, 100)); continue; }
+      assert.equal(run.status, "completed");
+      assert.equal(restored.prototypes.filter(item => item.revision?.document.prototypeId === run.prototypeId).length, 1);
+      const replay = await fetch(generationUrl, { method: "POST", headers, body, signal });
+      assert.equal(replay.status, 201);
+      assert.equal((await replay.json() as { generation: { generationId: string } }).generation.generationId, run.generationId);
+      break;
+    }
+    await page.reload();
+    await page.getByText(detachedPrompt, { exact: true }).first().waitFor({ timeout: 30_000 });
+    assert.equal(await page.getByRole("button", { name: "Resume generation", exact: true }).count(), 0);
+    check("A disconnected HTTP stream leaves one completed PostgreSQL draft visible on reload without repeating inference");
     assert.deepEqual(errors, []);
     await writeFile(resolve(output, "summary.json"), JSON.stringify({ passed: true, checks, externalModel: false, nativeReview: "controlled rejection; actual editor and PostgreSQL persistence", oauthFlow: false, realPostgres: true, serverKilled: true, screenshots: ["01-before-crash.png", "02a-home-interrupted.png", "02-after-restart.png", "03-ready-to-resume.png", "04-completed-reloaded.png", "05-home-completed.png", ...nativeScreenshots] }, null, 2));
   } catch (error) {

@@ -67,7 +67,9 @@ test("durable generation survives runtime replacement and the exact Board-commit
       } }; },
     },
   }));
-  const call = (method: string, path: string, body?: unknown, identity = alice) => handlers.workspaceHandler({ method, path, ...(body === undefined ? {} : { body }) }, identity);
+  let claims = 0;
+  const call = (method: string, path: string, body?: unknown, identity = alice) => handlers.workspaceHandler(
+    { method, path, ...(body === undefined ? {} : { body }) }, identity, undefined, undefined, undefined, () => { claims++; });
   let runtime = createRuntime();
   try {
     await runtime.start();
@@ -77,6 +79,7 @@ test("durable generation survives runtime replacement and the exact Board-commit
     const request = { idempotencyKey: "recover-coffee", intent: "Build the coffee brand story and stores website", kind: "web", purpose: "prototype", scope: "project", anchor: { x: 42, y: 84 } };
     const first = await call("POST", `${prefix}/generations`, request);
     assert.equal(first.statusCode, 502, JSON.stringify(first.body));
+    assert.equal(claims, 1);
     const savedFailure = (first.body as { rejection: unknown }).rejection;
     const before = await call("GET", `${prefix}/workspace`);
     const run = (before.body as { boardId: string; generations: Array<{ generationId: string; canResume: boolean; status: string; pagePreviews: unknown[]; idempotencyKey: string; progress: PrototypeGenerationProgress }> }).generations[0]!;
@@ -146,6 +149,7 @@ test("durable generation survives runtime replacement and the exact Board-commit
     await assert.rejects(store.finish(scope, generationId, committedToken, "interrupted"), /taken over/);
     const replay = await call("POST", `${prefix}/generations/${encodeURIComponent(generationId)}/resume`, {});
     assert.equal(replay.statusCode, 201); assert.equal(calls, 2, "A completed resume must never invoke the model twice.");
+    assert.equal(claims, 2, "Only the initial generation and its live resume acquired leases, not denials, conflicts or replays.");
     const completed = await call("GET", `${prefix}/workspace`);
     const view = completed.body as { prototypes: unknown[]; generations: Array<{ status: string; canResume: boolean }> };
     assert.equal(view.prototypes.length, 1); assert.equal(view.generations[0]?.status, "completed"); assert.equal(view.generations[0]?.canResume, false);
@@ -184,14 +188,15 @@ test("durable generation survives runtime replacement and the exact Board-commit
   } finally { await runtime.stop(); await pool.end(); await database.stop(); }
 });
 
-test("durable progress observer errors do not block a PostgreSQL draft commit, while save failure and lease takeover still do", { timeout: 150_000 }, async () => {
+test("detached observers do not block PostgreSQL commits, while save failure, lease loss and revoked access do", { timeout: 150_000 }, async () => {
   const database = await startTestPostgres();
   const config = parseProductRuntimeConfig({ DATABASE_URL: database.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: "legacy@example.com", WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
   const pool = new Pool({ connectionString: database.getConnectionUri() });
   const store = new PostgresGenerationRunStore(createPgSqlClient(pool));
   const actor: ProductRequestIdentity = { actorId: "google:observer-alice", email: "observer-alice@example.com", displayName: "Alice", authMethod: "google" };
   let handlers!: Parameters<PostgresRuntimeHttpFactory["build"]>[0];
-  let scenario: "observer" | "save" | "lease" = "observer";
+  let scenario: "observer" | "save" | "lease" | "revoked" = "observer";
+  let projectId: string;
   const runtime = new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) { handlers = input; return { async listen() {}, async close() {} }; } }, {
     accountModels: {
       async resolveRoute() { return { providerId: "observer-contract", modelOrAgentId: "fixture-model" }; },
@@ -203,6 +208,10 @@ test("durable progress observer errors do not block a PostgreSQL draft commit, w
           const takenOver = await pool.query("UPDATE canvas_generation_run SET owner_token = 'replacement-owner', lease_expires_at = clock_timestamp() + interval '1 minute' WHERE prototype_id = $1 AND status = 'running'", [input.prototypeId]);
           assert.equal(takenOver.rowCount, 1);
         }
+        if (scenario === "revoked") {
+          const changed = await pool.query("UPDATE project_membership SET role = 'viewer' WHERE tenant_id = $1 AND project_id = $2 AND actor_id = $3", [config.tenantId, projectId, actor.actorId]);
+          assert.equal(changed.rowCount, 1);
+        }
         input.onProgress?.(progressWithSkippedSearch);
         return { providerId: "observer-contract", document, progress: progressWithSkippedSearch };
       } }; },
@@ -213,7 +222,7 @@ test("durable progress observer errors do not block a PostgreSQL draft commit, w
     await runtime.start();
     const access = await call("GET", "/api/workspace-access");
     assert.equal(access.statusCode, 200);
-    const projectId = (access.body as { projectId: string }).projectId;
+    projectId = (access.body as { projectId: string }).projectId;
     const prefix = `/api/projects/${encodeURIComponent(projectId)}`;
     const request = () => ({ idempotencyKey: `${scenario}-contract`, intent: "Build the available draft", kind: "web", scope: "project", anchor: { x: 42, y: 84 } });
     const observedProgress: PrototypeGenerationProgress[] = [];
@@ -253,6 +262,13 @@ test("durable progress observer errors do not block a PostgreSQL draft commit, w
     assert.equal((leaseFailure.body as { rejection: { code: string } }).rejection.code, "generation_lease_lost");
     const takenOver = await pool.query("SELECT status, owner_token, progress FROM canvas_generation_run WHERE request ->> 'idempotencyKey' = 'lease-contract'");
     assert.deepEqual(takenOver.rows[0], { status: "running", owner_token: "replacement-owner", progress: null }, "A stale execution must not overwrite the replacement owner's progress or state.");
+    scenario = "revoked";
+    const revoked = await call("POST", `${prefix}/generations`, request());
+    assert.equal(revoked.statusCode, 403, JSON.stringify(revoked.body));
+    assert.equal((revoked.body as { rejection: { code: string } }).rejection.code, "project_write_forbidden");
+    const stopped = (await store.list(scope)).find(run => run.request["idempotencyKey"] === "revoked-contract");
+    assert.equal(stopped?.status, "interrupted");
+    assert.ok(stopped?.hasCheckpoint);
     const afterFailures = await call("GET", `${prefix}/workspace`);
     assert.equal((afterFailures.body as { prototypes: unknown[] }).prototypes.length, 1);
     assert.equal((await pool.query("SELECT COUNT(*)::int AS count FROM prototype_artifact WHERE project_id = $1", [projectId])).rows[0]?.count, 1, "Persistence and lease failures must not commit artifacts.");

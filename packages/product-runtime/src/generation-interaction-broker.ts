@@ -25,7 +25,7 @@ export class GenerationInteractionBroker {
   readonly #scopeClosers = new Set<() => void>();
   #closed = false;
 
-  open(actorId: string, signal: AbortSignal, expiresAt: number | undefined, publish: (interaction: GenerationInteraction) => void, cancel: () => void, taskId?: string): { onInteraction: GenerationInteractionHandler; close(): void } {
+  open(actorId: string, signal: AbortSignal, expiresAt: number | undefined, publish: (interaction: GenerationInteraction) => void, cancel: () => void, taskId?: string): { onInteraction: GenerationInteractionHandler; readonly hasPending: boolean; close(): void } {
     identity(actorId, "actor");
     if (taskId !== undefined) identity(taskId, "task");
     if (expiresAt !== undefined && !Number.isSafeInteger(expiresAt)) throw new Error("Invalid interaction expiry.");
@@ -42,6 +42,7 @@ export class GenerationInteractionBroker {
     if (signal.aborted || this.#closed) close();
     return {
       close,
+      get hasPending() { return ids.size > 0; },
       onInteraction: async (raw) => {
         if (closed || this.#closed || signal.aborted || (expiresAt !== undefined && Date.now() >= expiresAt)) throw new Error("Generation interaction has expired.");
         if (ids.size >= 32 || this.#pending.size >= 1000) throw new Error("Too many pending generation interactions.");

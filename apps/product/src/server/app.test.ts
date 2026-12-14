@@ -2185,20 +2185,24 @@ describe("generation progress streams", () => {
     expect(workspace).not.toHaveBeenCalled();
   });
 
-  it("delivers progress before completion and aborts execution when the client disconnects", async () => {
+  it.each(["anonymous", "unclaimed", "account"])("delivers progress and cancels a request-bound %s generation on disconnect", async (mode) => {
+    const actor = { actorId: "actor-a", email: "a@example.com", displayName: "A", authMethod: "google" as const };
+    const auth = mode === "anonymous" ? undefined : authService({ cookieIdentity: actor });
+    const url = mode === "account" ? "/api/account/model-connection/generate" : "/api/projects/project-1/generations";
     let observedSignal: AbortSignal | undefined;
-    const workspace: ApiHandler = async (_raw, _identity, signal, onProgress) => {
+    const workspace: ApiHandler = async (_raw, _identity, signal, onProgress, _interaction, onClaimed) => {
       observedSignal = signal;
+      if (mode !== "unclaimed") onClaimed?.();
       onProgress?.(generationProgress);
       return new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
     };
-    const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false });
+    const server = await createProductServer({ apiHandlers: createHandlers({ workspace }), serveStatic: false, auth });
     servers.push(server);
     const logs = captureGenerationLogs(server);
     const address = await server.listen({ port: 0, host: "127.0.0.1" });
     const controller = new AbortController();
     try {
-      const response = await fetch(`${address}/api/projects/project-1/generations`, { method: "POST", headers: { accept: "application/x-ndjson", "content-type": "application/json" }, body: "{}", signal: controller.signal });
+      const response = await fetch(`${address}${url}`, { method: "POST", headers: { accept: "application/x-ndjson", "content-type": "application/json" }, body: "{}", signal: controller.signal });
       const reader = response.body!.getReader();
       const first = await reader.read();
       expect(new TextDecoder().decode(first.value)).toContain('"type":"progress"');
@@ -2209,6 +2213,88 @@ describe("generation progress streams", () => {
     } finally {
       controller.abort();
     }
+  });
+
+  it.each([
+    ["application/x-ndjson", "/api/projects/project-1/generations?boardId=canvas-1"],
+    ["application/x-ndjson", "/api/projects/project-1/generations/generation-1/resume?boardId=canvas-1"],
+    ["application/json", "/api/projects/project-1/generations"],
+  ])("keeps a claimed generation active after disconnect and drains only after completion: %s %s", async (accept, url) => {
+    const gate = new GenerationDeploymentGate();
+    const actor = { actorId: "actor-a", email: "a@example.com", displayName: "A", authMethod: "google" as const };
+    let observedSignal: AbortSignal | undefined;
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    const workspace: ApiHandler = async (_raw, _identity, signal, onProgress, _interaction, onClaimed) => {
+      observedSignal = signal;
+      onClaimed?.();
+      onProgress?.(generationProgress);
+      await waiting;
+      signal!.throwIfAborted();
+      onProgress?.({ steps: [], sources: [] });
+      return { statusCode: 201, body: { status: "complete" } };
+    };
+    const server = await createProductServer({ serveStatic: false, auth: authService({ cookieIdentity: actor }), apiHandlers: createHandlers({ workspace }), generationDeploymentGate: gate });
+    servers.push(server);
+    const logs = captureGenerationLogs(server);
+    let closed = false;
+    server.addHook("onRequest", async (_request, reply) => { reply.raw.once("close", () => { closed = true; }); });
+    const address = await server.listen({ host: "127.0.0.1", port: 0 });
+    const client = new AbortController();
+    const request = fetch(`${address}${url}`, { method: "POST", headers: { accept, "content-type": "application/json" }, body: JSON.stringify({ intent: "private-prompt" }), signal: client.signal });
+    try {
+      if (accept === "application/x-ndjson") {
+        const first = await (await request).body!.getReader().read();
+        expect(new TextDecoder().decode(first.value)).toContain('"type":"progress"');
+      } else await vi.waitFor(() => expect(observedSignal).toBeDefined());
+      client.abort();
+      if (accept === "application/json") await expect(request).rejects.toMatchObject({ name: "AbortError" });
+      await vi.waitFor(() => expect(closed).toBe(true));
+      expect(observedSignal?.aborted).toBe(false);
+      expect(logs.filter(entry => entry["event"] === "generation.detached")).toHaveLength(1);
+      expect(logs.some(entry => entry["event"] === "generation.finished")).toBe(false);
+      gate.drain("release-a");
+      expect(gate.status().activeGenerations).toBe(1);
+      release();
+      await vi.waitFor(() => expect(gate.status().activeGenerations).toBe(0));
+      expect(logs.filter(entry => entry["event"] === "generation.finished")).toEqual([expect.objectContaining({ statusCode: 201, outcome: "completed" })]);
+      expect(JSON.stringify(logs)).not.toContain("private-prompt");
+    } finally { release(); client.abort(); }
+  });
+
+  it.each(["permission", "shutdown"])("stops a detached generation on %s instead of leaving it waiting", async (mode) => {
+    const actor = { actorId: "actor-a", email: "a@example.com", displayName: "A", authMethod: "google" as const };
+    const gate = new GenerationDeploymentGate();
+    let observedSignal: AbortSignal | undefined;
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    let completed = false;
+    const workspace: ApiHandler = async (_raw, _identity, signal, onProgress, onInteraction, onClaimed) => {
+      observedSignal = signal;
+      onClaimed!();
+      onProgress!(generationProgress);
+      await waiting;
+      if (mode === "permission") await onInteraction!({ kind: "permission", toolName: "edit", description: "Apply change" });
+      signal!.throwIfAborted();
+      completed = true;
+      return { statusCode: 201, body: {} };
+    };
+    const server = await createProductServer({ serveStatic: false, auth: authService({ cookieIdentity: actor }), apiHandlers: createHandlers({ workspace }), generationDeploymentGate: gate });
+    servers.push(server);
+    const logs = captureGenerationLogs(server);
+    const address = await server.listen({ host: "127.0.0.1", port: 0 });
+    try {
+      const response = await fetch(`${address}/api/projects/project-1/generations`, { method: "POST", headers: { accept: "application/x-ndjson", "content-type": "application/json" }, body: "{}" });
+      await response.body!.cancel();
+      await vi.waitFor(() => expect(logs.some(entry => entry["event"] === "generation.detached")).toBe(true));
+      expect(observedSignal?.aborted).toBe(false);
+      if (mode === "shutdown") await server.close();
+      release();
+      await vi.waitFor(() => expect(gate.status().activeGenerations).toBe(0));
+      expect(observedSignal?.aborted).toBe(true);
+      expect(completed).toBe(false);
+      expect(logs.filter(entry => entry["event"] === "generation.finished")).toEqual([expect.objectContaining({ statusCode: 499, outcome: "cancelled" })]);
+    } finally { release(); }
   });
 
   it.each(["/api/projects/project-1/generations", "/api/projects/project-1/generations/generation-1/resume?boardId=canvas-1"])("allows a long step to finish without cancelling its provider at %s", async (url) => {
@@ -2295,8 +2381,9 @@ describe("bidirectional generation requests", () => {
 it.each(["cancel", "disconnect"])("cleans pending generation questions after %s", async (mode) => {
   const identity = { actorId: "actor-a", email: "a@example.com", displayName: "A", authMethod: "google" as const };
   let signal: AbortSignal | undefined;
-  const workspace: ApiHandler = async (_raw, _identity, generationSignal, _onProgress, onInteraction) => {
+  const workspace: ApiHandler = async (_raw, _identity, generationSignal, _onProgress, onInteraction, onClaimed) => {
     signal = generationSignal;
+    onClaimed!();
     await onInteraction!({ kind: "question", question: "Which architecture?" });
     return { statusCode: 200, body: {} };
   };
