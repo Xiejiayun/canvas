@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { ImagePlus, LoaderCircle, X } from "lucide-react";
+import { ImagePlus, LoaderCircle, Plus, X } from "lucide-react";
 
 import { generationImageBytes, generationImageFile, prepareGenerationImage, type GenerationImageAttachment } from "./generation-image-attachments";
 import { WorkflowApiError } from "./workflow-api";
@@ -94,7 +94,7 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
   };
   return <div className={`generation-image-attachments${compact ? " generation-image-attachments-compact" : ""}`}>
     <div className="generation-image-actions"><input ref={input} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden disabled={disabled || busy} onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ""; void add(files); }} />
-      <button type="button" aria-label={busy ? "Preparing image" : "Attach image"} title={zh ? "添加参考图或截图，也支持粘贴图片" : "Upload a design reference or screenshot"} disabled={disabled || busy || images.length >= 4} onClick={() => input.current?.click()}>{busy ? <LoaderCircle size={15} className="animate-spin" /> : <ImagePlus size={15} />}<span>{busy ? zh ? "准备图片…" : "Preparing image…" : zh ? "添加图片" : "Attach image"}</span></button>
+      <button type="button" aria-label={busy ? "Preparing image" : "Attach image"} title={zh ? "添加参考图或截图，也支持粘贴图片" : "Upload a design reference or screenshot"} disabled={disabled || busy || images.length >= 4} onClick={() => input.current?.click()}>{busy ? <LoaderCircle size={15} className="animate-spin" /> : compact ? <Plus size={19} /> : <ImagePlus size={15} />}<span>{busy ? zh ? "准备图片…" : "Preparing image…" : zh ? "添加图片" : "Attach image"}</span></button>
       {compact ? null : <select aria-label="Purpose of attached images" value={role} disabled={disabled || busy} onChange={event => setRole(event.target.value as GenerationImageAttachment["role"])}><option value="reference">Design reference</option><option value="asset">Use in App</option></select>}
       {compact ? images.length === 0 ? null : <small>{images.length}/4</small> : <small>{images.length}/4 · paste images into the prompt</small>}</div>
     {images.length === 0 ? null : <ul className="generation-image-list">{images.map(image => <li key={image.revisionId}><img src={`data:${image.mediaType};base64,${image.base64}`} alt={image.name} width={64} height={64} /><div><strong>{image.name}</strong><select aria-label={`Image purpose: ${image.name}`} disabled={disabled || busy} value={image.role} onChange={event => void changeRole(image, event.target.value as GenerationImageAttachment["role"])}><option value="reference">{zh ? "设计参考" : "Design reference"}</option><option value="asset">{zh ? "用作素材" : "Use in App"}</option></select></div><button type="button" aria-label={`Remove image ${image.name}`} disabled={disabled || busy} onClick={() => onChange(images.filter(item => item !== image))}><X size={14} /></button></li>)}</ul>}

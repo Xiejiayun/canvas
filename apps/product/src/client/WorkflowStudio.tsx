@@ -82,6 +82,7 @@ import {
 } from "lucide-react";
 
 import "./workflow.css";
+import { CanvasFocusMark } from "./CanvasBrandIcon";
 import { WorkflowNativeEditFields } from "./WorkflowNativeEditFields";
 import type { WorkflowNativeTarget } from "./workflow-native-targets";
 import { nextClientId } from "./client-id";
@@ -1609,12 +1610,12 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   }, [changeGraph, editingDisabled]);
   const miniMapNodeColor = useCallback((node: WorkflowFlowNode) => {
     const status = blockStatuses.get(node.id);
-    return status === "succeeded" ? "#16a34a" : status === "failed" ? "#dc2626" : status === "running" ? "#2563eb" : "#848e87";
+    return status === "succeeded" ? "var(--ui-success-dot)" : status === "failed" ? "var(--ui-danger-dot)" : status === "running" ? "var(--ui-info-dot)" : "var(--ui-subtle)";
   }, [blockStatuses]);
 
-  return <section className="workflow-studio" aria-labelledby="workflow-title">
+  return <section className="workflow-studio" aria-labelledby="workflow-title" data-empty={graph === undefined && graphs.length === 0 ? true : undefined}>
     <header className="workflow-toolbar">
-      <div><span><GitBranch size={16} /></span><div><small>Durable workflow graph</small><h1 id="workflow-title">Workflow Builder</h1></div></div>
+      <h1 id="workflow-title">Workflow Builder</h1>
       <label>Graph<select name="workflow-graph" disabled={hasUnsavedChanges || busy !== undefined || graphs.length === 0} value={graph?.graphId ?? ""} onChange={(event) => {
         const selected = graphs.find((candidate) => candidate.graphId === event.target.value);
         setGraph(selected);
@@ -1627,7 +1628,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       <div className="workflow-toolbar-actions"><button type="button" aria-label="New" title="New workflow" disabled={editingDisabled} onClick={() => void createGraph()}><Plus size={14} /><span>New</span></button><button type="button" aria-label="Save" title="Save workflow" disabled={!hasUnsavedChanges || editingDisabled} onMouseDown={() => draftRegistry.flushAll()} onClick={() => void saveOnly()}><Save size={14} /><span>Save</span></button><button type="button" aria-label="Schedule" title="Schedule workflow" aria-expanded={scheduleOpen} disabled={graph === undefined || (busy !== undefined && busy !== "schedule")} onMouseDown={() => draftRegistry.flushAll()} onClick={() => setScheduleOpen((current) => !current)}><CalendarClock size={14} /><span>Schedule</span></button><button className="run" type="button" aria-label="Run" title={runIssue ?? "Run workflow"} disabled={readOnly || graph === undefined || runIssue !== undefined || busy !== undefined || activeRun(run)} onMouseDown={() => draftRegistry.flushAll()} onClick={() => void start()}>{busy === "run" ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}<span>Run</span></button></div>
     </header>
     {scheduleOpen ? <WorkflowSchedulePanel projectId={projectId} graph={graph} api={api} readOnly={readOnly} runIssue={runIssue} creating={busy === "schedule"} onCreate={createSchedule} onClose={() => setScheduleOpen(false)} /> : null}
-    <aside className="workflow-palette" aria-label="Workflow block palette"><header><small>Block library</small><h2>Add to Graph</h2></header><div>{WORKFLOW_BLOCK_KINDS.map((kind) => {
+    <aside className="workflow-palette" aria-label="Workflow block palette"><header><h2>Block library</h2></header><div>{WORKFLOW_BLOCK_KINDS.map((kind) => {
       const Icon = BLOCK_ICONS[kind];
       return <button type="button" key={kind} disabled={graph === undefined || editingDisabled} onClick={() => {
         if (graph === undefined) return;
@@ -1637,7 +1638,12 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       }}><span><Icon size={15} /></span><div><strong>{workflowBlockLabel(kind)}</strong><small>{WORKFLOW_BLOCK_PORTS[kind].inputs.length} in · {WORKFLOW_BLOCK_PORTS[kind].outputs.length} out</small></div><Plus size={13} /></button>;
     })}</div><footer><GitBranch size={13} /><span>Connect compatible ports. Cycles and invalid context are blocked before save.</span></footer></aside>
     <section className="workflow-canvas" aria-label="Workflow graph canvas">
-      {loading ? <div className="workflow-empty"><LoaderCircle className="spin" size={22} /><strong>Loading workflows</strong></div> : graph === undefined ? <div className="workflow-empty"><GitBranch size={28} /><strong>No workflow yet</strong><p>Create a durable graph with a starter Input block.</p><button type="button" disabled={editingDisabled} onClick={() => void createGraph()}><Plus size={14} />Create workflow</button></div> : <ReactFlow<WorkflowFlowNode, Edge>
+      {loading ? <div className="workflow-empty" role="status"><LoaderCircle className="spin" size={22} /><strong>Loading workflows</strong></div> : graph === undefined ? <div className="workflow-empty">
+        <CanvasFocusMark size={48} />
+        <strong>{error ? "Workflow unavailable" : "No workflow yet"}</strong>
+        <p>{readOnly ? "Saved workflows will appear here." : "Start with an input, then connect blocks to create a workflow."}</p>
+        {readOnly ? null : <button type="button" disabled={editingDisabled} onClick={() => void createGraph()}><Plus size={16} />Create workflow</button>}
+      </div> : <ReactFlow<WorkflowFlowNode, Edge>
         nodes={nodes}
         onNodesChange={onNodesChange}
         edges={flowEdges}
@@ -1657,14 +1663,18 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
         onNodesDelete={onFlowNodesDelete}
         onEdgesDelete={onFlowEdgesDelete}
         onConnect={connect}
-      ><Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="#cfd6ce" /><MiniMap pannable zoomable maskColor="rgb(245 246 244 / 72%)" nodeColor={miniMapNodeColor} /><Controls showInteractive={false} /></ReactFlow>}
-      <div className={`workflow-save-state${hasUnsavedChanges ? " dirty" : ""}`}><i />{hasUnsavedChanges ? "Unsaved changes" : graph === undefined ? "No graph" : `Saved · v${graph.version}`}</div>
+      >
+        <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--ui-line-strong)" />
+        {nodes.length > 1 ? <MiniMap pannable zoomable style={{ width: 144, height: 108 }} maskColor="rgb(246 246 247 / 72%)" nodeColor={miniMapNodeColor} /> : null}
+        <Controls showInteractive={false} />
+      </ReactFlow>}
+      {graph === undefined ? null : <div className={`workflow-save-state${hasUnsavedChanges ? " dirty" : ""}`}><i />{hasUnsavedChanges ? "Unsaved changes" : `Saved · v${graph.version}`}</div>}
       {error === undefined && modelError === undefined && researchError === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{error ?? modelError ?? researchError}</span><button type="button" onClick={() => { setError(undefined); setModelError(undefined); setResearchError(undefined); }} aria-label="Dismiss workflow error">×</button></div>}
     </section>
     <aside className={`workflow-inspector${selectedBlock === undefined ? " empty" : ""}`} aria-label="Workflow inspector">
       {restoringRun ? <section className="workflow-inspector-section" role="status"><LoaderCircle className="spin" size={14} /><p>Loading previous run…</p></section> : recoveryError === undefined ? null : <section className="workflow-inspector-section workflow-run-recovery" role="alert"><strong>Previous run could not be loaded</strong><p>{recoveryError}</p><p>The saved run is still remembered. Retry to restore its status and controls.</p><button type="button" disabled={busy !== undefined} onClick={() => setRecoveryAttempt(value => value + 1)}><RefreshCcw size={14} />Retry loading run</button></section>}
       {visibleRunUpdateError === undefined ? null : <section className="workflow-inspector-section" role="alert"><strong>Run updates delayed</strong><p>{visibleRunUpdateError}</p><p>Showing the last received status and events. Retrying automatically.</p></section>}
-      {selectedBlock === undefined ? <section className="workflow-inspector-section inspector-empty"><GitBranch size={20} /><strong>Select a block</strong><p>Configure its durable input and inspect the latest Attempt output.</p></section> : <WorkflowBlockInspector block={selectedBlock} disabled={editingDisabled} run={run} models={models} projectId={projectId} imageCapability={imageCapability} uploadingImage={busy === "upload"} researchSources={researchSources} nativeTargets={nativeTargets} draftRegistry={draftRegistry} onBufferedDirtyChange={onBufferedFieldDirty} onClose={() => setSelectedBlockId(undefined)} onChange={updateGraphBlock} onDelete={() => {
+      {selectedBlock === undefined ? <section className="workflow-inspector-section inspector-empty"><GitBranch size={20} /><strong>Select a block</strong><p>Edit its inputs and view the latest output here.</p></section> : <WorkflowBlockInspector block={selectedBlock} disabled={editingDisabled} run={run} models={models} projectId={projectId} imageCapability={imageCapability} uploadingImage={busy === "upload"} researchSources={researchSources} nativeTargets={nativeTargets} draftRegistry={draftRegistry} onBufferedDirtyChange={onBufferedFieldDirty} onClose={() => setSelectedBlockId(undefined)} onChange={updateGraphBlock} onDelete={() => {
         if (graph === undefined) return;
         changeGraph(removeWorkflowBlocks(graph, [selectedBlock.blockId]));
         setSelectedBlockId(undefined);

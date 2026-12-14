@@ -474,11 +474,12 @@ function orchestrationUiFixture(): { run: AgentOrchestrationRun; output: AgentAr
 }
 
 describe("A25 product client", () => {
-  it("renders recent shortcuts and six covers with a route to the full canvas catalog", () => {
+  it("renders four recent shortcuts and four covers with a route to the full canvas catalog", () => {
     const sessions = Array.from({ length: 8 }, (_, i) => ({ sessionId: `canvas-${i}`, title: `Canvas ${i}`, updatedAt: NOW, prototypeCount: i + 1 }));
     const markup = renderToStaticMarkup(<IntentEntry state={createInitialWorkspaceState()} sessions={sessions} activeSessionId="canvas-2" dispatch={() => undefined} onCreate={() => undefined} onOpenSession={() => undefined} />);
     expect([...markup.matchAll(/class="session-card"/gu)]).toHaveLength(4);
-    expect([...markup.matchAll(/class="home-recent-card"/gu)]).toHaveLength(6);
+    expect([...markup.matchAll(/class="home-recent-card"/gu)]).toHaveLength(4);
+    expect(markup).toContain('class="canvas-focus-mark"');
     expect(markup).toContain("全部画布");
     expect(markup).toContain("查看全部");
     expect(markup).toContain('class="home-catalog-count">8');
@@ -492,7 +493,7 @@ describe("A25 product client", () => {
     expect(markup).not.toContain("No sessions yet.");
   });
 
-  it("renders session history beside the search-style prompt", () => {
+  it("renders the quick-start prompt with a searchable canvas library", () => {
     const markup = renderToStaticMarkup(<App />);
 
     expect(markup).toContain("最近的画布");

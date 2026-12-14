@@ -1,21 +1,42 @@
-/* Assistant composer layout & options popover — Quiet Architectural Studio tokens */
-
 .canvas-skill-shell .canvas-chatbox {
   position: relative;
-  gap: 8px;
+  gap: 6px;
+  margin: 10px 14px max(14px, env(safe-area-inset-bottom));
+  padding-bottom: 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: 18px;
+  background: var(--ui-bg);
+  box-shadow: var(--ui-shadow-sm);
+  transition: border-color var(--ui-duration-fast), box-shadow var(--ui-duration-fast);
+}
+
+.canvas-skill-shell .canvas-chatbox:has(textarea:focus) {
+  border-color: var(--ui-focus);
+  box-shadow: 0 0 0 3px var(--ui-focus-ring), var(--ui-shadow-sm);
 }
 
 .canvas-skill-shell .canvas-chatbox textarea {
-  min-height: 96px;
+  min-height: 80px;
   resize: none;
   font-family: inherit;
+  color: var(--ui-ink);
+}
+
+.canvas-skill-shell .canvas-chatbox textarea:focus-visible { outline: none; }
+.canvas-skill-shell .canvas-chatbox :is(.reference-pins, .chatbox-target-message) { margin-inline: 9px; }
+.canvas-skill-shell .canvas-chatbox .prompt-submit { color: var(--ui-on-accent); background: var(--ui-accent); }
+.canvas-skill-shell .canvas-chatbox .prompt-submit:disabled { background: var(--ui-signal); opacity: .6; }
+.canvas-skill-shell .canvas-chatbox .prompt-submit:hover:not(:disabled) {
+  background: var(--ui-accent-hover);
+  transform: translateY(-1px);
 }
 
 .canvas-skill-shell .chatbox-toolbar {
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 8px;
-  padding-top: 2px;
+  gap: 6px 4px;
+  padding: 0 8px;
 }
 
 .canvas-skill-shell .chatbox-toolbar .generation-image-attachments-compact {
@@ -23,18 +44,20 @@
 }
 
 .canvas-skill-shell .chatbox-toolbar .generation-image-actions {
-  min-width: 0;
+  flex: none;
+  gap: 1px;
   padding: 0;
 }
 
+.canvas-skill-shell .chatbox-toolbar .generation-image-actions > button span { display: none; }
 .canvas-skill-shell .chatbox-toolbar .generation-image-actions > button {
-  min-height: 32px;
-  padding: 5px 8px;
+  width: 36px;
+  height: 36px;
+  justify-content: center;
+  padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--ui-radius-sm, 8px);
-  color: var(--ui-muted, #636d66);
-  font-size: var(--ui-text-sm, 12px);
-  font-weight: 520;
+  border-radius: 50%;
+  color: var(--ui-ink-secondary);
 }
 
 .canvas-skill-shell .chatbox-toolbar .generation-image-actions > button:hover:not(:disabled) {
@@ -74,14 +97,15 @@
 
 .canvas-skill-shell .chatbox-options > summary {
   display: flex;
-  min-height: 32px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 36px;
   align-items: center;
-  justify-content: flex-end;
   gap: 6px;
-  padding: 5px 8px;
+  padding: 5px 6px;
   border: 1px solid transparent;
-  border-radius: var(--ui-radius-sm, 8px);
-  color: var(--ui-muted, #636d66);
+  border-radius: var(--ui-radius-md);
+  color: var(--ui-ink-secondary);
   font-size: var(--ui-text-sm, 12px);
   font-weight: 520;
   list-style: none;
@@ -116,16 +140,16 @@
 .canvas-skill-shell .chatbox-options-panel {
   position: absolute;
   z-index: 6;
-  right: 12px;
-  bottom: 54px;
-  left: 12px;
+  right: -1px;
+  bottom: 52px;
+  left: -1px;
   display: grid;
   gap: 12px;
   max-height: min(420px, 50dvh);
   overflow: auto;
   padding: 14px;
   border: 1px solid var(--ui-line, #e3e7e1);
-  border-radius: var(--ui-radius, 12px);
+  border-radius: var(--ui-radius-lg);
   background: var(--ui-bg, #ffffff);
   box-shadow: var(--ui-shadow-lg, 0 4px 12px rgb(22 28 24 / 6%), 0 20px 52px rgb(22 28 24 / 13%));
 }
@@ -204,6 +228,11 @@
 }
 
 @media (max-width: 720px) {
+  .canvas-skill-shell .canvas-chatbox { margin-inline: 10px; }
+  .canvas-skill-shell .chatbox-toolbar .generation-image-actions > button,
+  .canvas-skill-shell .canvas-chatbox .prompt-submit { width: 40px; height: 40px; }
+  .canvas-skill-shell .chatbox-options > summary { min-height: 40px; }
+  .canvas-skill-shell .chatbox-options-panel { bottom: 56px; }
   .canvas-skill-shell .chatbox-options-panel .generation-purpose select,
   .canvas-skill-shell .chatbox-target select {
     font-size: 16px;

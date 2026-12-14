@@ -2,7 +2,7 @@ import { getDeviceFrame } from "@societas/prototype-artifacts/light";
 import { DeviceFramePicker, DevicePreviewStage } from "./DeviceFrame";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Copy, Cpu, Download, FolderPlus, GitBranch, History, Image, KeyRound, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, Minus, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Settings2, Shapes, Share2, Trash2, TriangleAlert, Type, Undo2, UserRound, X } from "lucide-react";
+import { ArrowUp, ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Copy, Cpu, Download, FolderPlus, GitBranch, History, Image, KeyRound, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, Minus, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Settings2, Shapes, Share2, Trash2, TriangleAlert, Type, Undo2, UserRound, X } from "lucide-react";
 import {
   MAX_ARTIFACT_REFERENCE_PINS,
   buildPromptContextProjection,
@@ -52,7 +52,7 @@ import { nextClientId } from "./client-id";
 import { downloadDiagramPng, downloadDiagramSvg } from "./diagram-export";
 import { isCanvasDesktop } from "./desktop-runtime";
 import { InfiniteCanvas } from "./InfiniteCanvas";
-import { CanvasBrandIcon } from "./CanvasBrandIcon";
+import { CanvasBrandIcon, CanvasFocusMark } from "./CanvasBrandIcon";
 import { generationInterruptionLabel, isNativePrototype, isHistoricalPrototype, isHtmlPrototype, prototypeSize, type CanvasFrame, type CanvasOrganizationRequest, type ConversationEntry, type PromptScope, type Prototype, type UiNode } from "./model";
 import { NativeArtifactPreview } from "./NativeArtifactPreview";
 import { NativeArtifactThumbnails } from "./NativeArtifactThumbnails";
@@ -252,7 +252,7 @@ export const CanvasToolDock = memo(function CanvasToolDock({ undoDescription, re
   }, [selected, state.selection.nodeIds]);
   return <div className="canvas-tool-dock" role="group" aria-label="Canvas tools">
     <button className={state.tool === "select" ? "active" : ""} type="button" title="Select · V" aria-label="Select" aria-pressed={state.tool === "select"} onClick={() => dispatch({ type: "setTool", tool: "select" })}><MousePointer2 size={17} /></button>
-    <button type="button" title={`Ask Canvas · ${modifierLabel} K`} aria-label="Ask Canvas" onClick={onFocusPrompt}><CanvasBrandIcon size={17} /></button>
+    <button type="button" title={`Ask Canvas · ${modifierLabel} K`} aria-label="Ask Canvas" onClick={onFocusPrompt}><CanvasFocusMark size={21} /></button>
     <span className="dock-divider" aria-hidden="true" />
     <details className="dock-menu" hidden={htmlApp || isNativePrototype(selected) || selected?.kind === "unsupported"}><summary aria-label="Insert objects" title="Insert objects"><Plus size={17} /><ChevronDown size={11} /></summary><div className="dock-menu-panel">
       <button type="button" aria-label="Add text" disabled={contentReadOnly || htmlApp} onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); onAddNode("text"); }}><Type size={16} /><span>Add text</span></button>
@@ -405,7 +405,6 @@ const CanvasChatbox = memo(function CanvasChatbox({ state, operator, projectCont
         event.preventDefault();
         if (!submitDisabled) event.currentTarget.form?.requestSubmit();
       }} placeholder={readOnly ? "This workspace role has read-only access…" : "Ask Canvas to create or change something…"} aria-label={`Ask Canvas · ${scopeLabel(state)}`} aria-describedby={targetError === undefined ? undefined : targetErrorId} />
-      <button type="submit" className="prompt-submit" disabled={submitDisabled} aria-label="Send prompt" title="Send prompt · Enter" aria-describedby={targetError === undefined ? undefined : targetErrorId}><ArrowUpRight size={16} /></button>
       {suggestions.length === 0 ? null : <div className="reference-suggestions" role="listbox" aria-label="Reference an artifact">{suggestions.map((prototype) => <button type="button" role="option" key={prototype.boardElementId} onClick={() => addReference(prototype)}><strong>@{prototype.title}</strong><small>{prototype.kind} · revision {prototype.artifactRevisionId}</small></button>)}</div>}
     </div>
     {targetError === undefined ? null : <p id={targetErrorId} className="chatbox-target-message" role="status">{targetError}</p>}
@@ -429,6 +428,7 @@ const CanvasChatbox = memo(function CanvasChatbox({ state, operator, projectCont
           <small className="chatbox-shortcut">Enter to send · Shift Enter for a new line</small>
         </div>
       </details>
+      <button type="submit" className="prompt-submit" disabled={submitDisabled} aria-label="Send prompt" title="Send prompt · Enter" aria-describedby={targetError === undefined ? undefined : targetErrorId}><ArrowUp size={18} aria-hidden="true" /></button>
     </footer>
   </form>;
 });
@@ -654,7 +654,7 @@ export const CanvasAssistant = memo(function CanvasAssistant({ submissionRecover
   const agentFailed = ["failed", "timed_out", "cancelled"].includes(operator.selected?.task.task.status ?? "");
   const hasActivity = messages.length > 0 || activeGeneration !== undefined || recoveredGenerations.length > 0 || operator.selected !== undefined;
   return <aside className="canvas-assistant" aria-label="Canvas chat">
-    <header className="assistant-header"><span><MessageSquareText size={16} /></span><div><h2>Canvas Chat</h2><small>Structured creation with Canvas Agent</small></div><i title="Canvas runtime available" />{onClose === undefined ? null : <button className="assistant-close" type="button" onClick={onClose} aria-label="Close Canvas Chat"><X size={16} /></button>}</header>
+    <header className="assistant-header"><CanvasFocusMark size={24} /><h2>Canvas Chat</h2>{onClose === undefined ? null : <button className="assistant-close" type="button" onClick={onClose} aria-label="Close Canvas Chat"><X size={18} /></button>}</header>
     <div className="assistant-thread" aria-live="polite">{submissionRecovery}
       {generationInteractions.map(({ interaction }) => <GenerationInteractionCard key={interaction.id} interaction={interaction} onRespond={async (response) => {
         if (onGenerationInteractionResponse === undefined) throw new Error("Generation response is unavailable.");
@@ -662,7 +662,12 @@ export const CanvasAssistant = memo(function CanvasAssistant({ submissionRecover
       }} />)}
       <GeneratedSourceFiles files={isHtmlPrototype(selectedSourcePrototype) ? [...selectedSourcePrototype.html.files, ...(selectedSourcePrototype.sourceFiles ?? [])] : selectedSourcePrototype?.sourceFiles} title={selectedSourcePrototype?.title} />
       {operator.selected === undefined && operator.rejection !== undefined ? <p className="candidate-warning" role="alert">{operator.rejection.message}</p> : null}
-      {!hasActivity ? <div className="assistant-empty"><CanvasBrandIcon size={18} /><strong>Build with Canvas</strong><p>{isHtmlPrototype(selectedSourcePrototype) ? "Describe how this App should look or behave. Select Prototype scope to ask Canvas to revise its source, then review the interactive result." : "Describe the result you want. Canvas will clarify the intent, generate validated data, and render it as editable objects."}</p></div> : <>
+      {!hasActivity ? <div className="assistant-empty">
+        <CanvasFocusMark size={36} />
+        {workspaceAccess?.capabilities.edit !== true
+          ? <><strong>View this canvas</strong><p>You can explore the saved work. Editing requires workspace access.</p></>
+          : <><strong>Build with Canvas</strong><p>{isHtmlPrototype(selectedSourcePrototype) ? "Choose Prototype in options and describe what to change in this App." : "Describe what you’d like to make, or attach a reference image to get started."}</p></>}
+      </div> : <>
         <div className="assistant-day"><time dateTime={activityAt} title={activityDate === undefined ? undefined : UI_DATE_TIME_FORMATTER.format(activityDate)}>{activityDay}</time></div>
         {messages.map((message) => message.role === "user"
           ? <article key={message.id} className="assistant-message user"><small>You</small><p>{message.text}</p></article>
@@ -1782,11 +1787,11 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     <a className="skip-link" href="#workspace-main">Skip to main content</a>
     <header className="workspace-topbar">
       <div className="workspace-titlebar">
-        <button className="workspace-brand-button" type="button" onClick={() => leaveWorkspace(onHome)} aria-label="Back to sessions"><CanvasBrandIcon size={34} /></button>
+        <button className="workspace-brand-button" type="button" title="Back to sessions" onClick={() => leaveWorkspace(onHome)} aria-label="Back to sessions"><CanvasBrandIcon size={32} /></button>
         <div className="session-meta"><div><small>Editable workspace</small><h1 title={state.projectName}>{state.projectName}</h1></div><span className={`sync-badge ${state.syncStatus}`} role="status" aria-live="polite"><i /><span>{canvasSaveLabels[state.syncStatus]}{editorDirty ? <span className="editor-draft-status">Editor unsaved</span> : null}</span></span></div>
         <Tooltip.Provider delayDuration={250}><nav className="workspace-topnav" aria-label="Workspace navigation">
-          <WorkspaceNavButton label="Artifact canvas" active={view === "canvas"} onClick={() => onViewChange("canvas")}><LayoutDashboard size={17} /></WorkspaceNavButton>
-          <WorkspaceNavButton label="Workflow builder · server required" active={view === "workflow"} disabled={!serverFeaturesAvailable || state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={17} /></WorkspaceNavButton>
+          <WorkspaceNavButton label="Artifact canvas" active={view === "canvas"} onClick={() => onViewChange("canvas")}><LayoutDashboard size={17} /><span className="workspace-view-label">Canvas</span></WorkspaceNavButton>
+          <WorkspaceNavButton label="Workflow builder · server required" active={view === "workflow"} disabled={!serverFeaturesAvailable || state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={17} /><span className="workspace-view-label">Workflow</span></WorkspaceNavButton>
           <WorkspaceNavButton label="Comments" active={commentsOpen} disabled={!collaborationAvailable || view !== "canvas" || state.projectId === undefined} onClick={toggleComments}><MessageSquareText size={17} /></WorkspaceNavButton>
           {resourceLibrary === undefined ? null : <WorkspaceNavButton label="Project resources" active={view === "canvas" && resourcesOpen} disabled={view !== "canvas"} onClick={toggleResources}><Layers3 size={17} /></WorkspaceNavButton>}
           <WorkspaceNavButton label="Version history · server required" active={view === "canvas" && historyOpen} disabled={!serverFeaturesAvailable || view !== "canvas" || historyArtifactId === undefined || state.projectId === undefined} onClick={toggleHistory}><History size={17} /></WorkspaceNavButton>

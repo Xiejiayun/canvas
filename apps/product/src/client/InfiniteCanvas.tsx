@@ -857,7 +857,7 @@ export const InfiniteCanvas = memo(function InfiniteCanvas({ onOpenNative, onDro
     onNodeClick={onNodeClick}
     onNodeDragStop={onNodeDragStop}
     onMove={onMove} onMoveEnd={onMoveEnd}
-  ><CanvasInitializationState initialViewportReady={initialViewportReady} virtualizationEnabled={!editorActive} /><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#cfd6ce" />
+  ><CanvasInitializationState initialViewportReady={initialViewportReady} virtualizationEnabled={!editorActive} /><Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--ui-line-strong, #cdccd1)" />
     {showMiniMap ? <MiniMap pannable zoomable position="bottom-right" nodeStrokeWidth={3} nodeColor={canvasMiniMapNodeColor} maskColor="rgb(245 246 244 / 76%)" /> : null}
     <Controls showInteractive={false} position="bottom-right" />
   </ReactFlow>{shouldShowPresenceTray(presenceStatus, collaborators.length, agentJobs.length) ? <aside className="canvas-presence-tray" aria-label="Live collaboration">

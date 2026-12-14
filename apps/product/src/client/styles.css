@@ -14,7 +14,7 @@
   color-scheme: light;
 
   /* Typography */
-  --ui-font-sans: "Inter Variable", Inter, "Segoe UI", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  --ui-font-sans: "Inter Variable", Inter, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
   --ui-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
   --ui-text-xs: 11px;
   --ui-text-sm: 12px;
@@ -25,41 +25,41 @@
   --ui-text-2xl: clamp(26px, 2.5vw, 34px);
   font-family: var(--ui-font-sans);
 
-  /* Surfaces ("Quiet Architectural Studio" warm neutral + pine anchor) */
   --ui-bg: #ffffff;
-  --ui-panel: #f5f6f4;
-  --ui-surface-subtle: #f9faf8;
+  --ui-panel: #f6f6f7;
+  --ui-surface-subtle: #fafafa;
   --ui-surface-raised: #ffffff;
-  --ui-surface-hover: #eff3ee;
-  --ui-surface-active: #e5ece6;
-  --ui-surface-code: #111815;
-  --ui-code-ink: #dce8e1;
-  --ui-code-border: #24332b;
-  --ui-scrim: rgb(22 28 24 / 36%);
+  --ui-surface-hover: #f1f1f3;
+  --ui-surface-active: #e9e9eb;
+  --ui-surface-code: #1b1b1e;
+  --ui-code-ink: #ececef;
+  --ui-code-border: #38383e;
+  --ui-scrim: rgb(20 20 24 / 32%);
 
   /* Text hierarchy (WCAG AA >= 4.5:1) */
-  --ui-ink: #161c18;
-  --ui-ink-secondary: #434d46;
-  --ui-muted: #636d66;
-  --ui-subtle: #848e87;
+  --ui-ink: #1e1e20;
+  --ui-ink-secondary: #46464d;
+  --ui-muted: #67676f;
+  --ui-subtle: #72727a;
   --ui-on-accent: #ffffff;
 
   /* Borders */
-  --ui-line: #e3e7e1;
-  --ui-line-subtle: #edf0eb;
-  --ui-line-strong: #c7d0c7;
-  --ui-input-border: #cfd6ce;
-  --ui-input-hover: #b5c1b7;
+  --ui-line: #e6e6e9;
+  --ui-line-subtle: #efeff1;
+  --ui-line-strong: #cdccd1;
+  --ui-input-border: #d9d9de;
+  --ui-input-hover: #acacb4;
 
   /* Brand accent */
-  --ui-accent: #1f3a2e;
-  --ui-accent-hover: #2b4e3e;
-  --ui-accent-active: #172d23;
-  --ui-accent-soft: #eaf1ec;
-  --ui-accent-soft-hover: #dde9e1;
-  --ui-accent-line: #c5d7cb;
-  --ui-focus: #3d6b56;
-  --ui-focus-ring: rgb(31 58 46 / 16%);
+  --ui-signal: #ed572e;
+  --ui-accent: #bc3e16;
+  --ui-accent-hover: #a63310;
+  --ui-accent-active: #882908;
+  --ui-accent-soft: #fff1eb;
+  --ui-accent-soft-hover: #ffe6da;
+  --ui-accent-line: #fac8b4;
+  --ui-focus: #ca461b;
+  --ui-focus-ring: rgb(237 87 46 / 15%);
 
   /* Semantic status tokens */
   --ui-success-bg: #edf8f2;
@@ -93,11 +93,12 @@
   --ui-cat-export: #a6445f;
 
   /* Elevation shadows (crisp contact + soft ambient) */
-  --ui-shadow-xs: 0 1px 2px rgb(22 28 24 / 5%);
-  --ui-shadow-sm: 0 1px 2px rgb(22 28 24 / 4%), 0 4px 12px rgb(22 28 24 / 6%);
-  --ui-shadow-md: 0 2px 6px rgb(22 28 24 / 5%), 0 10px 28px rgb(22 28 24 / 9%);
-  --ui-shadow-lg: 0 4px 12px rgb(22 28 24 / 6%), 0 20px 52px rgb(22 28 24 / 13%);
-  --ui-shadow-modal: 0 6px 18px rgb(22 28 24 / 9%), 0 28px 72px rgb(22 28 24 / 20%);
+  --ui-shadow-xs: 0 1px 2px rgb(24 24 32 / 4%);
+  --ui-shadow-sm: 0 1px 3px rgb(24 24 32 / 4%), 0 4px 12px rgb(24 24 32 / 4%);
+  --ui-shadow-md: 0 2px 5px rgb(24 24 32 / 4%), 0 10px 28px rgb(24 24 32 / 7%);
+  --ui-shadow-lg: 0 3px 10px rgb(24 24 32 / 5%), 0 18px 46px rgb(24 24 32 / 10%);
+  --ui-shadow-modal: 0 6px 18px rgb(24 24 32 / 7%), 0 28px 72px rgb(24 24 32 / 16%);
+  --ui-shadow-composer: 0 3px 8px rgb(24 24 32 / 4%), 0 10px 38px rgb(24 24 32 / 6%);
 
   /* Radius scale */
   --ui-radius-xs: 6px;
@@ -105,7 +106,7 @@
   --ui-radius-md: 10px;
   --ui-radius: 12px;
   --ui-radius-lg: 16px;
-  --ui-radius-xl: 20px;
+  --ui-radius-xl: 22px;
   --ui-radius-pill: 999px;
 
   /* Motion */
@@ -143,7 +144,7 @@
 * { box-sizing: border-box; }
 html { color-scheme: light; }
 html, body, #root { width: 100%; min-width: 320px; height: 100%; margin: 0; overflow: hidden; }
-body { background: var(--ui-bg); color: var(--ui-ink); -webkit-tap-highlight-color: rgb(31 58 46 / 12%); }
+body { background: var(--ui-bg); color: var(--ui-ink); accent-color: var(--ui-accent); -webkit-tap-highlight-color: var(--ui-focus-ring); }
 button, input, textarea, select { font: inherit; }
 button, summary, a, input, textarea, select { touch-action: manipulation; }
 button { color: inherit; }
@@ -160,15 +161,8 @@ button {
     box-shadow var(--ui-duration-fast) var(--ui-ease),
     transform var(--ui-duration-fast) var(--ui-ease);
 }
-.session-card, .prompt-examples button {
-  transition:
-    border-color var(--ui-duration-fast) var(--ui-ease),
-    background-color var(--ui-duration-fast) var(--ui-ease),
-    color var(--ui-duration-fast) var(--ui-ease),
-    box-shadow var(--ui-duration-fast) var(--ui-ease),
-    transform var(--ui-duration-fast) var(--ui-ease);
-}
-::selection { background: rgb(31 58 46 / 15%); color: var(--ui-ink); }
+::selection { background: var(--ui-accent-soft-hover); color: var(--ui-ink); }
+.canvas-focus-mark { display: block; flex: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .session-loading { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; gap: 12px; background: var(--ui-panel); color: var(--ui-muted); font-size: var(--ui-text-base); font-weight: 600; letter-spacing: .01em; }
 .session-loading::before { width: 20px; height: 20px; border: 2px solid var(--ui-accent-line); border-top-color: var(--ui-accent); border-radius: 50%; content: ""; animation: authSpin .75s linear infinite; }
@@ -196,14 +190,11 @@ button {
 .auth-shell {
   display: grid;
   width: 100%;
-  min-height: 100%;
-  place-items: center;
+  height: 100%;
+  place-items: safe center;
+  overflow-y: auto;
   padding: max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
-  background-color: var(--ui-panel);
-  background-image:
-    radial-gradient(circle at 50% 0%, rgb(31 58 46 / 5%), transparent 56%),
-    radial-gradient(circle, rgb(22 28 24 / 9%) 1px, transparent 1px);
-  background-size: 100% 100%, 24px 24px;
+  background: var(--ui-bg);
 }
 .auth-card {
   display: grid;
@@ -213,7 +204,7 @@ button {
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-xl);
   background: var(--ui-bg);
-  box-shadow: var(--ui-shadow-lg), inset 0 1px 0 rgb(255 255 255 / 80%);
+  box-shadow: var(--ui-shadow-composer);
   animation: homeReveal .32s var(--ui-ease) both;
 }
 .auth-card > header { display: flex; align-items: center; gap: 12px; padding-bottom: 18px; border-bottom: 1px solid var(--ui-line-subtle); }
@@ -276,15 +267,11 @@ button {
 .access-shell {
   display: grid;
   width: 100%;
-  min-height: 100%;
-  place-items: center;
+  height: 100%;
+  place-items: safe center;
   overflow-y: auto;
   padding: max(92px, calc(env(safe-area-inset-top) + 76px)) max(20px, env(safe-area-inset-right)) max(36px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
-  background-color: var(--ui-panel);
-  background-image:
-    radial-gradient(circle at 50% 0%, rgb(31 58 46 / 4.5%), transparent 52%),
-    radial-gradient(circle, rgb(22 28 24 / 8%) 1px, transparent 1px);
-  background-size: 100% 100%, 24px 24px;
+  background: var(--ui-bg);
 }
 .access-header {
   position: fixed;
@@ -321,7 +308,7 @@ button {
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-xl);
   background: var(--ui-bg);
-  box-shadow: var(--ui-shadow-lg), inset 0 1px 0 rgb(255 255 255 / 80%);
+  box-shadow: var(--ui-shadow-composer);
   animation: homeReveal .34s var(--ui-ease) both;
 }
 .access-intro { display: grid; justify-items: center; gap: 8px; text-align: center; }

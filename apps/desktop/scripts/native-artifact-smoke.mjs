@@ -30,7 +30,7 @@ async function launch() {
   await page.waitForFunction(() => window.canvasDesktop?.artifacts?.mutate !== undefined, { timeout: 60000 });
 }
 async function openScene() {
-  await page.getByText("Native artifact smoke", { exact: true }).first().click();
+  await page.locator('.home-recent-card[title="Native artifact smoke"]').click();
   await page.getByRole("button", { name: "Open Scene", exact: true }).click();
   await page.getByRole("dialog", { name: "场景编辑器", exact: true }).waitFor();
   await page.locator(".canvas-scene-editor .viewport canvas").waitFor({ timeout: 60000 });

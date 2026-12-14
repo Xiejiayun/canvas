@@ -157,8 +157,22 @@ it("keeps connection attempts inside their dialog session and locks the exact dr
     await settleResponse("/fixture/save", finishSave!);
     await expect.poll(() => page.getByTestId("callbacks").textContent()).toBe("Saved 1; deactivated 1");
     expect((saves[1] as { model: string }).model).toBe("changed-after-test");
-    await page.setViewportSize({ width: 390, height: 844 });
-    expect(await page.getByRole("dialog").evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    for (const viewport of [{ width: 320, height: 580 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      expect(await dialog.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+      const panel = dialog.locator(".model-connection-dialog");
+      await panel.evaluate((element: HTMLElement) => { element.scrollTop = 0; });
+      expect(await panel.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+      for (const action of [testButton, saveButton]) {
+        expect(await action.evaluate((button: HTMLButtonElement) => {
+          const bounds = button.getBoundingClientRect();
+          return bounds.bottom <= innerHeight && button.contains(document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2));
+        })).toBe(true);
+      }
+      await panel.evaluate((element: HTMLElement) => { element.scrollTop = element.scrollHeight; });
+      const close = page.getByRole("button", { name: "Close model settings" });
+      expect(await close.evaluate((button: HTMLButtonElement) => button.getBoundingClientRect().top >= 0)).toBe(true);
+    }
     await page.getByRole("dialog").screenshot({ path: resolve(output, "02-saved-current-session.png") });
     expect(errors).toEqual([]);
   } finally {

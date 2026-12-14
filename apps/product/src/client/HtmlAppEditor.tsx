@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ChevronDown, ChevronUp, Code2, Download, MessageSquareText, Play, Save } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronUp, Code2, Download, Play, Save } from "lucide-react";
 import type { UiPrototype, Size } from "./model";
 import { GeneratedSourceFiles, downloadGeneratedSourceFile } from "./GeneratedSourceFiles";
 import { prototypePreviewHtml } from "./preview-html";
@@ -9,6 +9,7 @@ import { HtmlContentEditor } from "./HtmlContentEditor";
 import { htmlDesignPagePath } from "./html-design-pages";
 import { DeviceFramePicker } from "./DeviceFrame";
 import { HtmlAppEditingContext } from "./html-app-editing";
+import { CanvasFocusMark } from "./CanvasBrandIcon";
 import "./prototype-design-review.css";
 import "./html-app.css";
 
@@ -104,7 +105,12 @@ export function HtmlAppEditor({ prototype, readOnly, saveStatus, projectId, visi
   };
   const close = () => { if (dirty) setError("Save changes or reset edits before closing the editor."); else onClose(); };
   return <section ref={editor} className={`prototype-design-review html-app-editor html-app-${mode}-mode`} aria-label="App editor" data-collapsed={inline && controlsCollapsed || undefined} onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Escape") { event.preventDefault(); close(); } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && onAskCanvas !== undefined) { event.preventDefault(); onAskCanvas(); } }}>
-    <header><button type="button" className="html-app-back-action" onClick={close} aria-label="Close App editor"><ArrowLeft size={18} /><span>Back to canvas</span></button><div className="html-app-editor-title"><small>HTML App · Version {prototype.version}</small><h2>Edit {prototype.title}</h2></div>{onAskCanvas === undefined ? null : <button type="button" className="html-app-assistant-action" aria-label="Ask Canvas" onClick={onAskCanvas}><MessageSquareText size={15} /><span>Ask Canvas</span></button>}{inline ? <button type="button" className="html-app-collapse-action" aria-label={controlsCollapsed ? "Show editing controls" : "Hide editing controls"} onClick={() => setControlsCollapsed(value => !value)}>{controlsCollapsed ? <ChevronUp size={18} /> : <ChevronDown size={18} />}</button> : <button type="button" className="html-app-preview-action" aria-label="Open interactive preview" onClick={onPreview}><Play size={15} /><span>Preview</span></button>}</header>
+    <header>
+      <button type="button" className="html-app-back-action" onClick={close} aria-label="Close App editor" title="Back to canvas"><ArrowLeft size={18} /><span>Back to canvas</span></button>
+      <div className="html-app-editor-title"><small>HTML App · Version {prototype.version}</small><h2>Edit {prototype.title}</h2></div>
+      {onAskCanvas === undefined ? null : <button type="button" className="html-app-assistant-action" aria-label="Ask Canvas" title="Ask Canvas" onClick={onAskCanvas}><CanvasFocusMark size={18} /><span>Ask Canvas</span></button>}
+      {inline ? <button type="button" className="html-app-collapse-action" aria-label={controlsCollapsed ? "Show editing controls" : "Hide editing controls"} onClick={() => setControlsCollapsed(value => !value)}>{controlsCollapsed ? <ChevronUp size={18} /> : <ChevronDown size={18} />}</button> : <button type="button" className="html-app-preview-action" aria-label="Open interactive preview" title="Preview" onClick={onPreview}><Play size={15} /><span>Preview</span></button>}
+    </header>
     <div className="html-app-editor-tabs" role="group" aria-label="Editing mode"><div className="html-app-editor-tabs-track">{(["content", "source", "settings"] as const).map((value) => <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)}>{value === "content" ? "Content" : value === "source" ? "Source" : "Settings"}</button>)}</div></div>
     <div className="design-review-content">
       {inline && mode === "content" && edit?.contentOnly === false ? <p role="status">Save or reset source changes before editing content in the App.</p> : null}
