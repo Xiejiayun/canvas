@@ -84,6 +84,26 @@ interference analysis, and parameterized rooms, workstations and clearance zones
 Orthographic views are persisted in v10. Presentation lighting, physical surface
 presets and three bundled living-room palettes are included.
 
+## Viewport workflow
+
+- **绘制实体** (v3+) draws on XZ, XY, YZ or a picked mesh face. Click to place,
+  size by two points, or draw a closed polygon. Use **撤回一点** for a vertex,
+  **创建实体** for one atomic edit, and **取消绘制** to discard a preview.
+  **向工作面背侧拉伸** places the new solid behind the plane. This does not cut
+  an existing object. Use explicit Boolean operations for that in v6+.
+- Search the object tree by name, including a child's ancestors. Shift/Ctrl/Cmd
+  toggles membership in the selection. Jump to **轮廓与拉伸** in the inspector to
+  edit the selected source. The **世界 / 局部** switch changes the transform
+  widget; snapping and axis locks still use world translation.
+- **保存当前视角** updates the default camera. **另存为新视角** adds a bookmark
+  without overwriting it (up to 64 views including the default). Only v10 can
+  persist orthographic views. Grid and inspection modes are local to the editor.
+- **剖切** is an uncapped display cut, not a modeling operation. **测量** supports
+  visible surface hits and reports m/cm/mm; these points are fixed in the world
+  unlike bounds references. Neither tool changes the saved scene or exports.
+
+## Compatibility and export
+
 Loading an older document preserves its version. “启用完整建模” upgrades a copy
 to v10 as an undoable edit; saving creates a new Canvas revision and preserves
 the original in history. Newer documents require a client that declares their

@@ -6,6 +6,15 @@ import { indexChildren, ObjectTree } from '../src/object-tree.js';
 import type { SceneSession } from '../src/session.js';
 
 describe('Object tree hierarchy', () => {
+  it('keeps every ancestor of matching objects and omits unrelated siblings', () => {
+    const nodes = createDeskDocument().scene.nodes;
+    const [childId, child] = Object.entries(nodes).find(([, node]) => node.parentId)!;
+    child.name = 'Custom 椅子';
+    const filtered = indexChildren(nodes, '  CUSTOM 椅子 ');
+    expect(filtered.get(child.parentId)?.map(([id]) => id)).toEqual([childId]);
+    expect(filtered.get(null)).toHaveLength(1);
+    expect(indexChildren(nodes, 'missing-name').size).toBe(0);
+  });
   it('preserves engine sibling order and hierarchy regardless of record insertion order', () => {
     const document = createDeskDocument();
     document.scene.nodes = Object.fromEntries(Object.entries(document.scene.nodes).reverse());

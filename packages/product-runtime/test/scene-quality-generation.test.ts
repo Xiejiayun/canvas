@@ -47,6 +47,24 @@ test('identical compiled content shares one upload while preserving two independ
   assert.equal(Object.values(result.document.content.scene.nodes).filter(node => node.kind === 'asset-instance').length, 2);
 });
 
+test('profile operations enforce selection, schema, locks, alias and expanded operation budgets before uploading', async () => {
+  const source = document(true), host = uploader();
+  source.content = applyOperations(source.content, [{ type: 'createNode', id: groupId, node: { kind: 'group', name: 'Selection', parentId: null, order: 0, visible: true, locked: false, transform: identityTransform() } }]).document;
+  const scope: NativeArtifactEditScope = { scope: 'selection', pageId: '', objectIds: [groupId] };
+  const frame = { type: 'createProfileSolid', alias: 'frame', name: 'Frame', height: 0.2, profile: { type: 'frame', width: 1, depth: 0.5, wall: 0.1 } };
+  const prepare = (operations: unknown[], editScope = scope) => prepareSceneModelOperations({ document: source, scope: editScope, now, stageResource: host.stageResource, operations });
+  const child = { ...frame, parentId: groupId };
+  const result = await prepare([child]);
+  assert.equal(Object.values(result.document.content.scene.nodes).find(node => node.kind === 'extrusion')?.parentId, groupId);
+  await assert.rejects(prepare([frame]));
+  await assert.rejects(prepare([child, { ...child, alias: 'other', blob: {} }]));
+  await assert.rejects(prepare([quality('frame'), frame], whole), /aliases/);
+  await assert.rejects(prepare(Array.from({ length: 65 }, (_, index) => ({ ...frame, alias: `solid${index}` })), whole), /128/);
+  source.content.scene.nodes[groupId]!.locked = true;
+  await assert.rejects(prepare([child]));
+  assert.deepEqual(host.uploads, []); assert.deepEqual(Object.keys(source.content.scene.nodes), [groupId]);
+});
+
 test('selected-subtree quality creation keeps unrelated state and admits only compiler-generated resources', async () => {
   const source = document(); source.content = applyOperations(source.content, [{ type: 'createNode', id: groupId, node: { kind: 'group', name: 'Selection', parentId: null, order: 0, visible: true, locked: false, transform: identityTransform() } }]).document;
   const scope: NativeArtifactEditScope = { scope: 'selection', pageId: '', objectIds: [groupId] }, host = uploader();

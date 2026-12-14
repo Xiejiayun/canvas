@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createEmptySpaceDocument, identityTransform, type SceneOperation } from "@societas/scene-core";
 import { emptyNativeGenerationDocument, generateNativeArtifact, validateNativeGeneration } from "../src/native-artifact-generation.js";
-import { nativeArtifactEditPrompt, parseNativeArtifactEditResult } from "../src/native-artifact-edit-provider.js";
+import { nativeArtifactEditPrompt, parseNativeArtifactEditResult, prepareNativeArtifactEditResult } from "../src/native-artifact-edit-provider.js";
 import { requestsSceneSourceModeling } from "../src/scene-modeling.js";
 import { nativeKindForIntent } from "@societas/editable-artifact-contracts/metadata";
 
@@ -32,6 +32,24 @@ test("native intent routing recognizes engineering models without taking ordinar
   for (const intent of ["参数化支架", "机械装配", "空间建模", "Create a parametric bracket", "Create a mechanical assembly", "Create a mechanism model", "3D floor plan"]) assert.equal(nativeKindForIntent(intent), "scene");
   for (const intent of ["Draw a sketch", "画一张概念草图", "Design a parametric model dashboard", "Build a CAD website", "Explain assembly instructions"]) assert.equal(nativeKindForIntent(intent), undefined);
   assert.equal(nativeKindForIntent("Create a 3D poster"), "poster");
+});
+
+test("profile authoring produces editable sources without uploads or a format change to existing scenes", async () => {
+  const intent = "Create a hollow tube", advanced = emptyNativeGenerationDocument({ ...base, intent });
+  assert.equal(advanced.kind, "scene"); assert.equal(advanced.content.version, 10);
+  const input = { document: advanced, editScope: scope, intent, now };
+  assert.match(nativeArtifactEditPrompt(input), /createProfileSolid/);
+  const recipe = { type: "createProfileSolid", alias: "tube", name: "Tube", height: 0.6, profile: { type: "ring", radius: 0.3, boreRadius: 0.2 } };
+  const raw = { summary: "Open tube", operationsJson: JSON.stringify([recipe, { type: "setMaterial", ids: ["$tube"], patch: { baseColor: "#223344" } }]) };
+  const result = await prepareNativeArtifactEditResult(raw, input, "controlled-fixture");
+  assert.equal(result.document.kind, "scene"); assert.equal(result.document.content.version, 10);
+  const content = result.document.content, node = Object.values(content.scene.nodes)[0]!;
+  assert.equal(node.kind, "extrusion"); assert.equal(content.scene.sketches[node.sketchId]!.holes.length, 1);
+  assert.equal(content.scene.materials[node.materialId]!.baseColor, "#223344"); assert.deepEqual(result.generatedResources, []);
+  assert.deepEqual(validateNativeGeneration(result.document, base), result.document);
+  const legacy = { ...input, document: emptyNativeGenerationDocument({ ...base, intent: "A sphere" }) };
+  assert.doesNotMatch(nativeArtifactEditPrompt(legacy), /createProfileSolid/);
+  await assert.rejects(prepareNativeArtifactEditResult(raw, legacy, "controlled-fixture"));
 });
 
 test("native generation and validation accept editable parametric and component geometry", async () => {

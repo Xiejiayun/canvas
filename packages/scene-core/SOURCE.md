@@ -54,6 +54,10 @@
     passes the existing structure, manifest, hash and asset-metadata checks;
     imported assets remain pending destination-host authorization. Preserve
     Canvas's captured-document export behavior during asynchronous host reads.
+13. Canvas adds `profile-solid.ts` to compile seven bounded profile shapes into
+    existing sketch and extrusion operations. `previewSketchExtrusion` uses the
+    same sketch evaluator and triangulator. The preview does not replace normal
+    operation validation, topology checks, cumulative limits or export audits.
 
 The earlier Canvas archive and legacy tests originated at `a01b663` and remain
 adapted in place. Their resource authorization, archive integrity, canonical

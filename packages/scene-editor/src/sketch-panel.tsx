@@ -11,6 +11,7 @@ const parameterNames = (parameters: Record<string, LengthParameter>): Record<str
 const planes: Record<string, Pick<Sketch['plane'], 'xAxis' | 'yAxis'>> = {
   XY: { xAxis: [1, 0, 0], yAxis: [0, 1, 0] },
   XZ: { xAxis: [1, 0, 0], yAxis: [0, 0, 1] },
+  XZUp: { xAxis: [1, 0, 0], yAxis: [0, 0, -1] },
   YZ: { xAxis: [0, 1, 0], yAxis: [0, 0, 1] },
 };
 type PointDraft = [string, string];
@@ -33,7 +34,7 @@ function TextField({ label, value, change }: { label: string; value: string; cha
 }
 function PlaneFields({ plane, origin, change }: { plane: Sketch['plane']; origin: SketchDraft['origin']; change(plane: Sketch['plane'], origin: SketchDraft['origin']): void }) {
   const selected = Object.entries(planes).find(([, axes]) => valuesEqual(axes.xAxis, plane.xAxis) && valuesEqual(axes.yAxis, plane.yAxis))?.[0] ?? 'custom';
-  return <><label className="full-field"><span>轮廓基准平面</span><select aria-label="轮廓基准平面" value={selected} onChange={event => { const axes = planes[event.target.value]; if (axes) change({ ...plane, ...axes }, origin); }}><option value="XY">XY · 沿 +Z 拉伸</option><option value="XZ">XZ · 沿 −Y 拉伸</option><option value="YZ">YZ · 沿 +X 拉伸</option>{selected === 'custom' && <option value="custom">文档自定义正交基准</option>}</select></label><div className="sketch-origin">{(['X', 'Y', 'Z'] as const).map((axis, index) => <TextField key={axis} label={`基准原点 ${axis}（mm）`} value={origin[index]!} change={value => { const next = [...origin] as SketchDraft['origin']; next[index] = value; change(plane, next); }}/>)}</div></>;
+  return <><label className="full-field"><span>轮廓基准平面</span><select aria-label="轮廓基准平面" value={selected} onChange={event => { const axes = planes[event.target.value]; if (axes) change({ ...plane, ...axes }, origin); }}><option value="XY">XY · 沿 +Z 拉伸</option><option value="XZ">XZ · 沿 −Y 拉伸</option><option value="XZUp">XZ · 沿 +Y 拉伸</option><option value="YZ">YZ · 沿 +X 拉伸</option>{selected === 'custom' && <option value="custom">文档自定义正交基准</option>}</select></label><div className="sketch-origin">{(['X', 'Y', 'Z'] as const).map((axis, index) => <TextField key={axis} label={`基准原点 ${axis}（mm）`} value={origin[index]!} change={value => { const next = [...origin] as SketchDraft['origin']; next[index] = value; change(plane, next); }}/>)}</div></>;
 }
 
 function SketchSourceEditor({ session, document, id, sketch }: { session: SceneSession; document: SketchDocument | RevolveDocument | ConstraintDocument | BooleanDocument | ComponentDocument | AssemblyDocument | MechanismDocument | SpaceDocument; id: string; sketch: Sketch }) {

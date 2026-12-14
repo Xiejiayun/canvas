@@ -27,6 +27,14 @@ Scene version capability negotiation. Pending multi-field forms remain guarded
 across blur and object selection. Existing draft recovery, save acknowledgement,
 read-only and asynchronous import/export guards remain part of the adapter.
 
+Canvas-local direct drawing, hover guides and workplanes use the core profile
+compiler and the existing pending-form lifecycle. The inspector provides tool
+navigation and an explicit positive-Y plane option. Viewport-only inspection,
+section-aware picking and measurement share the rendered scene's object map;
+temporary material overrides are restored synchronously. Bookmark changes do
+not invalidate geometry, and repeated evaluated meshes share build-local GPU
+resources. The compiled-editor browser gate covers these Canvas adaptations.
+
 The performance update reuses compatible viewport resources and the solved assembly
 pose during gestures, applies preview operations through the validated session, and
 preserves immutable history snapshots when saving does not promote asset references.

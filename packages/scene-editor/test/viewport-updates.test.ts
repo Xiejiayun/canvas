@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { cloneDocument, createEmptyDocument, identityTransform, type SceneDocument, type Transform } from '@societas/scene-core';
+import { applyOperations, cloneDocument, compileProfileSolid, createEmptyDocument, createEmptySpaceDocument, identityTransform, type SceneDocument, type Transform } from '@societas/scene-core';
 import { SceneViewport, releaseSceneResources } from '../src/viewport.js';
 import { assemblyFixture, assemblyIds } from './assembly-fixture.js';
 
@@ -33,6 +33,28 @@ function harness() {
 }
 
 describe('conservative viewport updates', () => {
+  it('shares equal extrusions of one sketch, retains geometry across bookmarks and rebuilds for new heights', async () => {
+    const { viewport, internal } = harness();
+    const solid = compileProfileSolid({ name: 'tube', profile: { type: 'ring', radius: 0.2, boreRadius: 0.1 }, height: 0.4 }, 0);
+    const { document } = applyOperations(createEmptySpaceDocument(), solid.operations);
+    const copy = structuredClone(document.scene.nodes[solid.id]!);
+    if (copy.kind !== 'extrusion') throw new Error('expected extrusion');
+    copy.transform.position[0] = 1; copy.order = 1; document.scene.nodes[id(2)] = copy;
+    await viewport.setDocument(document);
+    const resources = internal.resources, disposed = vi.fn();
+    try {
+      expect(resources.geometries.size).toBe(1);
+      for (const geometry of resources.geometries) geometry.addEventListener('dispose', disposed);
+      const bookmarked = cloneDocument(document);
+      bookmarked.scene.views['side'] = { ...bookmarked.scene.views['default']!, name: 'Side' };
+      await viewport.setDocument(bookmarked);
+      expect(internal.resources).toBe(resources); expect(disposed).not.toHaveBeenCalled();
+      copy.height = [{ type: 'literal', value: 0.9, unit: 'm' }];
+      await viewport.setDocument(document);
+      expect(internal.resources.geometries.size).toBe(2); expect(disposed).toHaveBeenCalledTimes(1);
+    } finally { releaseSceneResources(internal.resources); }
+  });
+
   it('retains resources for legacy names, locks, visibility and ancestor TRS, while updating world bounds', async () => {
     const { viewport, internal, selection } = harness(), initial = legacy(), before = cloneDocument(initial);
     await viewport.setDocument(initial); const resources = internal.resources;

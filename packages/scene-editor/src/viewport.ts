@@ -8,6 +8,7 @@ import { GEOMETRY_SEGMENTS, evaluateSceneGeometry, resolveNodeGeometry, resolveC
 import { ownBuffer } from '@societas/scene-core';
 import { assemblyTransformError } from './assembly-transform.js';
 import { ViewportCamera, type CameraMode, type SceneCamera } from './camera.js';
+import { clearanceMeshes, SceneInspection, surfaceHit, visibleBounds, type InspectionSettings, type ViewportPick } from './inspection.js';
 import { createStudioEnvironment, DEFAULT_VIEW_LIGHTING, fitSceneShadows, type ViewLightingMode } from './presentation.js';
 import { DEFAULT_SNAP_SETTINGS, collectSnapTargets, excludedSnapNodes, gridDisplayStep, snapTargetVisible, snapTranslation, type SnapResult, type SnapSettings, type SnapTarget } from './snapping.js';
 export { framingDistance, type CameraMode } from './camera.js';
@@ -24,12 +25,13 @@ export type AnchorState = { status: 'visible'; rect: AnchorRect } | { status: 'm
 export const ANCHOR_STATE_LABELS: Record<AnchorState['status'], string> = { visible: '可见', missing: '对象已删除', hidden: '对象已隐藏', offscreen: '对象在视野外', occluded: '对象被遮挡', unavailable: '视口尚未就绪' };
 function objectVisible(object: THREE.Object3D): boolean { let current: THREE.Object3D | null = object; while (current) { if (!current.visible) return false; current = current.parent; } return true; }
 /** Resolves a screen anchor without moving the camera or changing document state. */
-export function projectObjectAnchor(object: THREE.Object3D | undefined, root: THREE.Object3D, camera: THREE.Camera, rect: AnchorRect, options?: { skipOcclusion?: boolean }): AnchorState {
+export function projectObjectAnchor(object: THREE.Object3D | undefined, root: THREE.Object3D, camera: THREE.Camera, rect: AnchorRect, options?: { skipOcclusion?: boolean; cut?: THREE.Plane | null }): AnchorState {
   if (!object) return { status: 'missing' };
   if (!objectVisible(object)) return { status: 'hidden' };
   if (rect.width <= 0 || rect.height <= 0) return { status: 'unavailable' };
   camera.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(object), center = box.isEmpty() ? object.getWorldPosition(new THREE.Vector3()) : box.getCenter(new THREE.Vector3());
+  if (options?.cut && options.cut.distanceToPoint(center) < 0) return { status: 'hidden' };
   const projected = center.clone().project(camera);
   if (![projected.x, projected.y, projected.z].every(Number.isFinite) || projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1) return { status: 'offscreen' };
   if (!options?.skipOcclusion) {
@@ -37,7 +39,7 @@ export function projectObjectAnchor(object: THREE.Object3D | undefined, root: TH
     // setFromCamera uses parallel rays in orthographic views, including off-axis anchors.
     ray.setFromCamera(new THREE.Vector2(projected.x, projected.y), camera);
     ray.far = ray.ray.origin.distanceTo(center);
-    const first = ray.intersectObject(root, true).find(hit => objectVisible(hit.object));
+    const first = ray.intersectObject(root, true).find(hit => objectVisible(hit.object) && (!options?.cut || options.cut.distanceToPoint(hit.point) >= 0));
     if (first) {
       let ancestor: THREE.Object3D | null = first.object;
       while (ancestor && ancestor !== object) ancestor = ancestor.parent;
@@ -159,7 +161,7 @@ function rebuildKey(document: SceneDocument): string {
     return [id, source];
   }));
   const sceneRest: Record<string, unknown> = { ...document.scene };
-  delete sceneRest['environment']; delete sceneRest['materials'];
+  delete sceneRest['environment']; delete sceneRest['materials']; delete sceneRest['views'];
   // CBOR cloning can reorder object keys, so insertion order is not a change.
   return JSON.stringify({ ...document, scene: { ...sceneRest, nodes, materialIds } }, (_key, value: unknown) =>
     value && typeof value === 'object' && !Array.isArray(value)
@@ -221,6 +223,8 @@ export class SceneViewport {
   readonly controls: TransformControls;
   private helpers = new THREE.Group();
   private grid = new THREE.GridHelper(20, 40, '#a6aea3', '#d3d8cf');
+  private inspection?: SceneInspection;
+  private picking: ((sample: ViewportPick) => void) | null = null;
   private ambient = new THREE.HemisphereLight('#ffffff', '#7d828d', 0.4);
   private selectionHelpers: THREE.BoxHelper[] = [];
   private resources: Resources | undefined;
@@ -248,6 +252,7 @@ export class SceneViewport {
   private snapHintText = '';
   private snapHintWidth = 0;
   private pointerDown = new THREE.Vector2();
+  private tapId: number | null = null;
   private dragging = false;
   private transformPointer = false;
   private pivot = new THREE.Group();
@@ -369,27 +374,92 @@ export class SceneViewport {
     this.cachedWidth = width; this.cachedHeight = height; this.cachedRect = null;
     this.renderer.setSize(width, height); this.cameraState.resize(width / height); this.requestRender();
   };
-  private onPointerDown = (event: PointerEvent): void => { this.pointerDown.set(event.clientX, event.clientY); this.transformPointer = this.dragging; };
+  private onPointerDown = (event: PointerEvent): void => {
+    this.tapId = event.isPrimary && event.button === 0 ? event.pointerId : null;
+    this.pointerDown.set(event.clientX, event.clientY); this.transformPointer = this.dragging;
+  };
   private onPointerMove = (event: PointerEvent): void => {
+    if (event.pointerId === this.tapId && Math.hypot(event.clientX - this.pointerDown.x, event.clientY - this.pointerDown.y) > 4) this.tapId = null;
     // OrbitControls' fixed 1 mm change threshold misses visible pans at small scales.
     // The queued draw sees the camera after the controls finish this gesture update.
     if (event.buttons || event.pointerType === 'touch') this.requestRender();
   };
   private onPointerUp = (event: PointerEvent): void => {
+    if (event.pointerId !== this.tapId) return;
+    this.tapId = null;
     if (this.transformPointer) { this.transformPointer = false; return; }
-    if (this.presentation || event.button !== 0 || this.dragging || this.controls.axis || new THREE.Vector2(event.clientX, event.clientY).distanceTo(this.pointerDown) > 4 || !this.resources) return;
-    const rect = this.cachedRect ?? this.refreshCachedRect();
-    const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1), this.camera);
-    const hit = ray.intersectObject(this.resources.root, true).find(value => this.isObjectVisible(value.object));
-    let object = hit?.object;
-    while (object && typeof object.userData['nodeId'] !== 'string') object = object.parent ?? undefined;
-    this.callbacks.select(object?.userData['nodeId'] as string | undefined ?? null, event.shiftKey || event.ctrlKey || event.metaKey);
+    const resources = this.resources;
+    if (this.presentation || this.thumbnail || this.lost || this.dragging || this.controls.object && this.controls.axis || !resources || this.renderedDocument !== this.document) return;
+    if (Math.hypot(event.clientX - this.pointerDown.x, event.clientY - this.pointerDown.y) > 4) return;
+    const raycaster = this.pointerRay(event);
+    if (!raycaster) return;
+    const pick = () => surfaceHit(raycaster, resources.root, this.camera, resources.objects, this.inspection?.cut);
+    const hit = this.inspection ? this.inspection.withMaterials(resources.root, pick) : pick();
+    if (this.picking) this.picking({ ray: raycaster.ray, hit });
+    else this.callbacks.select(hit?.nodeId ?? null, event.shiftKey || event.ctrlKey || event.metaKey);
   };
+  private pointerRay(event: PointerEvent): THREE.Raycaster | null {
+    const rect = this.refreshCachedRect();
+    if (!rect.width || !rect.height) return null;
+    this.camera.updateMatrixWorld(true);
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(new THREE.Vector2((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1), this.camera);
+    return raycaster;
+  }
+  trackDrawingRay(update: (ray: THREE.Ray | null) => void): () => void {
+    const canvas = this.renderer.domElement;
+    const move = (event: PointerEvent) => update(event.buttons || this.lost ? null : this.pointerRay(event)?.ray ?? null);
+    const clear = () => update(null);
+    canvas.addEventListener('pointermove', move); canvas.addEventListener('pointerleave', clear);
+    canvas.addEventListener('wheel', clear);
+    return () => {
+      canvas.removeEventListener('pointermove', move); canvas.removeEventListener('pointerleave', clear);
+      canvas.removeEventListener('wheel', clear);
+    };
+  }
   private isObjectVisible(object: THREE.Object3D): boolean { return objectVisible(object); }
+  pickPoints(handler: (sample: ViewportPick) => void): () => void {
+    if (this.picking) throw new Error('请先完成当前取点操作');
+    this.picking = handler; this.tapId = null;
+    this.renderer.domElement.style.cursor = 'crosshair';
+    this.setSelection(this.selected, this.editable);
+    return () => {
+      if (this.picking !== handler) return;
+      this.picking = null; this.tapId = null;
+      if (this.disposed) return;
+      this.renderer.domElement.style.cursor = '';
+      this.setSelection(this.selected, this.editable);
+    };
+  }
+  showPreview(preview: THREE.Object3D): () => void {
+    this.helpers.add(preview); this.requestRender();
+    return () => { this.helpers.remove(preview); this.requestRender(); };
+  }
+  setInspection(settings: InspectionSettings): void {
+    if (this.disposed || this.thumbnail || this.headlessGlb) return;
+    const wasSection = this.inspection?.settings.mode === 'section';
+    this.inspection ??= new SceneInspection();
+    this.inspection.update(settings, this.resources?.root);
+    this.grid.visible = settings.grid;
+    if (wasSection !== (settings.mode === 'section')) this.setSelection(this.selected, this.editable);
+    this.requestRender();
+  }
+  private refreshSection(): void {
+    if (this.inspection?.settings.mode === 'section') this.inspection.update(this.inspection.settings, this.resources?.root);
+  }
+  private renderViewport(): void {
+    const draw = () => this.renderer.render(this.scene, this.camera);
+    if (!this.inspection || this.presentation || !this.resources) return draw();
+    const clipping = this.renderer.localClippingEnabled;
+    try {
+      this.renderer.localClippingEnabled = !!this.inspection.cut;
+      this.inspection.withMaterials(this.resources.root, draw);
+    } finally { this.renderer.localClippingEnabled = clipping; }
+  }
   onDraw(listener: () => void): () => void { this.drawListeners.add(listener); return () => this.drawListeners.delete(listener); }
   requestRender = (): void => {
     if (this.headlessGlb || this.frame || this.disposed || this.lost) return;
-    this.frame = requestAnimationFrame(() => { this.frame = 0; if (this.disposed || this.lost) return; if (this.previewPending) this.previewTransform(); for (const helper of this.selectionHelpers) helper.update(); this.renderer.render(this.scene, this.camera); for (const listener of this.drawListeners) listener(); });
+    this.frame = requestAnimationFrame(() => { this.frame = 0; if (this.disposed || this.lost) return; if (this.previewPending) this.previewTransform(); for (const helper of this.selectionHelpers) helper.update(); this.renderViewport(); for (const listener of this.drawListeners) listener(); });
   };
   private syncEnvironment(document: SceneDocument): void {
     this.scene.background = this.transparent ? null : new THREE.Color(document.scene.environment.background);
@@ -440,7 +510,7 @@ export class SceneViewport {
     const generation = ++this.generation; this.document = document;
     const key = rebuildKey(document);
     if (this.resources && key === this.renderedRebuildKey && this.syncFastState(document)) {
-      this.renderedDocument = document; this.loaded = Promise.resolve();
+      this.renderedDocument = document; this.loaded = Promise.resolve(); this.refreshSection();
       this.setSelection(this.selected, this.editable); this.callbacks.ready?.();
       return;
     }
@@ -450,7 +520,7 @@ export class SceneViewport {
       // Asset loading yields to callers. An in-place edit during that await can
       // change the built geometry; never label it with the earlier source key.
       this.renderedRebuildKey = rebuildKey(document) === key ? key : undefined;
-      this.resources = next; this.renderedDocument = document; this.scene.add(next.root); this.setSelection(this.selected, this.editable);
+      this.resources = next; this.renderedDocument = document; this.scene.add(next.root); this.refreshSection(); this.setSelection(this.selected, this.editable);
       if (previous) this.retireResources(previous);
       this.syncEnvironment(document);
       if (this.initialCamera) { const view = document.scene.views['default'] ?? Object.values(document.scene.views)[0]; if (view) this.setCamera(view); this.initialCamera = false; }
@@ -468,13 +538,14 @@ export class SceneViewport {
     resources.root.name = 'Scene';
     // Every source geometry is shared by its visible source and all component parts
     // within this build. The resource Set owns each allocation exactly once.
-    const geometryBySource = new Map<string, THREE.BufferGeometry>();
+    const geometryBySource = new Map<string | GeneratedGeometry, THREE.BufferGeometry>();
     const registerBinding = (nodeId: string, binding: MaterialBinding) => {
       const list = materialBindings.get(nodeId);
       if (list) list.push(binding); else materialBindings.set(nodeId, [binding]);
     };
     const meshFor = (id: string, shape: Geometry | GeneratedGeometry, source: Material): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> => {
-      let shared = geometryBySource.get(id);
+      const key = shape.type === 'mesh' ? shape : id;
+      let shared = geometryBySource.get(key);
       if (!shared) {
         let geometry: THREE.BufferGeometry;
         switch (shape.type) {
@@ -493,7 +564,7 @@ export class SceneViewport {
           case 'cylinder': geometry = new THREE.CylinderGeometry(shape.radiusTop, shape.radiusBottom, shape.height, GEOMETRY_SEGMENTS.cylinderRadial); break;
           case 'plane': geometry = new THREE.PlaneGeometry(shape.width, shape.height); break;
         }
-        shared = geometry; geometryBySource.set(id, shared); resources.geometries.add(shared);
+        shared = geometry; geometryBySource.set(key, shared); resources.geometries.add(shared);
       }
       const material = new THREE.MeshStandardMaterial({ color: source.baseColor, roughness: source.roughness, metalness: source.metalness, side: shape.type === 'plane' ? THREE.DoubleSide : THREE.FrontSide });
       const zone = document.version === 10 && document.scene.clearanceZones.includes(id);
@@ -502,7 +573,7 @@ export class SceneViewport {
       const mesh = new THREE.Mesh(shared, material); mesh.castShadow = mesh.receiveShadow = !zone;
       // A display-only region must not intercept selection, comment or snap rays.
       // Its authored children remain pickable; select the region in the object tree.
-      if (zone) mesh.raycast = () => {};
+      if (zone) { clearanceMeshes.add(mesh); mesh.raycast = () => {}; }
       return mesh;
     };
     const assets = new Map<string, { gltf: GLTF; sourceNodes: Set<THREE.Object3D> }>();
@@ -566,6 +637,7 @@ export class SceneViewport {
     this.selected = ids.filter(id => this.document?.scene.nodes[id]); ids = this.selected; this.editable = editable; this.controls.detach();
     for (const helper of this.selectionHelpers) { this.helpers.remove(helper); helper.dispose(); }
     this.selectionHelpers = [];
+    if (this.picking || this.inspection?.settings.mode === 'section') { this.requestRender(); return; }
     for (const id of ids) {
       const object = this.resources?.objects.get(id); if (!object || !this.isObjectVisible(object)) continue;
       const box = new THREE.Box3().setFromObject(object); if (!box.isEmpty()) { const helper = new THREE.BoxHelper(object, '#24463a'); this.selectionHelpers.push(helper); this.helpers.add(helper); }
@@ -664,7 +736,7 @@ export class SceneViewport {
     this.controls.dragging = false; this.controls.axis = null; this.dragging = false; this.callbacks.gesture?.(false); this.orbit.enabled = true;
     this.requestRender(); return true;
   }
-  private onCancelTransform = (): void => { this.cancelTransform(); };
+  private onCancelTransform = (): void => { this.tapId = null; this.cancelTransform(); };
   private get snappingActive(): boolean { return this.snapping.grid || this.snapping.bounds || this.snapping.axis !== 'all'; }
   private configureTransformControls(): void {
     const translate = this.controls.mode === 'translate';
@@ -682,6 +754,7 @@ export class SceneViewport {
     const offset = Math.min(0.002, options.step / 20);
     this.grid.rotation.set(options.plane === 'xy' ? Math.PI / 2 : 0, 0, options.plane === 'yz' ? -Math.PI / 2 : 0);
     this.grid.position.set(options.plane === 'yz' ? -offset : 0, options.plane === 'xz' ? -offset : 0, options.plane === 'xy' ? -offset : 0);
+    this.grid.visible = this.inspection?.settings.grid ?? true;
     this.helpers.add(this.grid); this.requestRender();
   }
   setTool(mode: 'translate' | 'rotate' | 'scale'): void { if (mode !== this.controls.mode) this.cancelTransform(); this.controls.setMode(mode); this.configureTransformControls(); this.requestRender(); }
@@ -744,9 +817,8 @@ export class SceneViewport {
   focus(ids: string[] = this.selected): boolean {
     this.cancelTransform();
     if (!this.resources) return false;
-    const box = new THREE.Box3();
     const objects = ids.length ? ids.flatMap(id => { const value = this.resources?.objects.get(id); return value && this.isObjectVisible(value) ? [value] : []; }) : [this.resources.root];
-    for (const object of objects) box.expandByObject(object);
+    const box = visibleBounds(objects);
     if (box.isEmpty()) return false;
     this.cameraState.focus(box); this.updateOrbit(); this.requestRender(); return true;
   }
@@ -757,7 +829,7 @@ export class SceneViewport {
     const rect: AnchorRect = options?.local
       ? { left: 0, top: 0, width: this.cachedWidth, height: this.cachedHeight }
       : (this.cachedRect ?? this.refreshCachedRect());
-    return projectObjectAnchor(object, this.resources.root, this.camera, rect, options?.skipOcclusion ? { skipOcclusion: true } : undefined);
+    return projectObjectAnchor(object, this.resources.root, this.camera, rect, { skipOcclusion: !!options?.skipOcclusion, cut: this.presentation ? null : this.inspection?.cut ?? null });
   }
   anchor(id: string): AnchorRect | null { const result = this.anchorState(id); return result.status === 'visible' ? result.rect : null; }
   async png(): Promise<Uint8Array> {
@@ -805,7 +877,7 @@ export class SceneViewport {
     await this.loadedCurrent();
     if (this.headlessGlb) { this.assertAvailable(); return; }
     await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-    this.assertAvailable(); await this.loadedCurrent(); this.renderer.render(this.scene, this.camera);
+    this.assertAvailable(); await this.loadedCurrent(); this.renderViewport();
   }
   /** Capture before disposal; no GL queries or context restoration are performed. */
   exportState(): { disposed: boolean; contextLost: boolean; canvasConnected: boolean } {
@@ -818,6 +890,7 @@ export class SceneViewport {
     this.disposed = true; this.generation++; if (this.frame) cancelAnimationFrame(this.frame); this.resizeObserver.disconnect(); this.orbit.dispose(); this.controls.dispose();
     for (const helper of this.selectionHelpers) helper.dispose(); this.grid.dispose(); if (this.resources) {this.retireResources(this.resources); this.resources = undefined;}
     this.scene.environment = null; this.studioEnvironment?.dispose(); this.studioEnvironment = undefined;
+    this.inspection?.dispose(); this.picking = null;
     if (!this.headlessGlb) {
       this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown); this.renderer.domElement.removeEventListener('pointermove', this.onPointerMove); this.renderer.domElement.removeEventListener('pointerup', this.onPointerUp); this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost); this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
       this.renderer.domElement.removeEventListener('pointercancel', this.onCancelTransform); window.removeEventListener('blur', this.onCancelTransform);
