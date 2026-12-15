@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
 
 export type PendingGenerationInteraction = { interaction: GenerationInteraction } & (
@@ -10,6 +10,8 @@ export function GenerationInteractionCard({ interaction, onRespond }: {
   interaction: GenerationInteraction;
   onRespond(response: GenerationInteractionResponse): Promise<void>;
 }) {
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => { card.current?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [interaction.id]);
   const [choice, setChoice] = useState("");
   const [answer, setAnswer] = useState("");
   const [sending, setSending] = useState(false);
@@ -32,7 +34,7 @@ export function GenerationInteractionCard({ interaction, onRespond }: {
     const freeform = answer.trim();
     if (freeform || choice) void send({ kind: "answer", answer: freeform || choice, wasFreeform: Boolean(freeform) });
   };
-  return <section className="generation-interaction" aria-label={interaction.kind === "question" ? "Question from Canvas" : "Tool permission request"}>
+  return <section ref={card} className="generation-interaction" aria-label={interaction.kind === "question" ? "Question from Canvas" : "Tool permission request"}>
     <strong>{interaction.kind === "question" ? "Your input is needed" : "Permission requested"}</strong>
     {interaction.kind === "question" ? <form onSubmit={submit}>
       <p id={`question-${interaction.id}`}>{interaction.question}</p>

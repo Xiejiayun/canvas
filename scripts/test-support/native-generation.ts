@@ -1,5 +1,17 @@
 import { applyNativeArtifactEditOperations } from "../../packages/editable-artifact-contracts/src/index.js";
 import type { NativeArtifactEditInput, NativeArtifactEditResult } from "../../packages/product-runtime/src/native-artifact-edit-provider.js";
+import type { SceneModelingPlan } from "../../packages/product-runtime/src/scene-modeling-plan.js";
+
+export const floorPlanFixture: SceneModelingPlan = {
+  purpose: "concept", appearance: "Controlled open floor plan with oak floor and plaster wall",
+  parts: [
+    { name: "200m² floor", count: 1, phase: "structure", method: "primitive", placement: "20 × 0.2 × 10 m, top at Y=0", material: "Oak", basis: "assumption", support: "Rectangular plan" },
+    { name: "Wall", count: 1, phase: "structure", method: "primitive", placement: "20 × 2.8 × 0.2 m centered on the rear edge", material: "Plaster", basis: "assumption", support: "Cutaway wall" },
+  ],
+  dimensions: (["x", "y", "z"] as const).map((axis, index) => ({ part: "", frame: "", axis, value: [20, 3, 10.1][index]!, unit: "m", basis: "assumption", support: "Includes the slab and rear overhang" })),
+  relations: [{ from: "Wall", to: "200m² floor", kind: "touch", gapMm: 0, basis: "assumption", support: "Wall stands on slab" }],
+  assumptions: ["示意户型：20 × 10 m 楼板，板厚 0.2 m，后墙高 2.8 m，向外伸出 0.1 m"],
+};
 
 /** Controlled model fixture; exercises the real native operation validators. */
 export function nativeGenerationFixture(input: NativeArtifactEditInput): NativeArtifactEditResult {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nativeExportHash } from "@societas/persistence-postgres";
-import { box, fixtureResponse, reference, subject, tableBoxes, tableInput, tableOperations, tablePlan, tableProvider } from "../../../scripts/test-support/scene-modeling.js";
+import { box, fixtureResponse, reference, subject, tableBoxes, tableInput, tableOperations, tablePlan, tableProvider, tableSearchReceipt } from "../../../scripts/test-support/scene-modeling.js";
 import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationCheckpoint } from "../src/prototype-generation-provider.js";
 import { emptyNativeGenerationDocument, generateNativeArtifact, generateRequestedArtifact } from "../src/native-artifact-generation.js";
 import { prepareNativeArtifactEditResult } from "../src/native-artifact-edit-provider.js";
@@ -17,10 +17,7 @@ const project = (revision = "r1") => {
   return { contextRevisionId: revision, text, ...counts, artifactReferences: [], projectMemory: { ...counts, revisionId: revision, revisionNumber: 1, sourceCharacterCount: text.length, excerpt: text } };
 };
 const structured = (payload: unknown) => Response.json({ status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: JSON.stringify(payload) }] }] });
-const searchReceipt = (status = "completed", url = reference.url, withCall = true) => Response.json({ status: "completed", output: [
-  ...(withCall ? [{ type: "web_search_call", status, action: { sources: [{ type: "url", url: reference.url }] } }] : []),
-  { type: "message", role: "assistant", content: [{ type: "output_text", text: `${reference.excerpt} [1]`, annotations: [{ type: "url_citation", start_index: reference.excerpt.length + 1, end_index: reference.excerpt.length + 4, url, title: reference.title }] }] },
-] });
+const searchReceipt = (...args: Parameters<typeof tableSearchReceipt>) => Response.json(tableSearchReceipt(...args));
 const connection = { protocol: "openai-responses" as const, baseUrl: "https://model.example.com/v1", timeoutMs: 10_000, model: "controlled-model" };
 
 test("real Responses request boundary isolates the search, checkpoints observed sources, and repairs double scale before either view", async () => {

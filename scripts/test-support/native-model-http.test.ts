@@ -3,7 +3,20 @@ import test from "node:test";
 import { createDeskDocument } from "../../packages/scene-core/src/index.js";
 import { initialPosterScene } from "../../packages/poster-core/src/index.js";
 import { sceneAppearanceFixture } from "../../packages/product-runtime/test/fixtures/native-scene-appearance.js";
+import { generateNativeArtifact } from "../../packages/product-runtime/src/native-artifact-generation.js";
 import { startNativeModelHttpFixture } from "./native-model-http.js";
+
+test("the controlled floor plan uses the HTTP planning contract and measures the wall overhang", async () => {
+  const fixture = await startNativeModelHttpFixture();
+  try {
+    const result = await generateNativeArtifact(fixture.accountModels("owner").providerFor("owner"), {
+      kind: "scene", prototypeId: "floor-plan", now: new Date().toISOString(), intent: "创建一张3D的户型图，200平",
+    });
+    assert.equal(fixture.calls.length, 1); assert.deepEqual(result.progress.sources, []);
+    assert.match(result.progress.steps.find(step => step.id === "scene-plan")!.label, /假设（未核实）：示意户型/);
+    assert.match(result.progress.steps.find(step => step.id === "scene-geometry")!.label, /X 20000 mm，Y 3000 mm，Z 10100 mm；2 个部件，1 项关系符合计划/);
+  } finally { await fixture.close(); }
+});
 
 test("native browser model fixture exercises production provider HTTP and domain operations", async () => {
   const fixture = await startNativeModelHttpFixture();

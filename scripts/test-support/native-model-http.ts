@@ -5,7 +5,8 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { parseNativeArtifactEditScope, validateEditableArtifactDocument, type NativeArtifactDocument, type NativeArtifactEditScope } from "../../packages/editable-artifact-contracts/src/index.js";
 import { OpenAiPrototypeGenerationProvider } from "../../packages/product-runtime/src/prototype-generation-provider.js";
-import { nativeGenerationOperations } from "./native-generation.js";
+import { floorPlanFixture, nativeGenerationOperations } from "./native-generation.js";
+import { reference, subject, tableInput, tableOperations, tablePlan, tableSearchReceipt } from "./scene-modeling.js";
 import { nativeArtifactReviewPrompt, parseNativeArtifactReviewResult, type NativeArtifactReviewInput, type NativeArtifactReviewResult } from "../../packages/product-runtime/src/native-artifact-review-provider.js";
 
 export interface NativeModelHttpCall { document: NativeArtifactDocument; originalDocument?: NativeArtifactDocument | null; scope: NativeArtifactEditScope; intent: string; sequence: number; modelId: string }
@@ -17,6 +18,7 @@ function originalDocument(text: string): NativeArtifactDocument | undefined {
 }
 export async function startNativeModelHttpFixture(respond?: (call: NativeModelHttpCall) => { summary: string; operations: unknown[] }, review?: (input: NativeArtifactReviewInput) => NativeArtifactReviewResult, modelIds: readonly string[] = ["native-browser-model"]) {
   const calls: NativeModelHttpCall[] = [];
+  const searches: string[] = [];
   const reviewCalls: NativeArtifactReviewInput[] = [];
   const server = createServer(async (request, response) => {
     try {
@@ -26,6 +28,26 @@ export async function startNativeModelHttpFixture(respond?: (call: NativeModelHt
       for await (const chunk of request) { const bytes = Buffer.from(chunk); size += bytes.length; assert.ok(size <= 16 * 1024 * 1024); chunks.push(bytes); }
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       assert.ok(modelIds.includes(body.model), "The HTTP request must use an enabled controlled model");
+      if (body.tools?.[0]?.type === "web_search") {
+        assert.equal(body.tools.length, 1); assert.equal(body.input, subject); assert.equal(body.store, false);
+        searches.push(body.input);
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify(tableSearchReceipt()));
+        return;
+      }
+      if (body.text?.format?.name === "canvas_scene_plan") {
+        assert.equal(body.tools, undefined);
+        const brief = JSON.parse(body.input);
+        const product = brief.intent === tableInput.intent;
+        if (!product) assert.match(brief.intent, /户型|floor plan/iu);
+        const found = product && brief.search === "complete";
+        if (!found) assert.equal(brief.search, product ? "required" : "optional");
+        assert.deepEqual(brief.references, found ? [{ id: "S1", ...reference }] : []);
+        const text = JSON.stringify({ decision: product && !found ? { action: "search", subject } : { action: "build", plan: product ? tablePlan : floorPlanFixture } });
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }] }));
+        return;
+      }
       if (body.text?.format?.name === "canvas_native_review") {
         assert.equal(body.input.length, 1);
         const content = body.input[0].content; assert.equal(content.length, 2);
@@ -66,7 +88,7 @@ export async function startNativeModelHttpFixture(respond?: (call: NativeModelHt
       let output: { summary: string; operations: unknown[] };
       if (respond !== undefined) output = respond(call);
       else if (scope.scope === "document" && (document.kind === "scene" ? Object.keys(document.content.scene.nodes).length === 0 : Object.keys(document.content.scene.elements).length === 0 && Object.hasOwn(document.content.scene.fonts, "noto-bold"))) {
-        output = { summary: "Created a native artifact from the controlled generation fixture", operations: nativeGenerationOperations(document.kind) };
+        output = { summary: "Created a native artifact from the controlled generation fixture", operations: document.kind === "scene" && call.intent.startsWith(tableInput.intent) ? tableOperations() : nativeGenerationOperations(document.kind) };
       }
       else if (document.kind === "scene") {
         const id = scope.objectIds[0] ?? Object.keys(document.content.scene.nodes)[0]; assert.ok(id);
@@ -83,7 +105,7 @@ export async function startNativeModelHttpFixture(respond?: (call: NativeModelHt
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); }); });
   const provider = new OpenAiPrototypeGenerationProvider({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, protocol: "openai-responses", model: "native-browser-model", apiKey: "native-browser-fixture", timeoutMs: 10_000, providerId: "native-browser-provider" });
   return {
-    calls, reviewCalls,
+    calls, reviewCalls, searches,
     accountModels(actorId: string) { return {
       async resolveRoute(requesterId: string) { return requesterId === actorId ? { providerId: provider.id, modelOrAgentId: "native-browser-model" } : undefined; },
       providerFor(requesterId: string) { assert.equal(requesterId, actorId); return provider; },

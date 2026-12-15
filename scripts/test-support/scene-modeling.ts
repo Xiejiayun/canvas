@@ -5,6 +5,10 @@ import type { SceneModelingPlan } from "../../packages/product-runtime/src/scene
 
 export const subject = "LACK 304.499.08";
 export const reference = { title: "Controlled table specification", url: "https://catalog.example.com/table", excerpt: "One top and four legs. Assembled width 550 mm, height 450 mm, depth 550 mm." };
+export const tableSearchReceipt = (status = "completed", url = reference.url, withCall = true) => ({ status: "completed", output: [
+  ...(withCall ? [{ type: "web_search_call", status, action: { sources: [{ type: "url", url: reference.url }] } }] : []),
+  { type: "message", role: "assistant", content: [{ type: "output_text", text: `${reference.excerpt} [1]`, annotations: [{ type: "url_citation", start_index: reference.excerpt.length + 1, end_index: reference.excerpt.length + 4, url, title: reference.title }] }] },
+] });
 export const tableInput: NativeGenerationInput = {
   kind: "scene", prototypeId: "research-table", now: "2026-12-15T01:00:00.000Z", intent: `先查官网，按实际尺寸制作“${subject}”白色边桌。`,
   stageResource: async () => { throw new Error("No uploads expected for boxes"); },

@@ -19,6 +19,7 @@ import { triangleFixture } from "../packages/scene-core/test/glb-fixtures.js";
 import { initialPosterScene } from "../packages/poster-core/src/index.js";
 import { startTestPostgres } from "./test-support/postgres.js";
 import { startNativeModelHttpFixture } from "./test-support/native-model-http.js";
+import { reference, subject, tableInput } from "./test-support/scene-modeling.js";
 import { startNativeRunnerHttp } from "./test-support/native-runner-http.js";
 import { nativeVariantSource } from "./test-support/native-variant-source.js";
 import { CanvasClient, type CanvasNativeExportRequest } from "../packages/canvas-sdk/src/index.js";
@@ -528,11 +529,20 @@ async function main() {
     assert.equal(await page.locator(".native-artifact-card canvas").count(), 0, "Inactive cards must show saved bitmaps rather than retain live canvases");
     await checkpoint("real-fixed-revision-card-previews-loaded");
     await page.screenshot({ path: resolve(output, "05-ai-and-versioned-resources.png") });
-    const assertNativeReviewPresentation = async () => {
+    const assertNativeReviewPresentation = async (kind: "scene" | "poster", researched: boolean) => {
       const completed = page.locator(".canvas-assistant .assistant-review").last();
       await completed.locator("summary").getByText("Ready for your review", { exact: true }).waitFor({ timeout: 60_000 });
       assert.equal(await completed.getByRole("status", { name: "Generation warnings", exact: true }).count(), 0);
-      assert.equal(await completed.locator(".codex-progress > ol > li.complete").count(), 4);
+      const steps = completed.locator(".codex-progress > ol > li.complete");
+      assert.equal(await steps.count(), researched ? 7 : kind === "scene" ? 6 : 4);
+      if (researched) {
+        assert.deepEqual(modelHttp.searches, [subject]);
+        assert.equal(await completed.getByRole("link", { name: reference.title }).getAttribute("href"), reference.url);
+        assert.equal(await steps.filter({ hasText: "X 550 mm，Y 450 mm，Z 550 mm" }).count(), 1);
+      } else if (kind === "scene") {
+        assert.equal(await steps.filter({ hasText: "假设（未核实）：示意户型" }).count(), 1);
+        assert.equal(await steps.filter({ hasText: "X 20000 mm，Y 3000 mm，Z 10100 mm" }).count(), 1);
+      }
       assert.match(await completed.getByRole("status", { name: "Review before use", exact: true }).innerText(), /Your final acceptance is still needed/);
     };
     for (const { kind, choice, prompt } of [
@@ -540,7 +550,10 @@ async function main() {
       { kind: "poster", choice: "auto", prompt: "创建一张秋日艺术展海报" },
       { kind: "scene", choice: "scene", prompt: "为房产网站制作一个户型展示，原木风" },
       { kind: "poster", choice: "poster", prompt: "用于活动网站，秋日艺术展主视觉" },
+      { kind: "scene", choice: "scene", prompt: tableInput.intent },
     ] as const) {
+      const researched = prompt === tableInput.intent;
+      const scenario = researched ? "scene-researched" : `${kind}-${choice}`;
       const before = new Set((await read()).prototypes.map(item => item.elementId));
       await page.getByLabel("Generation options", { exact: true }).click();
       await page.getByLabel("Prompt scope", { exact: true }).selectOption("canvas");
@@ -550,28 +563,48 @@ async function main() {
         await page.screenshot({ path: resolve(output, "chat-generation-before-submit.png") });
         await writeFile(resolve(output, "chat-generation-before-submit.txt"), await page.locator("body").innerText());
       }
+      if (researched) await page.locator(".canvas-assistant .assistant-thread").evaluate(thread => { thread.scrollTop = thread.scrollHeight; });
       await page.getByRole("button", { name: "Send prompt", exact: true }).click();
+      if (researched) {
+        const permission = page.getByRole("region", { name: "Tool permission request" });
+        await permission.getByText("web_search", { exact: true }).waitFor();
+        await page.waitForFunction(() => {
+          const thread = document.querySelector(".canvas-assistant .assistant-thread")?.getBoundingClientRect();
+          const card = document.querySelector(".canvas-assistant .generation-interaction")?.getBoundingClientRect();
+          return thread && card && card.top >= thread.top && card.bottom <= thread.bottom;
+        });
+        assert.ok((await permission.innerText()).includes(subject));
+        assert.deepEqual(modelHttp.searches, []);
+        await page.screenshot({ path: resolve(output, "06-research-permission.png") });
+        await permission.getByRole("button", { name: "Approve once" }).click();
+      }
       const generated = await until(read, value => value.prototypes.some(item => !before.has(item.elementId)), `chat generates ${kind}`);
       const added = generated.prototypes.find(item => !before.has(item.elementId))!;
       assert.equal(added.revision.document.kind, kind, "Chat must preserve the requested native artifact type");
-      await assertNativeReviewPresentation();
+      const reviews = modelHttp.reviewCalls.filter(call => call.document.prototypeId === added.revision.artifactId);
+      assert.equal(reviews.length, kind === "scene" ? 2 : 1);
+      if (kind === "scene") {
+        assert.match(reviews[1]!.context!, /temporary side camera/);
+        assert.notEqual(reviews[0]!.image.base64, reviews[1]!.image.base64);
+      }
+      await assertNativeReviewPresentation(kind, researched);
       await page.reload({ waitUntil: "domcontentloaded" });
-      await assertNativeReviewPresentation();
+      await assertNativeReviewPresentation(kind, researched);
       await page.locator(".canvas-assistant .assistant-review").last().scrollIntoViewIfNeeded();
-      await page.screenshot({ path: resolve(output, `06-chat-reviewed-${kind}-${choice}.png`) });
+      await page.screenshot({ path: resolve(output, `06-chat-reviewed-${scenario}.png`) });
       if (kind === "scene") {
         await openScene(added.elementId);
-        await page.getByRole("button", { name: "选择 200m² floor", exact: true }).waitFor();
+        await page.getByRole("button", { name: researched ? "选择 Top" : "选择 200m² floor", exact: true }).waitFor();
       } else {
         await openPoster(added.elementId);
         await page.getByTestId("poster-editor").getByRole("button", { name: "图层", exact: true }).click();
         await page.getByTestId("poster-editor").getByText("Headline", { exact: true }).first().waitFor();
       }
-      await page.screenshot({ path: resolve(output, `06-chat-generated-${kind}-${choice}.png`) });
+      await page.screenshot({ path: resolve(output, `06-chat-generated-${scenario}.png`) });
       await closeEditor();
-      await checkpoint(`chat-generated-${kind}-${choice}-persisted-and-reopened`);
+      await checkpoint(`chat-generated-${scenario}-persisted-and-reopened`);
     }
-    report.nativeReviewPresentation = "Four native chat generations show ready-for-review with a separate human acceptance notice before and after HTTP reload; no model quality or user acceptance claim";
+    report.nativeReviewPresentation = "Five native chat generations preserve review notices across reload, including a controlled search approved once, measured dimensions and two distinct rendered views; no live model or user acceptance claim";
     await checkpoint("chat-generates-native-scene-and-poster-through-real-http-and-reload");
     for (const kind of ["scene", "poster"] as const) {
       await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
