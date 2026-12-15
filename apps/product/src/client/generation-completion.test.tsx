@@ -22,6 +22,21 @@ function render(state: WorkspaceState) {
 }
 
 describe("native generation review presentation", () => {
+  it("preserves Scene evidence, assumptions and failed measurements without implying approval", () => {
+    const progress = parseGenerationProgress({ ...reviewed(), steps: [
+      { id: "scene-research", label: "已取得 1 条公开参考来源", status: "complete" },
+      { id: "scene-plan", label: "建模计划：桌腿 × 4。假设（未核实）：腿宽 50 mm", status: "complete" },
+      ...reviewed().steps,
+      { id: "scene-geometry", label: "几何不符：整体 X 应为 550 mm，实测 1100 mm", status: "failed" },
+    ], sources: [{ title: "Controlled specification", url: "https://catalog.example.com/table" }] });
+    const markup = render(history(progress));
+    expect(generationCompletion(progress)).toMatchObject({ kind: "stopped", reviewRequired: false });
+    expect(markup).toContain("假设（未核实）：腿宽 50 mm");
+    expect(markup).toContain("实测 1100 mm");
+    expect(markup).toContain("https://catalog.example.com/table");
+    expect(markup).not.toContain("AI image review passed.");
+  });
+
   it("presents a recorded review as ready for human review, with the reminder outside warnings", () => {
     const progress = reviewed(), before = structuredClone(progress);
     expect(generationCompletion(progress)).toMatchObject({ kind: "review", warnings: [], reviewRequired: true });

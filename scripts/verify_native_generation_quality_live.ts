@@ -85,6 +85,7 @@ async function main() {
           } })
         : new OpenAiPrototypeGenerationProvider({ baseUrl: process.env.CANVAS_NATIVE_MODEL_URL ?? "http://127.0.0.1:18181/v1", apiKeyFile: keyFile!, model, protocol: "openai-responses", timeoutMs: 600_000 });
       const provider: PrototypeGenerationProvider = { id: upstream.id, generate: upstream.generate.bind(upstream),
+        sceneRouteKey: upstream.sceneRouteKey.bind(upstream), planScene: upstream.planScene.bind(upstream), researchScene: upstream.researchScene.bind(upstream),
         async editNative(input) {
           const index = Number(report.edits) + 1; report.edits = index; await save();
           try { return await upstream.editNative(input); }

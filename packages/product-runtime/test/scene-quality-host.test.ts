@@ -7,6 +7,7 @@ import { inspectGlb } from "@societas/scene-core";
 import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationCheckpoint } from "../src/prototype-generation-provider.js";
 import { emptyNativeGenerationDocument, generateNativeArtifact, nativeGenerationResources } from "../src/native-artifact-generation.js";
 import { prepareNativeArtifactEditResult } from "../src/native-artifact-edit-provider.js";
+import { tableProvider } from "../../../scripts/test-support/scene-modeling.js";
 
 const now = "2026-11-04T08:00:00.000Z";
 const input = { kind: "scene" as const, prototypeId: "quality-product", intent: "Create a walnut speaker", now };
@@ -24,6 +25,18 @@ function host() {
     assert.equal(binding.source.kind, "upload"); const item = uploaded.get(binding.hash); assert.ok(item); return item;
   } };
 }
+
+test("planned static quality objects measure actual verified GLB vertices and exclude the presentation stage", async () => {
+  const resources = host(), support = "120 × 200 × 80 mm";
+  const provider = tableProvider({ async planScene() { return { action: "build", plan: {
+    purpose: "concept", appearance: "walnut", assumptions: [], relations: [],
+    parts: [{ name: "Speaker", count: 1, method: "quality-object", phase: "structure", placement: "centre", material: "walnut", basis: "user", support: "speaker" }],
+    dimensions: (["x", "y", "z"] as const).map((axis, index) => ({ axis, value: [120, 200, 80][index]!, unit: "mm", frame: "local", part: "Speaker", basis: "user", support })),
+  } }; }, async editNative(request) { return prepareNativeArtifactEditResult(response, request, "controlled-speaker"); } });
+  const result = await generateNativeArtifact(provider, { ...input, ...resources, intent: `Original design: precision speaker, exact dimensions ${support}` });
+  assert.equal(resources.uploaded.size, 1);
+  assert.match(result.progress.steps.find(step => step.id === "scene-geometry")!.label, /X 120 mm，Y 200 mm，Z 80 mm/);
+});
 
 for (const protocol of ["openai-responses", "openai-chat-completions"] as const) test(`${protocol} compiles quality operations and resumes from real resource receipts`, async () => {
   let calls = 0, checkpoint: PrototypeGenerationCheckpoint | undefined;

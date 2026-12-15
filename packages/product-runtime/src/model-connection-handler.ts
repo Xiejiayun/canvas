@@ -234,7 +234,7 @@ export class UserModelConnectionService {
       const apiKey = this.#decrypt(actorId, connection);
       return new OpenAiPrototypeGenerationProvider({
         ...(this.#htmlAppInspector === undefined ? {} : { htmlAppInspector: this.#htmlAppInspector }),
-        baseUrl: connection.baseUrl, model: connection.model, timeoutMs: connection.timeoutMs, protocol: connection.protocol,
+        baseUrl: connection.baseUrl, model: connection.model, timeoutMs: connection.timeoutMs, protocol: connection.protocol, accountRevision: connection.version,
         ...(apiKey === undefined ? {} : { apiKey }), providerId: "account-model-connection", fetchImpl: this.#fetch,
         requirePublicAddress: !this.#allowLoopbackHttp,
       });
@@ -242,6 +242,20 @@ export class UserModelConnectionService {
     return inspectedHtmlGenerationProvider({
       id: "account-model-connection",
       generate: async input => (await resolve()).generate(input),
+      sceneRouteKey: async () => {
+        const provider = await resolve();
+        return provider.sceneRouteKey?.() ?? provider.id;
+      },
+      planScene: async (input, onInteraction) => {
+        const provider = await resolve();
+        if (!provider.planScene) throw new Error("The selected account model does not support 3D planning.");
+        return provider.planScene(input, onInteraction);
+      },
+      researchScene: async input => {
+        const provider = await resolve();
+        if (!provider.researchScene) throw new Error("The selected account model does not support reference search.");
+        return provider.researchScene(input);
+      },
       editNative: async input => {
         const provider = await resolve();
         if (provider.editNative === undefined) throw new Error("The selected account model does not support native editing.");

@@ -16,6 +16,8 @@ import { HtmlAppQualityReview, HtmlAppReviewUnavailableError, HTML_VISUAL_REVIEW
 import type { HtmlAppInspector } from "./html-app-inspector.js";
 import { parsePrototypeGenerationImages } from "./generation-images.js";
 import type { StructuredWorkflowModel, StructuredWorkflowRequest } from "./workflow-structured-provider.js";
+import { publicSceneSubject, scenePlanRequest, type SceneDecision, type ScenePlanningInput, type SceneReference, type SceneSearchInput } from "./scene-modeling-plan.js";
+import { copilotSceneReferences, SCENE_SEARCH_INSTRUCTIONS, verifiedSceneReferences } from "./scene-research.js";
 import { formatUiUxProMaxContext } from "./ui-ux-pro-max.js";
 import { HTML_APP_DESIGN_SCHEMA, HTML_APP_DESIGN_PLANNING_PROMPT, HTML_APP_REVIEW_GUIDANCE, HTML_APP_PAGE_PLAN_SCHEMA, parseHtmlAppDesignBrief, formatHtmlAppDesignBrief, parseHtmlAppPagePlan, formatHtmlAppPagePlan, assertHtmlAppPagePlan, type HtmlAppDesignBrief, type HtmlAppPlannedPage } from "./html-app-design.js";
 
@@ -305,7 +307,9 @@ function nativeSubmissionPermission(toolName: string, signal: AbortSignal, onInt
     if (!request.managedApprovalRequired) return { kind: "approve-once" };
     if (onInteraction === undefined) return reject();
     try {
-      const decision = await onInteraction({ kind: "permission", toolName, description: "Submit the requested native Canvas operation batch for document and scope validation." });
+      const decision = await onInteraction({ kind: "permission", toolName, description: toolName === "submit_canvas_workflow_result"
+        ? "Submit the structured modeling plan for validation. This does not authorize search or editing."
+        : "Submit the requested native Canvas operation batch for document and scope validation." });
       if (signal.aborted || decision.kind !== "permission" || !decision.approved) { declined = true; return reject(); }
       return { kind: "approve-once", approvedInteractively: true };
     } catch { declined = true; return reject(); }
@@ -403,7 +407,7 @@ function completedShellResult(value: unknown, depth = 0): boolean {
 }
 
 /** Structured workflow tasks use one submission tool and cannot access the host or network. */
-export function createCopilotWorkflowModel(options: CopilotPrototypeGenerationProviderOptions): StructuredWorkflowModel {
+export function createCopilotWorkflowModel(options: CopilotPrototypeGenerationProviderOptions, onInteraction?: NativeArtifactEditInput["onInteraction"]): StructuredWorkflowModel {
   return {
     id: "github-copilot",
     async generate<T>(request: StructuredWorkflowRequest<T>): Promise<T> {
@@ -421,7 +425,7 @@ export function createCopilotWorkflowModel(options: CopilotPrototypeGenerationPr
             return { textResultForLlm: "The structured workflow result was accepted.", resultType: "success" };
           } };
         const session = await context.createSession({ model: options.model, tools: [submit], availableTools: [submit.name],
-          onPermissionRequest: nativeSubmissionPermission(submit.name, context.signal),
+          onPermissionRequest: nativeSubmissionPermission(submit.name, context.signal, onInteraction),
           enableSkills: false, enableHostGitOperations: false, enableFileHooks: false, streaming: false,
           systemMessage: { mode: "replace", content: `${request.instructions}\nUse only supplied context. Submit exactly one result with ${submit.name}; a text response is not a submitted result. Correct rejected arguments without inventing evidence.` } });
         await sendCopilotTurn(session, request.input, context.signal, diagnostics);
@@ -435,10 +439,57 @@ export function createCopilotWorkflowModel(options: CopilotPrototypeGenerationPr
 
 export class CopilotPrototypeGenerationProvider implements PrototypeGenerationProvider {
   readonly id = "github-copilot";
+  sceneRouteKey() { return JSON.stringify([this.id, this.#options.model]); }
   readonly #options: CopilotPrototypeGenerationProviderOptions;
 
   constructor(options: CopilotPrototypeGenerationProviderOptions) {
     this.#options = options;
+  }
+
+  async planScene(input: ScenePlanningInput, onInteraction?: NativeArtifactEditInput["onInteraction"]): Promise<SceneDecision> {
+    return createCopilotWorkflowModel(this.#options, onInteraction).generate(scenePlanRequest(input));
+  }
+
+  async researchScene(input: SceneSearchInput): Promise<SceneReference[]> {
+    const options = this.#options;
+    const diagnostics = copilotDiagnostics(options.timeoutMs, options.model);
+    if (input.modelId !== undefined && input.modelId !== options.model) throw diagnostics.failure("generation_model_mismatch");
+    if (!publicSceneSubject(input.subject, input.subject)) throw diagnostics.failure("generation_web_search_incomplete");
+    input.signal.throwIfAborted();
+    return withCopilot({ ...options, signal: input.signal }, async context => {
+      const sources: SceneReference[] = [];
+      const query = `${input.subject} official specifications assembled dimensions assembly drawing`;
+      let searchId: string | undefined, requested = false, finished = false;
+      const session = await context.createSession({ model: options.model, tools: [], availableTools: [SEARCH_TOOL],
+        githubMcpToolConfig: { additionalTools: ["web_search"] }, enableSkills: false, enableHostGitOperations: false, enableFileHooks: false, streaming: false,
+        systemMessage: { mode: "replace", content: `${SCENE_SEARCH_INSTRUCTIONS} Call web_search once using the supplied query. Do not call any other tools.` },
+        hooks: { onPreToolUse: async event => {
+          if (context.signal.aborted || requested || nativeToolName(event.toolName) !== "web_search") return { permissionDecision: "deny", permissionDecisionReason: "Only one approved reference search is available." };
+          requested = true;
+          return { modifiedArgs: { query } };
+        } },
+        onPermissionRequest: async request => {
+          if (context.signal.aborted || request.kind !== "mcp" || request.serverName !== "github-mcp-server" || request.toolName !== "web_search"
+            || !request.readOnly || ("requestSandboxBypass" in request && request.requestSandboxBypass) || (request.managedApprovalRequired && !input.interactiveApproval)) {
+            return { kind: "reject", feedback: "Only the approved read-only web search is available." };
+          }
+          return request.managedApprovalRequired ? { kind: "approve-once", approvedInteractively: true } : { kind: "approve-once" };
+        },
+        onEvent: event => {
+          if (event.type === "tool.execution_start" && event.data.mcpServerName === "github-mcp-server" && event.data.mcpToolName === "web_search" && searchId === undefined) {
+            const args: unknown = event.data.arguments;
+            if (args && typeof args === "object" && "query" in args && args.query === query) searchId = event.data.toolCallId;
+          }
+          if (event.type === "tool.execution_complete" && searchId !== undefined && event.data.toolCallId === searchId && !finished) {
+            finished = true;
+            if (event.data.success) sources.push(...copilotSceneReferences(event.data.result));
+          }
+        },
+      });
+      await sendCopilotTurn(session, query, context.signal, diagnostics);
+      context.signal.throwIfAborted();
+      return verifiedSceneReferences(sources);
+    }, diagnostics);
   }
 
   async editNative(input: NativeArtifactEditInput): Promise<NativeArtifactEditResult> {

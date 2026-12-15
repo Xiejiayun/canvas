@@ -135,6 +135,49 @@ resource bytes into local storage. A returned Scene or Poster containing such
 resources is rejected with a clear message; use a local model connection for
 quality assets or the web Canvas. Remote receipts never grant local access.
 
+## Research, plan, build and verify
+
+New physical Scenes can use a modeling plan before the first native edit.
+Describe the intended use (illustration, replica or fit), public name and model,
+dimensions with units, style and important connections. For example:
+
+- `先查官网，按实物比例制作“IKEA LACK 304.499.08”边桌。桌板和四条桌腿需独立可编辑。`
+- `不要联网，制作一个 40 × 20 × 10 mm 方块，公差 ±0.1 mm。`
+
+The planner sees the request and pinned project references. Search is a separate
+read-only operation, not an editor tool. When asked, approve only a public name
+or model. No project context, drawings, full prompt or upload permissions go to
+the search session. Without an interaction channel, only an explicit search
+request with the exact public subject in quotes can search. Offline and original
+design requests never search. Responses and Copilot can return tool-backed HTTPS
+citations; Chat Completions can plan from supplied material but does not imply
+search support. The progress panel shows sources, parts, assumptions and checks.
+An observed citation is not a guarantee that a page is correct or official.
+If critical specifications are missing or conflict, supply them when asked or
+explicitly allow an illustration. A fit plan needs a tolerance and cannot rely
+on assumptions. No search result is downloaded as a model or texture.
+
+The original request still chooses the document version. Repeated parts share a
+planned name and have distinct node identities. Plans with secondary details
+build the structure first, then finish it in a second edit. Visible solids are
+measured in metres (Y up) in the specified world, oriented part or shared frame;
+the stage, lights and hidden operands are excluded. A single simple block uses
+local X × Y × Z and a deterministic plan, with no additional inference or web
+request. The default dimensional allowance is the smaller of 0.1% and 0.5 mm;
+an explicit overall tolerance takes precedence. Contact and clearance checks
+cover up to 16 selected solids in the current pose. Unresolved checks are not a
+pass. A mismatch receives one focused geometry repair; continuing failure stops
+automatic delivery. A later visual repair is measured again.
+
+When the native renderer is configured, planned products also receive a temporary
+side camera for silhouette and occlusion checks. The saved camera is unchanged.
+Viewer limitations remain visible when rendering or image review is unavailable.
+Private checkpoints bind evidence and the plan to the run, request, project
+context, document version and model route. Resuming a matching run reuses a
+completed search. Direct edits, variants and Poster requests retain their own
+workflows. These checks do not provide photo reconstruction, motion/strength
+analysis, fabrication approval or human acceptance.
+
 ## Validation and release
 
 `pnpm test:e2e` includes the Scene editor's real WebGL browser gate and the

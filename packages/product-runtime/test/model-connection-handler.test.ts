@@ -78,6 +78,25 @@ test("personal workflows use only the actor's encrypted model and fence removed 
   assert.equal(calls.length, 3, "An old completed response is rejected rather than delivered under the new connection");
 });
 
+test("account 3D planning and isolated research re-resolve the requesting actor, even after connection removal", async () => {
+  const signal = new AbortController().signal, subject = "LACK 304.499.08";
+  let active = true, calls = 0;
+  const service = new UserModelConnectionService(new MemoryStore(), { tenantId: "tenant-1", allowLoopbackHttp: true,
+    copilot: { async resolveWorkflowModel() { return undefined; }, async deactivate() {}, async resolveProvider(actorId) {
+      if (!active || actorId !== "owner") return undefined;
+      return { id: "controlled-plan", async generate() { throw new Error("unused"); },
+        async planScene(input) { calls++; assert.equal(input.signal, signal); return { action: "search", subject }; },
+        async researchScene(input) { calls++; assert.equal(input.signal, signal); return [{ title: "Controlled", url: "https://catalog.example.com/table", excerpt: "550 mm" }]; } };
+    } } });
+  const provider = service.providerFor("owner"), searchInput = { subject, signal, interactiveApproval: true };
+  assert.deepEqual(await provider.planScene!({ intent: subject, context: "", version: 1, search: "required", references: [], signal }), { action: "search", subject });
+  assert.equal((await provider.researchScene!(searchInput))[0]?.excerpt, "550 mm");
+  await assert.rejects(service.providerFor("other").researchScene!(searchInput), /Model connection is required/);
+  active = false;
+  await assert.rejects(provider.researchScene!(searchInput), /Model connection is required/);
+  assert.equal(calls, 2);
+});
+
 test("account native review resolves only the requesting actor and preserves the exact image and cancellation signal", async () => {
   const controller = new AbortController(); let calls = 0;
   const request = { document: emptyNativeGenerationDocument({ kind: "scene", prototypeId: "review", intent: "Room", now: "2026-11-02T00:00:00.000Z" }),
