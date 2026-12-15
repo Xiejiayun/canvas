@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { SavedView } from "@societas/scene-core";
 import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
 import { collectArtifactResourceRefs, type NativeArtifactDocument, type NativeExportJob, type NativeExportSelection } from "@societas/editable-artifact-contracts";
 import { nativeExportHash, type AuthorizedArtifactResource } from "@societas/persistence-postgres";
@@ -19,7 +20,7 @@ export interface NativeGenerationQualityContext {
   onReviewStart?(): void;
 }
 export interface NativeGenerationReviewer {
-  review(document: NativeArtifactDocument, signal?: AbortSignal, quality?: NativeGenerationQualityContext, readResource?: NativeGenerationResourceReader): Promise<NativeGenerationReviewResult>;
+  review(document: NativeArtifactDocument, signal?: AbortSignal, quality?: NativeGenerationQualityContext, readResource?: NativeGenerationResourceReader, sideView?: SavedView): Promise<NativeGenerationReviewResult>;
 }
 
 function posterTextFeedback(details: unknown, document: NativeArtifactDocument, pageId: string): string {
@@ -54,7 +55,7 @@ function posterTextFeedback(details: unknown, document: NativeArtifactDocument, 
  * No user-supplied URLs, mutable revisions or output files enter this check. */
 export class RenderedNativeGenerationReviewer implements NativeGenerationReviewer {
   constructor(private readonly renderer: NativeExportRenderer) {}
-  async review(document: NativeArtifactDocument, signal = new AbortController().signal, quality?: NativeGenerationQualityContext, readResource?: NativeGenerationResourceReader): Promise<NativeGenerationReviewResult> {
+  async review(document: NativeArtifactDocument, signal = new AbortController().signal, quality?: NativeGenerationQualityContext, readResource?: NativeGenerationResourceReader, sideView?: SavedView): Promise<NativeGenerationReviewResult> {
     signal.throwIfAborted();
     const refs = collectArtifactResourceRefs(document).sort((a, b) => a.hash.localeCompare(b.hash));
     const resources: AuthorizedArtifactResource[] = [];
@@ -70,17 +71,26 @@ export class RenderedNativeGenerationReviewer implements NativeGenerationReviewe
     const selections: Extract<NativeExportSelection, { format: "png" }>[] = document.kind === "poster"
       ? document.content.scene.pageOrder.map(pageId => ({ kind: "poster", format: "png", options: { pageId, scale: 1 } }))
       : [{ kind: "scene", format: "png", options: { viewId: "default", width: 1024, height: 768 } }];
-    const sourceContentHash = nativeExportHash(document), resourceManifestHash = nativeExportHash(refs);
+    const resourceManifestHash = nativeExportHash(refs);
+    const views = selections.map(selection => ({ selection, source: document, extra: false }));
+    if (document.kind === "scene" && sideView) {
+      const source = structuredClone(document);
+      source.content.scene.views.default = structuredClone(sideView);
+      views.push({ selection: selections[0]!, source, extra: true });
+    }
+    const primaryHash = nativeExportHash(document);
     const defects: string[] = [];
     const renderDefects: string[] = [];
-    for (const selection of selections) {
+    for (const { selection, source, extra } of views) {
       signal.throwIfAborted();
+      const sourceContentHash = extra ? nativeExportHash(source) : primaryHash;
+      const sceneView = extra ? "Supplementary Scene silhouette view" : "Default Scene view";
       const job: NativeExportJob = { ...selection, schemaVersion: 1, exportId: randomUUID(), status: "running",
         projectId: "generation-review", artifactId: document.prototypeId, revisionId: sourceContentHash,
         createdAt: document.createdAt, updatedAt: document.updatedAt, sourceContentHash, resourceManifestHash, optionsHash: nativeExportHash(selection) };
       let rendered: NativeExportRenderedFile;
       try {
-        rendered = await this.renderer.render({ job, source: { document, resources }, signal, inspectContent: true });
+        rendered = await this.renderer.render({ job, source: { document: source, resources }, signal, inspectContent: true });
         signal.throwIfAborted();
         const inspection = rendered.contentInspection;
         if (inspection === undefined || !Number.isSafeInteger(inspection.visiblePixels) || !Number.isSafeInteger(inspection.totalPixels)
@@ -88,6 +98,7 @@ export class RenderedNativeGenerationReviewer implements NativeGenerationReviewe
           || inspection.totalPixels <= 0 || inspection.visiblePixels < 0 || inspection.visiblePixels > inspection.totalPixels) throw new GenerationFailure("generation_native_render_unavailable");
         if (inspection.visiblePixels < 16) { renderDefects.push(selection.kind === "poster"
           ? `Page ${JSON.stringify(selection.options.pageId)} renders blank or has fewer than 16 visible authored pixels. Put meaningful content inside its page bounds; check transforms, opacity and background-colored layers.`
+          : extra ? "The supplementary side view shows fewer than 16 visible pixels. Check product depth, visibility and materials."
           : "The saved default camera shows fewer than 16 visible model pixels. Frame the actual geometry, fix scale/visibility and ensure the model is visible against the background."); continue; }
       } catch (error) {
         signal.throwIfAborted();
@@ -96,7 +107,7 @@ export class RenderedNativeGenerationReviewer implements NativeGenerationReviewe
         if (error instanceof NativeExportRenderError && (error.code === "native_render_failed" || error.code === "poster_text_invalid")) {
           renderDefects.push(selection.kind === "poster"
             ? `Page ${JSON.stringify(selection.options.pageId)}: the real Poster PNG export failed. Check text overflow, unsupported glyphs, transforms and pixel budgets. Preserve the requested copy.${posterTextFeedback(error.details, document, selection.options.pageId)}`
-            : "The real Scene PNG export failed. Check the saved default view, geometry, transforms, materials and rendering budgets.");
+            : `${sceneView}: The real Scene PNG export failed. Check the saved default view, geometry, transforms, materials and rendering budgets.`);
           continue;
         }
         throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_native_render_unavailable");
@@ -104,16 +115,17 @@ export class RenderedNativeGenerationReviewer implements NativeGenerationReviewe
       if (quality !== undefined && renderDefects.length === 0) {
         signal.throwIfAborted(); quality.onReviewStart?.();
         // Review one complete page/view at a time; retain findings, not image buffers.
-        const request: NativeArtifactReviewInput = { document: structuredClone(document), intent: quality.intent,
+        const request: NativeArtifactReviewInput = { document: structuredClone(source), intent: quality.intent,
           ...(quality.originalDocument === undefined ? {} : { originalDocument: structuredClone(quality.originalDocument) }),
           selection: selection.kind === "poster" ? { kind: "poster", pageId: selection.options.pageId } : { kind: "scene", viewId: "default" },
           image: { mediaType: "image/png", base64: Buffer.from(rendered.bytes).toString("base64"), width: rendered.result.widthPx!, height: rendered.result.heightPx! }, signal,
-          ...(quality.context === undefined ? {} : { context: quality.context }), ...(quality.modelId === undefined ? {} : { modelId: quality.modelId }) };
+          ...(extra ? { context: `${quality.context ?? ""}\nThis PNG uses a host-generated temporary side camera, not the authored presentation. Inspect the silhouette, occlusion, holes and joints. Do not penalize framing, background or surfaces intentionally invisible from this angle.` }
+            : quality.context === undefined ? {} : { context: quality.context }), ...(quality.modelId === undefined ? {} : { modelId: quality.modelId }) };
         try {
           nativeArtifactReviewPrompt(request);
           const result = parseNativeArtifactReviewResult(await quality.review(request));
           signal.throwIfAborted();
-          if (!result.approved) defects.push(`${selection.kind === "poster" ? `Page ${JSON.stringify(selection.options.pageId)}` : "Default Scene view"}: ${result.feedback.slice(0, 2000)}`);
+          if (!result.approved) defects.push(`${selection.kind === "poster" ? `Page ${JSON.stringify(selection.options.pageId)}` : sceneView}: ${result.feedback.slice(0, 2000)}`);
         } catch (error) {
           signal.throwIfAborted();
           throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_native_quality_unavailable");

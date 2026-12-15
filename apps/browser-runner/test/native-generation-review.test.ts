@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { nativeGenerationFixture, nativeGenerationOperations } from '../../../scripts/test-support/native-generation.js';
 import { startNativeModelHttpFixture } from '../../../scripts/test-support/native-model-http.js';
+import { tableInput, tableProvider } from '../../../scripts/test-support/scene-modeling.js';
 import { applyNativeArtifactEditOperations } from '../../../packages/editable-artifact-contracts/src/index.js';
 import { emptyNativeGenerationDocument, generateNativeArtifact } from '../../../packages/product-runtime/src/native-artifact-generation.js';
 import { HttpNativeExportRenderer } from '../../../packages/product-runtime/src/native-export-renderer.js';
@@ -149,6 +150,22 @@ test('real HTTP native review rejects off-camera, off-page and overflowing resul
       evidence.push({ semanticReview: { model: 'controlled HTTP model, not live inference', editCalls: model.calls.length, imageReviewCalls: model.reviewCalls.length,
         requiredCopy, qualityCheck: semanticCheckpoint!.nativeQualityCheck, multiPage: multi } });
     } finally { await model.close(); }
+    const start = images.length;
+    const reviewed: string[] = [];
+    const table = await generateNativeArtifact(tableProvider({ async reviewNative(input) {
+      assert.equal(input.document.kind, 'scene');
+      assert.match(input.context!, /White matte table/);
+      if (reviewed.length) assert.match(input.context!, /temporary side camera/);
+      reviewed.push(input.image.base64);
+      return { approved: true, feedback: 'Controlled review of real WebGL views' };
+    } }), { ...tableInput, reviewer });
+    assert.equal(table.document.kind, 'scene');
+    assert.equal(table.document.content.scene.views.default!.name, '产品主视角');
+    assert.equal(images.length, start + 2);
+    assert.deepEqual(reviewed, images.slice(start).map(image => Buffer.from(image.bytes).toString('base64')));
+    assert.notEqual(reviewed[0], reviewed[1]);
+    assert.ok(table.progress.steps.every(step => step.status === 'complete'));
+    evidence.push({ sceneViews: images.slice(start).map(image => image.filename), geometry: table.progress.steps.find(step => step.id === 'scene-geometry') });
     const output = fileURLToPath(new URL('../../../output/native-generation-review/', import.meta.url));
     await mkdir(output, { recursive: true });
     for (const image of images) await writeFile(`${output}/${image.filename}`, image.bytes);

@@ -7,6 +7,8 @@ import { ARTIFACT_CLIENT_CAPABILITIES, applyNativeArtifactEditOperations, type A
 import { generateDemoPrototype } from "@societas/prototype-artifacts";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { nativeGenerationFixture } from "../../../scripts/test-support/native-generation.js";
+import { reference, subject, tableInput, tablePlan, tableProvider } from "../../../scripts/test-support/scene-modeling.js";
+import { GenerationFailure } from "../src/generation-failure.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";
 import { NativeExportRenderError } from "../src/native-export-renderer.js";
 import type { PrototypeGenerationProgress } from "../src/prototype-generation-provider.js";
@@ -84,6 +86,42 @@ test("native chat generation commits, reloads, resumes without re-inference, and
     const workspace = value<{ prototypes: { revision: { document: { kind: string } } }[]; generations: { status: string }[] }>(await call("GET", "/workspace"));
     assert.deepEqual(workspace.prototypes.map(item => item.revision.document.kind).sort(), ["diagram", "poster", "scene", "scene"]);
     assert.ok(workspace.generations.every(run => run.status === "completed"));
+  } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
+});
+
+test("private Scene evidence survives an interrupted planning turn, reuses the receipt once and never commits an unmeasured model", { timeout: 120_000 }, async () => {
+  const postgres = await startTestPostgres();
+  const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
+  const pool = new Pool({ connectionString: postgres.getConnectionUri() });
+  let handler!: ProductRuntimeApiHandler, searches = 0, plans = 0;
+  const provider = tableProvider({ async researchScene() { searches++; return [reference]; }, async planScene(input) {
+    plans++;
+    if (input.search !== "complete") return { action: "search", subject };
+    if (plans === 2) throw new GenerationFailure("generation_timeout");
+    return { action: "build", plan: tablePlan };
+  } });
+  const createRuntime = () => new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) { handler = input.workspaceHandler; return { async listen() {}, async close() {} }; } }, {
+    accountModels: { async resolveRoute() { return { providerId: provider.id, modelOrAgentId: "fixture" }; }, providerFor() { return provider; } },
+  }));
+  let runtime = createRuntime();
+  const call = (method: string, suffix: string, body?: unknown) => handler({ method, path: `/api/projects/${config.projectId}${suffix}?boardId=${config.boardId}`, ...(body === undefined ? {} : { body }), artifactCapabilities: ARTIFACT_CLIENT_CAPABILITIES }, owner);
+  try {
+    await runtime.start(); assert.equal((await call("GET", "/workspace")).statusCode, 200);
+    const failed = await call("POST", "/generations", { idempotencyKey: "physical-model", intent: tableInput.intent, kind: "scene", scope: "project", anchor: { x: 0, y: 0 } });
+    assert.match(JSON.stringify(failed.body), /generation_timeout/);
+    const stored = (await pool.query("SELECT generation_id,status,checkpoint FROM canvas_generation_run WHERE request->>'idempotencyKey'='physical-model'")).rows[0];
+    assert.equal(stored.status, "failed"); assert.equal(stored.checkpoint.nativeDocument, undefined);
+    assert.deepEqual(stored.checkpoint.scenePreparation.references, [reference]);
+    const workspace = (await call("GET", "/workspace")).body as { generations: { hasNativeDraft: boolean; hasCheckpoint: boolean }[]; prototypes: unknown[] };
+    assert.equal(workspace.prototypes.length, 0); assert.equal(workspace.generations[0]!.hasNativeDraft, false);
+    assert.equal(workspace.generations[0]!.hasCheckpoint, true); assert.ok(!JSON.stringify(workspace).includes(reference.excerpt));
+    await runtime.stop(); runtime = createRuntime(); await runtime.start();
+    const resumed = await call("POST", `/generations/${stored.generation_id}/resume`, {});
+    assert.equal(resumed.statusCode, 201, JSON.stringify(resumed.body));
+    const result = resumed.body as { generation: { progress: PrototypeGenerationProgress }; drafts: unknown[] };
+    assert.equal(result.drafts.length, 1); assert.equal(result.generation.progress.steps.find(step => step.id === "scene-geometry")!.status, "complete");
+    assert.deepEqual(result.generation.progress.sources, [{ title: reference.title, url: reference.url }]);
+    assert.ok(!JSON.stringify(result).includes(reference.excerpt)); assert.deepEqual([plans, searches], [3, 1]);
   } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
 });
 

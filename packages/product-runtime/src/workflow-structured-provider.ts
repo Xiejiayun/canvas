@@ -64,14 +64,14 @@ export function createStructuredWorkflowProviders(model: StructuredWorkflowModel
   };
 }
 
-interface OpenAiWorkflowModelOptions {
+export interface OpenAiWorkflowModelOptions {
   protocol: ModelConnectionProtocol; baseUrl: string; model: string; timeoutMs: number; apiKey?: string;
   fetchImpl?: typeof fetch;
   requirePublicAddress?: boolean;
   assertCurrent(): Promise<void>;
 }
 
-async function boundedResponse(response: Response): Promise<unknown> {
+export async function boundedResponse(response: Response): Promise<unknown> {
   if (!response.body) throw new Error("Workflow model returned an empty response.");
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let size = 0, text = "";

@@ -2,7 +2,7 @@
 import {
   descendantsOf, evaluateSceneGeometry, isNodeVisible, parseGlb, resolveComponentParts, resolveNodeGeometry,
   selectedRoots, SceneError, validateDocument, verifyAssetBytes, worldMatrix,
-  type GeneratedGeometry, type Geometry, type SceneAsset, type SceneDocument, type Transform,
+  type GeneratedGeometry, type Geometry, type SceneAsset, type SceneDocument, type Transform, type Vec3,
 } from '@societas/scene-core';
 
 type Matrix = readonly number[];
@@ -77,10 +77,18 @@ function glbSupport(asset: ParsedAsset, sourceNodeIndex: number, matrix: Matrix)
   return minimum;
 }
 
-/** True support height for visible authored geometry; asset bytes stay on the trusted side of the tool boundary. */
-export async function productSupportY(document: SceneDocument, objectIds: readonly string[], readAssetBytes: (asset: SceneAsset) => Promise<Uint8Array>): Promise<number> {
+function projectedMatrix(matrix: Matrix, direction: Vec3): Matrix {
+  if (direction[0] === 0 && direction[1] === 1 && direction[2] === 0) return matrix;
+  const projected = [...matrix];
+  for (const offset of [0, 4, 8, 12]) {
+    projected[offset + 1] = matrix[offset]! * direction[0] + matrix[offset + 1]! * direction[1] + matrix[offset + 2]! * direction[2];
+  }
+  return projected;
+}
+
+export function createProductMeasurement(document: SceneDocument, readAssetBytes: (asset: SceneAsset) => Promise<Uint8Array>) {
   validateDocument(document);
-  const roots = selectedRoots(document, objectIds), evaluation = document.version !== 1 ? evaluateSceneGeometry(document) : undefined;
+  const evaluation = document.version !== 1 ? evaluateSceneGeometry(document) : undefined;
   const matrices = new Map<string, Matrix>();
   const world = (id: string): Matrix => {
     let result = matrices.get(id);
@@ -105,26 +113,35 @@ export async function productSupportY(document: SceneDocument, objectIds: readon
     if (!parsed) { const result = parseGlb(bytes); parsed = { json: result.json as unknown as GlbContent, binary: result.binary }; parsedByHash.set(asset.sha256, parsed); }
     return parsed;
   };
-  let minimum = Infinity;
-  const selected = new Set(roots.flatMap(id => descendantsOf(document, id)));
-  for (const id of selected) {
-    if (!isNodeVisible(document, id)) continue;
-    const node = document.scene.nodes[id]!;
-    if (node.kind === 'light' || node.kind === 'group' || node.kind === 'asset-instance') continue;
-    const matrix = world(id);
-    if (node.kind === 'asset-node') {
-      const instance = document.scene.nodes[node.instanceId]!;
-      if (instance.kind !== 'asset-instance') throw new SceneError('invalid_asset_mapping', 'Product support requires a mapped asset instance');
-      minimum = Math.min(minimum, glbSupport(await read(document.scene.assets[instance.assetId]!), node.sourceNodeIndex, matrix));
-    } else if (node.kind === 'component-instance') {
-      // Definitions may have hidden source nodes. Their visible instance still
-      // renders those parts, using the complete original evaluation.
-      for (const part of resolveComponentParts(document, id, evaluation)) minimum = Math.min(minimum, geometrySupport(part.geometry, multiply(matrix, localMatrix(part.transform))));
-    } else {
-      const geometry = resolveNodeGeometry(document, id, evaluation);
-      if (geometry) minimum = Math.min(minimum, geometrySupport(geometry, matrix));
+  const support = async (selected: Iterable<string>, direction: Vec3) => {
+    let minimum = Infinity;
+    for (const id of selected) {
+      if (!isNodeVisible(document, id)) continue;
+      const node = document.scene.nodes[id]!;
+      if (node.kind === 'light' || node.kind === 'group' || node.kind === 'asset-instance') continue;
+      const matrix = projectedMatrix(world(id), direction);
+      if (node.kind === 'asset-node') {
+        const instance = document.scene.nodes[node.instanceId]!;
+        if (instance.kind !== 'asset-instance') throw new SceneError('invalid_asset_mapping', 'Product support requires a mapped asset instance');
+        minimum = Math.min(minimum, glbSupport(await read(document.scene.assets[instance.assetId]!), node.sourceNodeIndex, matrix));
+      } else if (node.kind === 'component-instance') {
+        // Definitions may have hidden source nodes. Their visible instance still
+        // renders those parts, using the complete original evaluation.
+        for (const part of resolveComponentParts(document, id, evaluation)) minimum = Math.min(minimum, geometrySupport(part.geometry, multiply(matrix, localMatrix(part.transform))));
+      } else {
+        const geometry = resolveNodeGeometry(document, id, evaluation);
+        if (geometry) minimum = Math.min(minimum, geometrySupport(geometry, matrix));
+      }
     }
-  }
-  if (!Number.isFinite(minimum)) throw new SceneError('missing_product_support', 'Product objects have no finite visible geometry support');
-  return minimum;
+    if (!Number.isFinite(minimum)) throw new SceneError('missing_product_support', 'Product objects have no finite visible geometry support');
+    return minimum;
+  };
+  return { world, support };
+}
+
+/** True support height for visible authored geometry; asset bytes stay on the trusted side of the tool boundary. */
+export async function productSupportY(document: SceneDocument, objectIds: readonly string[], readAssetBytes: (asset: SceneAsset) => Promise<Uint8Array>): Promise<number> {
+  const measurement = createProductMeasurement(document, readAssetBytes);
+  const roots = selectedRoots(document, objectIds);
+  return measurement.support(new Set(roots.flatMap(id => descendantsOf(document, id))), [0, 1, 0]);
 }

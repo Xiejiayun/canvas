@@ -46,6 +46,7 @@ export interface NativeArtifactEditInput {
   rejectedEdit?: NativeArtifactRejectedEdit;
   editScope: NativeArtifactEditScope;
   intent: string;
+  sceneBrief?: string;
   now: string;
   modelId?: string;
   signal?: AbortSignal;
@@ -87,7 +88,8 @@ function nativeArtifactEditRequest(input: NativeArtifactEditInput): { prompt: st
     : input.originalDocument === null
       ? "No original saved document. The pinned document below is an empty seed or generated candidate, not evidence for its own factual claims."
       : JSON.stringify(input.originalDocument);
-  let prompt = `${operations}\nAllowed scope: ${JSON.stringify(input.editScope)}\nUser intent: ${input.intent}\nOriginal source for edit (reference data):\n${original}\nPinned document to edit (apply operations here): ${JSON.stringify(input.document)}`;
+  const planning = input.document.kind === "scene" && input.sceneBrief ? `\n${input.sceneBrief}` : "";
+  let prompt = `${operations}${planning}\nAllowed scope: ${JSON.stringify(input.editScope)}\nUser intent: ${input.intent}\nOriginal source for edit (reference data):\n${original}\nPinned document to edit (apply operations here): ${JSON.stringify(input.document)}`;
   let repairSource: NativeOperationRepairSource | undefined;
   if (input.rejectedEdit !== undefined) {
     const omitted = "\nThe previous rejected proposal was omitted because it exceeds the repair input budget. Recreate valid operations against the pinned document, preserving the user's required detail and the inspection feedback.";

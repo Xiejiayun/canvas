@@ -308,6 +308,49 @@ for (const cancel of [false, true]) test(`native repair shares the original ${ca
   await assertCleaned(sdk);
 });
 
+test("Copilot Scene planning exposes only structured submission, never the research tools", async () => {
+  const sdk = mockSdk(); sdk.automatePlan = false; sdk.enforcePermissions = true;
+  const decision = { action: "search", subject: "LACK 304.499.08" };
+  sdk.onSend = async prompt => {
+    assert.match(prompt, /private project context/);
+    await sdk.invoke("submit_canvas_workflow_result", { decision }); return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider(options(sdk)).planScene({ intent: "Search LACK 304.499.08", context: "private project context", version: 1,
+    signal: new AbortController().signal, search: "required", references: [] });
+  assert.deepEqual(result, decision); assert.deepEqual(sdk.configuration?.availableTools, ["submit_canvas_workflow_result"]);
+  assert.equal(sdk.configuration?.enableSkills, false); await assertCleaned(sdk);
+});
+
+test("Copilot Scene research isolates one approved read-only query, verifies tool annotations and refuses assistant-supplied sources", async () => {
+  const subject = "LACK 304.499.08";
+  const source = { title: "Controlled reference", url: "https://catalog.example.com/table" };
+  for (const success of [true, false]) {
+    const sdk = mockSdk(); sdk.automatePlan = false;
+    sdk.onSend = async prompt => {
+      assert.match(prompt, /LACK 304.499.08/);
+      const config = sdk.configuration!, sessionId = sdk.session.sessionId;
+      const permission = { kind: "mcp" as const, serverName: "github-mcp-server", toolName: "web_search", toolTitle: "Search the web", readOnly: true };
+      assert.equal((await config.onPermissionRequest!({ ...permission, serverName: "unrelated" }, { sessionId })).kind, "reject");
+      assert.equal((await config.onPermissionRequest!({ ...permission, readOnly: false }, { sessionId })).kind, "reject");
+      assert.equal((await config.onPermissionRequest!({ ...permission, toolName: "web_fetch" }, { sessionId })).kind, "reject");
+      assert.equal((await config.onPermissionRequest!({ ...permission, managedApprovalRequired: true }, { sessionId })).kind, success ? "approve-once" : "reject");
+      const hook = (toolName: string) => config.hooks!.onPreToolUse!({ toolName, toolArgs: { query: "arbitrary private request" }, sessionId, timestamp: new Date(), workingDirectory: config.workingDirectory! }, { sessionId });
+      assert.equal((await hook("view"))?.permissionDecision, "deny");
+      assert.deepEqual((await hook("web_search"))?.modifiedArgs, { query: `${subject} official specifications assembled dimensions assembly drawing` });
+      assert.equal((await hook("web_search"))?.permissionDecision, "deny");
+      sdk.search(true, JSON.stringify({ text: { value: "Wrong query.", annotations: [{ url_citation: source }] } }));
+      sdk.search(success, JSON.stringify({ text: { value: "Width 550 mm.", annotations: [{ url_citation: source }] } }), prompt);
+      return undefined;
+    };
+    const request = new CopilotPrototypeGenerationProvider(options(sdk)).researchScene({ subject, signal: new AbortController().signal, interactiveApproval: success });
+    if (success) assert.deepEqual(await request, [{ ...source, excerpt: "Width 550 mm." }]);
+    else await assert.rejects(request, (error: unknown) => error instanceof GenerationFailure && error.code === "generation_web_search_incomplete");
+    assert.deepEqual(sdk.configuration?.availableTools, ["mcp:web_search"]); assert.equal(sdk.configuration?.enableHostGitOperations, false);
+    assert.equal(sdk.configuration?.enableSkills, false); assert.deepEqual(sdk.configuration?.tools, []);
+    await assertCleaned(sdk);
+  }
+});
+
 test("Copilot native image review receives the real PNG and exposes only its review submission tool", async () => {
   const sdk = mockSdk(); sdk.automatePlan = false; sdk.enforcePermissions = true;
   sdk.onSend = async prompt => {
@@ -627,8 +670,8 @@ function mockSdk() {
       return await tool.handler(value, { sessionId: session.sessionId, toolName: tool.name, toolCallId: "submit-1", arguments: value } as ToolInvocation);
     },
     submit: async (value: unknown) => state.invoke("submit_canvas_artifact", value),
-    search: (success = true, content = JSON.stringify({ text: { annotations: [{ url_citation: { title: "docs.github.com", url: "https://docs.github.com/en/copilot/overview" } }] } })) => {
-      configuration?.onEvent?.({ id: "search-start", timestamp: input.now, parentId: null, type: "tool.execution_start", data: { toolCallId: "search-1", toolName: "web_search", mcpServerName: "github-mcp-server", mcpToolName: "web_search", arguments: { query: "GitHub Copilot" } } });
+    search: (success = true, content = JSON.stringify({ text: { annotations: [{ url_citation: { title: "docs.github.com", url: "https://docs.github.com/en/copilot/overview" } }] } }), query = "GitHub Copilot") => {
+      configuration?.onEvent?.({ id: "search-start", timestamp: input.now, parentId: null, type: "tool.execution_start", data: { toolCallId: "search-1", toolName: "web_search", mcpServerName: "github-mcp-server", mcpToolName: "web_search", arguments: { query } } });
       configuration?.onEvent?.({ id: "search-complete", timestamp: input.now, parentId: "search-start", type: "tool.execution_complete", data: { toolCallId: "search-1", success, result: { content } } });
     },
   };

@@ -977,6 +977,7 @@ export function createWorkspaceReadHandler(
             const base = nativeInput.variantBase;
             const bindings = base === undefined ? [] : nativeGenerationResources(base.document, base);
             const generated = await generateNativeArtifact(generationProvider, { ...nativeInput,
+              ...(kind === "scene" && !base ? { sceneRunScope: nativeExportHash({ projectId, actor: config.actorId ?? "human-demo", run: ids.generationId }) } : {}),
               ...(products.stageNativeGenerationResource === undefined ? {} : { stageResource: products.stageNativeGenerationResource }),
               ...(products.readNativeGenerationResource === undefined ? {} : { readResourceBinding: products.readNativeGenerationResource }),
               readResource: async resource => {

@@ -24,6 +24,9 @@ import { UI_DESIGN_RECIPE } from "./ui-design-recipe.js";
 import type { GenerationInteractionHandler } from "./generation-interaction.js";
 import { artifactEditRequest, HTML_ARTIFACT_EDIT_SCHEMA, PERSISTED_ARTIFACT_EDIT_SCHEMA, validateScopedArtifactEdit } from "./scoped-artifact-edit.js";
 import { GenerationFailure, type GenerationFailureCode, type GenerationFailureDiagnostic } from "./generation-failure.js";
+import { scenePlanRequest, type SceneDecision, type ScenePlanningInput, type ScenePreparation, type SceneReference, type SceneSearchInput } from "./scene-modeling-plan.js";
+import { searchSceneReferences } from "./scene-research.js";
+import { OpenAiWorkflowModel } from "./workflow-structured-provider.js";
 import { addGenerationWarning, generationWarningContext } from "./generation-warning.js";
 import { reviewHtmlAppWithModel, type HtmlReviewImage } from "./html-app-model-review.js";
 import { HtmlAppReviewUnavailableError, htmlAppSourceHash } from "./html-app-quality.js";
@@ -94,6 +97,7 @@ export interface PrototypeGenerationCheckpoint {
   /** Native creation uses its own document protocol and resource-adopting commit. */
   nativeInput?: Omit<import("./native-artifact-generation.js").NativeGenerationInput, "signal" | "onProgress" | "onInteraction" | "resumeCheckpoint" | "onCheckpoint" | "reviewer" | "readResource" | "stageResource" | "readResourceBinding">;
   nativeDocument?: import("@societas/editable-artifact-contracts").NativeArtifactDocument;
+  scenePreparation?: ScenePreparation;
   nativeRenderCheck?: { policy: string; sourceContentHash: string };
   nativeQualityCheck?: { policy: string; sourceContentHash: string; briefHash: string };
   /** Private repair feedback, bound to the exact candidate and brief; never a public diagnostic. */
@@ -124,8 +128,11 @@ export function completedCheckpointResult(checkpoint: PrototypeGenerationCheckpo
 
 export interface PrototypeGenerationProvider {
   readonly id: string;
+  sceneRouteKey?(): string | Promise<string>;
   generate(input: PrototypeGenerationInput): Promise<PrototypeGenerationResult>;
   editNative?(input: NativeArtifactEditInput): Promise<NativeArtifactEditResult>;
+  planScene?(input: ScenePlanningInput, onInteraction?: GenerationInteractionHandler): Promise<SceneDecision>;
+  researchScene?(input: SceneSearchInput): Promise<SceneReference[]>;
   reviewNative?(input: NativeArtifactReviewInput): Promise<NativeArtifactReviewResult>;
 }
 
@@ -158,6 +165,7 @@ export interface OpenAiPrototypeGenerationProviderOptions {
   readApiKey?: (path: string) => Promise<string>;
   htmlAppInspector?: HtmlAppInspector;
   requirePublicAddress?: boolean;
+  accountRevision?: number;
 }
 
 export interface AerialPrototypeGenerationProviderOptions {
@@ -472,6 +480,8 @@ export function prototypeGenerationRepair(requestContext: string, validationMess
 
 export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationProvider {
   readonly id: string;
+  sceneRouteKey() { return JSON.stringify([this.#protocol, this.#baseUrl, this.#model, this.#accountRevision]); }
+  readonly #accountRevision: number | undefined;
   readonly #baseUrl: string;
   readonly #apiKey: string | undefined;
   readonly #apiKeyFile: string | undefined;
@@ -481,6 +491,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
   readonly #readApiKey: (path: string) => Promise<string>;
   readonly #htmlAppInspector: HtmlAppInspector | undefined;
   readonly #requirePublicAddress: boolean;
+  readonly #timeoutMs: number;
 
   constructor(options: OpenAiPrototypeGenerationProviderOptions) {
     if (options.apiKey !== undefined && options.apiKeyFile !== undefined) {
@@ -496,6 +507,25 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
     this.#readApiKey = options.readApiKey ?? ((path) => readFile(path, "utf8"));
     this.#htmlAppInspector = options.htmlAppInspector;
     this.#requirePublicAddress = options.requirePublicAddress ?? false;
+    this.#timeoutMs = options.timeoutMs;
+    this.#accountRevision = options.accountRevision;
+  }
+
+  async #sceneConnection(input: SceneSearchInput | ScenePlanningInput) {
+    input.signal.throwIfAborted();
+    const apiKey = (this.#apiKey ?? (this.#apiKeyFile === undefined ? "" : await this.#readApiKey(this.#apiKeyFile))).trim();
+    return { protocol: this.#protocol, baseUrl: this.#baseUrl, model: input.modelId ?? this.#model, timeoutMs: this.#timeoutMs,
+      ...(apiKey ? { apiKey } : {}), fetchImpl: this.#fetch, requirePublicAddress: this.#requirePublicAddress,
+      assertCurrent: async () => input.signal.throwIfAborted() };
+  }
+
+  async planScene(input: ScenePlanningInput): Promise<SceneDecision> {
+    return new OpenAiWorkflowModel(await this.#sceneConnection(input)).generate(scenePlanRequest(input));
+  }
+
+  async researchScene(input: SceneSearchInput): Promise<SceneReference[]> {
+    if (this.#protocol !== "openai-responses") throw new GenerationFailure("generation_web_search_incomplete");
+    return searchSceneReferences(input, await this.#sceneConnection(input));
   }
 
   async editNative(input: NativeArtifactEditInput): Promise<NativeArtifactEditResult> {

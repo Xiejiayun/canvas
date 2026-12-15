@@ -7,8 +7,9 @@ export type GenerationCompletionKind = "complete" | "review" | "warning" | "manu
 export function generationCompletion(progress: Progress) {
   const notices = progress.warnings ?? [];
   const manual = notices.some(warning => warning.code === "generation_native_manual_takeover");
-  const nativeReviewRecorded = ["native-create", "native-validate", "native-render", "native-quality"]
-    .every(id => progress.steps.some(step => step.id === id && step.status === "complete"));
+  const requiredChecks = ["native-create", "native-validate", "native-render", "native-quality"];
+  if (progress.steps.some(step => step.id === "scene-plan" || step.id === "scene-geometry")) requiredChecks.push("scene-plan", "scene-geometry");
+  const nativeReviewRecorded = requiredChecks.every(id => progress.steps.some(step => step.id === id && step.status === "complete"));
   const isReviewNotice = (warning: typeof notices[number]) => warning.code === "generation_native_human_review_required"
     && (warning.stepId === undefined || warning.stepId === "native-quality") && nativeReviewRecorded;
   const reviewRequired = notices.some(isReviewNotice);
