@@ -1076,7 +1076,8 @@ describe("workspace reducer", () => {
     expect(() => validatePrototypeArtifactDocument(serialized)).not.toThrow();
     if (serialized.kind !== "ui") throw new Error("Expected UI document");
     const report = evaluateUiPrototype(serialized);
-    expect(report.findings.some((finding) => finding.ruleId === "action-target")).toBe(false);
+    expect(report.findings.some((finding) => finding.pageId === page.id && finding.code === "action-target")).toBe(false);
+    expect(serialized.pages[page.id]?.nodes["card-shape"]?.type).toBe("container");
   });
 
   it("ignores mobile device frames on web prototypes and preserves tall page height on responsive mobile prototypes", () => {

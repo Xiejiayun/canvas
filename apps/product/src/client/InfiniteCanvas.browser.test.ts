@@ -203,7 +203,7 @@ it("keeps HTML App frames mounted across offscreen pans when selected and opens 
     import { createDeskDocument } from '@societas/scene-core';
     import { InfiniteCanvas } from '/src/client/InfiniteCanvas.tsx';
     import { createWebPrototype } from '/src/client/model.ts';
-    import { prototypeFromRevisionResponse } from '/src/client/product-adapter.ts';
+    import { prototypeFromRevision } from '/src/shared/artifact-projection.ts';
     import { createInitialWorkspaceState, workspaceReducer } from '/src/client/workspace-state.ts';
     import '@xyflow/react/dist/style.css';
     import '/src/client/workspace.css';
@@ -211,15 +211,18 @@ it("keeps HTML App frames mounted across offscreen pans when selected and opens 
     const now = '2026-11-05T00:00:00.000Z';
     const htmlApp = {
       ...createWebPrototype('html-app', 'Interactive HTML', { x: 0, y: 0 }),
+      defaultViewport: { width: 800, height: 600 },
+      activePageId: 'index.html',
+      pages: [{ id: 'index.html', name: 'Interactive HTML', width: 800, height: 600, background: '#ffffff', nodes: [] }],
       html: { entrypoint: 'index.html', files: [{ path: 'index.html', content: '<!doctype html><html><body><h1 id="app-heading">Running HTML</h1></body></html>' }] },
     };
-    const poster = prototypeFromRevisionResponse(
+    const poster = prototypeFromRevision(
       { revisionId: 'p-1', revisionNumber: 1, status: 'draft', document: { schemaVersion: 1, kind: 'poster', prototypeId: 'poster-1', name: 'Launch Poster', createdAt: now, updatedAt: now, content: { format: 'canvas-poster/1', scene: initialPosterScene(), resources: {} } } },
-      { elementId: 'poster-1', transform: { x: 1400, y: 0 } },
+      { elementId: 'poster-1', transform: { x: 1800, y: 0 } },
     );
-    const scene = prototypeFromRevisionResponse(
+    const scene = prototypeFromRevision(
       { revisionId: 's-1', revisionNumber: 1, status: 'draft', document: { schemaVersion: 1, kind: 'scene', prototypeId: 'scene-1', name: 'Desk Scene', createdAt: now, updatedAt: now, content: createDeskDocument() } },
-      { elementId: 'scene-1', transform: { x: 2400, y: 0 } },
+      { elementId: 'scene-1', transform: { x: 2800, y: 0 } },
     );
     const initial = createInitialWorkspaceState({ projectName: 'HTML & Native', intent: '', prototypes: [htmlApp, poster, scene], conversations: [] });
     const noop = () => {};

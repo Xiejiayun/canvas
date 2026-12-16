@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { IntentEntry } from "./App";
 import { createBlankPrototype, createMobilePrototype } from "./model";
 import { PrototypeDesignReview } from "./PrototypeDesignReview";
-import { artifactDocument } from "../shared/artifact-projection";
+import { artifactDocument, prototypeFromRevision } from "../shared/artifact-projection";
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, prototypeDocumentForContext, prototypeFromRevisionResponse } from "./product-adapter";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import { createInitialWorkspaceState, workspaceReducer } from "./workspace-state";
@@ -204,7 +204,7 @@ describe("Web and Mobile prototype experience", () => {
     expect(serialized.height).toBe(640);
     expect(serialized.nodeOrder).toEqual(["card-shape", "heading-text", "cta-button"]);
 
-    const restored = prototypeFromRevisionResponse({ revisionId: "blank-r1", revisionNumber: 1, status: "draft", document: serialized }, { elementId: "blank-el", transform: { x: 40, y: 80 } });
+    const restored = prototypeFromRevision({ revisionId: "blank-r1", revisionNumber: 1, status: "draft", document: serialized }, { elementId: "blank-el", transform: { x: 40, y: 80 } });
     expect(restored.kind).toBe("blank");
     if (restored.kind !== "blank") throw new Error("Expected restored blank prototype");
     expect(restored.width).toBe(920);
