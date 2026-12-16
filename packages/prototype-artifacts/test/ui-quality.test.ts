@@ -71,6 +71,21 @@ test("unresolved token references, literal token drift and unsupported responsiv
   for (const code of ["token-unresolved", "token-drift", "layout-unsupported"]) assert.ok(findings.some((finding) => finding.code === code), code);
 });
 
+test("token-drift checks tokenizable style properties without false-positiving on enum presentation fields like align", () => {
+  const document = fixture();
+  document.experience!.tokens["alignmentWord"] = "left";
+  document.experience!.tokens["headingSize"] = 24;
+  const title = document.pages["start"]!.nodes["title"]!;
+  if (title.type !== "text") throw new Error("text");
+  title.presentation = { align: "left", color: "token:ink" };
+  const cleanFindings = evaluateUiPrototype(document).findings;
+  assert.ok(!cleanFindings.some((finding) => finding.code === "token-drift" && finding.nodeId === "title"));
+
+  title.presentation = { align: "left", color: "token:ink", fontSize: 24 };
+  const driftFindings = evaluateUiPrototype(document).findings;
+  assert.ok(driftFindings.some((finding) => finding.code === "token-drift" && finding.nodeId === "title" && finding.message.includes("fontSize")));
+});
+
 test("an explicitly transparent button uses its actual surrounding background for known contrast", () => {
   const document = fixture();
   document.pages["start"]!.nodes["submit"]!.presentation = { background: "transparent", color: "#ffffff" };

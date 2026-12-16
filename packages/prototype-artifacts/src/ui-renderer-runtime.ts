@@ -32,16 +32,35 @@ export function mountUiPrototype(root, prototype, options = {}) {
   }
   function fieldKey(node) { return node.fieldName || node.id; }
   function fieldValue(node) { return state[fieldKey(node)] ?? ""; }
-  function visible(node) {
+  function visibleRule(node) {
     const rule = node.visibleWhen;
     if (!rule) return true;
     const value = state[rule.key] ?? "";
     if (rule.operator === "includes") return rule.value.toLocaleLowerCase().includes(value.toLocaleLowerCase());
     return rule.operator === "equals" ? value === rule.value : value !== rule.value;
   }
-  function visibleInPage(node, page) {
-    for (let ancestor = node; ancestor; ancestor = ancestor.parentId ? page.nodes[ancestor.parentId] : undefined) if (!visible(ancestor)) return false;
+  function visible(node, page = prototype.pages[activePageId]) {
+    if (!node) return false;
+    const seen = new Set();
+    for (let ancestor = node; ancestor; ancestor = ancestor.parentId && page ? page.nodes[ancestor.parentId] : undefined) {
+      if (seen.has(ancestor.id)) return false;
+      seen.add(ancestor.id);
+      if (!visibleRule(ancestor)) return false;
+    }
     return true;
+  }
+  function visibleInPage(node, page) {
+    return visible(node, page);
+  }
+  function ancestorDepth(node, page) {
+    let depth = 0;
+    const seen = new Set([node.id]);
+    for (let parentId = node.parentId; parentId; parentId = page.nodes[parentId]?.parentId) {
+      if (seen.has(parentId)) break;
+      seen.add(parentId);
+      depth += 1;
+    }
+    return depth;
   }
   function resolve(value) { return typeof value === "string" && value.startsWith("token:") ? prototype.experience?.tokens[value.slice(6)] : value; }
   function presentation(item, node) {
@@ -105,7 +124,7 @@ export function mountUiPrototype(root, prototype, options = {}) {
   }
   function refreshVisibility() {
     const page = prototype.pages[activePageId];
-    for (const item of pageElement.querySelectorAll("[data-node-id]")) item.hidden = !visible(page.nodes[item.dataset.nodeId]);
+    for (const item of pageElement.querySelectorAll("[data-node-id]")) item.hidden = !visible(page.nodes[item.dataset.nodeId], page);
   }
   function reset(formId) {
     submission++; win.clearTimeout(timer); pending = false; feedback = "";
@@ -225,7 +244,7 @@ export function mountUiPrototype(root, prototype, options = {}) {
       if (responsive) for (const childId of node.childIds) item.append(nodeElement(page.nodes[childId], page, heading));
     }
     item.className = "deliverable-node " + node.type + (node.type === "container" ? " " + node.layout + (!node.parentId ? " root" : "") : "");
-    item.dataset.nodeId = node.id; item.hidden = !visible(node);
+    item.dataset.nodeId = node.id; item.hidden = !visible(node, page);
     if (responsive) {
       item.style.setProperty("--node-basis", Math.min(node.width, 400) + "px");
       item.style.setProperty("--node-grow", String(node.width));
@@ -263,7 +282,7 @@ export function mountUiPrototype(root, prototype, options = {}) {
     }
     const heading = { used: false };
     const rank = { container: 0, image: 1, input: 2, text: 3, button: 4 };
-    const nodes = responsive ? page.rootNodeIds.map(id => page.nodes[id]) : Object.values(page.nodes).sort((left, right) => rank[left.type] - rank[right.type] || (left.type === "container" && right.type === "container" ? right.width * right.height - left.width * left.height : left.id.localeCompare(right.id)));
+    const nodes = responsive ? page.rootNodeIds.map(id => page.nodes[id]) : Object.values(page.nodes).sort((left, right) => rank[left.type] - rank[right.type] || (left.type === "container" && right.type === "container" ? ancestorDepth(left, page) - ancestorDepth(right, page) || right.width * right.height - left.width * left.height || left.id.localeCompare(right.id) : left.id.localeCompare(right.id)));
     for (const node of nodes) pageElement.append(nodeElement(node, page, heading));
     fitPage();
   }

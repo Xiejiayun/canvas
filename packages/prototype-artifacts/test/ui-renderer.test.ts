@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Script } from "node:vm";
+import { chromium } from "playwright";
 
+import type { UiPrototypeDocument } from "../src/contracts.js";
+import { PrototypeArtifactValidationError } from "../src/light-validation.js";
 import { createUiReferencePrototype } from "../src/ui-reference-prototypes.js";
 import { generateDemoPrototype } from "../src/generator.js";
 import { renderUiPrototypeHtml, UI_PROTOTYPE_RUNTIME_SOURCE, UI_PROTOTYPE_SCRIPT } from "../src/ui-renderer.js";
@@ -66,4 +70,324 @@ test("legacy fixed documents preserve absolute artboard geometry in print", () =
   assert.match(html, new RegExp(`width:${first.width}px;height:${first.height}px`));
   assert.match(html, /class="deliverable-fixed"/u);
   assert.match(renderUiPrototypeHtml(document), /Actual size/u);
+});
+
+function executablePath(): string | undefined {
+  return process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
+}
+
+function fixedConditionalDocument(): UiPrototypeDocument {
+  return {
+    schemaVersion: 1,
+    kind: "ui",
+    prototypeId: "fixed-visibility",
+    name: "Fixed Visibility & Form",
+    preset: "web",
+    defaultViewport: { width: 960, height: 640 },
+    pageOrder: ["form-page", "done-page"],
+    createdAt: NOW,
+    updatedAt: NOW,
+    experience: {
+      version: 1,
+      platform: "web",
+      layout: "fixed",
+      tokens: { paper: "#ffffff", card: "#f1f5f9", ink: "#0f172a" },
+      brief: {
+        originalPrompt: "Test fixed container visibility and form actions",
+        audience: "Reviewers",
+        primaryTask: "Toggle conditional section and submit",
+        artDirection: "Clean",
+        assumptions: ["Local simulation"],
+      },
+      flows: [{ name: "Complete form", entryPageId: "form-page", completionPageId: "done-page" }],
+      initialState: { showExtra: "no", email: "", extraNote: "" },
+    },
+    pages: {
+      "form-page": {
+        id: "form-page",
+        name: "Form",
+        width: 960,
+        height: 640,
+        rootNodeIds: ["root"],
+        nodes: {
+          // Intentionally place child container before parent container in record insertion order and give child a larger area to verify topological ancestor depth sorting!
+          "extra-card": {
+            id: "extra-card",
+            type: "container",
+            parentId: "outer-panel",
+            layout: "free",
+            childIds: ["extra-heading", "extra-input", "email-preview-box"],
+            x: 40,
+            y: 260,
+            width: 500,
+            height: 240,
+            presentation: { background: "token:card", radius: 12 },
+          },
+          "outer-panel": {
+            id: "outer-panel",
+            type: "container",
+            parentId: "root",
+            layout: "free",
+            childIds: ["extra-card"],
+            visibleWhen: { key: "showExtra", operator: "equals", value: "yes" },
+            x: 40,
+            y: 260,
+            width: 400,
+            height: 200,
+            presentation: { background: "token:paper", radius: 16 },
+          },
+          "email-preview-box": {
+            id: "email-preview-box",
+            type: "container",
+            parentId: "extra-card",
+            layout: "free",
+            childIds: ["email-preview-badge"],
+            visibleWhen: { key: "email", operator: "not-equals", value: "" },
+            x: 60,
+            y: 430,
+            width: 260,
+            height: 44,
+          },
+          "email-preview-badge": {
+            id: "email-preview-badge",
+            type: "text",
+            parentId: "email-preview-box",
+            text: "Email entered",
+            fontSize: 14,
+            x: 72,
+            y: 438,
+            width: 200,
+            height: 24,
+          },
+          root: {
+            id: "root",
+            type: "container",
+            layout: "free",
+            childIds: ["toggle-yes", "toggle-no", "email-input", "outer-panel", "submit-btn"],
+            x: 0,
+            y: 0,
+            width: 960,
+            height: 640,
+            presentation: { background: "token:paper", color: "token:ink" },
+          },
+          "toggle-yes": {
+            id: "toggle-yes",
+            type: "button",
+            parentId: "root",
+            label: "Show extra",
+            action: { type: "set-state", key: "showExtra", value: "yes" },
+            x: 40,
+            y: 96,
+            width: 140,
+            height: 44,
+          },
+          "toggle-no": {
+            id: "toggle-no",
+            type: "button",
+            parentId: "root",
+            label: "Hide extra",
+            action: { type: "set-state", key: "showExtra", value: "no" },
+            x: 200,
+            y: 96,
+            width: 140,
+            height: 44,
+          },
+          "email-input": {
+            id: "email-input",
+            type: "input",
+            parentId: "root",
+            label: "Email",
+            placeholder: "you@example.com",
+            inputType: "email",
+            fieldName: "email",
+            formId: "signup",
+            required: true,
+            x: 40,
+            y: 164,
+            width: 320,
+            height: 72,
+          },
+          "extra-heading": {
+            id: "extra-heading",
+            type: "text",
+            parentId: "extra-card",
+            text: "Extra details section",
+            fontSize: 18,
+            x: 60,
+            y: 280,
+            width: 280,
+            height: 32,
+          },
+          "extra-input": {
+            id: "extra-input",
+            type: "input",
+            parentId: "extra-card",
+            label: "Extra note",
+            placeholder: "Required when visible",
+            fieldName: "extraNote",
+            formId: "signup",
+            required: true,
+            x: 60,
+            y: 330,
+            width: 320,
+            height: 72,
+          },
+          "submit-btn": {
+            id: "submit-btn",
+            type: "button",
+            parentId: "root",
+            label: "Submit form",
+            action: { type: "submit", formId: "signup", successPageId: "done-page" },
+            x: 40,
+            y: 540,
+            width: 180,
+            height: 48,
+          },
+        },
+      },
+      "done-page": {
+        id: "done-page",
+        name: "Done",
+        width: 960,
+        height: 640,
+        state: "success",
+        rootNodeIds: ["done-root"],
+        nodes: {
+          "done-root": {
+            id: "done-root",
+            type: "container",
+            layout: "free",
+            childIds: ["done-title", "back-btn"],
+            x: 0,
+            y: 0,
+            width: 960,
+            height: 640,
+          },
+          "done-title": {
+            id: "done-title",
+            type: "text",
+            parentId: "done-root",
+            text: "Submission complete",
+            fontSize: 28,
+            x: 40,
+            y: 40,
+            width: 360,
+            height: 48,
+          },
+          "back-btn": {
+            id: "back-btn",
+            type: "button",
+            parentId: "done-root",
+            label: "Go back",
+            action: { type: "back" },
+            x: 40,
+            y: 120,
+            width: 140,
+            height: 44,
+          },
+        },
+      },
+    },
+  };
+}
+
+test("ui-renderer uses light validation without pulling heavy HTML AST parsers and propagates fixed ancestor visibleWhen + container depth order in print", async () => {
+  const rendererSource = await readFile(new URL("../src/ui-renderer.ts", import.meta.url), "utf8");
+  assert.match(rendererSource, /from "\.\/light-validation\.js"/u);
+  assert.doesNotMatch(rendererSource, /from "\.\/validation\.js"/u);
+
+  const document = fixedConditionalDocument();
+  const invalid = structuredClone(document) as unknown as Record<string, unknown>;
+  delete invalid["name"];
+  assert.throws(() => renderUiPrototypeHtml(invalid as unknown as UiPrototypeDocument), PrototypeArtifactValidationError);
+
+  const hiddenPrint = renderUiPrototypeHtml(document, { mode: "print", pageIds: ["form-page"] });
+  for (const id of ["outer-panel", "extra-card", "extra-heading", "extra-input"]) {
+    assert.match(hiddenPrint, new RegExp(`data-node-id="${id}" hidden`, "u"), `${id} must inherit hidden state in fixed print mode`);
+  }
+  const rootPos = hiddenPrint.indexOf('data-node-id="root"');
+  const outerPos = hiddenPrint.indexOf('data-node-id="outer-panel"');
+  const extraPos = hiddenPrint.indexOf('data-node-id="extra-card"');
+  assert.ok(rootPos !== -1 && outerPos !== -1 && extraPos !== -1);
+  assert.ok(rootPos < outerPos && outerPos < extraPos, "Parent containers must render before child containers regardless of insertion order or child size");
+
+  document.experience!.initialState!["showExtra"] = "yes";
+  const visiblePrint = renderUiPrototypeHtml(document, { mode: "print", pageIds: ["form-page"] });
+  for (const id of ["outer-panel", "extra-card", "extra-heading", "extra-input"]) {
+    assert.doesNotMatch(visiblePrint, new RegExp(`data-node-id="${id}" hidden`, "u"), `${id} must be visible when ancestor condition matches`);
+  }
+});
+
+test("interactive mountUiPrototype propagates ancestor visibleWhen in fixed layout, orders containers by depth, and validates/submits forms", { timeout: 60_000 }, async () => {
+  const document = fixedConditionalDocument();
+  const executable = executablePath();
+  const browser = await chromium.launch({ headless: true, ...(executable === undefined ? {} : { executablePath: executable }) });
+  const errors: string[] = [];
+  try {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.setContent(renderUiPrototypeHtml(document));
+    await page.locator('.deliverable-page[data-page-id="form-page"]').waitFor();
+
+    const containerOrder = await page.evaluate<string[]>(`Array.from(document.querySelectorAll('.deliverable-node.container')).map(el => el.dataset.nodeId)`);
+    assert.deepEqual(containerOrder, ["root", "outer-panel", "extra-card", "email-preview-box"]);
+
+    const hiddenStates = () => page.evaluate<Record<string, boolean>>(`Object.fromEntries(["outer-panel", "extra-card", "extra-heading", "extra-input", "email-preview-box", "email-preview-badge"].map(id => [id, document.querySelector('[data-node-id="' + id + '"]').hidden]))`);
+    assert.deepEqual(await hiddenStates(), {
+      "outer-panel": true,
+      "extra-card": true,
+      "extra-heading": true,
+      "extra-input": true,
+      "email-preview-box": true,
+      "email-preview-badge": true,
+    });
+
+    await page.locator('[data-node-id="toggle-yes"]').click();
+    assert.deepEqual(await hiddenStates(), {
+      "outer-panel": false,
+      "extra-card": false,
+      "extra-heading": false,
+      "extra-input": false,
+      "email-preview-box": true,
+      "email-preview-badge": true,
+    });
+
+    // Typing into email-input triggers refreshVisibility() and reveals email-preview-box + its child email-preview-badge!
+    await page.locator("#field-email-input").fill("person@example.com");
+    assert.deepEqual(await hiddenStates(), {
+      "outer-panel": false,
+      "extra-card": false,
+      "extra-heading": false,
+      "extra-input": false,
+      "email-preview-box": false,
+      "email-preview-badge": false,
+    });
+
+    // When visible, required extra-input blocks submission if empty
+    await page.locator('[data-node-id="submit-btn"]').click();
+    assert.equal(await page.locator(".deliverable-page").getAttribute("data-page-id"), "form-page");
+    assert.match((await page.locator("#field-extra-input-error").textContent()) ?? "", /Extra note is required/u);
+
+    // Hide the ancestor container again -> descendant required input and nested badge are hidden and submission succeeds!
+    await page.locator('[data-node-id="toggle-no"]').click();
+    assert.deepEqual(await hiddenStates(), {
+      "outer-panel": true,
+      "extra-card": true,
+      "extra-heading": true,
+      "extra-input": true,
+      "email-preview-box": true,
+      "email-preview-badge": true,
+    });
+    await page.locator('[data-node-id="submit-btn"]').click();
+    await page.locator('.deliverable-page[data-page-id="done-page"]').waitFor();
+    assert.match((await page.locator('[data-node-id="done-title"]').textContent()) ?? "", /Submission complete/u);
+
+    // Back action returns to form-page with state preserved
+    await page.locator('[data-node-id="back-btn"]').click();
+    await page.locator('.deliverable-page[data-page-id="form-page"]').waitFor();
+    assert.equal(await page.locator("#field-email-input").inputValue(), "person@example.com");
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
 });

@@ -202,6 +202,10 @@ export interface BlankPrototypeDocument {
   kind: "blank";
   prototypeId: ID;
   name: string;
+  width?: number;
+  height?: number;
+  nodeOrder?: ID[];
+  nodes?: Record<ID, UiNode>;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
 }
