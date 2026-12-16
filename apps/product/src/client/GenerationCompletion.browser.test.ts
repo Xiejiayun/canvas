@@ -1,23 +1,18 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it } from "vitest";
+import { createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
-
-function removeTestCache(cacheDir: string, cacheRoot: string) {
-  if (dirname(cacheDir) !== cacheRoot) throw new Error("Vite cache escaped cleanup directory");
-  rmSync(cacheDir, { recursive: true, force: true });
-}
 
 it("keeps review-ready, limited and manually continued history distinct in the actual App after reload", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const output = resolve(root, "../../output/generation-review-state/browser");
   const cacheRoot = resolve(root, "node_modules/.cache/generation-completion-tests");
-  mkdirSync(output, { recursive: true }); mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
+  mkdirSync(output, { recursive: true });
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
   const code = `import React from'react';import{createRoot}from'react-dom/client';import{App}from'/src/client/App.tsx';
     import{createDiagramPrototype}from'/src/client/model.ts';import{createLlmProductAdapter}from'/src/client/product-adapter.ts';import{parseGenerationProgress}from'/src/client/generation-progress.ts';import'/src/client/styles.css';
     const steps=['native-create','native-validate','native-render','native-quality'].map((id,index)=>({id,label:['生成可编辑海报','校验作品内容','检查导出与文字','评审实际画面'][index],status:'complete'}));
@@ -27,17 +22,17 @@ it("keeps review-ready, limited and manually continued history distinct in the a
     const snapshot={projectId:'review-state',projectName:'Review states',intent:'Review saved work',prototypes:[createDiagramPrototype('existing','Existing diagram',{x:0,y:0})],conversations:[ready,limited,manual].map((generationProgress,index)=>({id:'recorded-'+index,role:'assistant',text:['Reviewable draft','Draft with unavailable research','Draft saved for manual continuation'][index],createdAt:'2026-11-04T00:00:00.000Z',generationProgress}))};
     const adapter={...createLlmProductAdapter(),loadWorkspace:async()=>snapshot};window.pageIdentity=crypto.randomUUID();
     createRoot(document.getElementById('root')).render(React.createElement(App,{initialSnapshot:snapshot,adapter}));`;
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "generation-completion-test", resolveId(id) { if (id === "virtual:generation-completion-test") return "\0generation-completion-test"; }, load(id) { if (id === "\0generation-completion-test") return code; },
       configureServer(server) { server.middlewares.use(async (request, response, next) => {
         if (request.url?.startsWith("/api/")) { response.setHeader("content-type", "application/json"); response.end("{}"); return; }
         // App persists its view in the query string; reload must serve that same route.
         if (new URL(request.url ?? "/", "http://127.0.0.1").pathname !== "/test") return next();
         response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html lang="zh"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Generation review states</title></head><body><div id="root"></div><script type="module" src="/@id/virtual:generation-completion-test"></script></body></html>'));
-      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
+      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:generation-completion-test"]);
   let browser: { close(): Promise<void> } | undefined;
   try {
-    await vite.listen(); const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing test port");
+    const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing test port");
     const launchedBrowser = await chromium.launch({ headless: true, ...(process.env.BROWSER_EXECUTABLE_PATH ? { executablePath: process.env.BROWSER_EXECUTABLE_PATH } : {}) });
     browser = launchedBrowser;
     const page = await launchedBrowser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -81,7 +76,7 @@ it("keeps review-ready, limited and manually continued history distinct in the a
     writeFileSync(resolve(output, "result.json"), JSON.stringify({ passed: true, scope: "Actual App with recorded-progress fixtures and in-memory adapter; no backend durability or live model quality claim", errors, keyboardDisclosure: true, reloaded: true, narrowWidth: 700 }, null, 2));
   } finally {
     try { await browser?.close(); } finally { await vite.close();
-      removeTestCache(cacheDir, cacheRoot);
+      cleanup();
     }
   }
 }, 180_000);

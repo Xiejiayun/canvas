@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
@@ -22,19 +22,14 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     const document=${JSON.stringify(appDocument)};const prototype=prototypeFromRevisionResponse({revisionId:'development:tab-app',revisionNumber:1,status:'draft',document});const initial=createInitialWorkspaceState({projectId:'project',projectName:'Fieldnotes',intent:'A personal mobile space',prototypes:[prototype],conversations:[]});initial.selection={prototypeId:prototype.id,nodeIds:[]};initial.promptScope='prototype';const noop=()=>{};
     function Test(){const[state,dispatch]=useReducer(workspaceReducer,initial),[view,setView]=useState('canvas');window.canonical=prototypeDocumentForContext(state.prototypes[0]);window.currentState=state;window.dispatch=dispatch;return React.createElement(WorkspaceShell,{state,operator:initialOperatorState,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{edit:true,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(window.document.getElementById('root')).render(React.createElement(Test));`;
   const cacheRoot = resolve(root, "node_modules/.cache/canvas-tab-edit-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => {
-    if (dirname(cacheDir) !== cacheRoot) throw new Error("Vite test cache escaped its cleanup directory.");
-    rmSync(cacheDir, { recursive: true, force: true });
-  });
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "tab-edit-ui-test", resolveId(id) { if (id === "virtual:tab-edit-test") return "\0tab-edit-test"; }, load(id) { if (id === "\0tab-edit-test") return code; }, configureServer(server) { server.middlewares.use(async (request, response, next) => {
       if (request.url !== "/test") return next();
       response.setHeader("content-type", "text/html");
       response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>App tab editing</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:tab-edit-test"></script></body></html>'));
-    }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen();
+    }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:tab-edit-test"]);
   const address = vite.httpServer!.address();
   if (!address || typeof address === "string") throw new Error("Test server has no port");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
@@ -48,7 +43,7 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     const output = mkdtempSync(resolve(outputRoot, "run-"));
     await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
     const canvasHost = page.locator('.canvas-workspace .html-app-canvas > iframe');
-    await page.locator('.canvas-workspace .html-app-canvas[data-app-state="ready"]').waitFor({ timeout: 15_000 }).catch(async (error: unknown) => {
+    await page.locator('.canvas-workspace .html-app-canvas[data-app-state="ready"]').waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS }).catch(async (error: unknown) => {
       await page.screenshot({ path: resolve(output, "initialization-diagnostic.png") });
       throw new Error(`${String(error)}\n${errors.join("\n")}\n${await page.locator("body").innerText()}`);
     });

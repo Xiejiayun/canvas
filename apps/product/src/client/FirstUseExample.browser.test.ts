@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { createServer } from "vite";
+import { type ViteDevServer } from "vite";
 import { beforeAll, afterAll, it } from "vitest";
+import { createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const root = fileURLToPath(new URL("../../../..", import.meta.url));
 const output = resolve(root, "output/first-use-example");
@@ -29,15 +30,15 @@ const escapeFixture = `import React,{useState} from 'react';import{createRoot}fr
   createRoot(document.getElementById('root')).render(React.createElement(Test));`;
 
 const cacheRoot = resolve(root, "apps/product/node_modules/.cache/first-use-tests");
-let cacheDir: string;
-let vite: Awaited<ReturnType<typeof createServer>>;
+let cleanupCache: (() => void) | undefined;
+let vite: ViteDevServer;
 let browser: Awaited<ReturnType<typeof chromium.launch>>;
 let url: string;
 beforeAll(async () => {
-  mkdirSync(cacheRoot, { recursive: true }); mkdirSync(output, { recursive: true });
-  cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  vite = await createServer({ root: resolve(root, "apps/product"), configFile: false, cacheDir, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
-    optimizeDeps: { entries: ["src/client/App.tsx"], include: ["react-dom/client"] },
+  mkdirSync(output, { recursive: true });
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  cleanupCache = cleanup;
+  vite = await startWarmBrowserViteServer({ root: resolve(root, "apps/product"), configFile: false, cacheDir, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "first-use-example-test",
       resolveId(id) { if (id === "virtual:first-use-home") return "\0first-use-home"; if (id === "virtual:first-use-escape") return "\0first-use-escape"; },
       load(id) { if (id === "\0first-use-home") return fixture; if (id === "\0first-use-escape") return escapeFixture; },
@@ -46,19 +47,14 @@ beforeAll(async () => {
         res.setHeader("content-type", "text/html");
         res.end(await server.transformIndexHtml(req.url, `<!doctype html><html lang="zh-CN"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Canvas first-use example test</title></head><body><div id="root"></div><script type="module" src="/@id/virtual:first-use-${req.url === "/test" ? "home" : "escape"}"></script></body></html>`));
       }); },
-    }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen(); await vite.transformRequest("virtual:first-use-home"); await vite.waitForRequestsIdle();
-  await vite.environments["client"]?.depsOptimizer?.scanProcessing;
+    }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:first-use-home", "virtual:first-use-escape"]);
   const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
   url = `http://127.0.0.1:${address.port}/test`;
   browser = await chromium.launch({ headless: true, ...(process.env.BROWSER_EXECUTABLE_PATH ? { executablePath: process.env.BROWSER_EXECUTABLE_PATH } : {}) });
 }, 60_000);
 afterAll(async () => {
   const closed = await Promise.allSettled([browser?.close(), vite?.close()]);
-  if (cacheDir !== undefined) {
-    if (dirname(cacheDir) !== cacheRoot) throw new Error("First-use test cache escaped its cleanup directory.");
-    rmSync(cacheDir, { recursive: true, force: true });
-  }
+  cleanupCache?.();
   for (const result of closed) if (result.status === "rejected") throw result.reason;
 }, 30_000);
 it("runs the authored example without a model, preserves the composer, recovers errors and exports offline", async () => {

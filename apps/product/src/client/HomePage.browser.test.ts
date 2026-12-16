@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { type ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
@@ -42,15 +43,15 @@ const fixture = `import React,{useReducer,useState}from'react';import{createRoot
 describe("home canvas library in the browser", () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const cacheRoot = resolve(root, "node_modules/.cache/home-page-tests");
-  let cacheDir: string;
-  let vite: Awaited<ReturnType<typeof createServer>>;
+  let cleanupCache: (() => void) | undefined;
+  let vite: ViteDevServer;
   let browser: Awaited<ReturnType<typeof chromium.launch>>;
   let url: string;
 
   beforeAll(async () => {
-    mkdirSync(cacheRoot, { recursive: true });
-    cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-    vite = await createServer({
+    const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+    cleanupCache = cleanup;
+    vite = await startWarmBrowserViteServer({
       root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
       plugins: [{
         name: "home-page-behavior-test",
@@ -65,8 +66,7 @@ describe("home canvas library in the browser", () => {
         },
       }],
       server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
-    });
-    await vite.listen();
+    }, ["virtual:home-page-test"]);
     const address = vite.httpServer!.address();
     if (!address || typeof address === "string") throw new Error("The home test server has no port.");
     url = `http://127.0.0.1:${address.port}/test`;
@@ -92,10 +92,7 @@ describe("home canvas library in the browser", () => {
   afterAll(async () => {
     await browser?.close();
     await vite?.close();
-    if (cacheDir !== undefined) {
-      if (dirname(cacheDir) !== cacheRoot) throw new Error("The Vite cache escaped its cleanup directory.");
-      rmSync(cacheDir, { recursive: true, force: true });
-    }
+    cleanupCache?.();
   }, 30_000);
 
   it.each([{ width: 1440, height: 900 }, { width: 390, height: 844 }])("distinguishes unfinished tasks and filters native artifacts at $width px", async viewport => {

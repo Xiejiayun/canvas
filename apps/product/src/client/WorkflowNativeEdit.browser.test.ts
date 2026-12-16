@@ -1,9 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 import type { WorkflowNativeTarget } from "./workflow-native-targets";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
@@ -18,17 +17,15 @@ it("keeps Workflow native bases fixed through version changes and preserves expl
     function Test(){const[block,setBlock]=useState(createWorkflowBlock('native-edit','edit',0)),[targets,setTargets]=useState(${JSON.stringify([poster, scene, historical])}),[disabled,setDisabled]=useState(false);window.currentBlock=block;window.replaceTargets=setTargets;window.setDisabled=setDisabled;
     return <main className="workflow-inspector-section" style={{width:360,padding:20}}><WorkflowNativeEditFields block={block} targets={targets} disabled={disabled} onChange={setBlock}/></main>;}createRoot(document.getElementById('root')).render(<Test/>);`;
   const cacheRoot = resolve(root, "node_modules/.cache/workflow-native-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => { if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory."); rmSync(cacheDir, { recursive: true, force: true }); });
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, server: { host: "127.0.0.1", port: 0 }, plugins: [{ name: "workflow-native-test", configureServer(server) {
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, server: { host: "127.0.0.1", port: 0 }, plugins: [{ name: "workflow-native-test", configureServer(server) {
     server.middlewares.use((request, response, next) => {
       if (request.url === "/") { response.setHeader("Content-Type", "text/html"); response.end('<!doctype html><html><body><div id="root"></div><script type="module" src="/fixture.tsx"></script></body></html>'); }
       else if (request.url === "/fixture.tsx") { void server.transformRequest("/virtual-workflow-native.tsx").then(result => { response.setHeader("Content-Type", "application/javascript"); response.end(result?.code); }, next); }
       else next();
     });
-  }, resolveId(id) { return id === "/virtual-workflow-native.tsx" ? id : undefined; }, load(id) { return id === "/virtual-workflow-native.tsx" ? code : undefined; } }] });
-  await vite.listen();
+  }, resolveId(id) { return id === "/virtual-workflow-native.tsx" ? id : undefined; }, load(id) { return id === "/virtual-workflow-native.tsx" ? code : undefined; } }] }, ["/virtual-workflow-native.tsx"]);
   onTestFinished(() => vite.close());
   const address = vite.httpServer?.address();
   if (!address || typeof address === "string") throw new Error("Browser fixture did not start");
@@ -37,8 +34,9 @@ it("keeps Workflow native bases fixed through version changes and preserves expl
   const page = await browser.newPage({ viewport: { width: 900, height: 900 } });
   const errors: string[] = [];
   page.on("pageerror", (error: Error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${address.port}`, { waitUntil: "domcontentloaded" });
+  await page.goto(`http://127.0.0.1:${address.port}`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
   const picker = page.getByLabel("Saved Poster or Scene", { exact: true });
+  await picker.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
   await picker.selectOption(JSON.stringify([poster.boardId, poster.placementId, poster.revisionId]));
   await page.getByLabel("Native edit instructions").fill("把标题改成新品发布");
   await page.getByLabel("Native edit scope").selectOption("selection");

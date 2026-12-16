@@ -16,11 +16,28 @@ export interface NativeGenerationQualityContext {
   originalDocument?: NativeArtifactDocument;
   context?: string;
   modelId?: string;
-  review(input: NativeArtifactReviewInput): Promise<NativeArtifactReviewResult>;
+  review?(input: NativeArtifactReviewInput): Promise<NativeArtifactReviewResult>;
   onReviewStart?(): void;
 }
 export interface NativeGenerationReviewer {
   review(document: NativeArtifactDocument, signal?: AbortSignal, quality?: NativeGenerationQualityContext, readResource?: NativeGenerationResourceReader, sideView?: SavedView): Promise<NativeGenerationReviewResult>;
+}
+
+function requiresVisiblePixels(
+  document: NativeArtifactDocument,
+  selection: Extract<NativeExportSelection, { format: "png" }>,
+  originalDocument?: NativeArtifactDocument,
+): boolean {
+  if (originalDocument === undefined || originalDocument.kind !== document.kind) return true;
+  if (document.kind === "poster" && originalDocument.kind === "poster" && selection.kind === "poster") {
+    const page = document.content.scene.pages[selection.options.pageId];
+    const origPage = originalDocument.content.scene.pages[selection.options.pageId];
+    return (page?.childIds.length ?? 0) > 0 || (origPage?.childIds.length ?? 0) > 0;
+  }
+  if (document.kind === "scene" && originalDocument.kind === "scene") {
+    return Object.keys(document.content.scene.nodes).length > 0 || Object.keys(originalDocument.content.scene.nodes).length > 0;
+  }
+  return true;
 }
 
 function posterTextFeedback(details: unknown, document: NativeArtifactDocument, pageId: string): string {
@@ -97,7 +114,7 @@ export class RenderedNativeGenerationReviewer implements NativeGenerationReviewe
         if (inspection === undefined || !Number.isSafeInteger(inspection.visiblePixels) || !Number.isSafeInteger(inspection.totalPixels)
           || inspection.totalPixels !== (rendered.result.widthPx ?? 0) * (rendered.result.heightPx ?? 0)
           || inspection.totalPixels <= 0 || inspection.visiblePixels < 0 || inspection.visiblePixels > inspection.totalPixels) throw new GenerationFailure("generation_native_render_unavailable");
-        if (inspection.visiblePixels < 16) { renderDefects.push(selection.kind === "poster"
+        if (inspection.visiblePixels < 16 && requiresVisiblePixels(source, selection, quality?.originalDocument)) { renderDefects.push(selection.kind === "poster"
           ? `Page ${JSON.stringify(selection.options.pageId)} renders blank or has fewer than 16 visible authored pixels. Put meaningful content inside its page bounds; check transforms, opacity and background-colored layers.`
           : extra ? "The supplementary side view shows fewer than 16 visible pixels. Check product depth, visibility and materials."
           : "The saved default camera shows fewer than 16 visible model pixels. Frame the actual geometry, fix scale/visibility and ensure the model is visible against the background."); continue; }
@@ -113,7 +130,7 @@ export class RenderedNativeGenerationReviewer implements NativeGenerationReviewe
         }
         throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_native_render_unavailable");
       }
-      if (quality !== undefined && renderDefects.length === 0) {
+      if (quality?.review !== undefined && renderDefects.length === 0) {
         signal.throwIfAborted(); quality.onReviewStart?.();
         // Review one complete page/view at a time; retain findings, not image buffers.
         const request: NativeArtifactReviewInput = { document: structuredClone(source), intent: quality.intent,
@@ -136,7 +153,7 @@ export class RenderedNativeGenerationReviewer implements NativeGenerationReviewe
     // Inspect every page before spending the single repair attempt. A first-page
     // failure must not hide independent text defects on subsequent pages.
     if (renderDefects.length) return { approved: false, feedback: renderDefects.join("\n").slice(0, 8000) };
-    return quality === undefined
+    return quality?.review === undefined
       ? { approved: true, renderApproved: true, feedback: "Basic PNG export and visible-content checks passed. Brief accuracy, composition, readability and physical dimensions are not certified." }
       : { approved: defects.length === 0, renderApproved: true, qualityApproved: defects.length === 0,
         feedback: defects.length ? defects.join("\n").slice(0, 8000) : "Every required page/view passed basic rendering and screenshot-informed model review. Human acceptance and physical/factual accuracy remain unverified." };

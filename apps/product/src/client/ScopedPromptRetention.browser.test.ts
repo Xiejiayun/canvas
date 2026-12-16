@@ -1,11 +1,10 @@
-import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { createServer } from "vite";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 import { initialPosterScene } from "@societas/poster-core";
 import { createDeskDocument } from "@societas/scene-core";
 import type { PromptSubmission } from "./WorkspaceShell";
@@ -17,7 +16,7 @@ it("retains requirements and images across unavailable targets, then submits onl
   const root = fileURLToPath(new URL("../../../..", import.meta.url));
   const output = resolve(root, "output/scoped-prompt-retention/browser");
   await mkdir(output, { recursive: true });
-  const cacheDir = await mkdtemp(resolve(output, "vite-"));
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(output);
   const product = resolve(root, "apps/product");
   const sourcePaths = ["WorkspaceShell.tsx", "workspace-state.ts", "assistant-composer.css"];
   const sourceHashes = Object.fromEntries(await Promise.all(sourcePaths.map(async path => [path, createHash("sha256").update(await readFile(resolve(product, "src/client", path))).digest("hex")])));
@@ -56,23 +55,24 @@ return React.createElement('main',{className:'canvas-skill-shell assistant-open'
 workspaceAccess:{role:'owner',capabilities:{edit:true}},dispatch:action=>setState(current=>workspaceReducer(current,action)),onPrompt:value=>{window.submissions.push(value);return {retained:true};},
 onGenerateVariants:()=>{},onPreviewCandidate:()=>{},onApplyCandidate:()=>{},onRetryAgentTask:()=>{},onCancelAgentTask:()=>{},onInspectAgentArtifact:()=>{},inputRef}));}
 createRoot(document.getElementById('root')).render(React.createElement(Fixture));`;
-  const vite = await createServer({ root: product, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const vite = await startWarmBrowserViteServer({ root: product, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "scoped-prompt-retention", resolveId(id) { if (id === "virtual:scoped-prompt") return "\0scoped-prompt"; }, load(id) { if (id === "\0scoped-prompt") return code; },
       configureServer(server) { server.middlewares.use(async (request, response, next) => {
         if (request.url !== "/test") return next();
         response.setHeader("content-type", "text/html");
         response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:scoped-prompt"></script></body></html>'));
-      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
+      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:scoped-prompt"]);
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   const cases: Array<Record<string, unknown>> = [], errors: string[] = [];
   try {
-    await vite.listen(); const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
+    const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Test server has no port.");
     const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
     const page = await browser.newPage({ viewport: { width: 540, height: 900 } });
     page.on("pageerror", (error: Error) => errors.push(error.message));
-    await page.goto(`http://127.0.0.1:${address.port}/test`);
+    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     const prompt = page.locator('textarea[name="canvas-prompt"]'), send = page.getByRole("button", { name: "Send prompt", exact: true });
+    await prompt.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     const message = page.locator(".chatbox-target-message"), image = page.getByRole("button", { name: "Remove image reference.png", exact: true });
     const settle = () => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     await prompt.fill("@Ref"); await page.getByRole("option", { name: /@Reference/ }).click();
@@ -128,6 +128,6 @@ createRoot(document.getElementById('root')).render(React.createElement(Fixture))
   } catch (error) {
     await writeFile(resolve(output, "result.json"), JSON.stringify({ status: "failed", sourceHashes, cases, errors, failure: String(error) }, null, 2)); throw error;
   } finally {
-    await browser?.close(); await vite.close(); assert.equal(dirname(cacheDir), output); await rm(cacheDir, { recursive: true, force: true });
+    await browser?.close(); await vite.close(); cleanup();
   }
 }, 180_000);

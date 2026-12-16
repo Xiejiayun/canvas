@@ -609,7 +609,7 @@ async function main() {
     for (const kind of ["scene", "poster"] as const) {
       await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
       const chooser = page.getByRole("combobox", { name: "Output type", exact: true });
-      assert.deepEqual(await chooser.locator("option").evaluateAll(options => options.map(option => (option as HTMLOptionElement).value)), ["auto", "design", "prototype", "poster", "scene"]);
+      assert.deepEqual(await chooser.locator("option").evaluateAll(options => options.map(option => (option as HTMLOptionElement).value)), ["auto", "design", "prototype", "diagram", "poster", "scene"]);
       await chooser.selectOption(kind);
       await page.getByRole("textbox", { name: "Creation prompt", exact: true }).fill(kind === "scene" ? "为房产网站制作一个户型展示，原木风" : "用于活动网站，秋日艺术展主视觉");
       await page.screenshot({ path: resolve(output, `07-home-output-${kind}.png`) });

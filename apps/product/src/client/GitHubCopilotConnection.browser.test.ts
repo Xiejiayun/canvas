@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
@@ -31,13 +31,9 @@ it("keeps Copilot loading and action spinners rotating and fits desktop and mobi
   let initialLoading = true;
   let disconnected = false;
   const cacheRoot = resolve(root, "node_modules/.cache/copilot-connection-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => {
-    if (dirname(cacheDir) !== cacheRoot) throw new Error("Vite test cache escaped its cleanup directory.");
-    rmSync(cacheDir, { recursive: true, force: true });
-  });
-  const vite = await createServer({
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({
     root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{
       name: "copilot-connection-test",
@@ -81,8 +77,7 @@ it("keeps Copilot loading and action spinners rotating and fits desktop and mobi
       },
     }],
     server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
-  });
-  await vite.listen();
+  }, ["virtual:copilot-connection-test"]);
   const address = vite.httpServer!.address();
   if (!address || typeof address === "string") throw new Error("Test server has no port");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
@@ -93,12 +88,12 @@ it("keeps Copilot loading and action spinners rotating and fits desktop and mobi
     const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
     const errors: string[] = [];
     page.on("pageerror", (error: Error) => errors.push(error.message));
-    await page.goto(`http://127.0.0.1:${address.port}/test`);
+    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     const testButton = page.getByRole("button", { name: "Test connection", exact: true });
     const useButton = page.getByRole("button", { name: "Use Copilot", exact: true });
     const dialog = page.getByRole("dialog");
     const model = dialog.locator("form select");
-    await page.getByText("Loading GitHub Copilot…", { exact: true }).waitFor();
+    await page.getByText("Loading GitHub Copilot…", { exact: true }).waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     const loadingSpinner = page.getByRole("status").locator("svg.spin");
     for (const reducedMotion of ["no-preference", "reduce"] as const) {
       await page.emulateMedia({ reducedMotion });

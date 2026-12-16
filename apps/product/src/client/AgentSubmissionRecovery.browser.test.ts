@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { createServer } from "vite";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 import type { CreateTaskInput, DurableTaskAttempt } from "./lifecycle-api";
 import type { SubmissionRecoveryRecord } from "./submission-recovery-store";
 
@@ -19,8 +19,8 @@ interface AgentHarnessWindow extends Window {
 it("recovers the original App Agent task across storage faults, lost receipts, reload and access changes", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url)), repository = resolve(root, "../..");
   const output = resolve(repository, "output/submission-recovery/agent-browser"); mkdirSync(output, { recursive: true });
-  const cacheRoot = resolve(root, "node_modules/.cache/agent-recovery-tests"); mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
+  const cacheRoot = resolve(root, "node_modules/.cache/agent-recovery-tests");
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
   const user = { actorId: "agent-owner", email: "agent@example.invalid", displayName: "Agent recovery", authMethod: "development" };
   const access = { projectId: "project-agent", actor: user, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
   const context = { id: "context-original", projectId: access.projectId, revisionNumber: 1, projectGoals: [], targetAudiences: [], brandVoice: [], semanticRationale: [], forbiddenPatterns: [], createdBy: user.actorId, createdAt: now,
@@ -32,7 +32,7 @@ it("recovers the original App Agent task across storage faults, lost receipts, r
     const root=createRoot(document.getElementById('root'));window.renderAccess=(edit=true,actorId=${JSON.stringify(user.actorId)})=>flushSync(()=>root.render(React.createElement(App,{authUser:{...${JSON.stringify(user)},actorId},initialWorkspaceAccess:{...${JSON.stringify(access)},actor:{...${JSON.stringify(user)},actorId},capabilities:{...${JSON.stringify(access.capabilities)},edit}}})));window.renderAccess();`;
   const creates: CreateTaskInput[] = [], tasks = new Map<string, DurableTaskAttempt>(), observed: string[] = [], failures: string[] = [];
   let lostReceipt = true, failEvents = true, failCandidates = false, uploads = 0;
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "agent-recovery-test", resolveId(id) { if (id === "virtual:agent-recovery") return "\0agent-recovery"; }, load(id) { if (id === "\0agent-recovery") return fixture; }, configureServer(server) {
       server.middlewares.use(async (request, response, next) => {
         const url = new URL(request.url ?? "/", "http://127.0.0.1"), path = url.pathname;
@@ -83,15 +83,15 @@ it("recovers the original App Agent task across storage faults, lost receipts, r
           response.statusCode = 404; json({ rejection: { code: "fixture_endpoint_unused", message: "Outside this controlled browser fixture." } });
         } catch (error) { failures.push(String(error)); response.statusCode = 500; json({ rejection: { code: "fixture_error", message: String(error) } }); }
       });
-    } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen(); const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
+    } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:agent-recovery"]);
+  const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
   const browser = await chromium.launch({ headless: true, ...(process.env["BROWSER_EXECUTABLE_PATH"] ? { executablePath: process.env["BROWSER_EXECUTABLE_PATH"] } : {}) });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
   try {
-    await page.goto(`http://127.0.0.1:${address.port}/test?canvasId=board-original&view=canvas`);
+    await page.goto(`http://127.0.0.1:${address.port}/test?canvasId=board-original&view=canvas`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     const prompt = page.locator('textarea[name="canvas-prompt"]'), send = page.getByRole("button", { name: "Send prompt", exact: true });
-    await prompt.waitFor();
+    await prompt.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     await page.getByLabel("Generation options", { exact: true }).click();
     await page.getByRole("combobox", { name: "Prompt scope", exact: true }).selectOption("prototype");
     await prompt.fill("@"); await page.getByRole("option").first().click();
@@ -193,5 +193,5 @@ it("recovers the original App Agent task across storage faults, lost receipts, r
     writeFileSync(resolve(output, "result.json"), JSON.stringify({ status: "passed", scope: "Actual App and Chromium/IndexedDB, controlled HTTP fixture; no database/provider execution claim", creates, observed, uploads, records, errors, failures }, null, 2));
   } catch (error) {
     await page.screenshot({ path: resolve(output, "failure.png") }); writeFileSync(resolve(output, "failure-dom.txt"), await page.locator("body").innerText()); throw error;
-  } finally { await browser.close(); await vite.close(); assert.equal(dirname(cacheDir), cacheRoot); rmSync(cacheDir, { recursive: true }); }
+  } finally { await browser.close(); await vite.close(); cleanup(); }
 }, 120_000);

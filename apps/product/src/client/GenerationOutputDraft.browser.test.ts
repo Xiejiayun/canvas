@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 const now = "2026-12-11T00:00:00.000Z";
@@ -19,7 +19,7 @@ async function harness(name: string) {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const output = resolve(root, "../../output/generation-output-draft", name);
   mkdirSync(output, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(output, "vite-"));
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(output);
   const user = { actorId: "output-owner", email: "output@example.invalid", displayName: "Output regression", authMethod: "development" };
   const access = { projectId: "project-output", actor: user, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
   const context = { id: "context-output", projectId: access.projectId, revisionNumber: 1, projectGoals: [], targetAudiences: [], brandVoice: [], semanticRationale: [], forbiddenPatterns: [], createdBy: user.actorId, createdAt: now,
@@ -37,7 +37,7 @@ async function harness(name: string) {
   const canvases = new Map<string, Record<string, unknown>>();
   const control: { holdContext: boolean; contextHeld: boolean; releaseContext?: () => void } = { holdContext: false, contextHeld: false };
   const failures: string[] = [], errors: string[] = [];
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "output-draft-regression", resolveId(id) { if (id === "virtual:output-draft") return "\0output-draft"; }, load(id) { if (id === "\0output-draft") return fixture; }, configureServer(server) {
       server.middlewares.use(async (request, response, next) => {
         const url = new URL(request.url ?? "/", "http://127.0.0.1"), path = url.pathname;
@@ -72,13 +72,13 @@ async function harness(name: string) {
           response.statusCode = 404; json({ rejection: { code: "fixture_endpoint_unused", message: "Outside this controlled browser fixture." } });
         } catch (error) { failures.push(String(error)); response.statusCode = 500; json({ rejection: { code: "fixture_error", message: String(error) } }); }
       });
-    } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen(); const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
+    } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:output-draft"]);
+  const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
   const browser = await chromium.launch({ headless: true, ...(process.env["BROWSER_EXECUTABLE_PATH"] ? { executablePath: process.env["BROWSER_EXECUTABLE_PATH"] } : {}) }).catch(async (error: unknown) => { await vite.close(); throw error; });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   page.on("pageerror", (error: Error) => errors.push(error.message));
   return { page, output, creations, generations, control, errors, failures, url: `http://127.0.0.1:${address.port}`,
-    async close() { control.releaseContext?.(); await browser.close(); await vite.close(); assert.equal(dirname(cacheDir), output); rmSync(cacheDir, { recursive: true }); },
+    async close() { control.releaseContext?.(); await browser.close(); await vite.close(); cleanup(); },
     async evidence() { await page.screenshot({ path: resolve(output, "result.png") }); writeFileSync(resolve(output, "result.json"), JSON.stringify({ scope: "Actual App/CanvasAssistant with controlled HTTP and acknowledgement fixtures; no live model", creations, generations, errors, failures }, null, 2)); },
   };
 }
@@ -86,8 +86,9 @@ async function harness(name: string) {
 it("keeps explicit Home output for its retained request and uses Auto for the next brief", async () => {
   const test = await harness("home"), { page } = test;
   try {
-    await page.goto(`${test.url}/home`);
+    await page.goto(`${test.url}/home`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     const prompt = page.getByRole("textbox", { name: "Creation prompt", exact: true });
+    await prompt.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     const output = page.getByRole("combobox", { name: "Output type", exact: true });
     const create = page.getByRole("button", { name: "Create session", exact: true });
     const original = "创建一个3D的摩托车模型";
@@ -156,8 +157,9 @@ it("keeps explicit Home output for its retained request and uses Auto for the ne
 it("resets only an acknowledged unchanged Canvas output and preserves failed or newer drafts", async () => {
   const test = await harness("composer"), { page } = test;
   try {
-    await page.goto(`${test.url}/composer`);
+    await page.goto(`${test.url}/composer`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     const prompt = page.locator('textarea[name="canvas-prompt"]'), send = page.getByRole("button", { name: "Send prompt", exact: true });
+    await prompt.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     const output = page.locator('.chatbox-options select[aria-label="Output type"]');
     await page.getByLabel("Generation options", { exact: true }).click(); await output.selectOption("poster"); await prompt.fill("创建摩托车海报");
     await page.evaluate(() => { (window as unknown as OutputFixtureWindow).submitMode = "fail"; });

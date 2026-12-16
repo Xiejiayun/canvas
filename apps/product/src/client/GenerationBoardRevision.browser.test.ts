@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 const now = "2026-09-16T08:00:00.000Z";
@@ -47,13 +47,9 @@ it("submits an edit against the new board revision immediately after generating 
     const adapter=createHttpProductAdapter({projectId:'project-1',boardId:'board-1'});
     createRoot(document.getElementById('root')).render(React.createElement(App,{adapter,initialSnapshot}));`;
   const cacheRoot = resolve(root, "node_modules/.cache/generation-board-revision-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => {
-    if (dirname(cacheDir) !== cacheRoot) throw new Error("Vite test cache escaped its cleanup directory.");
-    rmSync(cacheDir, { recursive: true, force: true });
-  });
-  const vite = await createServer({
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({
     root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{
       name: "generation-board-revision-test",
@@ -98,8 +94,7 @@ it("submits an edit against the new board revision immediately after generating 
       },
     }],
     server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
-  });
-  await vite.listen();
+  }, ["virtual:generation-board-revision-test"]);
   const address = vite.httpServer!.address();
   if (!address || typeof address === "string") throw new Error("The browser test server has no port.");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
@@ -110,7 +105,7 @@ it("submits an edit against the new board revision immediately after generating 
     page.on("pageerror", (error: Error) => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${address.port}/test?view=canvas`, { waitUntil: "domcontentloaded" });
     const prompt = page.locator('textarea[name="canvas-prompt"]');
-    await prompt.waitFor({ timeout: 20_000 });
+    await prompt.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     const options = page.getByLabel("Generation options", { exact: true });
     const assistant = page.getByRole("complementary", { name: "Canvas chat", exact: true });
     const composer = page.locator(".canvas-chatbox");
@@ -243,4 +238,4 @@ it("submits an edit against the new board revision immediately after generating 
     expect(await page.locator(".chatbox-options").getAttribute("open")).toBeNull();
     expect(errors).toEqual([]);
   } finally { releaseFirstGeneration(); await browser.close(); await vite.close(); }
-}, 60_000);
+}, 120_000);

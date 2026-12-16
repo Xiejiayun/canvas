@@ -877,7 +877,8 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
             allowCanvasSvg: true,
           })
         : [];
-      const runEdit = async (sourceDocument: typeof base.document, intent: string) => editProvider.editNative!({
+      const baseNativeDocument = base.document;
+      const runEdit = async (sourceDocument: typeof baseNativeDocument, intent: string) => editProvider.editNative!({
         document: sourceDocument,
         editScope,
         ...(resourcePorts === undefined ? {} : { readResource: resourcePorts.readResource, ...(stageResource === undefined ? {} : { stageResource }) }),
@@ -887,9 +888,9 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
         modelId: attempt.modelOrAgentId,
         ...(interaction === undefined ? {} : { signal: interaction.signal, onInteraction: interaction.onInteraction }),
       });
-      let edit = await runEdit(base.document, baseIntent);
+      let edit = await runEdit(baseNativeDocument, baseIntent);
       if (edit.providerId !== attempt.providerId) throw new Error("The native editing provider changed while the task was queued.");
-      validateScopedNativeArtifactEdit(base.document, edit.document, editScope, { admittedResources: generatedResources.map(item => item.resource) });
+      validateScopedNativeArtifactEdit(baseNativeDocument, edit.document, editScope, { admittedResources: generatedResources.map(item => item.resource) });
       interaction?.signal.throwIfAborted();
       if (this.nativeEdit.reviewer !== undefined) {
         const reviewResourceReader: NativeGenerationResourceReader = async resource => {
@@ -902,15 +903,20 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
           if (resourcePorts === undefined) throw new Error("Pinned native resource unavailable.");
           return { resource, bytes: await resourcePorts.readResource(resource) };
         };
+        const reviewQuality = (
+          intent: string,
+        ) => ({
+          intent,
+          originalDocument: structuredClone(baseNativeDocument),
+          modelId: attempt.modelOrAgentId,
+          ...(editProvider.reviewNative === undefined
+            ? {}
+            : { review: (request: Parameters<NonNullable<typeof editProvider.reviewNative>>[0]) => editProvider.reviewNative!(request) }),
+        });
         const review = await this.nativeEdit.reviewer.review(
           structuredClone(edit.document),
           interaction?.signal,
-          editProvider.reviewNative === undefined ? undefined : {
-            intent: baseIntent,
-            originalDocument: structuredClone(base.document),
-            modelId: attempt.modelOrAgentId,
-            review: request => editProvider.reviewNative!(request),
-          },
+          reviewQuality(baseIntent),
           reviewResourceReader,
         );
         interaction?.signal.throwIfAborted();
@@ -923,12 +929,7 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
           const secondReview = await this.nativeEdit.reviewer.review(
             structuredClone(edit.document),
             interaction?.signal,
-            editProvider.reviewNative === undefined ? undefined : {
-              intent: baseIntent,
-              originalDocument: structuredClone(base.document),
-              modelId: attempt.modelOrAgentId,
-              review: request => editProvider.reviewNative!(request),
-            },
+            reviewQuality(baseIntent),
             reviewResourceReader,
           );
           interaction?.signal.throwIfAborted();

@@ -1,9 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
@@ -83,13 +82,9 @@ it("waits for the complete initial viewport fit before the first object selectio
     createRoot(document.getElementById('root')).render(React.createElement(Test));
   `;
   const cacheRoot = resolve(root, "node_modules/.cache/canvas-initialization-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => {
-    if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped its cleanup directory.");
-    rmSync(cacheDir, { recursive: true, force: true });
-  });
-  const vite = await createServer({
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({
     root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{
       name: "canvas-initialization-test",
@@ -104,8 +99,7 @@ it("waits for the complete initial viewport fit before the first object selectio
       },
     }],
     server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
-  });
-  await vite.listen();
+  }, ["virtual:canvas-initialization-test"]);
   const address = vite.httpServer!.address();
   if (!address || typeof address === "string") throw new Error("Test server has no port.");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
@@ -116,7 +110,7 @@ it("waits for the complete initial viewport fit before the first object selectio
     page.on("pageerror", (error: Error) => errors.push(error.message));
     page.on("console", (message: { type(): string; text(): string }) => { if (message.type() === "error") errors.push(message.text()); });
     await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction("window.releaseFits?.[0] && [...window.flowStore.getState().nodeLookup.values()].every(node => node.internals.handleBounds && node.measured?.width > 0 && node.measured?.height > 0)").catch(async (error: unknown) => {
+    await page.waitForFunction("window.releaseFits?.[0] && [...window.flowStore.getState().nodeLookup.values()].every(node => node.internals.handleBounds && node.measured?.width > 0 && node.measured?.height > 0)", undefined, { timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS }).catch(async (error: unknown) => {
       const state = await page.evaluate(`(() => {
         const flow = window.flowStore?.getState();
         const canvas = document.querySelector('.infinite-canvas');
@@ -154,7 +148,7 @@ it("waits for the complete initial viewport fit before the first object selectio
     expect(await initialized.getAttribute("data-canvas-initialized")).toBe("false");
     expect(await page.evaluate("window.fitRequests[1].zoom")).toBe(0.9);
     await page.evaluate("window.releaseFits[1]()");
-    await page.waitForFunction("document.querySelector('[data-canvas-initialized]')?.getAttribute('data-canvas-initialized') === 'true'");
+    await page.waitForFunction("document.querySelector('[data-canvas-initialized]')?.getAttribute('data-canvas-initialized') === 'true'", undefined, { timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
 
     // Use native mouse coordinates without locator actionability retries. The
     // first input after initialization must reach the object we just measured.
@@ -261,13 +255,9 @@ it("keeps HTML App frames mounted across offscreen pans when selected and opens 
     createRoot(document.getElementById('root')).render(React.createElement(Test));
   `;
   const cacheRoot = resolve(root, "node_modules/.cache/canvas-initialization-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-html-"));
-  onTestFinished(() => {
-    if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped its cleanup directory.");
-    rmSync(cacheDir, { recursive: true, force: true });
-  });
-  const vite = await createServer({
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot, "vite-html-");
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({
     root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{
       name: "canvas-html-mount-test",
@@ -282,8 +272,7 @@ it("keeps HTML App frames mounted across offscreen pans when selected and opens 
       },
     }],
     server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
-  });
-  await vite.listen();
+  }, ["virtual:canvas-html-mount-test"]);
   const address = vite.httpServer!.address();
   if (!address || typeof address === "string") throw new Error("Test server has no port.");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
@@ -293,7 +282,7 @@ it("keeps HTML App frames mounted across offscreen pans when selected and opens 
     const errors: string[] = [];
     page.on("pageerror", (error: Error) => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction("document.querySelector('[data-canvas-initialized]')?.getAttribute('data-canvas-initialized') === 'true'");
+    await page.waitForFunction("document.querySelector('[data-canvas-initialized]')?.getAttribute('data-canvas-initialized') === 'true'", undefined, { timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
 
     await page.evaluate("window.selectHtml()");
     await expect.poll(() => page.locator("[data-canvas-virtualization-enabled]").getAttribute("data-canvas-virtualization-enabled")).toBe("false");

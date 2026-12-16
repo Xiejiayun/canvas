@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it } from "vitest";
+import { createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 import { applyNativeArtifactEditOperations } from "@societas/editable-artifact-contracts";
 import { nativeVariantSource } from "../../../../scripts/test-support/native-variant-source";
 
@@ -36,18 +36,17 @@ it("renders native Home covers from saved resources with lazy loading, isolated 
       return React.createElement(HomePage,{state:{...state,projectId:identity.project},dispatch,sessions:recent,loadSessionPreview:snapshot,nativeThumbnailSource,authUser:{actorId:identity.actor,email:'fixture@example.invalid',displayName:'Cover review',authMethod:'development'},onCreate:event=>event.preventDefault(),onOpenSession:id=>window.opened.push(id)})}
     window.disposeOpeningCache=async()=>{const store=createNativeThumbnailStore(),reading=store.read('pending').then(()=>false,()=>true);store.dispose();const rejected=await reading;return{rejected,closedReadRejected:await store.read('closed').then(()=>false,()=>true)}};
     const homeRoot=createRoot(document.getElementById('root'));window.unmountHome=()=>homeRoot.unmount();homeRoot.render(React.createElement(Test));`;
-  const cacheRoot = resolve(root, "node_modules/.cache/native-home-covers"); mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  if (dirname(cacheDir) !== cacheRoot) throw new Error("Home cover cache escaped cleanup directory");
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const cacheRoot = resolve(root, "node_modules/.cache/native-home-covers");
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "native-home-covers", resolveId(id) { if (id === "virtual:native-home-covers") return "\0native-home-covers"; }, load(id) { if (id === "\0native-home-covers") return code; },
       configureServer(server) { server.middlewares.use(async (request, response, next) => {
         if (new URL(request.url ?? "/", "http://127.0.0.1").pathname !== "/test") return next();
         response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html lang="zh"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Native Home covers</title></head><body><div id="root"></div><script type="module" src="/@id/virtual:native-home-covers"></script></body></html>'));
-      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
+      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:native-home-covers"]);
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
-    await vite.listen(); const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing Home test port");
+    const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing Home test port");
     browser = await chromium.launch({ headless: true, args: ["--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader"] });
     const page = await browser.newPage({ viewport: { width: 1440, height: 1050 } });
     const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
@@ -114,6 +113,6 @@ it("renders native Home covers from saved resources with lazy loading, isolated 
     expect(errors).toEqual([]);
     writeFileSync(resolve(output, "result.json"), JSON.stringify({ passed: true, scope: "Actual native Poster/Scene PNG rendering and IndexedDB with saved document/resource fixtures; no server authorization, desktop IPC or model quality claim", resourceTypes: fixtures.flatMap(fixture => fixture.resources.map(item => item.resource.mediaType)), keyboardOpen: true, keyboardRetry: true, reloadedFromCache: true, corruptCacheRecovered: true, actorProjectIsolation: true, narrowWidth: 390, errors }, null, 2));
   } finally {
-    try { await browser?.close(); } finally { await vite.close(); rmSync(cacheDir, { recursive: true, force: true }); }
+    try { await browser?.close(); } finally { await vite.close(); cleanup(); }
   }
 }, 180_000);

@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
@@ -62,29 +62,14 @@ it("shows actual recent canvas content, opens inert thumbnails, and loads only v
       return React.createElement(IntentEntry,{state,dispatch,sessions:recent,activeSessionId:active,loadSessionPreview,onCreate:event=>event.preventDefault(),onOpenSession:id=>window.openedSessions.push(id),authUser:{displayName:'Canvas designer',email:'designer@example.com'},images,onImagesChange:setImages,purpose,onPurposeChange:setPurpose})}
     createRoot(window.document.getElementById('root')).render(React.createElement(Test));`;
   const cacheRoot = resolve(root, "node_modules/.cache/canvas-thumbnail-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => {
-    if (dirname(cacheDir) !== cacheRoot) throw new Error("Vite test cache escaped its cleanup directory.");
-    rmSync(cacheDir, { recursive: true, force: true });
-  });
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
-    optimizeDeps: { entries: ["src/client/App.tsx"], include: ["react-dom/client"] },
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "canvas-thumbnail-test", resolveId(id) { if (id === "virtual:thumbnail-test") return "\0thumbnail-test"; }, load(id) { if (id === "\0thumbnail-test") return code; },
       configureServer(server) { server.middlewares.use(async (request, response, next) => {
         if (request.url !== "/test") return next();
         response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Canvas thumbnails</title></head><body><div id="root"></div><script type="module" src="/@id/virtual:thumbnail-test"></script></body></html>'));
-      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen();
-  // The virtual entry is absent from index.html. Prepare its static imports
-  // before navigation so the browser timeout measures a ready fixture.
-  try {
-    await vite.transformRequest("virtual:thumbnail-test");
-    await vite.waitForRequestsIdle();
-    const optimizer = vite.environments["client"]!.depsOptimizer;
-    await optimizer?.scanProcessing;
-    await Promise.all(optimizer?.metadata.depInfoList.map(dependency => dependency.processing) ?? []);
-  } catch (error) { await vite.close(); throw error; }
+      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:thumbnail-test"]);
   const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Test server has no port");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }).catch(async (error: unknown) => { await vite.close(); throw error; });
@@ -96,7 +81,7 @@ it("shows actual recent canvas content, opens inert thumbnails, and loads only v
     page.on("console", (message: { type(): string; text(): string }) => { if (message.type() === "error") errors.push(message.text()); });
     await page.goto(`http://127.0.0.1:${address.port}/test`);
     const cards = page.locator(".home-recent-card");
-    await cards.first().waitFor({ timeout: 20_000 }).catch((error: unknown) => { throw new Error(`${String(error)}\n${errors.join("\n")}`); });
+    await cards.first().waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS }).catch((error: unknown) => { throw new Error(`${String(error)}\n${errors.join("\n")}`); });
     const expectHtmlPreview = async (cardIndex: number, pageIndex: number, heading: string, minimumReports = 1) => {
       const host = cards.nth(cardIndex).locator("iframe").nth(pageIndex);
       await host.waitFor();

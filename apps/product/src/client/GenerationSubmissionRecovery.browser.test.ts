@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { createServer } from "vite";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 import type { SubmissionRecoveryRecord } from "./submission-recovery-store";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
@@ -16,7 +16,8 @@ const revision = (prototypeId: string, name: string) => ({ revisionId: `revision
 it("retains Canvas creation, reads admitted runs and reattaches original questions without another generation", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url)), repository = resolve(root, "../..");
   const output = resolve(repository, "output/submission-recovery/generation-browser"); mkdirSync(output, { recursive: true });
-  const cacheRoot = resolve(root, "node_modules/.cache/generation-recovery-tests"); mkdirSync(cacheRoot, { recursive: true }); const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
+  const cacheRoot = resolve(root, "node_modules/.cache/generation-recovery-tests");
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
   const user = { actorId: "generation-owner", email: "generation@example.invalid", displayName: "Generation recovery", authMethod: "development" };
   const access = { projectId: "project-generation", actor: user, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
   const context = { id: "context-original", projectId: access.projectId, revisionNumber: 1, projectGoals: [], targetAudiences: [], brandVoice: [], semanticRationale: [], forbiddenPatterns: [], createdBy: user.actorId, createdAt: now, accessibilityPolicy: { minimumContrastRatio: 4.5, requireKeyboardNavigation: true, respectReducedMotion: true, minimumTargetSizePx: 44, requireAltText: true } };
@@ -32,7 +33,7 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
   const placement = (run: SavedRun) => ({ elementId: `element-${run.prototypeId}`, transform: run.request["anchor"], width: 600, height: 300, revision: revision(run.prototypeId, `Result ${run.prototypeId}`) });
   const result = (run: SavedRun) => ({ boardId: canvas.canvasId, boardRevision: 8 + runs.size, contextRevisionId: run.request["contextRevisionId"], drafts: [{ generationId: run.generationId, placement: placement(run), revision: revision(run.prototypeId, `Result ${run.prototypeId}`) }] });
   const runView = (run: SavedRun) => ({ generationId: run.generationId, prototypeId: run.prototypeId, idempotencyKey: run.request["idempotencyKey"], status: run.status, canResume: run.status === "failed", hasCheckpoint: true, intent: run.request["intent"], kind: run.request["kind"], scope: run.request["scope"], anchor: run.request["anchor"], createdAt: now, updatedAt: now, pagePreviews: [], ...(run.status === "failed" ? { failure: { code: "generation_provider_failed", message: "Original unfinished validation must remain visible" } } : {}), progress: { steps: [{ id: "verify", label: "Original generation validation", status: run.status === "completed" ? "complete" : run.status === "failed" ? "failed" : "active" }], sources: [], ...(run.status === "failed" ? { warnings: [{ code: "generation_provider_failed", message: "Original unfinished validation must remain visible" }] } : {}) } });
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "generation-recovery-test", resolveId(id) { if (id === "virtual:generation-recovery") return "\0generation-recovery"; }, load(id) { if (id === "\0generation-recovery") return fixture; }, configureServer(server) {
       server.middlewares.use(async (request, response, next) => {
         const url = new URL(request.url ?? "/", "http://127.0.0.1"), path = url.pathname;
@@ -79,14 +80,14 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
           response.statusCode = 404; json({ rejection: { code: "fixture_endpoint_unused", message: "Outside this controlled browser fixture." } });
         } catch (error) { failures.push(String(error)); response.statusCode = 500; json({ rejection: { code: "fixture_error", message: String(error) } }); }
       });
-    } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen(); const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
+    } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:generation-recovery"]);
+  const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
   const browser = await chromium.launch({ headless: true, ...(process.env["BROWSER_EXECUTABLE_PATH"] ? { executablePath: process.env["BROWSER_EXECUTABLE_PATH"] } : {}) });
   const browserContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const page = await browserContext.newPage(), errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
   try {
-    await page.goto(`http://127.0.0.1:${address.port}/test?canvasId=${canvas.canvasId}&view=canvas`);
-    const prompt = page.locator('textarea[name="canvas-prompt"]'), send = page.getByRole("button", { name: "Send prompt", exact: true }); await prompt.waitFor();
+    await page.goto(`http://127.0.0.1:${address.port}/test?canvasId=${canvas.canvasId}&view=canvas`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+    const prompt = page.locator('textarea[name="canvas-prompt"]'), send = page.getByRole("button", { name: "Send prompt", exact: true }); await prompt.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     await page.getByLabel("Generation options", { exact: true }).click(); await page.getByRole("combobox", { name: "Prompt scope", exact: true }).selectOption("generate-here");
     await prompt.fill("@"); await page.getByRole("option").first().click();
     const original = "在原位置附近创建架构图，保留原参考和要求。"; await prompt.fill(original);
@@ -225,5 +226,5 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
     expect(errors).toEqual([]); expect(failures).toEqual([]);
     writeFileSync(resolve(output, "result.json"), JSON.stringify({ status: "passed", scope: "Actual App, real Chromium/IndexedDB and controlled HTTP; not server/database proof", requests, uploads, resumes, answers, records, errors, failures }, null, 2));
   } catch (error) { await page.screenshot({ path: resolve(output, "failure.png") }); writeFileSync(resolve(output, "failure-dom.txt"), await page.locator("body").innerText()); throw error; }
-  finally { release?.(); releaseWorkspace?.(); await browser.close(); await vite.close(); assert.equal(dirname(cacheDir), cacheRoot); rmSync(cacheDir, { recursive: true }); }
+  finally { release?.(); releaseWorkspace?.(); await browser.close(); await vite.close(); cleanup(); }
 }, 120_000);

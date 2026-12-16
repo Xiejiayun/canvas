@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 import { parseAppUserReviewRequest, type AppUserReview, type AppUserReviewResult } from "@societas/editable-artifact-contracts";
 import { placementContentHash } from "../../../../packages/persistence-postgres/src/placement-mutation-facade.js";
 import type { HtmlPrototypeDocument } from "@societas/prototype-artifacts";
@@ -23,13 +23,13 @@ it("keeps App decisions with the selected saved version and actor through late r
     function Harness(){const[actor,setActor]=useState('owner'),[selected,setSelected]=useState('r1'),[preview,setPreview]=useState();window.switchActor=value=>{document.cookie='fixture-actor='+value+';path=/';setActor(value)};
       return React.createElement(React.Fragment,null,React.createElement(ArtifactHistoryDrawer,{projectId:'project',actorId:actor,history,status:'ready',selectedRevisionId:selected,restoreStatus:'idle',onSelect:setSelected,onPreview:r=>setPreview(r.prototype),onRequestRestore:noop,onCancelRestore:noop,onConfirmRestore:noop,onReload:noop,onClose:noop}),preview&&React.createElement(PreviewModal,{prototype:preview,onClose:()=>setPreview(undefined)}));}
     createRoot(document.getElementById('root')).render(React.createElement(Harness));`;
-  const cacheRoot = resolve(root, "node_modules/.cache/app-user-review-tests"); mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => { if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory."); rmSync(cacheDir, { recursive: true, force: true }); });
+  const cacheRoot = resolve(root, "node_modules/.cache/app-user-review-tests");
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
   const reviews = new Map<string, AppUserReview>(), receipts = new Map<string, AppUserReviewResult>(), requests: string[] = [];
   let releaseRead: (() => void) | undefined, releaseWrite: (() => void) | undefined;
   let heldWrite: Promise<void> | undefined;
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, plugins: [{
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, plugins: [{
     name: "app-user-review-test", resolveId(id) { if (id === "virtual:app-user-review-test") return "\0app-user-review-test"; }, load(id) { if (id === "\0app-user-review-test") return code; },
     configureServer(server) { server.middlewares.use(async (request, response, next) => {
       if (request.url === "/test") {
@@ -51,13 +51,13 @@ it("keeps App decisions with the selected saved version and actor through late r
       if (heldWrite) await heldWrite;
       response.end(JSON.stringify(result));
     }); },
-  }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
+  }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:app-user-review-test"]);
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   const output = resolve(root, "../../output/app-saved-review/browser"); mkdirSync(output, { recursive: true });
   const errors: string[] = [];
   const loadingEvents: unknown[] = [];
   try {
-    await vite.listen(); const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing fixture port");
+    const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing fixture port");
     browser = await chromium.launch({ headless: true }); const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     page.on("pageerror", (error: Error) => errors.push(error.message));
     page.on("console", (message: { type(): string; text(): string }) => { if (message.type() === "error") loadingEvents.push({ type: "console", message: message.text() }); });
@@ -67,7 +67,7 @@ it("keeps App decisions with the selected saved version and actor through late r
     const drawer = page.getByRole("dialog", { name: "Artifact version history", exact: true });
     const panel = drawer.locator(".native-user-review"), ready = panel.getByRole("button", { name: "标记可用", exact: true });
     const openReview = async () => {
-      await panel.locator("summary").waitFor();
+      await panel.locator("summary").waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
       if (!await panel.evaluate((element: HTMLDetailsElement) => element.open)) await panel.locator("summary").click();
       await expect.poll(() => ready.isEnabled()).toBe(true);
     };

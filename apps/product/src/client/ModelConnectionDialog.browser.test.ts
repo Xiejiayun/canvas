@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
@@ -27,13 +27,9 @@ it("keeps connection attempts inside their dialog session and locks the exact dr
   const probes: unknown[] = [], saves: unknown[] = [];
   let finishProbe: (() => void) | undefined, finishSave: (() => void) | undefined;
   const cacheRoot = resolve(root, "node_modules/.cache/model-connection-state-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => {
-    if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped its cleanup directory.");
-    rmSync(cacheDir, { recursive: true, force: true });
-  });
-  const vite = await createServer({
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({
     root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{
       name: "model-connection-state-test",
@@ -62,8 +58,7 @@ it("keeps connection attempts inside their dialog session and locks the exact dr
         });
       },
     }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
-  });
-  await vite.listen();
+  }, ["virtual:model-connection-state-test"]);
   const address = vite.httpServer!.address();
   if (!address || typeof address === "string") throw new Error("Test server has no port");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
@@ -74,8 +69,9 @@ it("keeps connection attempts inside their dialog session and locks the exact dr
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
     page.on("pageerror", (error: Error) => errors.push(error.message));
-    await page.goto(`http://127.0.0.1:${address.port}/test`);
+    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     const opener = page.getByRole("button", { name: "Open settings", exact: true });
+    await opener.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     await opener.focus(); await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Model connection", exact: true });
     await dialog.waitFor();

@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { type ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
@@ -90,15 +90,15 @@ createRoot(document.getElementById('root')).render(React.createElement(Harness))
 describe("AuthGate and WorkspaceAccessGate network storm prevention", () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const cacheRoot = resolve(root, "node_modules/.cache/auth-access-gate-tests");
-  let cacheDir: string;
-  let vite: Awaited<ReturnType<typeof createServer>>;
+  let cleanupCache: (() => void) | undefined;
+  let vite: ViteDevServer;
   let browser: Awaited<ReturnType<typeof chromium.launch>>;
   let url: string;
 
   beforeAll(async () => {
-    mkdirSync(cacheRoot, { recursive: true });
-    cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-    vite = await createServer({
+    const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+    cleanupCache = cleanup;
+    vite = await startWarmBrowserViteServer({
       root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
       plugins: [{
         name: "auth-access-gate-test",
@@ -113,8 +113,7 @@ describe("AuthGate and WorkspaceAccessGate network storm prevention", () => {
         },
       }],
       server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
-    });
-    await vite.listen();
+    }, ["virtual:auth-access-gate-test"]);
     const address = vite.httpServer!.address();
     if (!address || typeof address === "string") throw new Error("Test server has no port.");
     url = `http://127.0.0.1:${address.port}/test`;
@@ -125,10 +124,7 @@ describe("AuthGate and WorkspaceAccessGate network storm prevention", () => {
   afterAll(async () => {
     await browser?.close();
     await vite?.close();
-    if (cacheDir !== undefined) {
-      if (dirname(cacheDir) !== cacheRoot) throw new Error("Vite test cache escaped cleanup directory.");
-      rmSync(cacheDir, { recursive: true, force: true });
-    }
+    cleanupCache?.();
   }, 30_000);
 
   it("caches /api/auth/config, dedupes focus+pageshow+visibility storms, and keeps WorkspaceAccess object identity stable", async () => {
@@ -138,7 +134,7 @@ describe("AuthGate and WorkspaceAccessGate network storm prevention", () => {
       page.on("pageerror", (error: Error) => errors.push(error.message));
       page.on("console", (msg: { type(): string; text(): string }) => { if (msg.type() === "error") errors.push(msg.text()); });
       await page.goto(url);
-      await page.locator("#admitted").waitFor({ timeout: 20_000 }).catch((error: unknown) => {
+      await page.locator("#admitted").waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS }).catch((error: unknown) => {
         throw new Error(`${String(error)}\nPage errors: ${errors.join("\n")}`);
       });
       expect(await page.evaluate(() => (window as unknown as { requests: string[] }).requests)).toEqual(["config", "me", "workspace-access"]);

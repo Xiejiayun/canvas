@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 import type { SubmissionRecoveryRecord } from "./submission-recovery-store";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
@@ -17,8 +17,7 @@ it("retains Home requests across receipt loss, reload and later navigation witho
   const output = resolve(root, "../../output/submission-recovery/home-browser-reattach");
   mkdirSync(output, { recursive: true });
   const cacheRoot = resolve(root, "node_modules/.cache/home-recovery-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
   const context = { id: "context-original", projectId: "project-home", revisionNumber: 1, projectGoals: [], targetAudiences: [], brandVoice: [], semanticRationale: [], forbiddenPatterns: [], createdBy: "home-owner", createdAt: now,
     accessibilityPolicy: { minimumContrastRatio: 4.5, requireKeyboardNavigation: true, respectReducedMotion: true, minimumTargetSizePx: 44, requireAltText: true } };
   const user = { actorId: "home-owner", email: "home@example.invalid", displayName: "Home recovery", authMethod: "development" };
@@ -35,7 +34,7 @@ it("retains Home requests across receipt loss, reload and later navigation witho
   let emitInteraction: ((interaction: Record<string, unknown>) => void) | undefined;
   const answers: Array<{ id: string; body: Record<string, unknown> }> = [];
   const failures: string[] = [];
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "home-recovery-test", resolveId(id) { if (id === "virtual:home-recovery-test") return "\0home-recovery-test"; }, load(id) { if (id === "\0home-recovery-test") return fixture; }, configureServer(server) {
       server.middlewares.use(async (request, response, next) => {
         const url = new URL(request.url ?? "/", "http://127.0.0.1"), path = url.pathname;
@@ -99,15 +98,15 @@ it("retains Home requests across receipt loss, reload and later navigation witho
           response.statusCode = 404; json({ rejection: { code: "fixture_endpoint_unused", message: "Outside this controlled browser test." } });
         } catch (error) { failures.push(String(error)); response.statusCode = 500; json({ rejection: { code: "fixture_error", message: String(error) } }); }
       });
-    } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen();
+    } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:home-recovery-test"]);
   const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
   const browser = await chromium.launch({ headless: true, ...(process.env["BROWSER_EXECUTABLE_PATH"] ? { executablePath: process.env["BROWSER_EXECUTABLE_PATH"] } : {}) });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   try {
     const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
-    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
+    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     const prompt = page.getByRole("textbox", { name: "Creation prompt", exact: true }), create = page.getByRole("button", { name: "Create session", exact: true });
+    await prompt.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     const recovery = page.getByRole("region", { name: "保留的提交", exact: true });
     const brief = "创建架构图，保留原需求与参考图片。";
     await prompt.fill(brief);
@@ -299,6 +298,6 @@ it("retains Home requests across receipt loss, reload and later navigation witho
   } catch (error) { await page.screenshot({ path: resolve(output, "failure.png") }); writeFileSync(resolve(output, "failure-dom.txt"), await page.locator("body").innerText()); throw error; }
   finally {
     releaseGeneration?.(); releaseContext?.(); await browser.close(); await vite.close();
-    assert.equal(dirname(cacheDir), cacheRoot); rmSync(cacheDir, { recursive: true });
+    cleanup();
   }
 }, 120_000);

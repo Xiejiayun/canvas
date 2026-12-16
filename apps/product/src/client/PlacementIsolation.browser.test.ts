@@ -1,9 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
@@ -16,19 +15,14 @@ it("isolates duplicate resource selections and mounted HTML editing channels by 
     const prototypes=['A','B','C'].map((id,index)=>({...structuredClone(resource),id,artifactId:'X',boardElementId:id,artifactRevisionId:id==='B'?'development:r2':'development:r1',x:index*360,y:0}));const initial=createInitialWorkspaceState({projectId:'project',projectName:'Placement isolation',intent:'',prototypes,conversations:[]});initial.selection={nodeIds:[]};initial.viewport={x:30,y:100,zoom:.8};const noop=()=>{};
     function Test(){const[state,dispatch]=useReducer(workspaceReducer,initial),[view,setView]=useState('canvas');window.currentState=state;window.dispatch=dispatch;return React.createElement(WorkspaceShell,{key:state.sessionId,state,operator:initialOperatorState,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{edit:true,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(window.document.getElementById('root')).render(React.createElement(Test));`;
   const cacheRoot = resolve(root, "node_modules/.cache/placement-isolation-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => {
-    if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped its cleanup directory.");
-    rmSync(cacheDir, { recursive: true, force: true });
-  });
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "placement-isolation-test", resolveId(id) { if (id === "virtual:placement-test") return "\0placement-test"; }, load(id) { if (id === "\0placement-test") return code; }, configureServer(server) { server.middlewares.use(async (request, response, next) => {
       if (!request.url?.startsWith("/test")) return next();
       response.setHeader("content-type", "text/html");
       response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Placement isolation</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:placement-test"></script></body></html>'));
-    }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen();
+    }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:placement-test"]);
   const address = vite.httpServer!.address();
   if (!address || typeof address === "string") throw new Error("Test server has no port");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
@@ -37,12 +31,13 @@ it("isolates duplicate resource selections and mounted HTML editing channels by 
     const page = await browser.newPage({ viewport: { width: 1800, height: 1000 } });
     const errors: string[] = [];
     page.on("pageerror", (error: Error) => errors.push(error.message));
-    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
+    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+    await page.locator('[data-prototype="A"] [data-render-object="same-node"]').waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     await page.locator('[data-prototype="A"] [data-render-object="same-node"]').click();
     await expect.poll(() => page.locator('[data-prototype="A"] .ui-node.selected').count()).toBe(1);
     expect(await page.locator('[data-prototype="B"] .ui-node.selected, [data-prototype="C"] .ui-node.selected').count()).toBe(0);
     await page.goto(`http://127.0.0.1:${address.port}/test?html=1`, { waitUntil: "domcontentloaded" });
-    await expect.poll(() => page.locator('.html-app-canvas[data-app-state="ready"]').count(), { timeout: 20_000 }).toBe(3);
+    await expect.poll(() => page.locator('.html-app-canvas[data-app-state="ready"]').count(), { timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS }).toBe(3);
     await page.locator('[data-prototype="B"] .prototype-chrome').click();
     await page.getByRole("button", { name: "Edit App", exact: true }).click();
     const editor = page.getByRole("region", { name: "App editor", exact: true });

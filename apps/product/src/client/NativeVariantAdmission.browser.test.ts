@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 import { initialPosterScene } from "@societas/poster-core";
 import { createDeskDocument } from "@societas/scene-core";
 
@@ -24,10 +24,10 @@ it.each(["poster", "scene"] as const)("rechecks the open %s editor after model d
     createRoot(window.document.getElementById('root')).render(React.createElement(App,{initialSnapshot:workspaceSnapshotFromBody(${JSON.stringify(workspace)},'project'),authUser:${JSON.stringify(identity)},initialWorkspaceAccess:${JSON.stringify(access)}}));`;
   const generations: Record<string, unknown>[] = [];
   const modelGates: Array<() => void> = [];
-  const cacheRoot = resolve(root, "node_modules/.cache/native-variant-admission-tests"); mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => { if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory."); rmSync(cacheDir, { recursive: true, force: true }); });
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const cacheRoot = resolve(root, "node_modules/.cache/native-variant-admission-tests");
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "native-variant-admission", resolveId(id) { if (id === "virtual:native-variant-admission") return "\0native-variant-admission"; }, load(id) { if (id === "\0native-variant-admission") return fixture; },
       configureServer(server) { server.middlewares.use(async (request, response, next) => {
         const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
@@ -49,8 +49,8 @@ it.each(["poster", "scene"] as const)("rechecks the open %s editor after model d
         }
         response.statusCode = 404; response.end(JSON.stringify({ rejection: { code: "fixture_endpoint_unused", message: "Outside this browser regression." } }));
       }); },
-    }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen(); const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing test port.");
+    }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:native-variant-admission"]);
+  const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing test port.");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
   const browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-swiftshader"], ...(executablePath ? { executablePath } : {}) }).catch(async (error: unknown) => { await vite.close(); throw error; });
   try {
@@ -60,6 +60,7 @@ it.each(["poster", "scene"] as const)("rechecks the open %s editor after model d
     await page.goto(`http://127.0.0.1:${address.port}/test?canvasId=board&view=canvas`, { waitUntil: "domcontentloaded" });
     const options = page.getByLabel("Generation options", { exact: true });
     const variants = page.getByRole("button", { name: "2 variants", exact: true });
+    await options.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     await options.click(); await variants.click();
     await expect.poll(() => modelGates.length).toBe(1);
     await options.click();

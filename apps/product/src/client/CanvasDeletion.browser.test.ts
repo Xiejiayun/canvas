@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { type ViteDevServer } from "vite";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 const now = "2026-09-16T08:00:00.000Z";
@@ -15,8 +15,8 @@ const fixture = `import React from'react';import{createRoot}from'react-dom/clien
 describe("canvas deletion through App and the HTTP session client", () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const cacheRoot = resolve(root, "node_modules/.cache/canvas-deletion-tests");
-  let cacheDir: string;
-  let vite: Awaited<ReturnType<typeof createServer>>;
+  let cleanupCache: (() => void) | undefined;
+  let vite: ViteDevServer;
   let browser: Awaited<ReturnType<typeof chromium.launch>>;
   let url: string;
   // This HTTP fixture persists across page reloads. PostgreSQL deletion is covered separately.
@@ -38,9 +38,9 @@ describe("canvas deletion through App and the HTTP session client", () => {
   });
 
   beforeAll(async () => {
-    mkdirSync(cacheRoot, { recursive: true });
-    cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-    vite = await createServer({
+    const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+    cleanupCache = cleanup;
+    vite = await startWarmBrowserViteServer({
       root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
       plugins: [{
         name: "canvas-deletion-test",
@@ -94,8 +94,7 @@ describe("canvas deletion through App and the HTTP session client", () => {
         },
       }],
       server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
-    });
-    await vite.listen();
+    }, ["virtual:canvas-deletion-test"]);
     const address = vite.httpServer!.address();
     if (!address || typeof address === "string") throw new Error("The canvas deletion test server has no port.");
     url = `http://127.0.0.1:${address.port}/test`;
@@ -106,10 +105,7 @@ describe("canvas deletion through App and the HTTP session client", () => {
   afterAll(async () => {
     await browser?.close();
     await vite?.close();
-    if (cacheDir !== undefined) {
-      if (dirname(cacheDir) !== cacheRoot) throw new Error("The Vite cache escaped its cleanup directory.");
-      rmSync(cacheDir, { recursive: true, force: true });
-    }
+    cleanupCache?.();
   }, 30_000);
 
   it.each(["empty", "failed"])("removes the current %s canvas and keeps the home clear after reload", async mode => {
@@ -119,7 +115,7 @@ describe("canvas deletion through App and the HTTP session client", () => {
     page.on("pageerror", (error: Error) => errors.push(error.message));
     try {
       await page.goto(`${url}?canvasId=default-canvas&view=canvas`);
-      await page.getByRole("button", { name: "Back to sessions", exact: true }).waitFor({ timeout: 20_000 });
+      await page.getByRole("button", { name: "Back to sessions", exact: true }).waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
       expect(await page.locator(".session-meta h1").textContent()).toBe("未完成的画布");
       await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
       const remove = page.getByRole("button", { name: "删除 未完成的画布", exact: true });
