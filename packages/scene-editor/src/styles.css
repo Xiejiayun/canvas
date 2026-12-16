@@ -93,15 +93,15 @@ h3 { font-size: 12px; font-weight: 600; color: var(--secondary); }
 /* Covered canvas actions must not receive keyboard focus behind a drawer. */
 .scene-editor[data-compact-panel] :is(.view-actions, .precision-panel, .measurement-line, .empty-scene, .comment-button, .comment-marker, .comment-statuses, .inspection-tools) { visibility: hidden; }
 .viewport-badges { position: absolute; top: 12px; left: 12px; display: flex; gap: 6px; pointer-events: none; z-index: 2; }
-.viewport-badges span, .viewport-badges button { font-size: 11px; color: var(--secondary); padding: 5px 8px; background: #fffffff2; border: 1px solid var(--line); border-radius: 6px; backdrop-filter: blur(10px); }
+.viewport-badges span, .viewport-badges button { font-size: 11px; color: var(--secondary); padding: 5px 8px; background: color-mix(in srgb, var(--paper) 95%, transparent); border: 1px solid var(--line); border-radius: 6px; backdrop-filter: blur(10px); }
 .viewport-badges button { pointer-events: auto; }
 .viewport-badges button[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); border-color: #cbd8cf; }
 .view-actions { position: absolute; top: 50px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; pointer-events: none; }
-.view-actions select, .view-actions button { pointer-events: auto; font-size: 12px; min-height: 30px; background: #fffffff2; border: 1px solid var(--control-line); color: var(--secondary); max-width: 140px; padding: 5px 8px; }
-.viewport-hint { position: absolute; bottom: 14px; left: 14px; color: var(--secondary); background: #fffffff0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; pointer-events: none; }
+.view-actions select, .view-actions button { pointer-events: auto; font-size: 12px; min-height: 30px; background: color-mix(in srgb, var(--paper) 95%, transparent); border: 1px solid var(--control-line); color: var(--secondary); max-width: 140px; padding: 5px 8px; }
+.viewport-hint { position: absolute; bottom: 14px; left: 14px; color: var(--secondary); background: color-mix(in srgb, var(--paper) 94%, transparent); padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; pointer-events: none; }
 .comment-button { position: absolute; bottom: 14px; right: 14px; background: var(--paper); border: 1px solid #bdccc2; padding: 8px 12px; color: var(--accent); box-shadow: 0 2px 8px #24463a0d; font-size: 12px; }
 .comment-button:hover:not(:disabled) { background: var(--accent-soft); }
-.empty-scene { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 320px; max-width: calc(100% - 28px); display: flex; flex-direction: column; align-items: center; gap: 12px; background: #fffffff5; border: 1px solid var(--line); padding: 28px; color: var(--ink); border-radius: 10px; box-shadow: 0 8px 30px #24252208; backdrop-filter: blur(5px); }
+.empty-scene { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 320px; max-width: calc(100% - 28px); display: flex; flex-direction: column; align-items: center; gap: 12px; background: color-mix(in srgb, var(--paper) 96%, transparent); border: 1px solid var(--line); padding: 28px; color: var(--ink); border-radius: 10px; box-shadow: 0 8px 30px #24252208; backdrop-filter: blur(5px); }
 .empty-scene > svg { color: var(--accent); margin-bottom: 4px; }
 .empty-scene h1 { font-size: 19px; font-weight: 600; letter-spacing: -.4px; text-align: center; }
 .empty-scene p { color: var(--muted); font-size: 12px; margin-bottom: 6px; line-height: 1.7; text-align: center; }
@@ -116,10 +116,10 @@ h3 { font-size: 12px; font-weight: 600; color: var(--secondary); }
 .scene-editor[data-presentation="true"] .view-actions { top: 16px; }
 .view-actions .presentation-toggle { color: var(--accent); border-color: #bdccc2; font-weight: 600; }
 .view-actions .presentation-toggle[aria-pressed="true"] { background: var(--accent); color: white; border-color: var(--accent); }
-.scene-editor[data-presentation="true"] .viewport-hint { background: #ffffffe3; border-color: transparent; }
+.scene-editor[data-presentation="true"] .viewport-hint { background: color-mix(in srgb, var(--paper) 89%, transparent); border-color: transparent; }
 
 .inspection-tools { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 24px); display: grid; justify-items: start; gap: 6px; pointer-events: none; }
-.inspection-strip, .section-strip { display: flex; align-items: center; gap: 2px; border-radius: 9px; background: #fffffff5; border: 1px solid var(--control-line); box-shadow: 0 2px 8px #2425220d; font-size: 12px; padding: 3px; pointer-events: auto; color: var(--secondary); }
+.inspection-strip, .section-strip { display: flex; align-items: center; gap: 2px; border-radius: 9px; background: color-mix(in srgb, var(--paper) 96%, transparent); border: 1px solid var(--control-line); box-shadow: 0 2px 8px #2425220d; font-size: 12px; padding: 3px; pointer-events: auto; color: var(--secondary); }
 .inspection-tools button { height: 30px; padding: 0 7px; gap: 5px; }
 .inspection-tools button[aria-pressed="true"], .solid-fields button[aria-pressed="true"] { border-color: #bdd0c3; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .section-strip { gap: 5px; padding: 3px 7px; font-variant-numeric: tabular-nums; }
@@ -227,7 +227,7 @@ h3 { font-size: 12px; font-weight: 600; color: var(--secondary); }
 .comment-marker.unsent { background: #967023; }
 .comment-marker.stale-ping { background: var(--muted); }
 .comment-statuses { position: absolute; left: 14px; bottom: 58px; display: flex; flex-direction: column; gap: 5px; max-width: calc(100% - 28px); max-height: 140px; overflow: auto; z-index: 3; }
-.comment-statuses button { justify-content: flex-start; gap: 6px; padding: 7px 9px; border: 1px solid #cbd8cf; background: #fffffff5; color: var(--accent); box-shadow: 0 2px 8px #24463a0d; font-size: 11px; }
+.comment-statuses button { justify-content: flex-start; gap: 6px; padding: 7px 9px; border: 1px solid #cbd8cf; background: color-mix(in srgb, var(--paper) 96%, transparent); color: var(--accent); box-shadow: 0 2px 8px #24463a0d; font-size: 11px; }
 .comment-statuses button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .comment-statuses button > svg { flex: none; }
 .thumbnail, .compare { border: 0; border-radius: 0; }
@@ -295,11 +295,11 @@ h3 { font-size: 12px; font-weight: 600; color: var(--secondary); }
 .measure-point { display: flex; flex-direction: column; gap: 7px; padding-top: 6px; border-top: 1px solid var(--line); }
 .measure-point legend { padding: 0 5px 0 0; font-size: 12px; color: var(--secondary); }
 .measurement-result { font-size: 20px; color: var(--accent); font-variant-numeric: tabular-nums; }
-.sketch-preview { display: block; width: 100%; height: 170px; background: #f4f7f5; border: 1px solid #d5dfd9; border-radius: 6px; margin: 12px 0; }
+.sketch-preview { display: block; width: 100%; height: 170px; background: var(--soft); border: 1px solid var(--control-line); border-radius: 6px; margin: 12px 0; }
 .sketch-preview path { fill: #b6cbe8; stroke: #365d85; stroke-width: 1.5; }
 .sketch-preview line { stroke: #896932; stroke-width: 1.5; stroke-dasharray: 5 4; }
 .constraint-diagnostics { display: block; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-.sketch-primitive[data-conflicting="true"] { border-color: #b7432e; background: #fff3ef; }
+.sketch-primitive[data-conflicting="true"] { border-color: var(--danger); background: var(--danger-soft); }
 .sketch-actions { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; }
 .sketch-actions button { min-width: 0; }
 .sketch-origin, .sketch-point { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }

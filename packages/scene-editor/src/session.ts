@@ -32,9 +32,15 @@ export class SceneSession {
   private draftUnread = false;
   private backupQueue: Promise<void> = Promise.resolve();
   private fieldPending = false;
+  private gesturePending = false;
   private pendingForms = new Set<object>();
-  get pendingInput(): boolean {return this.fieldPending || this.pendingForms.size > 0;}
+  get pendingInput(): boolean {return this.fieldPending || this.gesturePending || this.pendingForms.size > 0;}
   set pendingInput(value: boolean) {this.fieldPending = value;}
+  setGesturePending(active: boolean): void {
+    if (this.gesturePending === active || this.disposed) return;
+    this.gesturePending = active;
+    this.update({});
+  }
   get hasPendingForms(): boolean {return this.pendingForms.size > 0;}
   setPendingForm(owner: object, pending: boolean): void {
     if (this.pendingForms.has(owner) === pending || this.disposed) return;

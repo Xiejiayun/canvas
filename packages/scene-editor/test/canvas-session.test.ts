@@ -92,6 +92,26 @@ describe('Canvas native Scene session', () => {
     expect(host.saveContent).not.toHaveBeenCalled(); session.setPendingForm(owner, false); expect(session.pendingInput).toBe(false);
     session.select([ids[1]!]); expect(session.state.selected).toEqual([ids[1]]);
   });
+  it('keeps gesturePending active across field blur until the 3D transform gesture ends', async () => {
+    vi.useFakeTimers();
+    const {session, host} = fixture(createDeskDocument());
+    rename(session, '拖动前重命名');
+    session.pendingInput = true;
+    session.setGesturePending(true);
+    // Blurring an active text/number input when clicking <canvas> clears fieldPending,
+    // but must never clear pendingInput while a TransformControls gesture is active.
+    session.pendingInput = false;
+    expect(session.pendingInput).toBe(true);
+    await expect(session.save()).rejects.toThrow('完成输入');
+    expect(() => session.captureDraft()).toThrow('完成输入');
+    expect(session.acceptExternal(createEmptyDocument(), {...context, revisionId: 'remote-during-drag'})).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(host.saveDraft).not.toHaveBeenCalled();
+    session.setGesturePending(false);
+    expect(session.pendingInput).toBe(false);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(host.saveDraft).toHaveBeenCalledTimes(1);
+  });
   it('suspends writes after an unsupported external contract and resumes only on a valid context', () => {
     const {session} = fixture(createDeskDocument()), original = session.state.document;
     expect(() => session.acceptExternal({...original, version: 99} as unknown as SceneDocument, context)).toThrow();

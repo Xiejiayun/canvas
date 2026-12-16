@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { evaluateSceneGeometry, formatParameterExpression, identityTransform, newId, parseParameterExpression, type LengthParameter, type ParameterExpression, type PrototypeDocument, type SketchDocument, type RevolveDocument, type ConstraintDocument, type BooleanDocument, type ComponentDocument, type AssemblyDocument, type MechanismDocument, type SpaceDocument, type SceneNode } from '@societas/scene-core';
 import type { SceneSession } from './session.js';
+import { usePendingForm } from './pending-form.js';
 
 const run = (session: SceneSession, action: () => void): void => { try { action(); } catch (error) { session.report(error); } };
 const millimetres = (metres: number): string => String(Number((metres * 1000).toPrecision(10)));
 
 export function ExpressionField({ session, label, expression, parameters, commit }: { session: SceneSession; label: string; expression: ParameterExpression; parameters: Record<string, LengthParameter>; commit(value: ParameterExpression): void }) {
-  const formatted = formatParameterExpression(expression, parameters), [text, setText] = useState(formatted);
-  useEffect(() => setText(formatted), [formatted]);
-  return <label className="full-field"><span>{label}</span><input aria-label={label} value={text} onChange={event => setText(event.target.value)} onBlur={() => { if (text !== formatted) run(session, () => commit(parseParameterExpression(text, parameters))); }} onKeyDown={event => { if (!event.nativeEvent.isComposing && event.key === 'Enter') event.currentTarget.blur(); }}/></label>;
+  const formatted = formatParameterExpression(expression, parameters), [text, setText] = useState(formatted), [invalid, setInvalid] = useState(false);
+  usePendingForm(session, invalid && text !== formatted);
+  useEffect(() => { setText(formatted); setInvalid(false); }, [formatted]);
+  const reset = () => { setText(formatted); setInvalid(false); session.clearError(); };
+  return <div className="expression-field"><label className="full-field"><span>{label}</span><input aria-label={label} aria-invalid={invalid || undefined} value={text} onChange={event => { const next = event.target.value; setText(next); if (next === formatted) setInvalid(false); }} onBlur={() => { if (text === formatted) { setInvalid(false); return; } try { const parsed = parseParameterExpression(text, parameters); setInvalid(false); run(session, () => commit(parsed)); } catch (error) { setInvalid(true); session.report(error); } }} onKeyDown={event => { if (event.nativeEvent.isComposing) return; if (event.key === 'Enter') event.currentTarget.blur(); else if (event.key === 'Escape' && text !== formatted) { event.preventDefault(); event.stopPropagation(); reset(); } }}/></label>{invalid && text !== formatted && <div className="sketch-actions"><span className="sketch-validation" role="status">表达式尚未生效；修正或重置后可保存或关闭。</span><button type="button" onClick={reset}>重置 {label}</button></div>}</div>;
 }
 
 export function ParametersPanel({ session, importLegacy }: { session: SceneSession; importLegacy(): void }) {

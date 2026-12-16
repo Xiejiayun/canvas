@@ -37,3 +37,8 @@ await build({entry: {
   esbuildPlugins: [reactDomPortalShimPlugin],
   outExtension: () => ({js: '.js'}), external: [/^@societas\//, /^react(?:\/|$)/, /^react-dom\//, /^three(?:\/|$)/, 'lucide-react']});
 writeFileSync(new URL('../dist/entry.js', import.meta.url), "import './index.css';\nexport * from './index.js';\n");
+const previewEntryPath = new URL('../dist/preview-entry.js', import.meta.url);
+const previewEntryCode = (await import('node:fs')).readFileSync(previewEntryPath, 'utf8');
+if ((await import('node:fs')).existsSync(new URL('../dist/preview-entry.css', import.meta.url)) && !previewEntryCode.includes('./preview-entry.css')) {
+  writeFileSync(previewEntryPath, `import './preview-entry.css';\n${previewEntryCode}`);
+}

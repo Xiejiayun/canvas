@@ -16,7 +16,7 @@ export async function runViewportChecks(browser, baseURL, output) {
     await page.waitForFunction(() => typeof globalThis.sceneViewportProbe === 'function');
     const rawBytes = [...await readFile(new URL('../test/fixtures/hierarchy-box.glb', import.meta.url))];
     const result = await page.evaluate(bytes => globalThis.sceneViewportProbe(bytes), rawBytes);
-    assert.equal(result.checks.length, 10); assert.deepEqual(result.errors, []); assert.deepEqual(errors, []);
+    assert.equal(result.checks.length, 11); assert.deepEqual(result.errors, []); assert.deepEqual(errors, []);
     Object.assign(report, result, {status: 'passed', consoleErrors: errors});
     console.log(`Scene viewport incrementality passed; ${result.checks.length} checks; no console/page errors`);
     return result.checks;

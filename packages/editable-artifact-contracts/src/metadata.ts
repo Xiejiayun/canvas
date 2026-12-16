@@ -36,6 +36,6 @@ export function nativeKindForIntent(intent: string): NativeGenerationKind | unde
   // An App about posters or 3D models is still an App. A 3D-styled poster is a Poster.
   if (/网站|网页|小程序|移动端|仪表盘|\b(?:app|website|webpage|dashboard|ui|interface)\b/i.test(intent)) return undefined;
   if (/海报|招贴|宣传单|\b(?:posters?|flyers?)\b/i.test(intent)) return "poster";
-  if (/3\s*d|三维|立体|参数化(?:建模|模型|实体|零件|支架)|机械(?:装配|模型|零件|机构)|(?:装配|机构|空间)(?:建模|模型)|布尔建模|旋转体|\b(?:3-dimensional|three-dimensional|scene|glb|gltf|cad|stl|parametric\s+(?:model|solid|part|bracket)|mechanical\s+(?:assembly|model|part)|(?:assembly|mechanism)\s+model|(?:extruded|revolved)\s+(?:solid|part)|spatial\s+(?:layout|model)|clearance\s+analysis)\b/i.test(intent)) return "scene";
+  if (/3\s*d|三维|立体|参数化(?:建模|模型|实体|零件|支架)|机械(?:装配|模型|零件|机构)|(?:装配|机构|空间)(?:建模|模型)|布尔建模|旋转体|户型(?:图|模型|空间)|空间布局模型|产品建模|实体模型|(?:桌面|产品|工业|家具|音箱|耳机|建筑|室内|房间|展厅)(?:[^。！？\n]{0,16})(?:建模|实体模型|三维模型|立体模型)|(?:桌面|家具|音箱|耳机|建筑体量|建筑沙盘|室内空间)(?:[^。！？\n]{0,12})模型|\b(?:3-dimensional|three-dimensional|3d\s+model|scene|glb|gltf|cad|stl|parametric\s+(?:model|solid|part|bracket)|mechanical\s+(?:assembly|model|part)|(?:assembly|mechanism)\s+model|(?:extruded|revolved)\s+(?:solid|part)|spatial\s+(?:layout|model)|floor\s*plan\s+model|architectural\s+(?:model|massing)|room\s+layout\s+model|product\s+(?:model|modeling)|clearance\s+analysis)\b/i.test(intent)) return "scene";
   return undefined;
 }

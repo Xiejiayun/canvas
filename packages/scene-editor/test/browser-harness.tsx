@@ -28,6 +28,8 @@ function Host() {
     export: (format: 'png' | 'glb' | 'scene' | 'stl') => ref.current?.export(format),
     setOnline: (value: boolean) => {online = value;}, stagedWrites: () => stagedWrites, setReadsOffline: (value: boolean) => {readsOffline = value;}, resourceReads: () => resourceReads,
     setReadOnly, focusNode: (id: string) => ref.current?.focusNode(id),
+    clearError: () => setError(''),
+    rerenderPreviewClone: () => {setValues(current => current.map((item, id) => id === selected ? {...item, content: structuredClone(item.content)} : item));},
   }});
   const switchTo = async (id: number) => {if (ref.current && !ref.current.canClose()) {setError('Finish input first'); return;} await ref.current?.flushDraft(); setError(''); setSelected(id); setOpened(true);};
   return <><nav style={{height: 50, display: 'flex', alignItems: 'center', gap: 20, padding: '0 20px'}}><strong>Canvas test host</strong>

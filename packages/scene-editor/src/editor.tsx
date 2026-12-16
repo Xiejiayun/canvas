@@ -250,7 +250,7 @@ export function SceneEditor({ session, markers, viewportReady, comment, exportFi
         select(id, additive) { const previous = session.state.selected; session.select(id ? additive ? previous.includes(id) ? previous.filter(value => value !== id) : [...previous, id] : [id] : []); },
         transform(operations, baseline) { if (session.state.document !== baseline) throw new Error('拖动期间场景已改变，请重试'); session.apply(operations); },
         error(error) { session.report(error); },
-        gesture(active) { session.pendingInput = active; },
+        gesture(active) { session.setGesturePending(active); },
         cameraChanged(mode) { setCameraMode(mode); setSnapping(previous => ({ ...previous, plane: mode === 'front' ? 'xy' : mode === 'right' ? 'yz' : 'xz' })); },
       }, state.thumbnail);
       viewport.current = controller; viewportReady(controller); setDrawViewport(controller);

@@ -56,7 +56,7 @@
       "path": "src/editor.tsx",
       "originalPath": "provenance/upstream/src/editor.tsx.source",
       "sourceSha256": "89cc761f348a2c940a9b4f93cff454efe97f6d4b3bca7ff4b4a9d667fc3e4729",
-      "adaptedSha256": "497d8fd0c3dcf53ad950176a2be9e0564526d3b99e00648502fc7b80394334e7"
+      "adaptedSha256": "eae74b52ff0c8bb5fc0ac88889aa752d0ea072a82ab13e18b436d8870452e9d8"
     },
     {
       "sourcePath": "packages/view-scene/src/examples.ts",
@@ -126,7 +126,7 @@
       "path": "src/parameters-panel.tsx",
       "originalPath": "provenance/upstream/src/parameters-panel.tsx.source",
       "sourceSha256": "86e624eba66e0f8cead352b0eb546e7cda8ec06f26ec4362769be286c796fa0e",
-      "adaptedSha256": "571945c1c95eaeb3e47760e8b6cb033def3978d130fb8b3c73509ac06c06b801"
+      "adaptedSha256": "23fb06669987eca657a0bec3d6559143ae8ab1b7e7bb838a29021cca09a71550"
     },
     {
       "sourcePath": "packages/view-scene/src/precision-panel.tsx",
@@ -154,7 +154,7 @@
       "path": "src/session.ts",
       "originalPath": "provenance/upstream/src/session.ts.source",
       "sourceSha256": "8ff425f5e156d6ba8dd66ef595b5ec5e18ec132f7524dc24674b5790f509ac7f",
-      "adaptedSha256": "3de7c721dc99d59a3aa4215ca71235675420ce27dd8a924390d1ef6dab34bb52"
+      "adaptedSha256": "ab3ff262984a7ef7f2cdd18ec11f3b755e3783b004b3b4a665d1115e49ce7e21"
     },
     {
       "sourcePath": "packages/view-scene/src/sketch-panel.tsx",
@@ -189,7 +189,7 @@
       "path": "src/styles.css",
       "originalPath": "provenance/upstream/src/styles.css.source",
       "sourceSha256": "3aaf4c02bc899e98e091d02614c1a4596758ce4f86df352082d447a0c074e072",
-      "adaptedSha256": "3d64f3f13fa260c0939404f3590b88255386500250576cbe3e8a3d956bad39d8"
+      "adaptedSha256": "fe2d8e6a8c0fcb64a3e000b254ab9da559220dd7365b79fa64fb2f3b0f507f6d"
     },
     {
       "sourcePath": "packages/view-scene/src/surface-presets.tsx",
@@ -203,7 +203,7 @@
       "path": "src/viewport.ts",
       "originalPath": "provenance/upstream/src/viewport.ts.source",
       "sourceSha256": "572e21a52c5f5905e71d411eacdb0fe1c7484dba51f56d613c2aacbffed993c7",
-      "adaptedSha256": "2eace563fc5fbf2a9a6168eb95fb78b5df66adfab9dd1e7c19cda641d5a01b79"
+      "adaptedSha256": "7bd6ae6a87ac306d6d86aa28df905ebb05b881d87e75dc0da16e0a2107431bc5"
     },
     {
       "sourcePath": "tests/view-scene/assembly-fixture.ts",
@@ -371,14 +371,14 @@
       "path": "test/canvas-session.test.ts",
       "originalPath": "provenance/upstream/test/session.test.ts.source",
       "sourceSha256": "3b46eecf87bdfe8fafb6659a43fecb1192effee3b97ec54bec3d794e1a41d8fa",
-      "adaptedSha256": "7d9f6ef00a5094f86677aab2b0ee175df21d3505ba3e0671a72bdcb719815ddb"
+      "adaptedSha256": "6b9c4b1004e4d174bf58ef8457865be3d75ad193386e30a11057ec300b8bcf58"
     },
     {
       "sourcePath": "tests/e2e/viewport-incremental-probe.mjs",
       "path": "test/viewport-incremental-harness.mjs",
       "originalPath": "provenance/upstream/test/viewport-incremental-probe.mjs.source",
       "sourceSha256": "ecb181333f9ee16f28ec843f5c2b8a270226e6afc5905556a9a107496a77453e",
-      "adaptedSha256": "c7e2846633d2e21274ab5963d971c16bcfdbbca0355c30aa18325465eddf5397"
+      "adaptedSha256": "b6cd2b2f77eda61215a0efb8e0326064a168e8ba142c54b82df02f08e472606c"
     }
   ],
   "excluded": [
