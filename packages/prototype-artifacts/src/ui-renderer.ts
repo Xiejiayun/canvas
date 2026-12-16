@@ -1,5 +1,5 @@
 import type { UiNode, UiPage, UiPrototypeDocument } from "./contracts.js";
-import { validatePrototypeArtifactDocument } from "./validation.js";
+import { validatePrototypeArtifactDocumentLight } from "./light-validation.js";
 import { UI_PROTOTYPE_CSS } from "./ui-renderer-css.js";
 import { UI_PROTOTYPE_SCRIPT } from "./ui-renderer-runtime.js";
 import { resolveUiPresentation } from "./ui-presentation.js";
@@ -32,12 +32,33 @@ function scriptJson(value: unknown): string {
   return JSON.stringify(sortedJson(value)).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026").replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
 }
 
-function initialVisibility(document: UiPrototypeDocument, node: UiNode): boolean {
+function nodeVisibilityRule(document: UiPrototypeDocument, node: UiNode): boolean {
   const rule = node.visibleWhen;
   if (rule === undefined) return true;
   const value = document.experience?.initialState?.[rule.key] ?? "";
   if (rule.operator === "includes") return rule.value.toLocaleLowerCase().includes(value.toLocaleLowerCase());
   return rule.operator === "equals" ? value === rule.value : value !== rule.value;
+}
+
+function initialVisibility(document: UiPrototypeDocument, page: UiPage, node: UiNode): boolean {
+  const seen = new Set<string>();
+  for (let current: UiNode | undefined = node; current !== undefined; current = current.parentId === undefined ? undefined : page.nodes[current.parentId]) {
+    if (seen.has(current.id)) return false;
+    seen.add(current.id);
+    if (!nodeVisibilityRule(document, current)) return false;
+  }
+  return true;
+}
+
+function ancestorDepth(page: UiPage, node: UiNode): number {
+  let depth = 0;
+  const seen = new Set<string>([node.id]);
+  for (let parentId = node.parentId; parentId !== undefined; parentId = page.nodes[parentId]?.parentId) {
+    if (seen.has(parentId)) break;
+    seen.add(parentId);
+    depth += 1;
+  }
+  return depth;
 }
 
 function staticNode(document: UiPrototypeDocument, page: UiPage, node: UiNode): string {
@@ -64,7 +85,7 @@ function staticNode(document: UiPrototypeDocument, page: UiPage, node: UiNode): 
   if (node.presentation?.borderColor) presentationStyles.push("border-style:solid", "border-width:1px");
   if (node.type !== "input") styles.push(...presentationStyles);
   const className = `deliverable-node ${node.type}${node.type === "container" ? ` ${node.layout}${node.parentId === undefined ? " root" : ""}` : ""}`;
-  const attributes = `class="${className}" style="${escapeHtml(styles.join(";"))}" data-node-id="${escapeHtml(node.id)}"${initialVisibility(document, node) ? "" : " hidden"}`;
+  const attributes = `class="${className}" style="${escapeHtml(styles.join(";"))}" data-node-id="${escapeHtml(node.id)}"${initialVisibility(document, page, node) ? "" : " hidden"}`;
   if (node.type === "button") return `<button type="button" ${attributes}>${escapeHtml(node.label)}</button>`;
   if (node.type === "input") {
     const id = `print-${page.id}-${node.id}`;
@@ -88,14 +109,15 @@ function printPages(document: UiPrototypeDocument, pageIds: string[]): string {
     const page = document.pages[pageId]!;
     const nodes = responsive
       ? page.rootNodeIds.map(id => page.nodes[id]!)
-      : Object.values(page.nodes).sort((left, right) => rank[left.type] - rank[right.type] || (left.type === "container" && right.type === "container" ? right.width * right.height - left.width * left.height : left.id.localeCompare(right.id)));
+      : Object.values(page.nodes).sort((left, right) => rank[left.type] - rank[right.type] || (left.type === "container" && right.type === "container" ? ancestorDepth(page, left) - ancestorDepth(page, right) || right.width * right.height - left.width * left.height || left.id.localeCompare(right.id) : left.id.localeCompare(right.id)));
     return `<section class="canvas-render-sheet"><header><strong>${escapeHtml(page.name)}</strong><span>${index + 1} / ${pageIds.length}</span></header><div class="${responsive ? "deliverable-responsive" : "deliverable-fixed"}"><div class="deliverable-page canvas-render-page" data-page-id="${escapeHtml(page.id)}" style="width:${page.width}px;${responsive ? `min-height:${page.height}px` : `height:${page.height}px`}" aria-label="${escapeHtml(page.name)}">${nodes.map(node => staticNode(document, page, node)).join("")}</div></div></section>`;
   }).join("")}</main>`;
 }
 
 /** Render validated data only; callers cannot supply executable scripts or HTML. */
 export function renderUiPrototypeHtml(document: UiPrototypeDocument, options: UiPrototypeHtmlOptions = {}): string {
-  validatePrototypeArtifactDocument(document);
+  validatePrototypeArtifactDocumentLight(document);
+  if (document.kind !== "ui") throw new Error("UI renderer requires a UI prototype document");
   const print = options.mode === "print";
   const pageIds = options.pageIds ?? document.pageOrder;
   if (pageIds.length === 0 || pageIds.some(id => document.pages[id] === undefined) || new Set(pageIds).size !== pageIds.length) throw new Error("UI renderer page selection is invalid");

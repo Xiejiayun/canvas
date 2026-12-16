@@ -358,7 +358,15 @@ function validateUi(input: Record<string, unknown>, path: string): void {
   for (const [pageId, page] of Object.entries(pages)) {
     validatePage(page, `${path}.pages.${pageId}`, experience);
     if (page.id !== pageId) fail(`${path}.pages.${pageId}.id`, "must match its record key");
-    if (deviceFrame !== undefined && (page.width !== deviceFrame.width || page.height !== deviceFrame.height)) fail(`${path}.pages.${pageId}`, "must match the selected device frame's portrait viewport");
+    if (deviceFrame !== undefined) {
+      if (experience?.layout === "responsive") {
+        if (page.width !== deviceFrame.width || page.height < deviceFrame.height || page.height > 8000) {
+          fail(`${path}.pages.${pageId}`, "must match the selected device frame width and have height between the device frame height and 8000 CSS pixels");
+        }
+      } else if (page.width !== deviceFrame.width || page.height !== deviceFrame.height) {
+        fail(`${path}.pages.${pageId}`, "must match the selected device frame's portrait viewport");
+      }
+    }
   }
   if (pageOrder.length !== Object.keys(pages).length || pageOrder.some((id) => !Object.hasOwn(pages, id))) fail(`${path}.pageOrder`, "must enumerate every page exactly once");
   const stateKeys = new Set(Object.keys(experience?.initialState ?? {}));
@@ -447,11 +455,89 @@ function validateDiagram(input: Record<string, unknown>, path: string): void {
   string(input, "updatedAt", path);
 }
 
+const MAX_BLANK_NODES = 256;
+const MAX_BLANK_DIMENSION = 10_000;
+
 function validateBlank(input: Record<string, unknown>, path: string): void {
-  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "createdAt", "updatedAt", "sourceFiles"], path);
+  closed(input, ["schemaVersion", "kind", "prototypeId", "name", "width", "height", "nodeOrder", "nodes", "createdAt", "updatedAt", "sourceFiles"], path);
   if (input["schemaVersion"] !== 1 || input["kind"] !== "blank") fail(path, "must be a Blank prototype v1");
   string(input, "prototypeId", path);
   string(input, "name", path);
+  for (const key of ["width", "height"] as const) {
+    if (input[key] !== undefined) {
+      const size = positive(input, key, path);
+      if (size > MAX_BLANK_DIMENSION) fail(`${path}.${key}`, `must be at most ${MAX_BLANK_DIMENSION}`);
+    }
+  }
+  const hasNodes = input["nodes"] !== undefined;
+  const hasNodeOrder = input["nodeOrder"] !== undefined;
+  if (hasNodes || hasNodeOrder) {
+    const nodes = hasNodes ? object(input["nodes"], `${path}.nodes`) : {};
+    const nodeEntries = Object.entries(nodes);
+    if (nodeEntries.length > MAX_BLANK_NODES) fail(`${path}.nodes`, `must contain at most ${MAX_BLANK_NODES} nodes`);
+    const nodeOrder = hasNodeOrder ? stringArray(input, "nodeOrder", path) : undefined;
+    if (nodeOrder !== undefined && nodeOrder.length > MAX_BLANK_NODES) fail(`${path}.nodeOrder`, `must contain at most ${MAX_BLANK_NODES} nodes`);
+    if (hasNodes && hasNodeOrder && (nodeOrder!.length !== nodeEntries.length || nodeOrder!.some((id) => !Object.hasOwn(nodes, id)))) {
+      fail(`${path}.nodeOrder`, "must enumerate every node exactly once");
+    }
+    if (!hasNodes && nodeOrder !== undefined && nodeOrder.length > 0) {
+      fail(`${path}.nodeOrder`, "must enumerate every node exactly once");
+    }
+    const stateKeys = new Set<string>();
+    const formIds = new Set<string>();
+    for (const [nodeId, node] of nodeEntries) {
+      validateNode(node, `${path}.nodes.${nodeId}`, undefined);
+      if (node.id !== nodeId) fail(`${path}.nodes.${nodeId}.id`, "must match its record key");
+      if (Math.abs(node.x) > MAX_BLANK_DIMENSION || Math.abs(node.y) > MAX_BLANK_DIMENSION || node.width > MAX_BLANK_DIMENSION || node.height > MAX_BLANK_DIMENSION) {
+        fail(`${path}.nodes.${nodeId}`, `bounds must stay within ${MAX_BLANK_DIMENSION} CSS pixels`);
+      }
+      if (node.type === "input") {
+        stateKeys.add(node.fieldName ?? node.id);
+        if (node.formId !== undefined) formIds.add(node.formId);
+      }
+    }
+    for (const [nodeId, node] of nodeEntries as [string, UiNode][]) {
+      const nodePath = `${path}.nodes.${nodeId}`;
+      if (node.parentId !== undefined) {
+        if (!Object.hasOwn(nodes, node.parentId)) fail(`${nodePath}.parentId`, "must reference a node in the blank surface");
+        const parent = nodes[node.parentId] as UiNode;
+        if (parent.type !== "container" || !parent.childIds.includes(nodeId)) {
+          fail(`${nodePath}.parentId`, "must reference a container that owns this child");
+        }
+      }
+      if (node.type === "container") {
+        for (const childId of node.childIds) {
+          const child = nodes[childId] as UiNode | undefined;
+          if (!Object.hasOwn(nodes, childId) || child === undefined || child.parentId !== nodeId) {
+            fail(`${nodePath}.childIds`, "must reference direct children");
+          }
+        }
+      }
+      if (node.type === "button" && node.navigateToPageId !== undefined) {
+        fail(`${nodePath}.navigateToPageId`, "is not supported on single-surface blank documents");
+      }
+      if (node.visibleWhen !== undefined && !stateKeys.has(node.visibleWhen.key)) {
+        fail(`${nodePath}.visibleWhen.key`, "must reference an input field");
+      }
+      if (node.type === "button" && node.action !== undefined) {
+        const action = node.action;
+        if (action.type === "submit") fail(`${nodePath}.action.type`, "submit page navigation is not supported on single-surface blank documents");
+        if (action.type === "set-state" && !stateKeys.has(action.key)) fail(`${nodePath}.action.key`, "must reference an input field");
+        if (action.type === "reset" && action.formId !== undefined && !formIds.has(action.formId)) fail(`${nodePath}.action.formId`, "must reference a form with input controls");
+      }
+    }
+    const roots = (nodeEntries as [string, UiNode][]).filter(([, node]) => node.parentId === undefined).map(([id]) => id);
+    const visited = new Set<string>();
+    const pending = [...roots];
+    while (pending.length > 0) {
+      const nodeId = pending.pop()!;
+      if (visited.has(nodeId)) fail(`${path}.nodes.${nodeId}`, "contains a cycle or duplicate ownership");
+      visited.add(nodeId);
+      const node = nodes[nodeId] as UiNode;
+      if (node.type === "container") pending.push(...node.childIds);
+    }
+    if (visited.size !== nodeEntries.length) fail(`${path}.nodes`, "contains a detached parent cycle; every node must be reachable from a root");
+  }
   string(input, "createdAt", path);
   string(input, "updatedAt", path);
 }

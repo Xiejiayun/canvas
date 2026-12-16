@@ -101,11 +101,15 @@ export function evaluateUiPrototype(document: UiPrototypeDocument): UiQualityRep
     const destinations = new Set<string>(); graph.set(pageId, destinations);
     for (const node of Object.values(page.nodes)) {
       if (layout === "responsive" && node.type === "container" && node.layout === "free") add("layout-unsupported", "error", "Responsive containers must use horizontal or vertical flow.", pageId, node.id);
+      const tokenizableProperties = new Set(["color", "background", "borderColor", "fontFamily", "radius", "fontSize", "fontWeight", "lineHeight", "fill", "textColor"]);
       const styleValues = { ...node.presentation, ...(node.type === "container" ? { fill: node.fill } : {}), ...(node.type === "text" ? { textColor: node.color } : {}) };
       for (const [property, value] of Object.entries(styleValues)) {
-        if (typeof value !== "string") continue;
-        if (value.startsWith("token:") && resolve(document, value) === undefined) add("token-unresolved", "error", `Cannot resolve ${property} reference ${value} to a supported string token.`, pageId, node.id);
-        else if (experience !== undefined && !value.startsWith("token:") && Object.values(experience.tokens).includes(value)) add("token-drift", "warning", `${property} repeats a token value literally; use its token reference so future edits stay consistent.`, pageId, node.id);
+        if (!tokenizableProperties.has(property)) continue;
+        if (typeof value === "string" && value.startsWith("token:")) {
+          if (resolve(document, value) === undefined) add("token-unresolved", "error", `Cannot resolve ${property} reference ${value} to a supported string token.`, pageId, node.id);
+        } else if (experience !== undefined && (typeof value === "string" || typeof value === "number") && Object.values(experience.tokens).includes(value)) {
+          add("token-drift", "warning", `${property} repeats a token value literally; use its token reference so future edits stay consistent.`, pageId, node.id);
+        }
       }
       if (node.type === "input" && (node.label === undefined || node.label.trim() === "")) add("accessible-label", "error", "Input needs a visible associated label; placeholder text is insufficient.", pageId, node.id);
       if (node.type === "button") {

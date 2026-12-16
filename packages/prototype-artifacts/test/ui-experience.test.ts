@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { UiContainerNode, UiNode, UiPrototypeDocument } from "../src/contracts.js";
+import type { BlankPrototypeDocument, UiContainerNode, UiNode, UiPrototypeDocument } from "../src/contracts.js";
+import { getDeviceFrame } from "../src/device-frames.js";
 import { generateDemoPrototype } from "../src/generator.js";
+import { PrototypeArtifactValidationError, validatePrototypeArtifactDocumentLight } from "../src/light-validation.js";
 import { resolveUiPresentation } from "../src/ui-presentation.js";
 import { createUiReferencePrototype } from "../src/ui-reference-prototypes.js";
 import { evaluateUiPrototype } from "../src/ui-quality.js";
@@ -265,4 +267,142 @@ test("token projection is browser-safe, explicit, immutable, and rejects unresol
   assert.equal(presentation.color, "token:text");
   assert.deepEqual(resolveUiPresentation(undefined), {});
   assert.throws(() => resolveUiPresentation({ color: "token:missing" }, document.experience), /resolved string/);
+});
+
+test("BlankPrototypeDocument preserves legacy empty documents and validates optional authored nodes", () => {
+  const legacy: BlankPrototypeDocument = {
+    schemaVersion: 1,
+    kind: "blank",
+    prototypeId: "blank-legacy",
+    name: "Scratchpad",
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+  validatePrototypeArtifactDocument(legacy);
+  validatePrototypeArtifactDocumentLight(legacy);
+
+  const authored: BlankPrototypeDocument = {
+    ...legacy,
+    prototypeId: "blank-authored",
+    width: 960,
+    height: 640,
+    nodeOrder: ["card", "title", "field", "cta", "photo"],
+    nodes: {
+      card: {
+        id: "card",
+        type: "container",
+        layout: "free",
+        childIds: ["title"],
+        fill: "#f8fafc",
+        x: 40,
+        y: 40,
+        width: 360,
+        height: 220,
+        presentation: { background: "#f8fafc", borderColor: "#cbd5e1", radius: 16 },
+      },
+      title: {
+        id: "title",
+        type: "text",
+        parentId: "card",
+        text: "Authored note",
+        fontSize: 20,
+        color: "#0f172a",
+        x: 64,
+        y: 64,
+        width: 240,
+        height: 48,
+      },
+      field: {
+        id: "field",
+        type: "input",
+        placeholder: "Filter notes",
+        label: "Filter",
+        fieldName: "filter",
+        formId: "scratch",
+        x: 440,
+        y: 40,
+        width: 240,
+        height: 52,
+      },
+      cta: {
+        id: "cta",
+        type: "button",
+        label: "Clear filter",
+        action: { type: "reset", formId: "scratch" },
+        visibleWhen: { key: "filter", operator: "not-equals", value: "" },
+        x: 440,
+        y: 112,
+        width: 160,
+        height: 48,
+      },
+      photo: {
+        id: "photo",
+        type: "image",
+        alt: "Reference sketch",
+        assetId: "asset-1",
+        x: 440,
+        y: 180,
+        width: 240,
+        height: 160,
+      },
+    },
+  };
+  validatePrototypeArtifactDocument(authored);
+  validatePrototypeArtifactDocumentLight(authored);
+  const roundTrip: unknown = JSON.parse(JSON.stringify(authored));
+  validatePrototypeArtifactDocument(roundTrip);
+  assert.deepEqual(roundTrip, authored);
+
+  for (const invalid of [
+    { ...authored, width: 0 },
+    { ...authored, height: 10_001 },
+    { ...authored, nodeOrder: ["card", "title", "field", "cta"] },
+    { ...legacy, nodeOrder: ["missing"] },
+    { ...authored, nodes: { ...authored.nodes, title: { ...authored.nodes!.title!, id: "wrong-id" } } },
+    { ...authored, nodes: { ...authored.nodes, cta: { ...authored.nodes!.cta!, navigateToPageId: "page-2", action: undefined } } },
+    { ...authored, nodes: { ...authored.nodes, cta: { ...authored.nodes!.cta!, action: { type: "submit", formId: "scratch", successPageId: "done" } } } },
+    { ...authored, nodes: { ...authored.nodes, title: { ...authored.nodes!.title!, x: 20_000 } } },
+  ]) {
+    assert.throws(() => validatePrototypeArtifactDocument(invalid), PrototypeArtifactValidationError);
+    assert.throws(() => validatePrototypeArtifactDocumentLight(invalid), PrototypeArtifactValidationError);
+  }
+});
+
+test("responsive UI pages with deviceFrame allow tall scrollable heights up to 8000px while fixed pages require exact viewport height", () => {
+  const frame = getDeviceFrame("iphone-13")!;
+  const responsive = createUiReferencePrototype({ scenario: "booking", preset: "mobile", prototypeId: "tall-mobile", now: NOW });
+  responsive.deviceFrame = frame.id;
+  responsive.defaultViewport = { width: frame.width, height: frame.height };
+  for (const page of Object.values(responsive.pages)) {
+    page.width = frame.width;
+    page.height = Math.max(page.height, frame.height);
+  }
+  responsive.pages["tall-mobile:discover"]!.height = 2400;
+  responsive.pages["tall-mobile:detail"]!.height = 8000;
+  validatePrototypeArtifactDocument(responsive);
+  validatePrototypeArtifactDocumentLight(responsive);
+
+  for (const badHeight of [frame.height - 1, 8001]) {
+    const invalid = structuredClone(responsive);
+    invalid.pages["tall-mobile:discover"]!.height = badHeight;
+    assert.throws(() => validatePrototypeArtifactDocument(invalid), /document\.pages\.tall-mobile:discover/);
+    assert.throws(() => validatePrototypeArtifactDocumentLight(invalid), /document\.pages\.tall-mobile:discover/);
+  }
+
+  const badWidth = structuredClone(responsive);
+  badWidth.pages["tall-mobile:discover"]!.width = frame.width + 10;
+  assert.throws(() => validatePrototypeArtifactDocument(badWidth), /document\.pages\.tall-mobile:discover/);
+
+  const fixed = generateDemoPrototype({ kind: "mobile", prototypeId: "fixed-framed", intent: "Mobile", now: NOW });
+  assert.equal(fixed.kind, "ui");
+  fixed.deviceFrame = frame.id;
+  fixed.defaultViewport = { width: frame.width, height: frame.height };
+  for (const page of Object.values(fixed.pages)) {
+    page.width = frame.width;
+    page.height = frame.height;
+  }
+  validatePrototypeArtifactDocument(fixed);
+  fixed.pages[fixed.pageOrder[0]!]!.height = frame.height + 100;
+  assert.throws(() => validatePrototypeArtifactDocument(fixed), /portrait viewport/);
+  assert.throws(() => validatePrototypeArtifactDocumentLight(fixed), /portrait viewport/);
 });
