@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
@@ -29,19 +29,14 @@ it("replaces and saves iPhone frames, keeps source intact, and previews interact
         React.createElement(WorkspaceShell,{state,operator:initialOperatorState,workspaceAccess:{projectId:'project',role:readOnly?'viewer':'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{edit:!readOnly,comment:false,manageMembers:false}},view:'canvas',dispatch,onViewChange:noop,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop}));}
     createRoot(window.document.getElementById('root')).render(React.createElement(Test));`;
   const cacheRoot = resolve(root, "node_modules/.cache/canvas-device-frame-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => {
-    if (dirname(cacheDir) !== cacheRoot) throw new Error("Vite test cache escaped its cleanup directory.");
-    rmSync(cacheDir, { recursive: true, force: true });
-  });
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "device-frame-ui-test", resolveId(id) { if (id === "virtual:device-frame-test") return "\0device-frame-test"; }, load(id) { if (id === "\0device-frame-test") return code; },
       configureServer(server) { server.middlewares.use(async (request, response, next) => {
         if (request.url !== "/test") return next();
         response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>iPhone frames</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:device-frame-test"></script></body></html>'));
-      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen();
+      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:device-frame-test"]);
   const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Test server has no port");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }).catch(async (error: unknown) => { await vite.close(); throw error; });
@@ -53,7 +48,7 @@ it("replaces and saves iPhone frames, keeps source intact, and previews interact
     page.on("console", (message: { type(): string; text(): string; location(): { url?: string } }) => { if (message.type() === "error") errors.push(`${message.text()} ${message.location().url ?? ""}`.trim()); });
     await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
     const canvasPicker = page.locator('.prototype-chrome select[aria-label="Device frame"]');
-    await canvasPicker.waitFor({ timeout: 20_000 }).catch((error: unknown) => { throw new Error(`${String(error)}\n${errors.join("\n")}`); });
+    await canvasPicker.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS }).catch((error: unknown) => { throw new Error(`${String(error)}\n${errors.join("\n")}`); });
     const expectSavedDevice = async (id: string, width: number, height: number, canvasVisible = true) => {
       await page.waitForFunction(`window.canonical.deviceFrame === '${id}' && window.canonical.defaultViewport.width === ${width} && window.canonical.defaultViewport.height === ${height}`);
       expect(await page.evaluate("window.canonical.files")).toEqual(document.files);

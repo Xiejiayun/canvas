@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
@@ -26,19 +26,14 @@ it("selects output purpose, browses Design pages, and edits the selected page wi
     createRoot(window.document.getElementById('root')).render(React.createElement(Test));`;
   // Parallel browser harnesses must not replace one another's optimized dependencies.
   const cacheRoot = resolve(root, "node_modules/.cache/canvas-purpose-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => {
-    if (dirname(cacheDir) !== cacheRoot) throw new Error("Vite test cache escaped its cleanup directory.");
-    rmSync(cacheDir, { recursive: true, force: true });
-  });
-  const vite = await createServer({ root: resolve(root), cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({ root: resolve(root), cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "purpose-ui-test", resolveId(id) { if (id === "virtual:purpose-test") return "\0purpose-test"; }, load(id) { if (id === "\0purpose-test") return code; },
       configureServer(server) { server.middlewares.use(async (request, response, next) => {
         if (request.url !== "/test") return next();
         response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Design purpose</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:purpose-test"></script></body></html>'));
-      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen();
+      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:purpose-test"]);
   const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Test server has no port");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }).catch(async (error: unknown) => { await vite.close(); throw error; });
@@ -50,7 +45,7 @@ it("selects output purpose, browses Design pages, and edits the selected page wi
     page.on("console", (message: { type(): string; text(): string }) => { if (message.type() === "error") errors.push(message.text()); });
     await page.goto(`http://127.0.0.1:${address.port}/test`);
     const outputType = page.getByRole("combobox", { name: "Output type", exact: true });
-    await outputType.waitFor({ timeout: 15_000 }).catch((error: unknown) => { throw new Error(`${String(error)}\n${errors.join("\n")}`); });
+    await outputType.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS }).catch((error: unknown) => { throw new Error(`${String(error)}\n${errors.join("\n")}`); });
     expect(await outputType.inputValue()).toBe("auto");
     for (const value of ["design", "prototype", "poster", "scene"]) {
       await outputType.selectOption(value);

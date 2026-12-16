@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { type ViteDevServer } from "vite";
 import { expect, it } from "vitest";
+import { createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 interface TestRoute {
@@ -16,20 +17,19 @@ const output = resolve(root, "../../output/module-load-recovery");
 
 async function harness(code: string) {
   const cacheRoot = resolve(root, "node_modules/.cache/module-load-tests");
-  mkdirSync(cacheRoot, { recursive: true }); mkdirSync(output, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  let vite: Awaited<ReturnType<typeof createServer>> | undefined;
+  mkdirSync(output, { recursive: true });
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  let vite: ViteDevServer | undefined;
   let browser: { close(): Promise<void> } | undefined;
   async function close() {
-    if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory");
     try { await browser?.close(); } finally {
       try { await vite?.close(); } finally {
-        rmSync(cacheDir, { recursive: true, force: true });
+        cleanup();
       }
     }
   }
   try {
-    vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+    vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
       plugins: [{ name: "module-load-test", resolveId(id) { if (id === "virtual:module-load-test") return "\0module-load-test"; }, load(id) { if (id === "\0module-load-test") return code; },
         configureServer(server) { server.middlewares.use(async (request, response, next) => {
           if (request.url?.split("?")[0] === "/module-content.js") { response.setHeader("content-type", "text/javascript"); response.end("export default function Loaded(props) { return props.children; }"); return; }
@@ -37,8 +37,8 @@ async function harness(code: string) {
           if (request.url?.split("?")[0] !== "/test") return next();
           response.setHeader("content-type", "text/html");
           response.end(await server.transformIndexHtml("/test", '<!doctype html><html lang="zh"><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Module recovery</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:module-load-test"></script></body></html>'));
-        }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-    await vite.listen(); const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing test port");
+        }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:module-load-test"]);
+    const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing test port");
     const launchedBrowser = await chromium.launch({ headless: true, ...(process.env.BROWSER_EXECUTABLE_PATH ? { executablePath: process.env.BROWSER_EXECUTABLE_PATH } : {}) });
     browser = launchedBrowser;
     const page = await launchedBrowser.newPage({ viewport: { width: 1440, height: 1000 } });

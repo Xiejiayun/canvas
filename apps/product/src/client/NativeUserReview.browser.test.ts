@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { createServer } from "vite";
 import { expect, it } from "vitest";
+import { createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 import { createDeskDocument, isComponentSource, migrateToSpace } from "@societas/scene-core";
 import { initialPosterScene } from "@societas/poster-core";
 import { parseNativeUserReviewRequest, validateEditableArtifactDocument, type NativeArtifactDocument, type NativeUserReview, type NativeUserReviewResult } from "@societas/editable-artifact-contracts";
@@ -30,9 +30,10 @@ it("reviews saved native revisions, fences editor input, retries lost replies an
     const port=createNativeArtifactHttpPort('project','board'),store=createBrowserNativeDraftStore(),documents={scene:${JSON.stringify(scene)},poster:${JSON.stringify(poster)}};
     function Test(){const[state,setState]=useState({kind:'scene',document:documents.scene,revisionId:'r1',elementRevision:1});window.selectKind=kind=>setState({kind,document:documents[kind],revisionId:'r1',elementRevision:1});window.current=state;
       return React.createElement(NativeArtifactHost,{sessionKey:state.kind,scope:{actorId:'owner',projectId:'project',boardId:'board',placementId:state.kind,artifactId:state.kind},document:state.document,target:{placementId:state.kind,artifactId:state.kind,revisionId:state.revisionId,elementRevision:state.elementRevision},expectedHeadRevisionId:state.revisionId,port,store,onClose:()=>{},onSaved:receipt=>setState(previous=>({...previous,document:receipt.revision.document,revisionId:receipt.revision.revisionId,elementRevision:receipt.placement.elementRevision}))});}createRoot(document.getElementById('root')).render(React.createElement(Test));`;
-  const cacheRoot = resolve(root, "node_modules/.cache/native-user-review"); mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-")), output = resolve(root, "../../output/native-user-review/browser"); mkdirSync(output, { recursive: true });
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const cacheRoot = resolve(root, "node_modules/.cache/native-user-review");
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  const output = resolve(root, "../../output/native-user-review/browser"); mkdirSync(output, { recursive: true });
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "review-test", resolveId(id) { if (id === "virtual:review-test") return "\0review-test"; }, load(id) { if (id === "\0review-test") return code; }, configureServer(server) {
       server.middlewares.use(async (request, response, next) => {
         const url = new URL(request.url ?? "/", "http://test");
@@ -66,10 +67,10 @@ it("reviews saved native revisions, fences editor input, retries lost replies an
         }
         response.statusCode = 404; reply({});
       });
-    } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
+    } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:review-test"]);
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
-    await vite.listen(); const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing port");
+    const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing port");
     browser = await chromium.launch({ headless: true, args: ["--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader"] });
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.on("pageerror", (error: Error) => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${address.port}/test`); await page.getByTestId("scene-editor").waitFor({ timeout: 60000 });
@@ -145,5 +146,5 @@ it("reviews saved native revisions, fences editor input, retries lost replies an
     if (page) { await page.screenshot({ path: resolve(output, "failure.png") }); writeFileSync(resolve(output, "failure.html"), await page.content()); }
     writeFileSync(resolve(output, "failure-state.json"), JSON.stringify({ requests, reviews: [...reviews], errors }, null, 2));
     throw error;
-  } finally { unblock?.(); releaseStaleRead?.(); await browser?.close(); await vite.close(); rmSync(cacheDir, { recursive: true, force: true }); }
+  } finally { unblock?.(); releaseStaleRead?.(); await browser?.close(); await vite.close(); cleanup(); }
 }, 180_000);

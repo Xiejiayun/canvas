@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 import { createDeskDocument } from "@societas/scene-core";
 import { initialPosterScene } from "@societas/poster-core";
 
@@ -19,18 +19,20 @@ it(firefoxSmoke ? "loads, saves and reopens compiled native editors in Firefox a
     const docs={scene:${JSON.stringify(scene)},poster:${JSON.stringify(poster)}},heads={scene:1,poster:1},store=createBrowserNativeDraftStore();window.savedCount=0;
     const port={stage:async()=>{throw Error('No uploads in lifecycle fixture')},read:async()=>{throw Error('No external resources in lifecycle fixture')},mutate:async mutation=>{if(mutation.operation!=='save')throw Error('Expected save');const kind=mutation.document.kind,n=++heads[kind],revisionId='r'+n;docs[kind]=structuredClone(mutation.document);window.savedCount++;return{schemaVersion:1,mutationId:mutation.mutationId,operation:'save',replayed:false,changed:true,transactionId:'tx'+n,boardRevision:n,placement:{id:kind+'-placement',artifactId:kind,artifactRevisionId:revisionId,elementRevision:n},revision:{artifactId:kind,projectId:'project',revisionId,revisionNumber:n,status:'kept',contentHash:'hash',createdBy:'actor',createdAt:'${now}',document:docs[kind]}}}};
     function Test(){const[active,setActive]=useState(null),[readOnly,setReadOnly]=useState(false),[revision,setRevision]=useState(0);window.readonly=value=>setReadOnly(value);window.savedDocs=docs;return React.createElement(React.Fragment,null,React.createElement('button',{onClick:()=>setActive('scene')},'Open Scene test'),React.createElement('button',{onClick:()=>setActive('poster')},'Open Poster test'),active&&React.createElement(NativeArtifactHost,{key:active,sessionKey:'lifecycle',scope:{actorId:'actor',projectId:'project',boardId:'board',placementId:active+'-placement',artifactId:active},document:docs[active],target:{placementId:active+'-placement',artifactId:active,revisionId:'r'+heads[active],elementRevision:heads[active]},expectedHeadRevisionId:'r'+heads[active],readOnly,store,port,onSaved:()=>setRevision(revision+1),onClose:()=>setActive(null)}));}createRoot(document.getElementById('root')).render(React.createElement(Test));`;
-  const cacheRoot = resolve(root, "node_modules/.cache/native-lifecycle-tests"); mkdirSync(cacheRoot, { recursive: true }); const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => { if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory."); rmSync(cacheDir, { recursive: true, force: true }); });
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, plugins: [{ name: "native-lifecycle", resolveId(id) { if (id === "virtual:native-lifecycle") return "\0native-lifecycle"; }, load(id) { if (id === "\0native-lifecycle") return code; }, configureServer(server) { server.middlewares.use(async (request, response, next) => {
+  const cacheRoot = resolve(root, "node_modules/.cache/native-lifecycle-tests");
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, plugins: [{ name: "native-lifecycle", resolveId(id) { if (id === "virtual:native-lifecycle") return "\0native-lifecycle"; }, load(id) { if (id === "\0native-lifecycle") return code; }, configureServer(server) { server.middlewares.use(async (request, response, next) => {
     if (request.url !== "/test") return next(); response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Native lifecycle</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:native-lifecycle"></script></body></html>'));
-  }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen(); const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing test port");
+  }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:native-lifecycle"]);
+  const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing test port");
   const browser = await chromium.launch({ headless: true, args: ["--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader"] });
   const report: { browser: string; renderer: string; scope: string; firefoxInstalled: boolean; cycles: Array<{ cycle: number; activeAfterClose: number; created: number; openMs: number; closeMs: number }>; frameIntervalsMs: number[]; frameP95Ms?: number; errors: string[]; checks: string[] } = { browser: await browser.version(), renderer: "Chromium SwiftShader WebGL2", scope: "Actual compiled native editors in Product NativeArtifactHost; in-memory mutation fixture with real IndexedDB drafts. Hosted-runner timing, not a dedicated-machine performance budget.", firefoxInstalled: existsSync(firefox.executablePath()), cycles: [], frameIntervalsMs: [], errors: [], checks: [] };
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.on("pageerror", (error: Error) => report.errors.push(error.message));
     await page.addInitScript(`(() => {const contexts=new Set(),get=HTMLCanvasElement.prototype.getContext;let created=0,draws=0;HTMLCanvasElement.prototype.getContext=function(...args){const result=get.apply(this,args);if((args[0]==='webgl2'||args[0]==='webgl'||args[0]==='experimental-webgl')&&result&&!contexts.has(result)){contexts.add(result);created++;for(const name of ['drawElements','drawArrays','drawElementsInstanced','drawArraysInstanced']){const method=result[name];if(method)result[name]=function(...params){draws++;return method.apply(this,params)}}}return result};window.contextMetrics=()=>({created,draws,active:[...contexts].filter(value=>!value.isContextLost()).length});window.rafIntervals=[];let last;const frame=t=>{if(last!==undefined)window.rafIntervals.push(t-last);last=t;requestAnimationFrame(frame)};requestAnimationFrame(frame)})()`);
-    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
+    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+    await page.getByRole("button", { name: "Open Scene test", exact: true }).waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     for (let cycle = 1; cycle <= 20; cycle++) {
       const before = await page.evaluate("window.contextMetrics()"), start = await page.evaluate("performance.now()");
       await page.getByRole("button", { name: "Open Scene test", exact: true }).click(); await page.getByTestId("scene-editor").waitFor({ timeout: 60000 });

@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { it } from "vitest";
-import { createServer } from "vite";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 interface ComposerFixtureWindow { setConditions(value: unknown): void; submissions: Array<{ prompt: string; referenceImages?: unknown[]; artifactReferences: unknown[] }>; submitMode: string; resolveSubmission(value: unknown): void }
 
 it("protects composition and retains the draft while every submit path is unavailable", async () => {
 const root = fileURLToPath(new URL("../../../..", import.meta.url)), output = resolve(root, "output/composer-input/browser");
 await mkdir(output, { recursive: true });
-const cacheDir = await mkdtemp(resolve(output, "vite-"));
+const { cacheDir, cleanup } = createIsolatedBrowserViteCache(output);
 const product = resolve(root, "apps/product");
 const sourceHash = createHash("sha256").update(await readFile(resolve(product, "src/client/WorkspaceShell.tsx"))).digest("hex");
 const { chromium } = createRequire(resolve(root, "apps/browser-runner/package.json"))("playwright");
@@ -27,24 +27,24 @@ return React.createElement(CanvasAssistant,{state:{...initial,...conditions.stat
 workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',displayName:'Owner'},capabilities:{edit:true,comment:false,manageMembers:false}},
 dispatch:noop,onPrompt:value=>{window.submissions.push(value);if(window.submitMode==='hold')return new Promise(resolve=>window.resolveSubmission=resolve);if(window.submitMode==='fail')throw Error('Controlled retention failure');if(window.submitMode==='void')return;return {retained:true};},onGenerateVariants:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop,inputRef});}
 createRoot(document.getElementById('root')).render(React.createElement(Fixture));`;
-const vite = await createServer({ root: product, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+const vite = await startWarmBrowserViteServer({ root: product, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
   plugins: [{ name: "composer-input-inspection", enforce: "pre", resolveId(id) { if (id === "virtual:composer-input") return "\0composer-input"; },
     load(id) { if (id === "\0composer-input") return code;
     },
     configureServer(server) { server.middlewares.use(async (request, response, next) => {
       if (request.url !== "/test") return next();
       response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:composer-input"></script></body></html>'));
-    }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
+    }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:composer-input"]);
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 const cases: Array<Record<string, unknown>> = [], errors: string[] = [];
 try {
-  await vite.listen(); const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
+  const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   page.on("pageerror", (error: Error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${address.port}/test`);
+  await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
   const prompt = page.locator('textarea[name="canvas-prompt"]'), send = page.getByRole("button", { name: "Send prompt", exact: true });
-  await prompt.waitFor();
+  await prompt.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
   const settle = () => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   const draft = "保留我的中文编辑要求";
   const scenarios: Array<{ name: string; conditions: Record<string, unknown>; expectedDisabled: boolean; event?: Record<string, unknown> }> = [
@@ -125,8 +125,7 @@ try {
   assert.ok(passed, "Composer input inspection found rejected-input loss or composition submission; inspect result.json");
 } finally {
   await browser?.close(); await vite.close();
-  assert.equal(dirname(cacheDir), output, "Composer test cache escaped its owned directory");
-  await rm(cacheDir, { recursive: true, force: true });
+  cleanup();
 }
 
 }, 180_000);

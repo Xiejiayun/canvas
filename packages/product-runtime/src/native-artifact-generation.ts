@@ -357,8 +357,9 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
       let review;
       qualityCheck = undefined;
       try {
-        review = await input.reviewer.review(structuredClone(document!), input.signal, provider.reviewNative === undefined ? undefined : {
-          intent: input.intent, review: async request => { await preparation?.assertCurrent(); return provider.reviewNative!(request); },
+        review = await input.reviewer.review(structuredClone(document!), input.signal, provider.reviewNative === undefined && base === undefined ? undefined : {
+          intent: input.intent,
+          ...(provider.reviewNative === undefined ? {} : { review: async request => { await preparation?.assertCurrent(); return provider.reviewNative!(request); } }),
           ...(base === undefined ? {} : { originalDocument: structuredClone(base.document) }),
           ...(reviewContext === undefined ? {} : { context: reviewContext }), ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
           onReviewStart: () => { qualityStep.status = "active"; publish(); },

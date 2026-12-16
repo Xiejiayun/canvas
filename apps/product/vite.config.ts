@@ -275,6 +275,7 @@ export default defineConfig(({ mode }) => ({
   },
   test: {
     environment: "node",
+    globalSetup: ["./src/test/browser-vite-global-setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     // Browser suites each start Vite and Chromium; bound workers to avoid competing cold builds.
     maxWorkers: 2,

@@ -1,21 +1,16 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 
 function createIsolatedViteCache(root: string): string {
   const cacheRoot = resolve(root, "node_modules/.cache/image-attachments-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => {
-    if (dirname(cacheDir) !== cacheRoot) throw new Error("Image attachment test cache escaped its cleanup directory.");
-    rmSync(cacheDir, { recursive: true, force: true });
-  });
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
   return cacheDir;
 }
 
@@ -33,20 +28,20 @@ it("releases parent busy on unmount and prevents old uploads from changing a new
         React.createElement('button',{id:'toggle',onClick:()=>show(value=>!value)},'Toggle attachments'),React.createElement('button',{id:'scope',onClick:()=>{setScope(value=>value==='A'?'B':'A');setImages([])}},'Change Project'),
         React.createElement('button',{id:'generate',disabled:busy},'Generate'),shown?React.createElement(GenerationImageAttachments,{images,onChange,onBusyChange:onBusy,upload}):null);}
     createRoot(document.getElementById('root')).render(React.createElement(Test));`;
-  const vite = await createServer({ root: resolve(root), cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const vite = await startWarmBrowserViteServer({ root: resolve(root), cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "attachment-lifecycle-test", resolveId(id) { if (id === "virtual:attachment-test") return "\0attachment-test"; }, load(id) { if (id === "\0attachment-test") return code; },
       configureServer(server) { server.middlewares.use(async (request, response, next) => {
         if (request.url !== "/test") return next();
         response.setHeader("content-type", "text/html");
         response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Attachment lifecycle</title></head><body><div id="root"></div><script type="module" src="/@id/virtual:attachment-test"></script></body></html>'));
-      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen();
+      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:attachment-test"]);
   const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Test server has no port");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }).catch(async (error: unknown) => { await vite.close(); throw error; });
   try {
     const page = await browser.newPage();
-    await page.goto(`http://127.0.0.1:${address.port}/test`);
+    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+    await page.locator('input[type="file"]').waitFor({ state: "attached", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     await page.locator('input[type="file"]').setInputFiles({ name: "first.png", mimeType: "image/png", buffer: png });
     await page.waitForFunction("window.uploads.length === 1");
     expect(await page.locator("#busy").textContent()).toBe("true");
@@ -110,24 +105,23 @@ it("preserves WebP alpha transparency, exposes compact role picker, and re-prepa
       const onChange=useCallback(next=>{window.currentImages=next;setImages(next)},[]);
       return React.createElement(GenerationImageAttachments,{compact:true,images,onChange,upload});}
     createRoot(document.getElementById('root')).render(React.createElement(Test));`;
-  const vite = await createServer({ root: resolve(root), cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const vite = await startWarmBrowserViteServer({ root: resolve(root), cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "attachment-alpha-role-test", resolveId(id) { if (id === "virtual:alpha-role-test") return "\0alpha-role-test"; }, load(id) { if (id === "\0alpha-role-test") return code; },
       configureServer(server) { server.middlewares.use(async (request, response, next) => {
         if (request.url !== "/test") return next();
         response.setHeader("content-type", "text/html");
         response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Attachment alpha & role</title></head><body><div id="root"></div><script type="module" src="/@id/virtual:alpha-role-test"></script></body></html>'));
-      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen();
+      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:alpha-role-test"]);
   const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Test server has no port");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }).catch(async (error: unknown) => { await vite.close(); throw error; });
   try {
     const page = await browser.newPage();
-    await page.goto(`http://127.0.0.1:${address.port}/test`);
+    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
 
     // 1. Compact mode exposes pre-upload role picker
     const rolePicker = page.getByRole("combobox", { name: "Purpose of attached images", exact: true });
-    await rolePicker.waitFor();
+    await rolePicker.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     expect(await rolePicker.isVisible()).toBe(true);
     expect(await rolePicker.inputValue()).toBe("reference");
 

@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 import { createDeskDocument } from "@societas/scene-core";
 import { initialPosterScene } from "@societas/poster-core";
 import { parseNativeExportRequest, type NativeArtifactDocument, type NativeExportJob } from "@societas/editable-artifact-contracts";
@@ -18,9 +18,10 @@ it("exports the saved pin with retry deduplication, cancellation, protected down
     const docs=${JSON.stringify({ poster, scene })};function Test(){const[source,setSource]=useState({projectId:'project',artifactId:'poster',revisionId:'saved-r1',kind:'poster'});const[actor,setActor]=useState('alice');const[open,setOpen]=useState(true);window.setSource=setSource;window.setActor=setActor;window.setOpen=setOpen;return <main style={{maxWidth:540,padding:16}}>{open&&<NativeArtifactExportPanel actorId={actor} source={source} document={docs[source.kind]} dirty={true}/>}</main>;}createRoot(document.getElementById('root')).render(<React.StrictMode><Test/></React.StrictMode>);`;
   const writes: { path: string; body: Record<string, unknown> }[] = [], jobs = new Map<string, NativeExportJob>(), keys = new Map<string, string>();
   let loseFirstResponse = true, delayCreate = false, releaseCreate: (() => void) | undefined, downloads = 0;
-  const cacheRoot = resolve(root, "node_modules/.cache/native-export-tests"); mkdirSync(cacheRoot, { recursive: true }); const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => { if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory."); rmSync(cacheDir, { recursive: true, force: true }); });
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, server: { host: "127.0.0.1", port: 0, hmr: false, watch: null }, plugins: [{ name: "native-export-test", resolveId(id) { return id === "/virtual-native-export.tsx" ? id : undefined; }, load(id) { return id === "/virtual-native-export.tsx" ? code : undefined; }, configureServer(server) {
+  const cacheRoot = resolve(root, "node_modules/.cache/native-export-tests");
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, server: { host: "127.0.0.1", port: 0, hmr: false, watch: null }, plugins: [{ name: "native-export-test", resolveId(id) { return id === "/virtual-native-export.tsx" ? id : undefined; }, load(id) { return id === "/virtual-native-export.tsx" ? code : undefined; }, configureServer(server) {
     server.middlewares.use(async (request, response, next) => {
       const url = new URL(request.url ?? "/", "http://test");
       if (url.pathname === "/") { response.setHeader("content-type", "text/html"); response.end('<!doctype html><html><body><div id="root"></div><script type="module" src="/virtual-native-export.tsx"></script></body></html>'); return; }
@@ -45,8 +46,8 @@ it("exports the saved pin with retry deduplication, cancellation, protected down
       if (match?.[2] === "download") { downloads++; response.setHeader("content-type", "image/png"); response.setHeader("content-disposition", 'attachment; filename="saved.png"'); response.end(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])); return; }
       reply(job);
     });
-  } }] });
-  await vite.listen(); onTestFinished(() => vite.close());
+  } }] }, ["/virtual-native-export.tsx"]);
+  onTestFinished(() => vite.close());
   const address = vite.httpServer?.address(); if (!address || typeof address === "string") throw new Error("Fixture has no port");
   const browser = await chromium.launch({ headless: true }); onTestFinished(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 900, height: 900 }, acceptDownloads: true }), errors: string[] = [];
@@ -54,7 +55,7 @@ it("exports the saved pin with retry deduplication, cancellation, protected down
   page.on("pageerror", (error: Error) => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${address.port}`, { waitUntil: "domcontentloaded", timeout: 60_000 });
   let submit = page.getByRole("button", { name: "导出此已保存版本", exact: true });
-  await submit.waitFor(); expect(await page.getByText("当前有未保存编辑", { exact: false }).count()).toBe(1);
+  await submit.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS }); expect(await page.getByText("当前有未保存编辑", { exact: false }).count()).toBe(1);
   await submit.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
   await page.getByRole("alert").filter({ hasText: "response_lost" }).waitFor();
   expect(writes).toHaveLength(1); expect(jobs.size).toBe(1);

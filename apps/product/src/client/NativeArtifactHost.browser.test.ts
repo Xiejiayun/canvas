@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 import { createDeskDocument, importNative } from "@societas/scene-core";
 import { importNativePoster, initialPosterScene } from "@societas/poster-core";
 import { collectArtifactResourceRefs, parseArtifactPlacementMutation, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
@@ -37,12 +37,13 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     function Test(){const[state,dispatch]=useReducer(workspaceReducer,initial),[view,setView]=useState('canvas'),[mount,setMount]=useState(0),[readOnlyAccess,setReadOnlyAccess]=useState(false);window.currentState=state;window.dispatch=dispatch;window.remount=()=>setMount(value=>value+1);window.setReadOnlyAccess=setReadOnlyAccess;
     const nativeArtifacts={scope:{actorId:'owner',projectId:'project',boardId:'board'},port,store,create:noop,fromScene:async source=>{window.lastSceneToPosterSource=source;return 'P';},edit:async request=>{if(window.failNativeEdit){window.failNativeEdit=false;throw new Error("Task retention failed");}window.nativeEditRequest=request;if(window.missingNativeAcknowledgement){window.missingNativeAcknowledgement=false;return;}return {retained:true};},saved:async receipt=>{const snapshot=await adapter.loadWorkspace();dispatch({type:'workspaceReconciled',snapshot,basePrototypes:state.prototypes,expectedSessionId:state.sessionId});}};
     return React.createElement(WorkspaceShell,{key:state.sessionId+':'+mount,state,operator:initialOperatorState,nativeArtifacts,workspaceAccess:{projectId:'project',role:readOnlyAccess?'viewer':'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{read:true,edit:!readOnlyAccess,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(document.getElementById('root')).render(React.createElement(Test));`;
-  const cacheRoot = resolve(root, "node_modules/.cache/native-host-tests"); mkdirSync(cacheRoot, { recursive: true }); const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => { if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory."); rmSync(cacheDir, { recursive: true, force: true }); });
+  const cacheRoot = resolve(root, "node_modules/.cache/native-host-tests");
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
   // Observe the real host's callback so a delayed notification can be replayed
   // after close/reopen without replacing its editor, session or persistence code.
   const observedHost = `import React,{useEffect}from'react';import{NativeArtifactHost as Host}from'/src/client/NativeArtifactHost.tsx';window.nativeDirtyCallbacks=[];export function NativeArtifactHost(props){useEffect(()=>{if(props.onDirtyChange)window.nativeDirtyCallbacks.push(props.onDirtyChange);},[props.onDirtyChange]);return React.createElement(Host,props);}`;
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, plugins: [{ name: "native-host-test", enforce: "pre", resolveId(id) { if (id === "./NativeArtifactHost") return "\0observed-native-host"; if (id === "virtual:native-host-test") return "\0native-host-test"; }, load(id) { if (id === "\0observed-native-host") return observedHost; if (id === "\0native-host-test") return code; }, configureServer(server) { server.middlewares.use(async (request, response, next) => {
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, plugins: [{ name: "native-host-test", enforce: "pre", resolveId(id) { if (id === "./NativeArtifactHost") return "\0observed-native-host"; if (id === "virtual:native-host-test") return "\0native-host-test"; }, load(id) { if (id === "\0observed-native-host") return observedHost; if (id === "\0native-host-test") return code; }, configureServer(server) { server.middlewares.use(async (request, response, next) => {
     const url = new URL(request.url ?? "/", "http://test");
     if (url.pathname === "/test") { response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Native host</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:native-host-test"></script></body></html>')); return; }
     if (!url.pathname.startsWith("/api/")) return next();
@@ -86,8 +87,8 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
       placed.artifactRevisionId = revisionId; placed.elementRevision++; boardRevision++; heads.set(placed.artifactId, revisionId); documents.set(`${placed.artifactId}:${revisionId}`, mutation.document as NativeArtifactDocument);
       reply({ schemaVersion: 1, operation: "save", mutationId: mutation.mutationId, replayed: false, changed: true, transactionId: `tx-${boardRevision}`, boardRevision, placement: { ...placed, type: mutation.document.kind === "scene" ? "model3d" : "poster" }, revision: revision(placed.artifactId, revisionId) });
     } catch (error) { response.statusCode = 400; reply({ error: { code: "fixture_rejected", message: error instanceof Error ? error.message : String(error) } }); }
-  }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen(); const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing test port");
+  }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:native-host-test"]);
+  const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Missing test port");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
   const browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-swiftshader"], ...(executablePath ? { executablePath } : {}) }).catch(async (error: unknown) => { await vite.close(); throw error; });
   try {

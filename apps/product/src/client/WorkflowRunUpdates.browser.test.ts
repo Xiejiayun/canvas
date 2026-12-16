@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 import { createWorkflowRunEvent, reconstructWorkflowRunSnapshot, type WorkflowGraphDocument, type WorkflowRun, type WorkflowRunEventInput } from "@societas/workflow-graph";
 import type { WorkflowBranchComparison } from "./workflow-api";
 import { workflowRunStorageKey } from "./workspace-browser-cache";
@@ -15,17 +15,10 @@ async function openWorkflowFixture(code: string) {
   // Match the styles supplied by the actual App and WorkspaceShell hosts.
   const fixtureCode = `import '@xyflow/react/dist/style.css';import '/src/client/styles.css';\n${code}`;
   const cacheRoot = resolve(root, "node_modules/.cache/workflow-run-update-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => {
-    if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory.");
-    rmSync(cacheDir, { recursive: true, force: true });
-  });
-  const vite = await createServer({
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({
     root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
-    // The virtual fixture does not use the on-disk App index. Scan its actual
-    // component dependencies instead of prebundling unrelated editor surfaces.
-    optimizeDeps: { entries: ["src/client/WorkflowStudio.tsx"], include: ["react-dom/client"] },
     server: { host: "127.0.0.1", port: 0 },
     plugins: [{ name: "workflow-run-update-test", configureServer(server) {
       server.middlewares.use((request, response, next) => {
@@ -39,16 +32,8 @@ async function openWorkflowFixture(code: string) {
         } else next();
       });
     }, resolveId(id) { return id === "/virtual-workflow-updates.tsx" ? id : undefined; }, load(id) { return id === "/virtual-workflow-updates.tsx" ? fixtureCode : undefined; } }],
-  });
-  await vite.listen();
+  }, ["/virtual-workflow-updates.tsx"]);
   onTestFinished(() => vite.close());
-  // Finish the fixture's static dependency crawl during setup. A listening Vite
-  // port alone does not mean its cold module graph is ready for UI interactions.
-  await vite.transformRequest("/virtual-workflow-updates.tsx");
-  await vite.waitForRequestsIdle();
-  const optimizer = vite.environments["client"]!.depsOptimizer;
-  await optimizer?.scanProcessing;
-  await Promise.all(optimizer?.metadata.depInfoList.map(dependency => dependency.processing) ?? []);
   const address = vite.httpServer?.address();
   if (!address || typeof address === "string") throw new Error("Workflow fixture did not start");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
@@ -84,7 +69,7 @@ it("focuses an empty workflow on creation, then exposes the graph, library and i
   const evidence = fileURLToPath(new URL("../../../../output/playwright/focus-workflows", import.meta.url));
   mkdirSync(evidence, { recursive: true });
   const create = page.getByRole("button", { name: "Create workflow", exact: true });
-  await create.waitFor({ timeout: 20_000 });
+  await create.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
   expect(await page.locator(".workflow-palette").isVisible()).toBe(false);
   expect(await page.locator(".workflow-inspector").isVisible()).toBe(false);
   await page.screenshot({ path: resolve(evidence, "empty.png") });

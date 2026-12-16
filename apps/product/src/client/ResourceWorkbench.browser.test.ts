@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 const createdAt = "2026-10-30T00:00:00.000Z";
@@ -27,10 +27,9 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
     const reverse=async(entry)=>{setBusy(true);try{const id=await history.mutate(entry);dispatch({type:'workspaceReconciled',snapshot:await adapter.loadWorkspace(),basePrototypes:state.prototypes,expectedSessionId:state.sessionId,clearHistory:true});history.completeMutation(id)}finally{setBusy(false)}};
     return React.createElement(WorkspaceShell,{key:state.sessionId,state,operator:initialOperatorState,resourceLibrary:library,onResourceAction:act,resourceMutationPending:busy,boardHistory:history,onBoardHistoryAction:reverse,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{edit:true,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(document.getElementById('root')).render(React.createElement(Test));`;
   const cacheRoot = resolve(root, "node_modules/.cache/resource-workbench-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => { if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory."); rmSync(cacheDir, { recursive: true, force: true }); });
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, plugins: [{ name: "resource-workbench-test", resolveId(id) { if (id === "virtual:resource-test") return "\0resource-test"; }, load(id) { if (id === "\0resource-test") return code; }, configureServer(server) { server.middlewares.use(async (request, response, next) => {
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, plugins: [{ name: "resource-workbench-test", resolveId(id) { if (id === "virtual:resource-test") return "\0resource-test"; }, load(id) { if (id === "\0resource-test") return code; }, configureServer(server) { server.middlewares.use(async (request, response, next) => {
     const url = new URL(request.url ?? "/", "http://test");
     if (url.pathname === "/test") { response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Resource workbench</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:resource-test"></script></body></html>')); return; }
     if (!url.pathname.startsWith("/api/")) return next();
@@ -78,8 +77,7 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
     boardRevision++; const transactionId = `transaction-${boardRevision}`;
     transactions.push({ id: transactionId, expected: transactionId, before, after: structuredClone(placements), nextAction: "undo", sequence: boardRevision, operation: operation === "remove" ? "deleteElements" : operation === "pin" || operation === "restore" ? "replaceArtifactRevision" : operation === "update" ? "transformElements" : "createElement" });
     reply({ schemaVersion: 1, operation, mutationId: body["mutationId"], replayed: false, changed: true, transactionId, boardRevision, placement: operation === "remove" ? null : placed, ...(operation === "restore" ? { revision: revision(placed!.artifactId, placed!.artifactRevisionId) } : {}), ...(operation === "fork" ? { forkedFrom: source } : {}) });
-  }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen();
+  }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:resource-test"]);
   const address = vite.httpServer!.address();
   if (!address || typeof address === "string") throw new Error("Test server has no port");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
@@ -87,7 +85,8 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
   try {
     const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
     const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
-    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
+    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+    await page.getByRole("button", { name: "Project resources", exact: true }).waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     await page.getByRole("button", { name: "Project resources", exact: true }).click();
     const panel = page.getByRole("complementary", { name: "Project resource library" });
     await panel.getByRole("button", { name: "Place v2", exact: true }).click();

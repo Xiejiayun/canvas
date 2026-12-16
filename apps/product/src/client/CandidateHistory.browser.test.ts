@@ -1,9 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
@@ -16,14 +15,12 @@ it("waits for a loaded Board revision, then fences history actions until Candida
       return React.createElement(WorkspaceShell,{state,operator,boardHistory:history,onBoardHistoryAction:async entry=>{window.historyActions.push(entry);},workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{read:true,edit:true,comment:false,manageMembers:false}},view:'canvas',dispatch:noop,onViewChange:noop,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}
     createRoot(document.getElementById('root')).render(React.createElement(Test));`;
   const cacheRoot = resolve(root, "node_modules/.cache/candidate-history-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => { if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory."); rmSync(cacheDir, { recursive: true, force: true }); });
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, plugins: [{ name: "candidate-history-test", resolveId(id) { if (id === "virtual:candidate-history-test") return "\0candidate-history-test"; }, load(id) { if (id === "\0candidate-history-test") return code; }, configureServer(server) { server.middlewares.use(async (request, response, next) => {
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" }, plugins: [{ name: "candidate-history-test", resolveId(id) { if (id === "virtual:candidate-history-test") return "\0candidate-history-test"; }, load(id) { if (id === "\0candidate-history-test") return code; }, configureServer(server) { server.middlewares.use(async (request, response, next) => {
     if (request.url !== "/test") return next();
     response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Candidate history race</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:candidate-history-test"></script></body></html>'));
-  }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen();
+  }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:candidate-history-test"]);
   const address = vite.httpServer!.address();
   if (!address || typeof address === "string") throw new Error("Test server has no port");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
@@ -34,7 +31,7 @@ it("waits for a loaded Board revision, then fences history actions until Candida
     await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: 60_000 });
     const undo = page.getByRole("button", { name: "Undo", exact: true });
     const redo = page.getByRole("button", { name: "Redo", exact: true });
-    await undo.waitFor();
+    await undo.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     await page.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
     expect(await page.evaluate("window.historyRequests.length")).toBe(0);
     expect(await undo.isDisabled()).toBe(true);

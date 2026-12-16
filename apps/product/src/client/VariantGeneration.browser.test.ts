@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
 import { expect, it, onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 const now = "2026-11-03T00:00:00.000Z";
@@ -28,10 +28,9 @@ it("keeps saved Design purpose and rejects duplicate, stale and unsaved variant 
     const initialSnapshot={projectId:'project-1',boardId:'board-1',boardRevision:1,contextRevisionId:'context-1',projectName:'Museum design',intent:'Museum visit',prototypes,conversations:[]};
     createRoot(document.getElementById('root')).render(React.createElement(App,{initialSnapshot,adapter:createHttpProductAdapter({projectId:'project-1',boardId:'board-1'})}));`;
   const cacheRoot = resolve(root, "node_modules/.cache/variant-generation-tests");
-  mkdirSync(cacheRoot, { recursive: true });
-  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
-  onTestFinished(() => { if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped its cleanup directory."); rmSync(cacheDir, { recursive: true, force: true }); });
-  const vite = await createServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "variant-generation-test", resolveId(id) { if (id === "virtual:variant-generation-test") return "\0variant-generation-test"; }, load(id) { if (id === "\0variant-generation-test") return fixture; },
       configureServer(server) { server.middlewares.use(async (request, response, next) => {
         const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
@@ -59,8 +58,7 @@ it("keeps saved Design purpose and rejects duplicate, stale and unsaved variant 
         }
         response.statusCode = 404; response.end(JSON.stringify({ rejection: { code: "fixture_endpoint_unused", message: "Outside this browser regression." } }));
       }); },
-    }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
-  await vite.listen();
+    }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:variant-generation-test"]);
   const address = vite.httpServer!.address();
   if (!address || typeof address === "string") throw new Error("Test server has no port.");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
@@ -72,7 +70,8 @@ it("keeps saved Design purpose and rejects duplicate, stale and unsaved variant 
     const options = page.getByLabel("Generation options", { exact: true });
     const variants = page.getByRole("button", { name: "2 variants", exact: true });
     const output = resolve(root, "../../output/variant-generation-browser"); mkdirSync(output, { recursive: true });
-    await page.goto(`http://127.0.0.1:${address.port}/test?view=canvas`, { waitUntil: "domcontentloaded" });
+    await page.goto(`http://127.0.0.1:${address.port}/test?view=canvas`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+    await options.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     await options.click(); await variants.click();
     await expect.poll(() => generations.length, { timeout: 10_000 }).toBe(2);
     expect(generations.map(body => ({ purpose: body["purpose"], base: body["variantBaseRevisionId"] }))).toEqual([
