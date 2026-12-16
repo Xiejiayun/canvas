@@ -201,7 +201,7 @@ Implement the brief's icon treatment deliberately. Use recognizable icons where 
 Complete the planned content with realistic domain labels, useful examples and coherent reading order. Preserve the user's language throughout labels, dates and messages. Honor user-specified identifiers, paths and exact labels verbatim; do not rename required contract hooks or place test markers in visible product copy. Technical implementation notes and test markers do not belong in the product UI. At mobile widths adapt navigation, columns, reading order and target sizes; avoid clipped headings, horizontally scrolling pages and desktop controls squeezed into a phone. Reduced motion must preserve the final visible state. Review the actual rendered result and maintain the same quality across every planned page.
 Inspect every distinct page or prototype view. Reserve space for bottom navigation and persistent actions: they must not cover body text or buttons. Match photos and illustrations to the content they describe; do not reuse a landscape for an unrelated food/product record, or fill a photographic hero with crude geometric placeholders. When suitable images are not supplied, choose a strong text-led composition or purposeful original illustration, and keep image-dependent claims honest.
 ${HTML_DESIGN_ASSET_GUIDANCE} Existing canvas-assets/ files are retained automatically during AI edits; their large binary contents are omitted from the request. Leave them out of the response unless intentionally changing an asset. Preserve all other unaffected source files byte-for-byte.
-For new Apps return name, preset, defaultViewport, entrypoint and files. Use a real HTML entrypoint, usually index.html, with at most 64 UTF-8 source files totaling 2 MiB. Author relative portable paths and include every referenced local HTML, CSS, JS, SVG and data file. Embed bitmap/font assets as data URLs when needed. No npm installs, JSX/TypeScript build step, bare imports, external CDN, remote asset or external network request is available. Local JS imports, CSS imports and fetch of included local JSON/text are supported. Use ordinary scripts, local CSS, inline SVG sprites and normal local anchors for navigation. Do not author importmaps, base tags, meta-refresh, nested iframe/object/embed, external SVG use, computed dynamic import or query/fragment module variants. Direct location assignment/history routes are not virtualized. Interactions run locally; do not imply a real booking, payment, message or server write happened. Do not read parent frames, browser credentials or application storage outside this App. Keep interaction state in memory or included local data; localStorage, sessionStorage and document.cookie are unavailable in the opaque sandbox.
+For new Apps return name, preset, defaultViewport, entrypoint and files. Use a real HTML entrypoint, usually index.html, with at most 64 UTF-8 source files totaling 2 MiB. Author relative portable paths and include every referenced local HTML, CSS, JS, SVG and data file. Embed bitmap/font assets as data URLs when needed. No npm installs, JSX/TypeScript build step, bare imports, external CDN, remote asset or external network request is available. Local JS imports, CSS imports and fetch of included local JSON/text are supported. Use ordinary scripts, local CSS, inline SVG sprites and normal local anchors for navigation. Because multi-page Apps run inside an isolated srcdoc frame where window.location is about:srcdoc, read query strings, hashes and paths on secondary pages or GET form targets via (window.canvasAppLocation ?? window.location), which exposes { pathname, href, search, hash }. Do not author importmaps, base tags, meta-refresh, nested iframe/object/embed, external SVG use, computed dynamic import or query/fragment module variants. Direct location assignment/history routes are not virtualized. Interactions run locally; do not imply a real booking, payment, message or server write happened. Do not read parent frames, browser credentials or application storage outside this App. Keep interaction state in memory or included local data; localStorage, sessionStorage and document.cookie are unavailable in the opaque sandbox.
 Use visible form labels, clear focus states, accessible contrast and reduced-motion support. Keep content useful at 320px and at desktop width with CSS reflow; do not scale a fixed screenshot. Web defaults to a 1280x800 viewport, mobile to 390x844. When editing an existing HTML artifact, return its full canonical document with unchanged identity and creation time and preserve unaffected files byte-for-byte. HTML/CSS/JS syntax and local resource readiness will be checked; visual quality requires rendered evidence and must not be claimed from source validation alone.`;
 
 export function prototypeGenerationInstructions(input: PrototypeGenerationInput): string {
@@ -530,27 +530,60 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
 
   async editNative(input: NativeArtifactEditInput): Promise<NativeArtifactEditResult> {
     input.signal?.throwIfAborted();
-    const prompt = await nativeArtifactEditModelPrompt(input), transport = createGenerationFetch(this.#fetch, { requirePublicAddress: this.#requirePublicAddress });
+    const startedAt = Date.now();
+    const timeout = AbortSignal.timeout(this.#timeoutMs);
+    const signal = input.signal === undefined ? timeout : AbortSignal.any([input.signal, timeout]);
+    const prompt = await nativeArtifactEditModelPrompt({ ...input, signal }), transport = createGenerationFetch(this.#fetch, { requirePublicAddress: this.#requirePublicAddress });
     try {
       const apiKey = (this.#apiKey ?? (this.#apiKeyFile === undefined ? "" : await this.#readApiKey(this.#apiKeyFile))).trim();
+      signal.throwIfAborted();
       const responses = this.#protocol === "openai-responses", format = { name: "canvas_native_edit", strict: true, schema: NATIVE_EDIT_SCHEMA };
+      const imageParts = (input.referenceImages ?? []).filter(image => ["image/png", "image/jpeg", "image/webp"].includes(image.mediaType));
+      const useMultimodal = imageParts.length > 0 && imageParts.reduce((sum, image) => sum + image.base64.length + 256, 0) <= 24 * 1024 * 1024;
+      const userContent = useMultimodal
+        ? responses
+          ? [
+              { type: "input_text", text: prompt },
+              ...imageParts.flatMap((image, index) => [
+                { type: "input_text", text: `Image ${index + 1}: ${image.width}x${image.height}px, ${image.role}: ${image.name}` },
+                { type: "input_image", image_url: `data:${image.mediaType};base64,${image.base64}`, detail: "high" as const },
+              ]),
+            ]
+          : [
+              { type: "text", text: prompt },
+              ...imageParts.flatMap((image, index) => [
+                { type: "text", text: `Image ${index + 1}: ${image.width}x${image.height}px, ${image.role}: ${image.name}` },
+                { type: "image_url", image_url: { url: `data:${image.mediaType};base64,${image.base64}`, detail: "high" as const } },
+              ]),
+            ]
+        : undefined;
       const response = await transport.fetch(`${this.#baseUrl}/${responses ? "responses" : "chat/completions"}`, {
         method: "POST", redirect: "error", headers: { "content-type": "application/json", ...(apiKey === "" ? {} : { authorization: `Bearer ${apiKey}` }) },
-        body: JSON.stringify(responses ? { model: input.modelId ?? this.#model, instructions: NATIVE_EDIT_INSTRUCTIONS, input: prompt, text: { format: { type: "json_schema", ...format } }, store: false }
-          : { model: input.modelId ?? this.#model, messages: [{ role: "system", content: NATIVE_EDIT_INSTRUCTIONS }, { role: "user", content: prompt }], response_format: { type: "json_schema", json_schema: format } }),
-        ...(input.signal === undefined ? {} : { signal: input.signal }),
+        body: JSON.stringify(responses ? { model: input.modelId ?? this.#model, instructions: NATIVE_EDIT_INSTRUCTIONS, input: userContent === undefined ? prompt : [{ role: "user", content: userContent }], text: { format: { type: "json_schema", ...format } }, store: false }
+          : { model: input.modelId ?? this.#model, messages: [{ role: "system", content: NATIVE_EDIT_INSTRUCTIONS }, { role: "user", content: userContent ?? prompt }], response_format: { type: "json_schema", json_schema: format } }),
+        signal,
       });
       if (!response.ok) throw new GenerationFailure("generation_upstream_rejected", { provider: "openai-compatible", model: input.modelId ?? this.#model, stage: "request", httpStatus: response.status });
       const payload = await response.json() as AerialResponse | ChatCompletionsResponse;
+      signal.throwIfAborted();
+      // Pass input.signal (not the request HTTP timeout) into CPU-bound mesh compilation so valid responses don't fail on a short HTTP timeout.
       return await prepareNativeArtifactEditResult(JSON.parse(responses ? outputText(payload as AerialResponse) : chatOutputText(payload as ChatCompletionsResponse)), input, this.id);
+    } catch (error) {
+      if (timeout.aborted && !input.signal?.aborted) {
+        throw new GenerationFailure("generation_provider_timeout", { provider: "openai-compatible", model: input.modelId ?? this.#model, stage: "request", timeoutMs: this.#timeoutMs, elapsedMs: Math.max(0, Date.now() - startedAt) });
+      }
+      throw error;
     } finally { await transport.close(); }
   }
 
   async reviewNative(input: NativeArtifactReviewInput): Promise<NativeArtifactReviewResult> {
-    const prompt = nativeArtifactReviewPrompt(input), transport = createGenerationFetch(this.#fetch, { requirePublicAddress: this.#requirePublicAddress });
+    const startedAt = Date.now();
+    const timeout = AbortSignal.timeout(this.#timeoutMs);
+    const signal = input.signal === undefined ? timeout : AbortSignal.any([input.signal, timeout]);
+    const prompt = nativeArtifactReviewPrompt({ ...input, signal }), transport = createGenerationFetch(this.#fetch, { requirePublicAddress: this.#requirePublicAddress });
     try {
       const apiKey = (this.#apiKey ?? (this.#apiKeyFile === undefined ? "" : await this.#readApiKey(this.#apiKeyFile))).trim();
-      input.signal?.throwIfAborted();
+      signal.throwIfAborted();
       const responses = this.#protocol === "openai-responses", format = { name: "canvas_native_review", strict: true, schema: NATIVE_REVIEW_SCHEMA };
       const imageUrl = `data:image/png;base64,${input.image.base64}`;
       const response = await transport.fetch(`${this.#baseUrl}/${responses ? "responses" : "chat/completions"}`, {
@@ -561,12 +594,17 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
           : { model: input.modelId ?? this.#model, messages: [{ role: "system", content: NATIVE_REVIEW_INSTRUCTIONS },
             { role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: imageUrl, detail: "high" } }] }],
             response_format: { type: "json_schema", json_schema: format } }),
-        ...(input.signal === undefined ? {} : { signal: input.signal }),
+        signal,
       });
       if (!response.ok) throw new GenerationFailure("generation_upstream_rejected", { provider: "openai-compatible", model: input.modelId ?? this.#model, stage: "request", httpStatus: response.status });
       const payload = await readNativeReviewResponse(response) as AerialResponse | ChatCompletionsResponse;
-      input.signal?.throwIfAborted();
+      signal.throwIfAborted();
       return parseNativeArtifactReviewResult(JSON.parse(responses ? outputText(payload as AerialResponse) : chatOutputText(payload as ChatCompletionsResponse)));
+    } catch (error) {
+      if (timeout.aborted && !input.signal?.aborted) {
+        throw new GenerationFailure("generation_provider_timeout", { provider: "openai-compatible", model: input.modelId ?? this.#model, stage: "request", timeoutMs: this.#timeoutMs, elapsedMs: Math.max(0, Date.now() - startedAt) });
+      }
+      throw error;
     } finally { await transport.close(); }
   }
 

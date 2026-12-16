@@ -1,5 +1,7 @@
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { deflateSync } from "node:zlib";
 
 import type { ImageRecipeStep } from "@societas/artifacts";
 import type { ImageWorkflowBlock, WorkflowImageFormat, WorkflowImageQuality, WorkflowImageSize } from "@societas/workflow-graph";
@@ -152,10 +154,118 @@ function promptLines(prompt: string): string[] {
   return lines.length === 0 ? ["Untitled image"] : lines;
 }
 
+function embeddedSourceSvgElement(source: WorkflowImageBinary, scopePrefix: string, x: string, y: string, width: string, height: string, extraAttributes = ""): string {
+  if (source.mediaType !== "image/svg+xml") {
+    return `<image href="data:${source.mediaType};base64,${Buffer.from(source.bytes).toString("base64")}" x="${x}" y="${y}" width="${width}" height="${height}"${extraAttributes}/>`;
+  }
+  const svg = new TextDecoder("utf-8").decode(source.bytes);
+  const openEnd = svg.indexOf(">");
+  const closeStart = svg.lastIndexOf("</svg>");
+  if (openEnd < 0 || closeStart <= openEnd) {
+    return `<image href="data:${source.mediaType};base64,${Buffer.from(source.bytes).toString("base64")}" x="${x}" y="${y}" width="${width}" height="${height}"${extraAttributes}/>`;
+  }
+  const inner = svg.slice(openEnd + 1, closeStart)
+    .replaceAll(/\bid="([^"]+)"/gu, `id="${scopePrefix}-$1"`)
+    .replaceAll(/\bhref="#([^"]+)"/gu, `href="#${scopePrefix}-$1"`)
+    .replaceAll(/\burl\(#([^)]+)\)/gu, `url(#${scopePrefix}-$1)`);
+  const viewBoxMatch = /\bviewBox="([^"]+)"/u.exec(svg.slice(0, openEnd + 1));
+  const viewBox = viewBoxMatch?.[1] ?? `0 0 ${source.width} ${source.height}`;
+  return `<svg x="${x}" y="${y}" width="${width}" height="${height}" viewBox="${viewBox}"${extraAttributes}>${inner}</svg>`;
+}
+
+function pngChunk(type: string, data: Uint8Array): Buffer {
+  const body = Buffer.concat([Buffer.from(type, "ascii"), Buffer.from(data)]);
+  const output = Buffer.alloc(body.length + 8);
+  output.writeUInt32BE(data.byteLength, 0);
+  body.copy(output, 4);
+  let crc = 0xffffffff;
+  for (const byte of body) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) {
+      crc = (crc & 1) !== 0 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+    }
+  }
+  output.writeUInt32BE((crc ^ 0xffffffff) >>> 0, output.length - 4);
+  return output;
+}
+
+function deterministicRasterPng(svgText: string, width: number, height: number): WorkflowImageBinary {
+  const outWidth = Math.max(1, Math.min(width, 1024));
+  const outHeight = Math.max(1, Math.min(height, 1024));
+  const seed = createHash("sha256").update(svgText).digest();
+  const c0 = [seed[0] ?? 15, seed[1] ?? 118, seed[2] ?? 110];
+  const c1 = [seed[3] ?? 37, seed[4] ?? 99, seed[5] ?? 235];
+  const c2 = [seed[6] ?? 124, seed[7] ?? 58, seed[8] ?? 237];
+  const stride = outWidth * 4 + 1;
+  const raw = Buffer.alloc(stride * outHeight);
+  const denom = Math.max(1, outWidth + outHeight - 2);
+  for (let y = 0; y < outHeight; y++) {
+    const rowOffset = y * stride;
+    raw[rowOffset] = 0;
+    const isBanner = y >= Math.floor(outHeight * 0.48) && y <= Math.floor(outHeight * 0.72);
+    for (let x = 0; x < outWidth; x++) {
+      const t = (x + y) / denom;
+      const blend = t < 0.5 ? t * 2 : (t - 0.5) * 2;
+      const a = t < 0.5 ? c0 : c1;
+      const b = t < 0.5 ? c1 : c2;
+      let r = Math.round(a[0]! + (b[0]! - a[0]!) * blend);
+      let g = Math.round(a[1]! + (b[1]! - a[1]!) * blend);
+      let bl = Math.round(a[2]! + (b[2]! - a[2]!) * blend);
+      if (isBanner && x >= Math.floor(outWidth * 0.08) && x <= Math.floor(outWidth * 0.88) && (y % 9 < 3)) {
+        r = Math.min(255, r + 90);
+        g = Math.min(255, g + 90);
+        bl = Math.min(255, bl + 90);
+      }
+      const p = rowOffset + 1 + x * 4;
+      raw[p] = r;
+      raw[p + 1] = g;
+      raw[p + 2] = bl;
+      raw[p + 3] = 255;
+    }
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(outWidth, 0);
+  header.writeUInt32BE(outHeight, 4);
+  header[8] = 8;
+  header[9] = 6;
+  const bytes = Uint8Array.from(Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", deflateSync(raw, { level: 6 })),
+    pngChunk("IEND", new Uint8Array(0)),
+  ]));
+  return { bytes, mediaType: "image/png", width: outWidth, height: outHeight };
+}
+
+/** Convert a Canvas workflow SVG image into a raster image (PNG/JPEG/WebP) when downstream consumers require raster pixels. */
+export function ensureRasterWorkflowImage(source: WorkflowImageBinary): Omit<WorkflowImageBinary, "mediaType"> & { mediaType: "image/png" | "image/jpeg" | "image/webp" } {
+  if (source.mediaType !== "image/svg+xml") {
+    return { ...source, mediaType: source.mediaType };
+  }
+  const svg = new TextDecoder("utf-8").decode(source.bytes);
+  // If the SVG has no local filters/crops/expands and wraps a single raster data URL of matching dimensions, unwrap it losslessly.
+  if (!svg.includes("<filter") && !svg.includes("<pattern")) {
+    const match = /href="data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)"/u.exec(svg);
+    if (match !== null) {
+      try {
+        const inner = inspectImageBytes(Buffer.from(match[2]!, "base64"), match[1]);
+        if (inner.mediaType !== "image/svg+xml" && inner.width === source.width && inner.height === source.height && !svg.includes("SIMULATED IMAGE")) {
+          return { ...inner, mediaType: inner.mediaType };
+        }
+      } catch {
+        // Fall back to deterministic PNG rasterization.
+      }
+    }
+  }
+  const png = deterministicRasterPng(svg, source.width, source.height);
+  return { ...png, mediaType: "image/png" };
+}
+
 function deterministicSvg(prompt: string, width: number, height: number, source?: WorkflowImageBinary): Uint8Array {
+  const scope = source === undefined ? "" : `src-${createHash("sha256").update(source.bytes).digest("hex").slice(0, 8)}`;
   const sourceImage = source === undefined
     ? ""
-    : `<image href="data:${source.mediaType};base64,${Buffer.from(source.bytes).toString("base64")}" x="0" y="0" width="100%" height="100%" preserveAspectRatio="xMidYMid slice" opacity=".58"/>`;
+    : embeddedSourceSvgElement(source, scope, "0", "0", "100%", "100%", ' preserveAspectRatio="xMidYMid slice" opacity=".58"');
   const lines = promptLines(prompt).map((line, index) => `<text x="8%" y="${54 + index * 7}%">${escapeXml(line)}</text>`).join("");
   const svg = `<svg data-canvas-image="1" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0f766e"/><stop offset=".48" stop-color="#2563eb"/><stop offset="1" stop-color="#7c3aed"/></linearGradient><filter id="n"><feTurbulence baseFrequency=".008" numOctaves="3" seed="12"/><feBlend in="SourceGraphic" mode="soft-light"/></filter></defs><rect width="100%" height="100%" rx="${Math.round(Math.min(width, height) * .04)}" fill="url(#g)"/>${sourceImage}<rect width="100%" height="100%" fill="url(#g)" opacity=".36" filter="url(#n)"/><g fill="#fff" font-family="Inter,Arial,sans-serif" font-size="${Math.round(Math.min(width, height) * .052)}" font-weight="650" letter-spacing="-.6">${lines}</g><text x="8%" y="88%" fill="#fff" opacity=".72" font-family="Inter,Arial,sans-serif" font-size="${Math.round(Math.min(width, height) * .018)}">SIMULATED IMAGE · DETERMINISTIC</text></svg>`;
   return new TextEncoder().encode(svg);
@@ -267,6 +377,8 @@ export class AerialWorkflowImageProvider implements WorkflowImageProvider {
   }
 
   async edit(input: WorkflowImageProviderInput & { source: WorkflowImageBinary }): Promise<WorkflowImageProviderResult> {
+    const rasterSource = ensureRasterWorkflowImage(input.source);
+    const rasterMask = input.mask === undefined ? undefined : ensureRasterWorkflowImage(input.mask);
     const form = new FormData();
     form.set("model", this.modelId);
     form.set("prompt", input.prompt);
@@ -274,9 +386,9 @@ export class AerialWorkflowImageProvider implements WorkflowImageProvider {
     form.set("size", input.size);
     form.set("quality", input.quality);
     form.set("output_format", input.format);
-    form.append("image", new Blob([Uint8Array.from(input.source.bytes)], { type: input.source.mediaType }), `source.${extension(input.source.mediaType)}`);
-    if (input.mask !== undefined) {
-      form.append("mask", new Blob([Uint8Array.from(input.mask.bytes)], { type: input.mask.mediaType }), `mask.${extension(input.mask.mediaType)}`);
+    form.append("image", new Blob([Uint8Array.from(rasterSource.bytes)], { type: rasterSource.mediaType }), `source.${extension(rasterSource.mediaType)}`);
+    if (rasterMask !== undefined) {
+      form.append("mask", new Blob([Uint8Array.from(rasterMask.bytes)], { type: rasterMask.mediaType }), `mask.${extension(rasterMask.mediaType)}`);
     }
     const response = await this.#fetch(`${this.#baseUrl}/images/edits`, {
       method: "POST",
@@ -341,12 +453,13 @@ export function materializeLocalImageRecipe(
   const height = crop.height + (localExpansion ? expand.top + expand.bottom : 0);
   integer(width, "Edited image width", 1, 6_144);
   integer(height, "Edited image height", 1, 6_144);
-  const dataUrl = `data:${source.mediaType};base64,${Buffer.from(source.bytes).toString("base64")}`;
+  const scope = `src-${createHash("sha256").update(source.bytes).digest("hex").slice(0, 8)}`;
   const filters = filterDefinition(config);
   const left = localExpansion ? expand.left : 0, top = localExpansion ? expand.top : 0;
   // Crop before filtering or expanding. Enlarging only the outer viewport can
   // expose discarded source pixels, even when the requested fill is transparent.
-  const cropped = `<svg id="cropped" width="${crop.width}" height="${crop.height}" viewBox="${crop.x} ${crop.y} ${crop.width} ${crop.height}" overflow="hidden"><image href="${dataUrl}" width="${source.width}" height="${source.height}" image-rendering="pixelated"/></svg>`;
+  const embedded = embeddedSourceSvgElement(source, scope, "0", "0", String(source.width), String(source.height), source.mediaType === "image/svg+xml" ? "" : ' image-rendering="pixelated"');
+  const cropped = `<svg id="cropped" width="${crop.width}" height="${crop.height}" viewBox="${crop.x} ${crop.y} ${crop.width} ${crop.height}" overflow="hidden">${embedded}</svg>`;
   const edgeExpansion = localExpansion && expand.fillMode === "edge";
   // Extend from boundary pixel centers. The center's pattern must not sample
   // its opposite edge through texture wrapping at a fractional display scale.

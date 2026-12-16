@@ -34,7 +34,8 @@ function posterTextFeedback(details: unknown, document: NativeArtifactDocument, 
       || (item.code !== "text-overflow" && item.code !== "missing-glyph")) return [];
     const element = document.content.scene.elements[item.elementId];
     if (element?.type !== "text") return [];
-    const fontSize = "fontSize" in element && typeof element.fontSize === "number" && Number.isFinite(element.fontSize) ? element.fontSize : undefined;
+    const rawFontSize = "defaultStyle" in element ? element.defaultStyle.fontSize : element.fontSize;
+    const fontSize = typeof rawFontSize === "number" && Number.isFinite(rawFontSize) ? rawFontSize : undefined;
     return [{ pageId, elementId: item.elementId, code: item.code,
       currentWidth: element.width, currentHeight: element.height,
       ...(fontSize === undefined ? {} : { fontSize }),

@@ -86,8 +86,18 @@ export const permitsIllustration = (intent: string) => illustrative.test(intent)
 const unitNames: Record<string, Unit> = { mm: "mm", cm: "cm", m: "m", in: "in", ft: "ft", 毫米: "mm", 厘米: "cm", 米: "m", 英寸: "in", 英尺: "ft" };
 const triple = /(\d+(?:\.\d+)?)\s*(mm|cm|m|in|ft|毫米|厘米|米|英寸|英尺)?\s*[×x*]\s*(\d+(?:\.\d+)?)\s*(mm|cm|m|in|ft|毫米|厘米|米|英寸|英尺)?\s*[×x*]\s*(\d+(?:\.\d+)?)\s*(mm|cm|m|in|ft|毫米|厘米|米|英寸|英尺)(?![a-z])/iu;
 
-export function requestedTolerance(intent: string): number | undefined {
-  const match = /(?:±|\+\s*\/\s*-|公差|tolerance)\s*[:：=]?\s*(\d+(?:\.\d+)?)\s*(mm|cm|m|in|ft|毫米|厘米|米|英寸|英尺)(?![a-z])/iu.exec(intent);
+export function requestedTolerance(intent: string, clarification?: string): number | undefined {
+  const explicit = /(?:±|\+\s*\/\s*-|公差|tolerance)\s*[:：=]?\s*(\d+(?:\.\d+)?)\s*(mm|cm|m|in|ft|毫米|厘米|米|英寸|英尺)(?![a-z])/iu;
+  if (clarification !== undefined && clarification.trim().length > 0) {
+    const direct = explicit.exec(clarification);
+    if (direct !== null) return meters(Number(direct[1]), unitNames[direct[2]!.toLowerCase()]!);
+    if (!/(?:高度?|宽度?|面宽|深度?|长度?|直径|半径|厚度?|\b(?:width|height|depth|length|diameter|radius|thickness|size)\b)/iu.test(clarification)
+      && !/(?:不要|不用|不是|不能|不允许|\b(?:no|not|never|without)\b)/iu.test(clarification)) {
+      const bare = /^\s*(?:按|取|采用|用|为|is|use)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|m|in|ft|毫米|厘米|米|英寸|英尺)(?![a-z])\s*[。.!！;；]?\s*$/iu.exec(clarification);
+      if (bare !== null) return meters(Number(bare[1]), unitNames[bare[2]!.toLowerCase()]!);
+    }
+  }
+  const match = explicit.exec(intent);
   return match ? meters(Number(match[1]), unitNames[match[2]!.toLowerCase()]!) : undefined;
 }
 
@@ -148,7 +158,7 @@ export function checkScenePlan(plan: SceneModelingPlan, input: ScenePlanningInpu
     if (!part.name.trim() || part.name.trim() !== part.name || part.name === "local" || part.name === "产品展示地面" || (input.version === 1 && !["primitive", "quality-object"].includes(part.method))) fail();
   }
   const userFacts = [input.intent, input.clarification ?? ""].join("\n");
-  if ((plan.purpose === "fit" || /加工|精密配合|\b(?:manufacturing|tight fit)\b/iu.test(input.intent)) && (plan.assumptions.length || requestedTolerance(userFacts) === undefined)) {
+  if ((plan.purpose === "fit" || /加工|精密配合|\b(?:manufacturing|tight fit)\b/iu.test(input.intent)) && (plan.assumptions.length || requestedTolerance(input.intent, input.clarification) === undefined)) {
     throw new GenerationFailure("generation_scene_evidence_required");
   }
   for (const fact of [...plan.parts, ...plan.dimensions, ...plan.relations]) {

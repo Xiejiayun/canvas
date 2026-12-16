@@ -402,6 +402,8 @@ function digest(value: JsonRecord, field: string, path: string): string {
   return item;
 }
 
+export const MAX_RENDER_HTML_BYTES = 16 * 1024 * 1024;
+
 export function parseUiRenderRequest(value: unknown): UiRenderRequest {
   const input = record(value, "$");
   closed(input, [
@@ -412,10 +414,10 @@ export function parseUiRenderRequest(value: unknown): UiRenderRequest {
   const format = text(input, "format", "$", 12);
   if (!UI_RENDER_FORMATS.includes(format as UiRenderFormat)) fail("$.format", "is unsupported");
   const encoded = base64Bytes(input["htmlBase64"], "$.htmlBase64");
-  const htmlBytes = integer(input, "htmlBytes", "$", 1, 5_000_000);
+  const htmlBytes = integer(input, "htmlBytes", "$", 1, MAX_RENDER_HTML_BYTES);
   if (encoded.bytes !== htmlBytes) fail("$.htmlBytes", "must match the decoded HTML size");
   if (input["renderMode"] !== undefined && input["renderMode"] !== "html-app") fail("$.renderMode", "is unsupported");
-  if (input["renderMode"] === "html-app" && input["pageCount"] !== 1) fail("$.pageCount", "HTML App rendering captures one entry surface");
+  const pageCount = integer(input, "pageCount", "$", 1, 12);
   return {
     schemaVersion: 1,
     renderId: text(input, "renderId", "$", 200),
@@ -423,7 +425,7 @@ export function parseUiRenderRequest(value: unknown): UiRenderRequest {
     htmlBase64: encoded.value,
     htmlBytes,
     htmlSha256: digest(input, "htmlSha256", "$"),
-    pageCount: integer(input, "pageCount", "$", 1, 12),
+    pageCount,
     viewportWidth: integer(input, "viewportWidth", "$", input["renderMode"] === "html-app" ? 240 : 320, 4_096),
     ...(input["viewportHeight"] === undefined ? {} : { viewportHeight: integer(input, "viewportHeight", "$", 240, 4_096) }),
     ...(input["renderMode"] === "html-app" ? { renderMode: "html-app" as const } : {}),
@@ -451,12 +453,14 @@ export function parseHtmlAppInspectionExpectation(value: unknown, path = "$.expe
   return fail(`${path}.state`, "must be visible, hidden, text or value");
 }
 
+export const MAX_INSPECT_HTML_BYTES = 16 * 1024 * 1024;
+
 export function parseHtmlAppInspectionRequest(value: unknown): HtmlAppInspectionRequest {
   const input = record(value, "$");
   closed(input, ["schemaVersion", "inspectionId", "htmlBase64", "htmlBytes", "htmlContentHash", "viewport", "probes", "maxOutputBytes"], "$");
   if (input["schemaVersion"] !== 1) fail("$.schemaVersion", "must be 1");
   const encoded = base64Bytes(input["htmlBase64"], "$.htmlBase64");
-  const htmlBytes = integer(input, "htmlBytes", "$", 1, 5_000_000);
+  const htmlBytes = integer(input, "htmlBytes", "$", 1, MAX_INSPECT_HTML_BYTES);
   if (encoded.bytes !== htmlBytes) fail("$.htmlBytes", "must match the decoded HTML size");
   if (!Array.isArray(input["probes"]) || input["probes"].length > 8) fail("$.probes", "must contain at most eight controlled actions");
   const probes = input["probes"].map((raw, index): HtmlAppInspectionProbe => {

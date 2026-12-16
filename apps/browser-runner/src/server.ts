@@ -158,7 +158,7 @@ export function createBrowserRunnerServer(options: BrowserRunnerServerOptions): 
     const closed = await options.manager.close(request.params.sessionId);
     return reply.code(closed ? 204 : 404).send();
   });
-  app.post("/v1/ui-renders", { bodyLimit: 7_000_000 }, async (request, reply) => {
+  app.post("/v1/ui-renders", { bodyLimit: 24 * 1024 * 1024 }, async (request, reply) => {
     const controller = new AbortController();
     const aborted = () => controller.abort();
     const closed = () => { if (!reply.raw.writableEnded) controller.abort(); };
@@ -180,14 +180,22 @@ export function createBrowserRunnerServer(options: BrowserRunnerServerOptions): 
     }
   });
   app.post("/v1/diagram-renders", { bodyLimit: 7_000_000 }, async (request, reply) => {
+    const controller = new AbortController();
+    const aborted = () => controller.abort();
+    const closed = () => { if (!reply.raw.writableEnded) controller.abort(); };
+    request.raw.once("aborted", aborted);
+    reply.raw.once("close", closed);
     try {
-      return await diagramRenderer.render(parseDiagramRenderRequest(request.body));
+      return await diagramRenderer.render(parseDiagramRenderRequest(request.body), controller.signal);
     } catch (error) {
       const clientError = error instanceof BrowserProtocolError;
       return reply.code(clientError ? 400 : 422).send({ error: {
         code: clientError ? "invalid_diagram_render" : "diagram_render_failed",
         message: errorMessage(error, "Diagram render failed."),
       } });
+    } finally {
+      request.raw.removeListener("aborted", aborted);
+      reply.raw.removeListener("close", closed);
     }
   });
   app.post("/v1/native-renders", {
@@ -217,7 +225,7 @@ export function createBrowserRunnerServer(options: BrowserRunnerServerOptions): 
       } });
     } finally { request.raw.removeListener("aborted", aborted); reply.raw.removeListener("close", closed); }
   });
-  app.post("/v1/html-app-inspections", { bodyLimit: 7_000_000 }, async (request, reply) => {
+  app.post("/v1/html-app-inspections", { bodyLimit: 24 * 1024 * 1024 }, async (request, reply) => {
     const controller = new AbortController();
     const aborted = () => controller.abort();
     const closed = () => { if (!reply.raw.writableEnded) controller.abort(); };

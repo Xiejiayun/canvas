@@ -6,8 +6,14 @@ import { parseDiagramRenderRequest, type DiagramRenderRequest, type DiagramRende
 export const DIAGRAM_RENDERER_VERSION = "canvas-librsvg-renderer@1";
 
 export interface DiagramRenderer {
-  render(input: DiagramRenderRequest): Promise<DiagramRenderResponse>;
+  render(input: DiagramRenderRequest, signal?: AbortSignal): Promise<DiagramRenderResponse>;
   close(): Promise<void>;
+}
+
+export interface LibrsvgDiagramRendererOptions {
+  maximumConcurrentRenders?: number;
+  maximumQueuedRenders?: number;
+  spawnProcess?: typeof spawn;
 }
 
 const TAGS = new Set(["svg", "defs", "marker", "rect", "ellipse", "polygon", "line", "g", "circle", "path", "text", "tspan", "title"]);
@@ -104,49 +110,104 @@ function sha256(bytes: Buffer): string {
 
 export class LibrsvgDiagramRenderer implements DiagramRenderer {
   readonly #children = new Set<ChildProcessWithoutNullStreams>();
+  readonly #waiters: Array<() => void> = [];
+  readonly #maximumConcurrentRenders: number;
+  readonly #maximumQueuedRenders: number;
+  readonly #spawn: typeof spawn;
+  #active = 0;
   #closed = false;
 
-  async render(raw: DiagramRenderRequest): Promise<DiagramRenderResponse> {
+  constructor(options: LibrsvgDiagramRendererOptions = {}) {
+    this.#maximumConcurrentRenders = options.maximumConcurrentRenders ?? 2;
+    this.#maximumQueuedRenders = options.maximumQueuedRenders ?? 32;
+    this.#spawn = options.spawnProcess ?? spawn;
+    if (!Number.isSafeInteger(this.#maximumConcurrentRenders) || this.#maximumConcurrentRenders < 1) {
+      throw new Error("maximumConcurrentRenders must be a positive safe integer.");
+    }
+  }
+
+  async #acquire(signal?: AbortSignal): Promise<() => void> {
+    if (this.#closed) throw new Error("Diagram renderer is closed.");
+    while (this.#active >= this.#maximumConcurrentRenders) {
+      if (this.#waiters.length >= this.#maximumQueuedRenders) throw new Error("Diagram renderer queue is full.");
+      signal?.throwIfAborted();
+      let wake!: () => void;
+      const aborted = () => wake();
+      try {
+        await new Promise<void>(resolve => {
+          wake = resolve;
+          this.#waiters.push(wake);
+          signal?.addEventListener("abort", aborted, { once: true });
+        });
+      } finally {
+        signal?.removeEventListener("abort", aborted);
+        const index = this.#waiters.indexOf(wake);
+        if (index >= 0) this.#waiters.splice(index, 1);
+      }
+      signal?.throwIfAborted();
+      if (this.#closed) throw new Error("Diagram renderer is closed.");
+    }
+    if (this.#closed) throw new Error("Diagram renderer is closed.");
+    signal?.throwIfAborted();
+    this.#active += 1;
+    return () => {
+      this.#active -= 1;
+      this.#waiters.shift()?.();
+    };
+  }
+
+  async render(raw: DiagramRenderRequest, signal?: AbortSignal): Promise<DiagramRenderResponse> {
     const input = parseDiagramRenderRequest(raw);
     if (this.#closed) throw new Error("Diagram renderer is closed.");
-    if (this.#children.size >= 2) throw new Error("Diagram renderer is busy.");
+    signal?.throwIfAborted();
     const svg = Buffer.from(input.svgBase64, "base64");
     if (svg.length !== input.svgBytes || svg.toString("base64") !== input.svgBase64 || sha256(svg) !== input.svgSha256) throw new Error("Diagram SVG bytes or digest were invalid.");
     const dimensions = validateDiagramSvg(new TextDecoder("utf-8", { fatal: true }).decode(svg));
     if (input.widthPx > dimensions.width || input.heightPx > dimensions.height) throw new Error("Diagram PNG must not exceed the source SVG dimensions.");
-    const bytes = await new Promise<Buffer>((resolve, reject) => {
-      const child = spawn("rsvg-convert", ["--format=png", `--width=${input.widthPx}`, `--height=${input.heightPx}`], { env: {}, stdio: "pipe", windowsHide: true });
-      this.#children.add(child);
-      const chunks: Buffer[] = [];
-      let total = 0;
-      let failure: Error | undefined;
-      const stop = (error: Error) => { failure ??= error; child.kill("SIGKILL"); };
-      const timer = setTimeout(() => stop(new Error("Diagram rendering timed out.")), 15_000);
-      child.stdout.on("data", (chunk: Buffer) => {
-        total += chunk.length;
-        if (total > input.maxOutputBytes) stop(new Error("Diagram PNG exceeded maxOutputBytes."));
-        else chunks.push(chunk);
+    const release = await this.#acquire(signal);
+    try {
+      signal?.throwIfAborted();
+      const bytes = await new Promise<Buffer>((resolve, reject) => {
+        const child = this.#spawn("rsvg-convert", ["--format=png", `--width=${input.widthPx}`, `--height=${input.heightPx}`], { env: {}, stdio: "pipe", windowsHide: true });
+        this.#children.add(child);
+        const chunks: Buffer[] = [];
+        let total = 0;
+        let failure: Error | undefined;
+        const stop = (error: Error) => { failure ??= error; child.kill("SIGKILL"); };
+        const onAbort = () => stop(signal?.reason instanceof Error ? signal.reason : new Error("Diagram rendering was cancelled."));
+        signal?.addEventListener("abort", onAbort, { once: true });
+        const timer = setTimeout(() => stop(new Error("Diagram rendering timed out.")), 15_000);
+        child.stdout.on("data", (chunk: Buffer) => {
+          total += chunk.length;
+          if (total > input.maxOutputBytes) stop(new Error("Diagram PNG exceeded maxOutputBytes."));
+          else chunks.push(chunk);
+        });
+        child.stderr.on("data", () => undefined);
+        child.stdin.on("error", (error: Error) => stop(error));
+        child.on("error", (error) => { failure ??= error; });
+        child.on("close", (code) => {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", onAbort);
+          this.#children.delete(child);
+          if (failure !== undefined) reject(failure);
+          else if (code !== 0) reject(new Error("Native Diagram rendering failed."));
+          else resolve(Buffer.concat(chunks, total));
+        });
+        if (signal?.aborted) onAbort();
+        else child.stdin.end(svg);
       });
-      child.stderr.on("data", () => undefined);
-      child.stdin.on("error", (error: Error) => stop(error));
-      child.on("error", (error) => { failure ??= error; });
-      child.on("close", (code) => {
-        clearTimeout(timer);
-        this.#children.delete(child);
-        if (failure !== undefined) reject(failure);
-        else if (code !== 0) reject(new Error("Native Diagram rendering failed."));
-        else resolve(Buffer.concat(chunks, total));
-      });
-      child.stdin.end(svg);
-    });
-    if (bytes.length < 24 || !bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-      || bytes.readUInt32BE(16) !== input.widthPx || bytes.readUInt32BE(20) !== input.heightPx) throw new Error("Diagram renderer returned invalid PNG dimensions or signature.");
-    return { schemaVersion: 1, renderId: input.renderId, mediaType: "image/png", base64: bytes.toString("base64"), bytes: bytes.length,
-      sha256: sha256(bytes), svgSha256: input.svgSha256, widthPx: input.widthPx, heightPx: input.heightPx, rendererVersion: DIAGRAM_RENDERER_VERSION };
+      if (bytes.length < 24 || !bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+        || bytes.readUInt32BE(16) !== input.widthPx || bytes.readUInt32BE(20) !== input.heightPx) throw new Error("Diagram renderer returned invalid PNG dimensions or signature.");
+      return { schemaVersion: 1, renderId: input.renderId, mediaType: "image/png", base64: bytes.toString("base64"), bytes: bytes.length,
+        sha256: sha256(bytes), svgSha256: input.svgSha256, widthPx: input.widthPx, heightPx: input.heightPx, rendererVersion: DIAGRAM_RENDERER_VERSION };
+    } finally {
+      release();
+    }
   }
 
   async close(): Promise<void> {
     this.#closed = true;
+    for (const waiter of this.#waiters.splice(0)) waiter();
     await Promise.all([...this.#children].map((child) => new Promise<void>((resolve) => { child.once("close", () => resolve()); child.kill("SIGKILL"); })));
   }
 }

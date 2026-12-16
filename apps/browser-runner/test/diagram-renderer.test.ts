@@ -45,3 +45,60 @@ test("native Diagram renderer binds the input digest before starting a subproces
   await renderer.close();
   await assert.rejects(renderer.render(request), /closed/u);
 });
+
+test("LibrsvgDiagramRenderer queues concurrent renders in FIFO order up to bounded capacity and respects AbortSignal", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { PassThrough } = await import("node:stream");
+  const validPng = Buffer.alloc(24);
+  validPng.set([137, 80, 78, 71, 13, 10, 26, 10], 0);
+  validPng.write("IHDR", 12, "ascii");
+  validPng.writeUInt32BE(320, 16);
+  validPng.writeUInt32BE(180, 20);
+  let active = 0;
+  let maxActive = 0;
+  const order: string[] = [];
+  const renderer = new LibrsvgDiagramRenderer({
+    maximumConcurrentRenders: 2,
+    maximumQueuedRenders: 2,
+    spawnProcess: (() => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      const stdin = new PassThrough();
+      const proc = Object.assign(new EventEmitter(), {
+        stdout,
+        stderr,
+        stdin,
+        kill() {
+          active--;
+          proc.emit("close", 1);
+          return true;
+        },
+      });
+      stdin.on("finish", () => {
+        setTimeout(() => {
+          stdout.end(validPng);
+          active--;
+          proc.emit("close", 0);
+        }, 25);
+      });
+      return proc;
+    }) as never,
+  });
+  try {
+    const r1 = renderer.render({ ...request, renderId: "r1" }).then(res => { order.push(res.renderId); return res; });
+    const r2 = renderer.render({ ...request, renderId: "r2" }).then(res => { order.push(res.renderId); return res; });
+    const r3 = renderer.render({ ...request, renderId: "r3" }).then(res => { order.push(res.renderId); return res; });
+    const abortCtrl = new AbortController();
+    const r4 = renderer.render({ ...request, renderId: "r4" }, abortCtrl.signal);
+    await assert.rejects(renderer.render({ ...request, renderId: "r5" }), /queue is full/u);
+    abortCtrl.abort(new Error("client cancelled"));
+    await assert.rejects(r4, /cancelled|abort/iu);
+    await Promise.all([r1, r2, r3]);
+    assert.equal(maxActive, 2);
+    assert.equal(order[2], "r3");
+  } finally {
+    await renderer.close();
+  }
+});

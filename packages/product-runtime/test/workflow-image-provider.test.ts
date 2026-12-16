@@ -5,8 +5,10 @@ import { test } from "node:test";
 import {
   AerialWorkflowImageProvider,
   deterministicWorkflowImageProvider,
+  ensureRasterWorkflowImage,
   inspectImageBytes,
   materializeLocalImageRecipe,
+  type WorkflowImageBinary,
 } from "../src/index.js";
 
 function png(width = 1, height = 1): Uint8Array {
@@ -118,4 +120,33 @@ test("live Image generation and editing use the Image API request shapes", async
   assert.equal(form.get("prompt"), "Replace the background");
   assert.ok(form.get("image") instanceof Blob);
   assert.ok(form.get("mask") instanceof Blob);
+});
+
+test("chained SVG workflow images avoid nested base64 bloat and rasterize cleanly for live providers", async () => {
+  const input = { prompt: "Step one concept", size: "1024x1024" as const, quality: "medium" as const, format: "png" as const, signal: SIGNAL };
+  let current: WorkflowImageBinary = await deterministicWorkflowImageProvider.generate(input);
+  for (let i = 0; i < 4; i++) {
+    const edited = materializeLocalImageRecipe(current, {
+      mode: "edit",
+      prompt: "",
+      sourceRevisionId: `rev-${i}`,
+      maskRevisionId: "",
+      size: "1024x1024",
+      quality: "medium",
+      format: "png",
+      crop: { enabled: false, x: 0, y: 0, width: current.width, height: current.height },
+      adjustments: { brightness: 0.05, contrast: 0, saturation: 0, blur: 0 },
+      expand: { enabled: false, top: 0, right: 0, bottom: 0, left: 0, fillMode: "edge", prompt: "" },
+    });
+    current = edited.image;
+  }
+  const svgText = new TextDecoder().decode(current.bytes);
+  assert.doesNotMatch(svgText, /data:image\/svg\+xml;base64,/u, "chained SVG edits must not nest base64 SVG data URLs");
+  assert.ok(current.bytes.byteLength < 10_000, "chained SVG size stays bounded");
+
+  const raster = ensureRasterWorkflowImage(current);
+  assert.equal(raster.mediaType, "image/png");
+  assert.equal(raster.width, 1024);
+  assert.equal(raster.height, 1024);
+  assert.deepEqual(inspectImageBytes(raster.bytes, "image/png").width, 1024);
 });

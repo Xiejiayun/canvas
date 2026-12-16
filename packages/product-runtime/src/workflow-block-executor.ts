@@ -32,7 +32,9 @@ import {
   type WorkflowBrowserProvider,
 } from "./workflow-browser-provider.js";
 import { imageAssetView } from "./image-asset-handler.js";
+import { DIAGRAM_JSON_BUILDER_VERSION, DIAGRAM_SVG_BUILDER_VERSION } from "./diagram-export.js";
 import {
+  ensureRasterWorkflowImage,
   materializeLocalImageRecipe,
   type WorkflowImageBinary,
   type WorkflowImageProvider,
@@ -839,9 +841,12 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
       width: mask.record.width,
       height: mask.record.height,
     };
-    if (useProvider && provider?.mode === "live" && sourceBinary?.mediaType === "image/svg+xml") {
-      providerFailure("image_edit_input_unsupported", "Live Image editing requires a PNG, JPEG, or WebP source.", false);
-    }
+    const providerSourceBinary = useProvider && provider?.mode === "live" && sourceBinary?.mediaType === "image/svg+xml"
+      ? ensureRasterWorkflowImage(sourceBinary)
+      : sourceBinary;
+    const providerMaskBinary = useProvider && provider?.mode === "live" && maskBinary?.mediaType === "image/svg+xml"
+      ? ensureRasterWorkflowImage(maskBinary)
+      : maskBinary;
     let raw: WorkflowImageBinary;
     let providerId = "canvas-image-recipe";
     let modelId = "local-svg-v1";
@@ -854,9 +859,9 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
         providerFailure("image_generation_unavailable", "Image generation is not configured for this runtime. Upload an image and use local crop, adjustments, or expansion instead.", false);
       }
       try {
-        const generated = sourceBinary === undefined
+        const generated = providerSourceBinary === undefined
           ? await activeProvider.generate({ prompt, size: config.size, quality: config.quality, format: config.format, signal: input.signal })
-          : await activeProvider.edit({ prompt, size: config.size, quality: config.quality, format: config.format, signal: input.signal, source: sourceBinary, ...(maskBinary === undefined ? {} : { mask: maskBinary }) });
+          : await activeProvider.edit({ prompt, size: config.size, quality: config.quality, format: config.format, signal: input.signal, source: providerSourceBinary, ...(providerMaskBinary === undefined ? {} : { mask: providerMaskBinary }) });
         if (generated.providerId !== activeProvider.id || generated.modelId !== activeProvider.modelId) {
           providerFailure("invalid_image_output", "Image provider provenance is invalid.", false);
         }
@@ -1284,7 +1289,8 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
     if (block.kind === "image") return this.#executeImage(input);
     if (block.kind === "prototype" || block.kind === "diagram") {
       const imageInputs = inputValues(input, "instructions").filter(value => value.kind === "image-result");
-      const imageReferences = imageInputs.map(value => { const reference = imageReference(value); return { revisionId: reference.revisionId, name: block.label || "Workflow image", role: "asset" as const }; });
+      const imageRole = block.kind === "diagram" ? "reference" as const : "asset" as const;
+      const imageReferences = imageInputs.map(value => { const reference = imageReference(value); return { revisionId: reference.revisionId, name: block.label || "Workflow image", role: imageRole }; });
       const instructions = inputValues(input, "instructions").filter(value => value.kind !== "image-result").map(contextText).join("\n\n");
       const intent = [block.config.intent, instructions].filter((value) => value.length > 0).join("\n\n");
       const response = await this.#deps.workspaceHandler({
@@ -1365,11 +1371,44 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
       });
     }
     if (block.kind !== "export") throw new Error(`Unsupported Workflow block kind: ${(block as { kind: string }).kind}`);
-    const artifact = artifactReference(inputValues(input, "artifact")[0]);
+    const rawCandidate = inputValues(input, "artifact")[0];
     const review = record(inputValues(input, "review")[0]?.value);
     if (review?.["passed"] === false) {
       providerFailure("review_rejected_export", "Artifact review did not pass.", false);
     }
+    if (rawCandidate?.kind === "image-result") {
+      const reference = imageReference(rawCandidate);
+      if (this.#deps.imageAssets === undefined || this.#config.actorId === undefined) {
+        providerFailure("artifact_export_unavailable", "Image asset store is unavailable for export.", false);
+      }
+      const content = await this.#deps.imageAssets.readContent(this.#config.projectId, reference.revisionId, this.#config.actorId);
+      if (content === undefined || content.record.artifact.id !== reference.artifactId) {
+        providerFailure("artifact_export_failed", "Image revision could not be read for export.", false);
+      }
+      const exportBytes = block.config.format === "png" && content.record.mediaType === "image/svg+xml"
+        ? ensureRasterWorkflowImage({ bytes: content.bytes, mediaType: content.record.mediaType, width: content.record.width, height: content.record.height })
+        : { bytes: content.bytes, mediaType: content.record.mediaType, width: content.record.width, height: content.record.height };
+      const ext = exportBytes.mediaType === "image/jpeg" ? "jpg" : exportBytes.mediaType === "image/svg+xml" ? "svg" : exportBytes.mediaType.slice("image/".length);
+      const url = `/api/projects/${encodeURIComponent(this.#config.projectId)}/image-assets/${encodeURIComponent(reference.revisionId)}/content`;
+      const contentHash = sha256(exportBytes.bytes);
+      const sourceContentHash = sha256(content.bytes);
+      return output("export", "export-artifact", {
+        schemaVersion: 1,
+        ...reference,
+        format: ext,
+        url,
+        downloadUrl: url,
+        filename: `image-${reference.revisionId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-").slice(0, 48)}.${ext}`,
+        mediaType: exportBytes.mediaType,
+        sizeBytes: exportBytes.bytes.byteLength,
+        contentHash,
+        sourceContentHash,
+        builderVersion: "canvas-image-export@1",
+        widthPx: exportBytes.width,
+        heightPx: exportBytes.height,
+      });
+    }
+    const artifact = artifactReference(rawCandidate);
     const pinned = await this.#deps.workspaceHandler({ method: "GET", path: `/api/projects/${encodeURIComponent(this.#config.projectId)}/artifacts/${encodeURIComponent(artifact.artifactId)}/revisions/${encodeURIComponent(artifact.revisionId)}` });
     const pinnedDocument = record(record(record(pinned.body)?.["revision"])?.["document"]);
     if (pinned.statusCode === 200 && (pinnedDocument?.["kind"] === "poster" || pinnedDocument?.["kind"] === "scene")) {
@@ -1479,6 +1518,87 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
             ? { sourcePageCount, ...(workbookUi ? { worksheetCount } : {}), widthPx, heightPx }
             : {}),
       });
+    }
+    const jsonBody = record(response.body);
+    if (block.config.format === "svg" && typeof jsonBody?.["content"] === "string") {
+      const svgText = jsonBody["content"];
+      const svgBytes = Buffer.from(svgText, "utf8");
+      const contentHash = typeof jsonBody["contentHash"] === "string" ? jsonBody["contentHash"] : sha256(svgBytes);
+      const pinnedRev = record(record(pinned.body)?.["revision"]);
+      const rawRevHash = typeof pinnedRev?.["contentHash"] === "string" ? pinnedRev["contentHash"] : undefined;
+      const sourceContentHash = typeof jsonBody["sourceContentHash"] === "string"
+        ? jsonBody["sourceContentHash"]
+        : rawRevHash !== undefined ? `sha256:${rawRevHash.replace(/^sha256:/u, "")}` : contentHash;
+      const filename = typeof jsonBody["filename"] === "string" ? jsonBody["filename"] : `${artifact.artifactId}.svg`;
+      const builderVersion = typeof jsonBody["builderVersion"] === "string" ? jsonBody["builderVersion"] : DIAGRAM_SVG_BUILDER_VERSION;
+      const widthPx = typeof jsonBody["widthPx"] === "number" ? jsonBody["widthPx"] : undefined;
+      const heightPx = typeof jsonBody["heightPx"] === "number" ? jsonBody["heightPx"] : undefined;
+      return output("export", "export-artifact", {
+        schemaVersion: 1,
+        ...artifact,
+        format: "svg",
+        url,
+        downloadUrl: url,
+        filename,
+        mediaType: "image/svg+xml",
+        sizeBytes: svgBytes.length,
+        contentHash,
+        sourceContentHash,
+        builderVersion,
+        ...(widthPx === undefined || heightPx === undefined ? {} : { widthPx, heightPx }),
+      });
+    }
+    if (block.config.format === "png" && typeof jsonBody?.["dataUrl"] === "string" && jsonBody["dataUrl"].startsWith("data:image/png;base64,")) {
+      const pngBytes = Buffer.from(jsonBody["dataUrl"].slice("data:image/png;base64,".length), "base64");
+      const contentHash = typeof jsonBody["contentHash"] === "string" ? jsonBody["contentHash"] : sha256(pngBytes);
+      const pinnedRev = record(record(pinned.body)?.["revision"]);
+      const rawRevHash = typeof pinnedRev?.["contentHash"] === "string" ? pinnedRev["contentHash"] : undefined;
+      const sourceContentHash = typeof jsonBody["sourceContentHash"] === "string"
+        ? jsonBody["sourceContentHash"]
+        : rawRevHash !== undefined ? `sha256:${rawRevHash.replace(/^sha256:/u, "")}` : contentHash;
+      const filename = typeof jsonBody["filename"] === "string" ? jsonBody["filename"] : `${artifact.artifactId}.png`;
+      const builderVersion = typeof jsonBody["builderVersion"] === "string" ? jsonBody["builderVersion"] : "canvas-librsvg-renderer@1";
+      const widthPx = typeof jsonBody["widthPx"] === "number" ? jsonBody["widthPx"] : (pngBytes.length >= 24 ? pngBytes.readUInt32BE(16) : undefined);
+      const heightPx = typeof jsonBody["heightPx"] === "number" ? jsonBody["heightPx"] : (pngBytes.length >= 24 ? pngBytes.readUInt32BE(20) : undefined);
+      return output("export", "export-artifact", {
+        schemaVersion: 1,
+        ...artifact,
+        format: "png",
+        url,
+        downloadUrl: url,
+        filename,
+        mediaType: "image/png",
+        sizeBytes: pngBytes.length,
+        contentHash,
+        sourceContentHash,
+        builderVersion,
+        ...(widthPx === undefined || heightPx === undefined ? {} : { pageCount: 1, widthPx, heightPx }),
+      });
+    }
+    if (block.config.format === "json" && jsonBody !== undefined) {
+      const revisionObj = record(jsonBody["revision"]);
+      const docObj = record(revisionObj?.["document"]);
+      if (docObj !== undefined) {
+        const jsonBytes = Buffer.from(JSON.stringify(docObj), "utf8");
+        const contentHash = sha256(jsonBytes);
+        const rawRevHash = typeof revisionObj?.["contentHash"] === "string" ? revisionObj["contentHash"] : undefined;
+        const sourceContentHash = rawRevHash !== undefined ? `sha256:${rawRevHash.replace(/^sha256:/u, "")}` : contentHash;
+        const rawName = typeof docObj["name"] === "string" ? docObj["name"] : artifact.artifactId;
+        const filename = `${rawName.toLowerCase().replaceAll(/[^a-z0-9_-]+/gu, "-").replaceAll(/^-+|-+$/gu, "").slice(0, 72) || "artifact"}.json`;
+        return output("export", "export-artifact", {
+          schemaVersion: 1,
+          ...artifact,
+          format: "json",
+          url,
+          downloadUrl: url,
+          filename,
+          mediaType: "application/json",
+          sizeBytes: jsonBytes.length,
+          contentHash,
+          sourceContentHash,
+          builderVersion: DIAGRAM_JSON_BUILDER_VERSION,
+        });
+      }
     }
     return output("export", "export-artifact", { ...artifact, format: block.config.format, url });
   }

@@ -231,7 +231,15 @@ export async function inspectHtmlApp(input: HtmlAppInspectionRequest, rendererVe
       await browser.evaluate(INSPECTION_READY_SCRIPT);
       if (probe.expect !== undefined) {
         failureMessage = "The action did not produce the expected visible, hidden, text or value state.";
-        if (!await browser.evaluate<boolean>(inspectionExpectationScript(probe.expect, true))) throw new Error(failureMessage);
+        try {
+          if (!await browser.evaluate<boolean>(inspectionExpectationScript(probe.expect, true))) throw new Error(failureMessage);
+        } catch (error) {
+          if (error instanceof Error && error.message.includes("Expected outcome selector must match at most one element")) {
+            failureCode = "invalid_expectation";
+            failureMessage = "The expected outcome selector is invalid or ambiguous; correct the test before evaluating the App.";
+          }
+          throw error;
+        }
       }
       probes.push({ type: probe.type, selector: probe.selector, ...expectation, status: "passed", message: probe.expect === undefined
         ? "The browser executed this action without an outcome assertion; this alone does not verify an interaction."

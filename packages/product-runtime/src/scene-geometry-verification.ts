@@ -79,10 +79,10 @@ async function checkRelations(document: SceneDocument, relations: SceneModelingP
 }
 
 export async function verifySceneGeometry(document: SceneDocument, plan: SceneModelingPlan, options: {
-  intent: string; structureOnly: boolean; readResource: NativeGenerationResourceReader; signal?: AbortSignal; local: boolean;
+  intent: string; clarification?: string; structureOnly: boolean; readResource: NativeGenerationResourceReader; signal?: AbortSignal; local: boolean;
 }): Promise<SceneVerification> {
   options.signal?.throwIfAborted();
-  const tolerance = requestedTolerance(options.intent);
+  const tolerance = requestedTolerance(options.intent, options.clarification);
   const { nodes, materials } = document.scene;
   const parts = plan.parts.filter(part => !options.structureOnly || part.phase === "structure");
   const byName = new Map(parts.map(part => [part.name, [] as Body[]]));

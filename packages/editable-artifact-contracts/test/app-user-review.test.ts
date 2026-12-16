@@ -13,7 +13,12 @@ test("App decisions bind exact saved revisions without broadening the native con
   assert.deepEqual(parseAppUserReviewState(state), state);
   assert.throws(() => parseNativeUserReview(review));
   assert.throws(() => parseNativeUserReviewState(state));
-  for (const kind of ["poster", "scene", "ui", "diagram", "unknown"]) {
+  for (const kind of ["html", "ui", "diagram"] as const) {
+    const expected = kind === "html" ? review : { ...review, kind: "html", artifactKind: kind };
+    assert.deepEqual(parseAppUserReview({ ...review, kind }), expected);
+    assert.deepEqual(parseAppUserReviewState({ ...state, latest: { ...review, kind } }).latest, expected);
+  }
+  for (const kind of ["poster", "scene", "unknown"]) {
     assert.throws(() => parseAppUserReview({ ...review, kind }));
     assert.throws(() => parseAppUserReviewState({ ...state, latest: { ...review, kind } }));
   }

@@ -113,3 +113,15 @@ test("source ZIP exports retain the exact generated asset and license bytes", ()
   assert.equal(entries.size, files.length);
   for (const file of files) assert.equal(entries.get(file.path), file.content);
 });
+
+test("subdirectory JS modules referencing root-relative canvas-assets materialize icons at root", () => {
+  const source = [
+    { path: "index.html", content: '<!doctype html><html><body><div id="app"></div><script type="module" src="src/main.js"></script></body></html>' },
+    { path: "src/main.js", content: 'import { iconPath } from "./icons.mjs"; document.getElementById("app").innerHTML = `<img src="${iconPath}" alt="Search">`;' },
+    { path: "src/icons.mjs", content: 'export const iconPath = "canvas-assets/icons/search.svg";' },
+  ];
+  const files = materializeHtmlDesignAssets(source);
+  assert.ok(files.some(file => file.path === "canvas-assets/icons/search.svg"));
+  assert.ok(files.some(file => file.path === "canvas-assets/LICENSES.txt"));
+  validatePrototypeArtifactDocument(document(files));
+});

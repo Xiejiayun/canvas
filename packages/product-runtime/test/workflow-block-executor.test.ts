@@ -1151,6 +1151,81 @@ test("Prototype, Review, and Export reuse the durable workspace routes", async (
     widthPx: 1440,
     heightPx: 1024,
   });
+
+  // Image -> Diagram passes role: "reference", and Diagram SVG export returns full deliverable metadata
+  let capturedDiagramBody: Record<string, unknown> | undefined;
+  const diagramSvgText = '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400"><rect x="0" y="0" width="640" height="400" fill="#ffffff"/></svg>';
+  const diagramExecutor = new ProductWorkflowBlockExecutor({ projectId: "project-1", actorId: "human-1" }, {
+    researchProvider: deterministicWorkflowResearchProvider,
+    listProvider: deterministicWorkflowListProvider,
+    tableProvider: deterministicWorkflowTableProvider,
+    deepResearchProvider: deterministicWorkflowDeepResearchProvider,
+    browserProvider: deterministicWorkflowBrowserProvider,
+    workspaceHandler: async (raw) => {
+      const request = raw as { method: string; path: string; body?: unknown };
+      if (request.method === "POST" && request.path.includes("/generations")) {
+        capturedDiagramBody = request.body as Record<string, unknown>;
+        return {
+          statusCode: 201,
+          body: { generation: { generationId: "gen-diag" }, drafts: [{ artifact: { artifactId: "diag-1" }, revision: { revisionId: "diag-rev-1" } }] },
+        };
+      }
+      if (request.path.endsWith("/export.svg")) {
+        return {
+          statusCode: 200,
+          body: {
+            schemaVersion: 1,
+            format: "svg",
+            filename: "system-architecture.svg",
+            content: diagramSvgText,
+            mediaType: "image/svg+xml",
+            sizeBytes: Buffer.byteLength(diagramSvgText),
+            contentHash: `sha256:${createHash("sha256").update(diagramSvgText).digest("hex")}`,
+            sourceContentHash: `sha256:${"c".repeat(64)}`,
+            builderVersion: "canvas-diagram-svg@1",
+            widthPx: 640,
+            heightPx: 400,
+          },
+        };
+      }
+      return { statusCode: 200, body: { revision: { revisionId: "diag-rev-1", contentHash: "c".repeat(64), document: { kind: "diagram", name: "System Architecture" } } } };
+    },
+  });
+  const diagramArtifact = await diagramExecutor.executeBlock(executeInput({
+    blockId: "diagram",
+    kind: "diagram",
+    label: "Architecture Diagram",
+    position: { x: 40, y: 40 },
+    config: { intent: "Map the architecture" },
+  }, [{
+    portId: "instructions",
+    values: [{ kind: "image-result", value: { artifactId: "img-1", revisionId: "img-rev-1" } }],
+  }]));
+  assert.deepEqual(capturedDiagramBody?.["imageReferences"], [{ revisionId: "img-rev-1", name: "Architecture Diagram", role: "reference" }]);
+
+  const diagramSvgExport = await diagramExecutor.executeBlock(executeInput({
+    blockId: "diagram-svg-export",
+    kind: "export",
+    label: "SVG Export",
+    position: { x: 0, y: 0 },
+    config: { format: "svg" },
+  }, [{ portId: "artifact", values: [diagramArtifact[0]!.context] }]));
+  assert.deepEqual(diagramSvgExport[0]?.context.value, {
+    schemaVersion: 1,
+    artifactId: "diag-1",
+    revisionId: "diag-rev-1",
+    format: "svg",
+    url: "/api/projects/project-1/artifacts/diag-1/revisions/diag-rev-1/export.svg",
+    downloadUrl: "/api/projects/project-1/artifacts/diag-1/revisions/diag-rev-1/export.svg",
+    filename: "system-architecture.svg",
+    mediaType: "image/svg+xml",
+    sizeBytes: Buffer.byteLength(diagramSvgText),
+    contentHash: `sha256:${createHash("sha256").update(diagramSvgText).digest("hex")}`,
+    sourceContentHash: `sha256:${"c".repeat(64)}`,
+    builderVersion: "canvas-diagram-svg@1",
+    widthPx: 640,
+    heightPx: 400,
+  });
 });
 
 test("Aerial research returns validated live evidence and rejects unknown fields", async () => {

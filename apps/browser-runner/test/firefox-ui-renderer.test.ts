@@ -4,7 +4,7 @@ import test from "node:test";
 import { PDFDocument } from "pdf-lib";
 import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "../../../packages/prototype-artifacts/src/index.js";
 
-import { FirefoxUiRenderer, offlineHtmlAppRenderHtml, offlineRenderHtml, validateFirefoxRenderBounds } from "../src/firefox-ui-renderer.js";
+import { FirefoxUiRenderer, injectFirefoxRenderGuard, offlineHtmlAppRenderHtml, offlineRenderHtml, validateFirefoxRenderBounds } from "../src/firefox-ui-renderer.js";
 
 const nativeDocument: HtmlPrototypeDocument = {
   schemaVersion: 1, kind: "html", prototypeId: "firefox-native", name: "Native export", preset: "mobile", entrypoint: "index.html",
@@ -36,10 +36,17 @@ test("Firefox native mode accepts the opaque source wrapper with offline enforce
   assert.throws(() => offlineHtmlAppRenderHtml(source.replace("</body>", '<iframe sandbox="allow-scripts allow-forms"></iframe></body>')), /opaque sandboxed/);
 });
 
+test("Firefox render guard skips HTML comments containing <head> before injecting CSP", () => {
+  const commented = "<!doctype html><!-- <head> --><head><title>App</title></head><body><h1>Hi</h1></body>";
+  const guarded = injectFirefoxRenderGuard(commented);
+  assert.ok(guarded.indexOf("Content-Security-Policy") > guarded.indexOf("-->"), "CSP must be injected into the real <head>, not inside the HTML comment");
+});
+
 test("Firefox preserves per-page and contact-sheet pixel limits", () => {
   const rectangle = { x: 0, y: 0, width: 480, height: 320 };
   assert.equal(validateFirefoxRenderBounds({ document: rectangle, pages: [rectangle] }, 1).pages.length, 1);
-  assert.throws(() => validateFirefoxRenderBounds({ document: rectangle, pages: [{ ...rectangle, height: 4097 }] }, 1), /page dimensions/u);
+  assert.equal(validateFirefoxRenderBounds({ document: { ...rectangle, height: 8000 }, pages: [{ ...rectangle, height: 8000 }] }, 1).pages.length, 1);
+  assert.throws(() => validateFirefoxRenderBounds({ document: rectangle, pages: [{ ...rectangle, height: 8001 }] }, 1), /page dimensions/u);
   assert.throws(() => validateFirefoxRenderBounds({ document: { ...rectangle, width: 16000, height: 16000 }, pages: [rectangle] }, 1), /pixel budget/u);
   assert.throws(() => validateFirefoxRenderBounds({ document: rectangle, pages: [rectangle] }, 2), /page dimensions/u);
 });

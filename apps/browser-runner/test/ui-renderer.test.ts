@@ -80,6 +80,29 @@ test("native HTML Apps render their actual sandboxed entry surface to PNG and PD
     const pdf = await renderer.render({ ...input, format: "pdf" });
     assert.equal((await PDFDocument.load(Buffer.from(pdf.base64, "base64"))).getPageCount(), 1);
     assert.equal(pdf.htmlSha256, png.htmlSha256);
+
+    // Tall HTML App (> 4096px) and multi-page design HTML App rendering
+    const designDoc = {
+      ...document,
+      purpose: "design" as const,
+      files: [
+        { path: "index.html", content: '<!doctype html><html lang="en"><head><title>Tall Home</title></head><body style="margin:0;height:5200px;background:linear-gradient(#f8fafc,#cbd5e1)"><h1>Home</h1></body></html>' },
+        { path: "pricing.html", content: '<!doctype html><html lang="en"><head><title>Pricing</title></head><body style="margin:0;height:900px;background:#fef3c7"><h1>Pricing</h1></body></html>' },
+      ],
+    };
+    const designHtml = Buffer.from(renderHtmlPrototypeHtml(designDoc).replace("</body>", '<script id="canvas-html-design-pages" type="application/json">["index.html","pricing.html"]</script></body>'));
+    const multiInput: UiRenderRequest = {
+      ...input,
+      pageCount: 2,
+      htmlBase64: designHtml.toString("base64"),
+      htmlBytes: designHtml.length,
+      htmlSha256: `sha256:${createHash("sha256").update(designHtml).digest("hex")}`,
+    };
+    const multiPdf = await renderer.render({ ...multiInput, format: "pdf" });
+    assert.equal((await PDFDocument.load(Buffer.from(multiPdf.base64, "base64"))).getPageCount(), 2);
+    const multiPng = await renderer.render(multiInput);
+    assert.equal(multiPng.pageCount, 2);
+    assert.ok(multiPng.heightPx >= 6100);
   } finally { await renderer.close(); }
 });
 

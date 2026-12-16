@@ -71,11 +71,14 @@ test("native source archives reopen with exact Poster bytes and Scene document",
   const posterJob: NativeExportJob = { ...base, ...posterSelection, sourceContentHash: nativeExportHash(poster.document), resourceManifestHash: nativeExportHash([ref]), optionsHash: nativeExportHash(posterSelection) };
   const exported = await renderer.render({ job: posterJob, source: poster, signal });
   assert.equal(exported.result.contentHash, hash(exported.bytes)); assert.equal(exported.result.mediaType, "application/json");
+  assert.match(exported.result.filename, /^poster-export-1\.poster$/);
   const reopened = await importNativePoster(exported.bytes); assert.deepEqual(reopened.scene, scene); assert.deepEqual(reopened.assets["photo"], new Uint8Array(png));
-  const content = createEmptyDocument(), sceneSource: NativeExportSource = { document: { schemaVersion: 1, kind: "scene", prototypeId: "artifact-1", name: "Scene", createdAt: now, updatedAt: now, content }, resources: [] };
+  const content = createEmptyDocument(), sceneSource: NativeExportSource = { document: { schemaVersion: 1, kind: "scene", prototypeId: "artifact-1", name: "Modern Loft Scene", createdAt: now, updatedAt: now, content }, resources: [] };
   const selection = { kind: "scene" as const, format: "scene" as const, options: {} };
   const sceneJob: NativeExportJob = { ...base, ...selection, sourceContentHash: nativeExportHash(sceneSource.document), resourceManifestHash: nativeExportHash([]), optionsHash: nativeExportHash(selection) };
-  assert.deepEqual((await importNative((await renderer.render({ job: sceneJob, source: sceneSource, signal })).bytes)).document, content);
+  const sceneRendered = await renderer.render({ job: sceneJob, source: sceneSource, signal });
+  assert.equal(sceneRendered.result.filename, "modern-loft-scene-export-1.scene.zip");
+  assert.deepEqual((await importNative(sceneRendered.bytes)).document, content);
 });
 test("fixed-revision STL exports return real binary meshes and audit metadata without a browser", async () => {
   const content = createDeskDocument(), source: NativeExportSource = { document: { schemaVersion: 1, kind: "scene", prototypeId: "artifact-1", name: "Desk", createdAt: now, updatedAt: now, content }, resources: [] };

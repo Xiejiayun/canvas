@@ -23,6 +23,7 @@ test("repair feedback accepts only known findings for the pinned document and om
   } }).review(document);
   assert.equal(result.approved, false);
   assert.match(result.feedback, /"elementId":"headline"/);
+  assert.match(result.feedback, /"fontSize":96/);
   assert.match(result.feedback, /"currentWidth":\d+/);
   assert.match(result.feedback, /"currentHeight":\d+/);
   assert.match(result.feedback, /"requiredHeight":123/);

@@ -1,6 +1,8 @@
 import { applyNativeArtifactEditOperations, parseNativeArtifactEditScope, type NativeArtifactDocument, type NativeArtifactEditScope } from "@societas/editable-artifact-contracts";
+import { centerCrop } from "@societas/poster-core";
 import { SceneBudgetError, SceneError } from "@societas/scene-core";
 import type { GenerationInteractionHandler } from "./generation-interaction.js";
+import type { PrototypeGenerationImage } from "./generation-images.js";
 import { GenerationFailure, type NativeValidationCode } from "./generation-failure.js";
 import { NATIVE_FACTUAL_FIDELITY_INSTRUCTIONS } from "./native-factual-fidelity.js";
 import { sceneModelOperationsPrompt } from "./scene-modeling.js";
@@ -53,6 +55,7 @@ export interface NativeArtifactEditInput {
   onInteraction?: GenerationInteractionHandler;
   stageResource?: SceneModelOperationInput["stageResource"];
   readResource?: SceneModelOperationInput["readResource"];
+  referenceImages?: readonly PrototypeGenerationImage[];
 }
 export interface NativeArtifactEditResult { document: NativeArtifactDocument; summary: string; providerId: string; generatedResources?: SceneGeneratedResource[] }
 export const NATIVE_EDIT_SCHEMA = {
@@ -130,8 +133,37 @@ function parseEditEnvelope(raw: unknown, input: NativeArtifactEditInput): { oper
 }
 export function parseNativeArtifactEditResult(raw: unknown, input: NativeArtifactEditInput, providerId: string): NativeArtifactEditResult {
   const { operations, operationsJson, summary } = parseEditEnvelope(raw, input);
+  let normalizedOperations: unknown = operations;
+  if (input.document.kind === "poster" && input.document.content.scene.schemaVersion === 4 && Array.isArray(operations)) {
+    const posterAssets = input.document.content.scene.assets;
+    normalizedOperations = operations.map(op => {
+      if (op === null || typeof op !== "object" || Array.isArray(op)) return op;
+      const entry = op as Record<string, unknown>;
+      if (entry["type"] !== "addElement") return op;
+      const el = entry["element"];
+      if (el === null || typeof el !== "object" || Array.isArray(el)) return op;
+      const elem = el as Record<string, unknown>;
+      if (elem["type"] === "text" && typeof elem["text"] === "string" && elem["text"].length > 0 && Array.isArray(elem["runs"]) && elem["runs"].length === 0 && elem["defaultStyle"] !== null && typeof elem["defaultStyle"] === "object") {
+        return { ...entry, element: { ...elem, runs: [{ start: 0, end: elem["text"].length, style: structuredClone(elem["defaultStyle"]) }] } };
+      }
+      if (elem["type"] === "image" && elem["fit"] === "cover" && typeof elem["assetId"] === "string" && typeof elem["width"] === "number" && elem["width"] > 0 && typeof elem["height"] === "number" && elem["height"] > 0) {
+        const asset = posterAssets[elem["assetId"]];
+        const crop = elem["crop"];
+        if (asset !== undefined && crop !== null && typeof crop === "object" && !Array.isArray(crop)) {
+          const c = crop as Record<string, unknown>;
+          if (typeof c["width"] === "number" && c["width"] > 0 && typeof c["height"] === "number" && c["height"] > 0) {
+            const ratio = (c["width"] * asset.width) / (c["height"] * asset.height);
+            if (Math.abs(ratio / (elem["width"] / elem["height"]) - 1) > 1e-5) {
+              return { ...entry, element: { ...elem, crop: centerCrop(asset.width, asset.height, elem["width"], elem["height"]) } };
+            }
+          }
+        }
+      }
+      return op;
+    });
+  }
   let document: NativeArtifactDocument;
-  try { document = applyNativeArtifactEditOperations(input.document, operations, input.editScope, input.now); }
+  try { document = applyNativeArtifactEditOperations(input.document, normalizedOperations, input.editScope, input.now); }
   catch (error) { throw operationValidationError(error, operationsJson); }
   return { document, summary, providerId };
 }

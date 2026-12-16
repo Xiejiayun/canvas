@@ -38,7 +38,7 @@ import {
   type ResolvedDesignSystemProjection,
 } from "@societas/project-context";
 
-import { diagramToPng, diagramToSvg } from "./diagram-export.js";
+import { buildDiagramRenderDocument, DIAGRAM_SVG_BUILDER_VERSION, diagramToPng } from "./diagram-export.js";
 import { buildUiDeliverable, buildUiRenderDocument } from "./ui-deliverable.js";
 import type { UiDeliverableRenderer } from "./ui-deliverable-renderer.js";
 import { buildUiDocument } from "./ui-document.js";
@@ -48,6 +48,7 @@ import { GenerationFailure, generationFailureDetails } from "./generation-failur
 import { addGenerationWarning } from "./generation-warning.js";
 import { ArtifactCompatibilityError, assertWorkspaceArtifactCompatibility, assertLegacyPlacementCompatibility } from "./artifact-compatibility.js";
 import {
+  OpenAiPrototypeGenerationProvider,
   deterministicPrototypeGenerationProvider,
   type GenerationInteractionHandler, type PrototypeGenerationProgress,
   type PrototypeGenerationProvider,
@@ -56,6 +57,7 @@ import {
 
 import { parseGenerationImageReferences, resolveGenerationImages, type GenerationImageReader, type GenerationImageReference } from "./generation-image-references.js";
 import { executeDurableGeneration, generationRunView, type GenerationRunRecord, type GenerationRunStore, type SavedGenerationProviderInput } from "./generation-run-store.js";
+import { POSTER_LIMITS_V4 } from "@societas/poster-core";
 import { isNativeGenerationKind, nativeKindForIntent, nativeGenerationSize, type NativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
 import { readArtifactDocument, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceBinding } from "@societas/editable-artifact-contracts";
 import type { GenerationCommitFence } from "./generation-run-store.js";
@@ -965,16 +967,52 @@ export function createWorkspaceReadHandler(
             if (contextId !== snapshot!.document.contextRevisionId) return rejection(409, "generation_context_changed", "Project memory changed before Generation started.");
             const context = await products.getProjectContextRevision(projectId, contextId);
             if (context === undefined) return rejection(409, "generation_context_missing", "The pinned Project memory could not be resolved.");
-            const promptContext = buildPromptContextProjection(context, []);
+            const nativeReferenceSources: ArtifactReferenceSource[] = [];
             for (const pin of input.artifactReferences) {
               const element = snapshot!.document.elements[pin.boardElementId];
               if (element === undefined || !isEditablePlacement(element) || element.artifactRevisionId !== pin.artifactRevisionId) return rejection(409, "generation_reference_changed", "An artifact reference no longer matches the Canvas.");
               const source = await products.readArtifactPlacement?.(projectId, element.artifactId, pin.artifactRevisionId);
               if (source === undefined) return rejection(409, "generation_reference_missing", "An artifact reference could not be resolved.");
-              promptContext.text += `\nReference data (${pin.label}): ${JSON.stringify(source.revision.document)}`;
+              const parsed = readArtifactDocument(source.revision.document);
+              if (parsed.status !== "supported") return rejection(409, "generation_reference_missing", "An artifact reference could not be resolved.");
+              nativeReferenceSources.push({ ...pin, document: parsed.document });
             }
-            if (input.imageReferences.length) return rejection(422, "native_generation_images_unsupported", "Create Scene/Poster from a text brief, then add media in its native editor. Attached-image generation is not yet supported.");
-            nativeInput = { kind, prototypeId: ids.prototypeId, intent: input.intent, now: identity.now(), promptContext, ...(input.modelId === undefined ? {} : { modelId: input.modelId }), ...(variantBase === undefined ? {} : { variantBase }) };
+            const designSystem = context.designSystemRevisionId === undefined ? undefined
+              : await products.getDesignSystemProjection?.(projectId, context.designSystemRevisionId);
+            const promptContext = buildPromptContextProjection(context, nativeReferenceSources, designSystem);
+            let referenceImages;
+            if (input.imageReferences.length) {
+              if (kind !== "poster") {
+                return rejection(422, "native_generation_images_unsupported", "Create Scene from a text brief, then add media in its native editor. Attached-image generation is supported for Poster, App, and Diagram.");
+              }
+              try {
+                referenceImages = await resolveGenerationImages(
+                  products.readGenerationImage === undefined ? undefined : { readGenerationImage: products.readGenerationImage.bind(products) },
+                  projectId,
+                  config.actorId,
+                  input.imageReferences,
+                  {
+                    maxSingleBytes: POSTER_LIMITS_V4.assetBytes,
+                    maxAssetBytes: POSTER_LIMITS_V4.totalResourceBytes,
+                    maxTotalBytes: POSTER_LIMITS_V4.totalResourceBytes,
+                    allowCanvasSvg: true,
+                  },
+                );
+              } catch (error) {
+                const failure = generationFailureDetails(error);
+                return rejection(502, failure.code, failure.message, failure.diagnostic);
+              }
+            }
+            nativeInput = {
+              kind,
+              prototypeId: ids.prototypeId,
+              intent: input.intent,
+              now: identity.now(),
+              promptContext,
+              ...(referenceImages === undefined || referenceImages.length === 0 ? {} : { referenceImages }),
+              ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
+              ...(variantBase === undefined ? {} : { variantBase }),
+            };
             await execution.onCheckpoint?.({ version: 1, providerId: generationProvider.id, prototypeId: ids.prototypeId, tasks: [], progress: { steps: [], sources: [] }, nativeInput });
           }
           let document, providerId = checkpoint?.providerId ?? generationProvider.id, progress = checkpoint?.progress;
@@ -1058,6 +1096,21 @@ export function createWorkspaceReadHandler(
         if (input.variantBaseRevisionId !== undefined && (variantBase === undefined || variantBase.projectId !== projectId)) {
           return rejection(409, "generation_variant_base_missing", "The immutable variant base revision could not be resolved.");
         }
+        if (variantBase !== undefined) {
+          const baseKind = variantBase.document.kind;
+          const expectsUiOrHtml = input.kind === "web" || input.kind === "mobile";
+          const incompatibleBase = baseKind === "blank"
+            || (expectsUiOrHtml ? (baseKind !== "ui" && baseKind !== "html") : baseKind !== "diagram")
+            || (expectsUiOrHtml && baseKind === "ui" && input.referenceScenario === undefined && (
+              generationProvider instanceof OpenAiPrototypeGenerationProvider
+              || generationProvider === deterministicPrototypeGenerationProvider
+              || generationProvider.id === "github-copilot"
+              || ("createsNativeHtmlApps" in generationProvider && generationProvider.createsNativeHtmlApps === true)
+            ));
+          if (incompatibleBase) {
+            return rejection(409, "generation_variant_kind_conflict", "Variant output kind does not match its immutable base revision.");
+          }
+        }
         if (providerInput === undefined) {
         // A variant is a new artifact, so the provider's ordinary edit defaults
         // do not apply. Inherit from the pinned base before saving its input.
@@ -1071,14 +1124,29 @@ export function createWorkspaceReadHandler(
           return rejection(409, "generation_context_missing", "The pinned Project memory revision could not be resolved.");
         }
         const referenceSources: ArtifactReferenceSource[] = [];
+        const prototypeReferenceDocuments: Array<{ name: string; document: PrototypeArtifactDocument }> = [];
         for (const pin of input.artifactReferences) {
           const element = snapshot.document.elements[pin.boardElementId];
           if (
             element === undefined
-            || (element.type !== "ui" && element.type !== "diagram")
+            || !isEditablePlacement(element)
             || element.artifactRevisionId !== pin.artifactRevisionId
           ) {
             return rejection(409, "generation_reference_changed", `Artifact reference ${pin.label} no longer matches the Canvas.`);
+          }
+          if (element.type === "poster" || element.type === "model3d") {
+            const nativePlacement: WorkspacePlacementReadResult | undefined = await products.readArtifactPlacement?.(projectId, element.artifactId, pin.artifactRevisionId);
+            const parsedNative = nativePlacement === undefined ? undefined : readArtifactDocument(nativePlacement.revision.document);
+            if (
+              nativePlacement === undefined
+              || nativePlacement.revision.projectId !== projectId
+              || nativePlacement.revision.artifactId !== element.artifactId
+              || parsedNative?.status !== "supported"
+            ) {
+              return rejection(409, "generation_reference_missing", `Artifact reference ${pin.label} could not be resolved.`);
+            }
+            referenceSources.push({ ...pin, document: parsedNative.document });
+            continue;
           }
           const pinnedRevision = await products.getRevision(pin.artifactRevisionId);
           if (
@@ -1089,6 +1157,7 @@ export function createWorkspaceReadHandler(
             return rejection(409, "generation_reference_missing", `Artifact reference ${pin.label} could not be resolved.`);
           }
           referenceSources.push({ ...pin, document: pinnedRevision.document });
+          prototypeReferenceDocuments.push({ name: pin.label, document: pinnedRevision.document });
         }
         const designSystem = projectContext.designSystemRevisionId === undefined ? undefined
           : await products.getDesignSystemProjection?.(projectId, projectContext.designSystemRevisionId);
@@ -1102,7 +1171,7 @@ export function createWorkspaceReadHandler(
           ...(purpose === undefined ? {} : { purpose }),
           ...(referenceImages.length === 0 ? {} : { referenceImages }),
           referenceDocuments: [
-            ...referenceSources.map(({ label: name, document }) => ({ name, document })),
+            ...prototypeReferenceDocuments,
             ...(variantBase === undefined ? [] : [{ name: "Variant base", document: variantBase.document }]),
           ],
           ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
@@ -1853,18 +1922,85 @@ export function createWorkspaceReadHandler(
         return rejection(422, "artifact_not_exportable", "Only Diagram revisions support SVG and PNG export.");
       }
       const filename = `${revision.document.name.replaceAll(/[^a-z0-9_-]+/gi, "-").replaceAll(/^-|-$/g, "") || "diagram"}.${format}`;
+      const sourceContentHash = `sha256:${revision.contentHash.replace(/^sha256:/u, "")}`;
       if (format === "svg") {
+        const renderDoc = buildDiagramRenderDocument(revision.document);
+        const svgBytes = Buffer.from(renderDoc.svg, "utf8");
+        const contentHash = `sha256:${createHash("sha256").update(svgBytes).digest("hex")}`;
         return {
           statusCode: 200,
-          body: { schemaVersion: 1, format, filename, content: diagramToSvg(revision.document) },
+          body: {
+            schemaVersion: 1,
+            format,
+            filename,
+            content: renderDoc.svg,
+            mediaType: "image/svg+xml",
+            sizeBytes: svgBytes.length,
+            contentHash,
+            sourceContentHash,
+            builderVersion: DIAGRAM_SVG_BUILDER_VERSION,
+            widthPx: renderDoc.widthPx,
+            heightPx: renderDoc.heightPx,
+          },
+          headers: {
+            "cache-control": "private, no-store",
+            "content-type": "application/json; charset=utf-8",
+            "x-canvas-builder-version": DIAGRAM_SVG_BUILDER_VERSION,
+            "x-canvas-content-hash": contentHash,
+            "x-canvas-source-content-hash": sourceContentHash,
+            "x-canvas-size-bytes": String(svgBytes.length),
+            "x-canvas-width-px": String(renderDoc.widthPx),
+            "x-canvas-height-px": String(renderDoc.heightPx),
+          },
         };
       }
       if (uiRenderer === undefined) return rejection(503, "diagram_renderer_unavailable", "Diagram PNG export requires the isolated Browser runner.");
       try {
-        const png = await diagramToPng(revision.document, uiRenderer, signal);
+        const renderDoc = buildDiagramRenderDocument(revision.document);
+        const rendered = uiRenderer.renderDiagram !== undefined
+          ? await uiRenderer.renderDiagram({
+              renderId: `diagram:${revision.document.prototypeId}:${renderDoc.svgContentHash}`,
+              document: renderDoc,
+              ...(signal === undefined ? {} : { signal }),
+            })
+          : {
+              bytes: await diagramToPng(revision.document, uiRenderer, signal),
+              contentHash: "",
+              mediaType: "image/png" as const,
+              rendererVersion: "canvas-librsvg-renderer@1",
+              pageCount: 1,
+              widthPx: renderDoc.widthPx,
+              heightPx: renderDoc.heightPx,
+            };
+        const png = rendered.bytes;
+        const contentHash = rendered.contentHash && /^sha256:[a-f0-9]{64}$/u.test(rendered.contentHash)
+          ? rendered.contentHash
+          : `sha256:${createHash("sha256").update(png).digest("hex")}`;
         return {
           statusCode: 200,
-          body: { schemaVersion: 1, format, filename, dataUrl: `data:image/png;base64,${png.toString("base64")}` },
+          body: {
+            schemaVersion: 1,
+            format,
+            filename,
+            dataUrl: `data:image/png;base64,${png.toString("base64")}`,
+            mediaType: "image/png",
+            sizeBytes: png.length,
+            contentHash,
+            sourceContentHash,
+            builderVersion: rendered.rendererVersion,
+            pageCount: 1,
+            widthPx: rendered.widthPx,
+            heightPx: rendered.heightPx,
+          },
+          headers: {
+            "cache-control": "private, no-store",
+            "content-type": "application/json; charset=utf-8",
+            "x-canvas-content-hash": contentHash,
+            "x-canvas-source-content-hash": sourceContentHash,
+            "x-canvas-size-bytes": String(png.length),
+            "x-canvas-width-px": String(rendered.widthPx),
+            "x-canvas-height-px": String(rendered.heightPx),
+          },
         };
       } catch {
         return rejection(422, "diagram_render_failed", "The Diagram revision could not be rendered safely.");

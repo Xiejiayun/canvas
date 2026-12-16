@@ -17,6 +17,13 @@ export class NativeExportRenderError extends Error {
 const fail = (message: string): never => { throw new NativeExportRenderError("artifact_export_invalid", message); };
 const digest = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
+function nativeExportFilename(documentName: string, kind: NativeExportJob["kind"], exportId: string, extension: string): string {
+  const sanitized = documentName.normalize("NFKD").replaceAll(/[^A-Za-z0-9._-]+/gu, "-").replaceAll(/^[._-]+|[._-]+$/gu, "").toLowerCase().slice(0, 56);
+  const safeId = exportId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-").replaceAll(/^[._-]+|[._-]+$/gu, "").slice(0, 64) || kind;
+  const prefix = sanitized.length > 0 ? `${sanitized}-${safeId}` : `${kind}-${safeId}`;
+  return `${prefix.slice(0, Math.max(1, 159 - extension.length))}.${extension}`;
+}
+
 async function boundedResponse(response: Response, maxBytes: number): Promise<unknown> {
   if (Number(response.headers.get("content-length")) > maxBytes) fail("Native renderer response exceeds its byte budget.");
   const reader = response.body?.getReader(), parts: Uint8Array[] = [];
@@ -98,7 +105,7 @@ export class HttpNativeExportRenderer implements NativeExportRenderer {
     const bytes = Buffer.from(rendered.base64, "base64");
     if (bytes.length !== rendered.bytes || bytes.toString("base64") !== rendered.base64 || digest(bytes) !== rendered.sha256) fail("Native renderer output bytes do not match their digest.");
     verifyFile(job.format, bytes, rendered.widthPx, rendered.heightPx);
-    const result: NativeExportResult = { filename: `${job.kind}-${job.exportId}.${job.format === "jpeg" ? "jpg" : job.format}`, mediaType: rendered.mediaType,
+    const result: NativeExportResult = { filename: nativeExportFilename(source.document.name, job.kind, job.exportId, job.format === "jpeg" ? "jpg" : job.format), mediaType: rendered.mediaType,
       contentHash: rendered.sha256, sizeBytes: bytes.length, rendererVersion: rendered.rendererVersion };
     for (const key of ["fontSetHash", "pageCount", "widthPx", "heightPx"] as const) if (rendered[key] !== undefined) Object.assign(result, { [key]: rendered[key] });
     if (rendered.report !== undefined) result.report = rendered.report;
@@ -117,7 +124,7 @@ export class CompositeNativeExportRenderer implements NativeExportRenderer {
       signal.throwIfAborted();
       if (!exported.bytes.length || exported.bytes.length > NATIVE_EXPORT_MAX_OUTPUT_BYTES) fail("The STL exceeds its byte budget.");
       verifyFile("stl", Buffer.from(exported.bytes));
-      return { bytes: exported.bytes, result: { filename: `scene-${job.exportId}.stl`, mediaType: "model/stl", contentHash: digest(exported.bytes), sizeBytes: exported.bytes.length, rendererVersion: "canvas-native-mesh/1", report: exported.report } };
+      return { bytes: exported.bytes, result: { filename: nativeExportFilename(source.document.name, "scene", job.exportId, "stl"), mediaType: "model/stl", contentHash: digest(exported.bytes), sizeBytes: exported.bytes.length, rendererVersion: "canvas-native-mesh/1", report: exported.report } };
     }
     if (job.format !== "poster" && job.format !== "scene") {
       if (!this.browser) throw new NativeExportRenderError("artifact_export_unavailable", "The native browser renderer is not configured.");
@@ -133,7 +140,7 @@ export class CompositeNativeExportRenderer implements NativeExportRenderer {
     else return fail("The archive kind does not match its pinned source.");
     signal.throwIfAborted();
     if (!bytes.length || bytes.length > NATIVE_EXPORT_MAX_OUTPUT_BYTES) fail("The archive exceeds its byte budget.");
-    return { bytes, result: { filename: `${job.kind}-${job.exportId}.${job.format === "scene" ? "scene.zip" : "poster"}`, mediaType: job.kind === "scene" ? "application/zip" : "application/json",
+    return { bytes, result: { filename: nativeExportFilename(source.document.name, job.kind, job.exportId, job.format === "scene" ? "scene.zip" : "poster"), mediaType: job.kind === "scene" ? "application/zip" : "application/json",
       contentHash: digest(bytes), sizeBytes: bytes.length, rendererVersion: "canvas-native-archive/1",
       ...(source.document.kind === "poster" ? { pageCount: source.document.content.scene.pageOrder.length, fontSetHash: nativeExportHash(source.document.content.scene.fonts) } : {}) } };
   }

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import {
+  resolveUiPresentation,
   validatePrototypeArtifactDocument,
   type PrototypeArtifactRevisionRecord,
   type UiNode,
@@ -133,7 +134,15 @@ function nodeContent(node: UiNode, page: UiPage): string {
   const id = componentId(node, page);
   if (node.type === "text") return `${node.text}\nComponent ID: ${id}`;
   if (node.type === "button") return `${node.label}\nComponent ID: ${id}`;
-  if (node.type === "input") return `${node.placeholder}\nComponent ID: ${id}`;
+  if (node.type === "input") {
+    const lines = [
+      node.label ? `${node.label}${node.required ? " (required)" : ""}: ${node.placeholder}` : node.placeholder,
+      ...(node.options?.length ? [`Options: ${node.options.map(opt => `${opt.label} (${opt.value})`).join(", ")}`] : []),
+      ...(node.helpText ? [`Help: ${node.helpText}`] : []),
+      `Component ID: ${id}`,
+    ];
+    return lines.join("\n");
+  }
   if (node.type === "image") return `${node.alt}\nComponent ID: ${id}`;
   return `${node.layout} container with ${node.childIds.length} child${node.childIds.length === 1 ? "" : "ren"}\nComponent ID: ${id}`;
 }
@@ -142,22 +151,52 @@ function nodeBounds(node: UiNode): string {
   return `x ${node.x}, y ${node.y}\n${node.width} x ${node.height} px`;
 }
 
-function nodeBehavior(node: UiNode, pageNames: ReadonlyMap<string, string>): { text: string; anchor?: string } {
+function nodeBehavior(document: UiPrototypeDocument, node: UiNode, pageNames: ReadonlyMap<string, string>): { text: string; anchor?: string } {
+  const resolved = resolveUiPresentation(node.presentation, document.experience);
+  const visibilityNote = node.visibleWhen === undefined ? "" : `; visible when ${node.visibleWhen.key} ${node.visibleWhen.operator} "${node.visibleWhen.value}"`;
   if (node.type === "button") {
-    if (node.navigateToPageId === undefined) return { text: "No page navigation" };
-    const pageName = pageNames.get(node.navigateToPageId);
-    return {
-      text: `Open ${pageName ?? node.navigateToPageId}`,
-      anchor: `canvas_page_${[...pageNames.keys()].indexOf(node.navigateToPageId) + 1}`,
-    };
+    const targetPageId = node.navigateToPageId ?? (node.action?.type === "submit" ? node.action.successPageId : undefined);
+    if (targetPageId !== undefined) {
+      const pageName = pageNames.get(targetPageId);
+      const prefix = node.action?.type === "submit" ? `Submit ${node.action.formId} -> Open` : "Open";
+      return {
+        text: `${prefix} ${pageName ?? targetPageId}${visibilityNote}`,
+        anchor: `canvas_page_${[...pageNames.keys()].indexOf(targetPageId) + 1}`,
+      };
+    }
+    if (node.action !== undefined) {
+      const actionText = node.action.type === "back"
+        ? "Navigate back"
+        : node.action.type === "reset"
+          ? (node.action.formId === undefined ? "Reset state" : `Reset form ${node.action.formId}`)
+          : node.action.type === "set-state"
+            ? `Set ${node.action.key}=${node.action.value}`
+            : `Submit ${node.action.formId}`;
+      return { text: `${actionText}${visibilityNote}` };
+    }
+    return { text: `No page navigation${visibilityNote}` };
   }
   if (node.type === "container") {
-    const details = [node.layout, node.gap === undefined ? undefined : `gap ${node.gap}px`, node.padding === undefined ? undefined : `padding ${node.padding}px`].filter((value): value is string => value !== undefined);
-    return { text: details.join("; ") };
+    const details = [
+      node.layout,
+      node.gap === undefined ? undefined : `gap ${node.gap}px`,
+      node.padding === undefined ? undefined : `padding ${node.padding}px`,
+      resolved.background === undefined ? undefined : `bg ${resolved.background}`,
+    ].filter((value): value is string => value !== undefined);
+    return { text: `${details.join("; ")}${visibilityNote}` };
   }
-  if (node.type === "text") return { text: `${node.fontSize}px${node.color === undefined ? "" : `; ${node.color}`}` };
-  if (node.type === "image") return { text: node.assetId === undefined ? "Editable image placeholder" : `Asset ${node.assetId}` };
-  return { text: "Editable input placeholder" };
+  if (node.type === "text") {
+    const textColor = resolved.color ?? node.color;
+    return { text: `${resolved.fontSize ?? node.fontSize}px${textColor === undefined ? "" : `; ${textColor}`}${visibilityNote}` };
+  }
+  if (node.type === "image") return { text: `${node.assetId === undefined ? "Editable image placeholder" : `Asset ${node.assetId}`}${visibilityNote}` };
+  const inputDetails = [
+    node.inputType ? `${node.inputType} input` : "Editable input placeholder",
+    node.fieldName ? `field ${node.fieldName}` : undefined,
+    node.formId ? `form ${node.formId}` : undefined,
+    node.required ? "required" : undefined,
+  ].filter((value): value is string => value !== undefined);
+  return { text: `${inputDetails.join("; ")}${visibilityNote}` };
 }
 
 function tableCell(value: string, width: number, options: { header?: boolean; hyperlinkAnchor?: string } = {}): string {
@@ -167,7 +206,7 @@ function tableCell(value: string, width: number, options: { header?: boolean; hy
   return `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/><w:vAlign w:val="center"/>${fill}</w:tcPr>${paragraph("", { style, children })}</w:tc>`;
 }
 
-function componentTable(page: UiPage, pageNames: ReadonlyMap<string, string>): string {
+function componentTable(document: UiPrototypeDocument, page: UiPage, pageNames: ReadonlyMap<string, string>): string {
   const header = `<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>${[
     tableCell("Type", TABLE_COLUMNS_DXA[0], { header: true }),
     tableCell("Content and role", TABLE_COLUMNS_DXA[1], { header: true }),
@@ -175,7 +214,7 @@ function componentTable(page: UiPage, pageNames: ReadonlyMap<string, string>): s
     tableCell("Behavior", TABLE_COLUMNS_DXA[3], { header: true }),
   ].join("")}</w:tr>`;
   const rows = orderedNodes(page).map((node) => {
-    const behavior = nodeBehavior(node, pageNames);
+    const behavior = nodeBehavior(document, node, pageNames);
     return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${[
       tableCell(nodeType(node), TABLE_COLUMNS_DXA[0]),
       tableCell(nodeContent(node, page), TABLE_COLUMNS_DXA[1]),
@@ -196,18 +235,25 @@ function documentXml(document: UiPrototypeDocument, revision: PrototypeArtifactR
   })).join("");
   const sections = document.pageOrder.map((pageId, index) => {
     const page = document.pages[pageId]!;
-    const navigationCount = Object.values(page.nodes).filter((node) => node.type === "button" && node.navigateToPageId !== undefined).length;
+    const navigationCount = Object.values(page.nodes).filter((node) => node.type === "button" && (node.navigateToPageId !== undefined || node.action?.type === "submit")).length;
     return `${pageBreak()}${paragraph(`Page ${index + 1}: ${page.name}`, {
       style: "Heading1",
       keepNext: true,
       bookmark: { id: index + 1, name: `canvas_page_${index + 1}` },
-    })}${paragraph(`Canvas: ${page.width} x ${page.height} px | Components: ${Object.keys(page.nodes).length} | Root objects: ${page.rootNodeIds.length} | Page links: ${navigationCount}\nPage ID: ${page.id}`, { style: "Metadata" })}${paragraph("Component inventory", { style: "Heading2", keepNext: true })}${componentTable(page, pageNames)}${paragraph("", { style: "Metadata", children: hyperlink("canvas_navigation", "Back to navigation") })}`;
+    })}${paragraph(`Canvas: ${page.width} x ${page.height} px | Components: ${Object.keys(page.nodes).length} | Root objects: ${page.rootNodeIds.length} | Page links: ${navigationCount}${page.state === undefined ? "" : ` | State: ${page.state}`}\nPage ID: ${page.id}`, { style: "Metadata" })}${paragraph("Component inventory", { style: "Heading2", keepNext: true })}${componentTable(document, page, pageNames)}${paragraph("", { style: "Metadata", children: hyperlink("canvas_navigation", "Back to navigation") })}`;
   }).join("");
+  const experienceSummary = document.experience === undefined
+    ? ""
+    : [
+        paragraph("Experience & design brief", { style: "Heading2", keepNext: true }),
+        paragraph(`Platform: ${document.experience.platform} | Layout: ${document.experience.layout}\nAudience: ${document.experience.brief.audience}\nPrimary task: ${document.experience.brief.primaryTask}\nArt direction: ${document.experience.brief.artDirection}${document.experience.flows.length === 0 ? "" : `\nFlows: ${document.experience.flows.map(flow => `${flow.name} (${flow.entryPageId} -> ${flow.completionPageId})`).join("; ")}`}`, { style: "Metadata" }),
+      ].join("");
   const body = [
     paragraph(document.name, { style: "Title", keepNext: true }),
     paragraph("Editable UI delivery specification", { style: "Subtitle", keepNext: true }),
     paragraph(`Artifact ${revision.artifactId} | Revision ${revision.revisionId} | Preset ${document.preset}`, { style: "Metadata" }),
     paragraph(`${document.pageOrder.length} source page${document.pageOrder.length === 1 ? "" : "s"} and ${nodeCount} native component record${nodeCount === 1 ? "" : "s"}. All headings, copy, lists, links, and tables remain editable in Word.`, { style: "Callout" }),
+    experienceSummary,
     paragraph("Navigation", { style: "Heading1", keepNext: true, bookmark: { id: 0, name: "canvas_navigation" } }),
     navigation,
     paragraph("Provenance", { style: "Heading2", keepNext: true }),
@@ -282,6 +328,7 @@ export function buildUiDocument(revision: PrototypeArtifactRevisionRecord): UiDo
   if (revision.document.kind !== "ui") throw new Error("Only UI Prototype revisions support DOCX export");
   const document = revision.document;
   if (document.pageOrder.length < 1 || document.pageOrder.length > 12) throw new Error("UI document supports 1 to 12 pages");
+  const maxPageHeight = document.experience?.layout === "responsive" ? 8_000 : 4_096;
   let totalNodes = 0;
   let totalTextCharacters = 0;
   let canvasWidthPx = 0;
@@ -294,14 +341,17 @@ export function buildUiDocument(revision: PrototypeArtifactRevisionRecord): UiDo
       || page.width < 240
       || page.width > 4_032
       || page.height < 240
-      || page.height > 4_096
+      || page.height > maxPageHeight
     ) throw new Error("UI document page dimensions are outside the supported bounds");
     totalNodes += Object.keys(page.nodes).length;
     for (const node of Object.values(page.nodes)) {
       totalTextCharacters += node.id.length;
       if (node.type === "text") totalTextCharacters += node.text.length;
       else if (node.type === "button") totalTextCharacters += node.label.length;
-      else if (node.type === "input") totalTextCharacters += node.placeholder.length;
+      else if (node.type === "input") {
+        totalTextCharacters += node.placeholder.length + (node.label?.length ?? 0) + (node.helpText?.length ?? 0)
+          + (node.options?.reduce((sum, opt) => sum + opt.label.length + opt.value.length, 0) ?? 0);
+      }
       else if (node.type === "image") totalTextCharacters += node.alt.length + (node.assetId?.length ?? 0);
     }
     canvasWidthPx = Math.max(canvasWidthPx, page.width);

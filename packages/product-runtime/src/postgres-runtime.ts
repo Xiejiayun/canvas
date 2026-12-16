@@ -80,6 +80,7 @@ import {
 } from "@societas/project-context";
 import { WorkflowBlockExecutionError, WorkflowRunEngine, WorkflowRunWorker, type WorkflowBlockExecutionInput, type WorkflowRunExecutionStore } from "@societas/workflow-graph";
 
+import { GenerationFailure } from "./generation-failure.js";
 import type { ProductRuntimeConfig } from "./config.js";
 import { logRuntimeLoopError, nextBackoffMs } from "./runtime-logging.js";
 import { PersonalWorkspaceDirectory, type PersonalWorkspaceScope } from "./personal-workspace.js";
@@ -95,7 +96,7 @@ import {
   type PrototypeSemanticEditProvider,
 } from "./prototype-semantic-edit-provider.js";
 import { buildWorkspaceProjection, createWorkspaceReadHandler, type GenerationRequestCallbacks, type WorkspaceProductPort } from "./workspace-handler.js";
-import { RenderedNativeGenerationReviewer } from "./native-generation-review.js";
+import { RenderedNativeGenerationReviewer, type NativeGenerationReviewer, type NativeGenerationResourceReader } from "./native-generation-review.js";
 import type { SceneGeneratedResource, SceneModelOperationInput } from "./scene-quality-generation.js";
 import { nativeGenerationResources } from "./native-artifact-generation.js";
 import { ArtifactCompatibilityError, assertWorkspaceArtifactCompatibility, assertLegacyPlacementCompatibility } from "./artifact-compatibility.js";
@@ -106,7 +107,8 @@ import { authorizeArtifactLibraryRead } from "./artifact-library-authorization.j
 import { PostgresAppUserReviewStore, PostgresNativeUserReviewStore } from "@societas/persistence-postgres";
 import { createNativeUserReviewHandler, isNativeUserReviewRequest } from "./native-user-review-handler.js";
 import { createAppUserReviewHandler, isAppUserReviewRequest } from "./app-user-review-handler.js";
-import { admitNativeArtifactResources, ArtifactValidationError, parseNativeArtifactEditScope, validateScopedNativeArtifactEdit, type NativeArtifactCandidatePayload } from "@societas/editable-artifact-contracts";
+import { admitNativeArtifactResources, ArtifactValidationError, parseNativeArtifactEditScope, validateScopedNativeArtifactEdit, type ArtifactResourceBinding, type NativeArtifactCandidatePayload } from "@societas/editable-artifact-contracts";
+import { POSTER_LIMITS_V4 } from "@societas/poster-core";
 import { validatePosterFontSources } from "@societas/poster-core/node";
 import { createArtifactResourceHandler, isArtifactResourceRequest } from "./artifact-resource-handler.js";
 import { PostgresBoardHistoryFacade } from "@societas/persistence-postgres";
@@ -152,6 +154,8 @@ import {
 import {
   AerialWorkflowImageProvider,
   deterministicWorkflowImageProvider,
+  ensureRasterWorkflowImage,
+  inspectImageBytes,
 } from "./workflow-image-provider.js";
 import { createWorkflowRunHandler } from "./workflow-run-handler.js";
 import {
@@ -607,8 +611,8 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
     private readonly generationInteractions?: GenerationInteractionBroker,
     private readonly getCurrentTaskAttempt?: (taskId: string) => Promise<DurableTaskAttempt | undefined>,
     private readonly generationImages?: GenerationImageReader,
-    private readonly nativeEdit?: { store: PostgresEditableArtifactStore; provider(task: AgentTask, attempt: AgentAttempt): Promise<PrototypeGenerationProvider>;
-      resources?(task: AgentTask): { stageResource: NonNullable<SceneModelOperationInput["stageResource"]>; readResource: NonNullable<SceneModelOperationInput["readResource"]> } },
+    private readonly nativeEdit?: { store: PostgresEditableArtifactStore; reviewer?: NativeGenerationReviewer; provider(task: AgentTask, attempt: AgentAttempt): Promise<PrototypeGenerationProvider>;
+      resources?(task: AgentTask): { stageResource: NonNullable<SceneModelOperationInput["stageResource"]>; readResource: NonNullable<SceneModelOperationInput["readResource"]>; readResourceBinding?: (binding: ArtifactResourceBinding) => ReturnType<NativeGenerationResourceReader> } },
   ) {
     this.#persistence = persistence;
     this.#artifactStore = artifactStore;
@@ -647,10 +651,25 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
       const element = document.elements[pin.boardElementId];
       if (
         element === undefined
-        || (element.type !== "ui" && element.type !== "diagram")
+        || (element.type !== "ui" && element.type !== "diagram" && element.type !== "poster" && element.type !== "model3d")
         || element.artifactRevisionId !== pin.artifactRevisionId
       ) {
         throw new Error(`artifact reference ${pin.boardElementId} does not match the pinned Board snapshot`);
+      }
+      if (element.type === "poster" || element.type === "model3d") {
+        if (this.nativeEdit === undefined) {
+          throw new Error(`artifact reference ${pin.artifactRevisionId} could not be resolved in this Project`);
+        }
+        const nativeRevision = await this.nativeEdit.store.getRevision(pin.artifactRevisionId);
+        if (
+          nativeRevision === undefined
+          || nativeRevision.projectId !== task.projectId
+          || nativeRevision.artifactId !== element.artifactId
+          || (nativeRevision.document.kind !== "poster" && nativeRevision.document.kind !== "scene")
+        ) {
+          throw new Error(`artifact reference ${pin.artifactRevisionId} could not be resolved in this Project`);
+        }
+        return { ...pin, document: nativeRevision.document };
       }
       const revision = await this.#artifactStore.getRevision(pin.artifactRevisionId);
       if (
@@ -839,17 +858,85 @@ class PrototypeCandidateLifecycleProvider implements AgentProviderPort {
       if (editProvider.editNative === undefined) throw new Error("The selected model does not support native editing.");
       const generatedAt = (attempt.startedAt ?? task.createdAt) as ISODateTime;
       const generatedResources: SceneGeneratedResource[] = [], resourcePorts = this.nativeEdit.resources?.(task);
-      const edit = await editProvider.editNative({ document: base.document, editScope,
-        ...(resourcePorts === undefined ? {} : { readResource: resourcePorts.readResource, stageResource: async (resource, bytes) => {
-          const binding = await resourcePorts.stageResource(resource, bytes);
-          if (binding.hash !== resource.hash || binding.source.kind !== "upload") throw new Error("Native resource staging returned an invalid receipt.");
-          generatedResources.push({ resource: structuredClone(resource), binding: structuredClone(binding) }); return binding;
-        } }),
-        intent: [typeof task.structuredIntent["goal"] === "string" ? task.structuredIntent["goal"] : task.capability, promptContext.text].filter(Boolean).join("\n\n"),
-        now: generatedAt, modelId: attempt.modelOrAgentId, ...(interaction === undefined ? {} : { signal: interaction.signal, onInteraction: interaction.onInteraction }) });
+      const stagedBytes = new Map<string, Uint8Array>();
+      const baseIntent = [typeof task.structuredIntent["goal"] === "string" ? task.structuredIntent["goal"] : task.capability, promptContext.text].filter(Boolean).join("\n\n");
+      const stageResource: SceneModelOperationInput["stageResource"] | undefined = resourcePorts === undefined ? undefined : async (resource, bytes) => {
+        const binding = await resourcePorts.stageResource(resource, bytes);
+        if (binding.hash !== resource.hash || binding.source.kind !== "upload") throw new Error("Native resource staging returned an invalid receipt.");
+        stagedBytes.set(resource.hash, Uint8Array.from(bytes));
+        const existing = generatedResources.find(item => item.resource.hash === resource.hash);
+        if (existing === undefined) generatedResources.push({ resource: structuredClone(resource), binding: structuredClone(binding) });
+        else existing.binding = structuredClone(binding);
+        return binding;
+      };
+      const referenceImages = base.document.kind === "poster"
+        ? await resolveGenerationImages(this.generationImages, task.projectId, task.requestedByActorId ?? this.#config.agentActorId, task.structuredIntent["imageReferences"], {
+            maxSingleBytes: POSTER_LIMITS_V4.assetBytes,
+            maxAssetBytes: POSTER_LIMITS_V4.totalResourceBytes,
+            maxTotalBytes: POSTER_LIMITS_V4.totalResourceBytes,
+            allowCanvasSvg: true,
+          })
+        : [];
+      const runEdit = async (sourceDocument: typeof base.document, intent: string) => editProvider.editNative!({
+        document: sourceDocument,
+        editScope,
+        ...(resourcePorts === undefined ? {} : { readResource: resourcePorts.readResource, ...(stageResource === undefined ? {} : { stageResource }) }),
+        ...(referenceImages.length === 0 ? {} : { referenceImages }),
+        intent,
+        now: generatedAt,
+        modelId: attempt.modelOrAgentId,
+        ...(interaction === undefined ? {} : { signal: interaction.signal, onInteraction: interaction.onInteraction }),
+      });
+      let edit = await runEdit(base.document, baseIntent);
       if (edit.providerId !== attempt.providerId) throw new Error("The native editing provider changed while the task was queued.");
       validateScopedNativeArtifactEdit(base.document, edit.document, editScope, { admittedResources: generatedResources.map(item => item.resource) });
       interaction?.signal.throwIfAborted();
+      if (this.nativeEdit.reviewer !== undefined) {
+        const reviewResourceReader: NativeGenerationResourceReader = async resource => {
+          const staged = stagedBytes.get(resource.hash);
+          if (staged !== undefined) return { resource, bytes: staged };
+          const stagedBinding = generatedResources.find(item => item.resource.hash === resource.hash)?.binding;
+          if (stagedBinding !== undefined && resourcePorts?.readResourceBinding !== undefined) {
+            return resourcePorts.readResourceBinding(stagedBinding);
+          }
+          if (resourcePorts === undefined) throw new Error("Pinned native resource unavailable.");
+          return { resource, bytes: await resourcePorts.readResource(resource) };
+        };
+        const review = await this.nativeEdit.reviewer.review(
+          structuredClone(edit.document),
+          interaction?.signal,
+          editProvider.reviewNative === undefined ? undefined : {
+            intent: baseIntent,
+            originalDocument: structuredClone(base.document),
+            modelId: attempt.modelOrAgentId,
+            review: request => editProvider.reviewNative!(request),
+          },
+          reviewResourceReader,
+        );
+        interaction?.signal.throwIfAborted();
+        if (!review.approved) {
+          const repairPrompt = `${baseIntent}\n\nThe proposed native edit failed ${review.renderApproved === true && review.qualityApproved === false ? "screenshot-informed visual review" : "real export/typography inspection"}: ${review.feedback.slice(0, 8000)}\nRepair only the reported defects within the allowed edit scope while preserving unselected layers, copy, and resource bindings.`;
+          edit = await runEdit(edit.document, repairPrompt);
+          if (edit.providerId !== attempt.providerId) throw new Error("The native editing provider changed while the task was queued.");
+          validateScopedNativeArtifactEdit(base.document, edit.document, editScope, { admittedResources: generatedResources.map(item => item.resource) });
+          interaction?.signal.throwIfAborted();
+          const secondReview = await this.nativeEdit.reviewer.review(
+            structuredClone(edit.document),
+            interaction?.signal,
+            editProvider.reviewNative === undefined ? undefined : {
+              intent: baseIntent,
+              originalDocument: structuredClone(base.document),
+              modelId: attempt.modelOrAgentId,
+              review: request => editProvider.reviewNative!(request),
+            },
+            reviewResourceReader,
+          );
+          interaction?.signal.throwIfAborted();
+          if (!secondReview.approved) {
+            throw new GenerationFailure(secondReview.renderApproved === true && secondReview.qualityApproved === false ? "generation_native_quality_failed" : "generation_native_render_failed");
+          }
+        }
+      }
       const proposedRevisionId = `native-revision:${task.id}:${attempt.attemptNumber}:1`;
       const payload: NativeArtifactCandidatePayload = { schemaVersion: 1,
         target: { placementId: element.id, artifactId: element.artifactId, revisionId: baseArtifactRevisionId, elementRevision: element.elementRevision }, editScope, document: edit.document,
@@ -1447,8 +1534,12 @@ export function createPostgresRuntimeComposition(
         readGenerationImage: async (projectId, revisionId, actorId) => {
           const content = await imageArtifactStore.readContent(projectId, revisionId, actorId);
           if (content === undefined || content.record.artifact.deletedAt !== undefined || content.record.artifact.projectId !== projectId
-            || content.record.revision.id !== revisionId || !["image/png", "image/jpeg", "image/webp"].includes(content.record.mediaType)) return undefined;
-          return { revisionId, mediaType: content.record.mediaType as "image/png" | "image/jpeg" | "image/webp", base64: Buffer.from(content.bytes).toString("base64"), width: content.record.width, height: content.record.height };
+            || content.record.revision.id !== revisionId || !["image/png", "image/jpeg", "image/webp", "image/svg+xml"].includes(content.record.mediaType)) return undefined;
+          const inspected = inspectImageBytes(content.bytes, content.record.mediaType, content.record.mediaType === "image/svg+xml");
+          const raster = inspected.mediaType === "image/svg+xml"
+            ? ensureRasterWorkflowImage(inspected)
+            : { ...inspected, mediaType: inspected.mediaType };
+          return { revisionId, mediaType: raster.mediaType, base64: Buffer.from(raster.bytes).toString("base64"), width: raster.width, height: raster.height };
         },
       };
       const projectMembershipStore = new PostgresProjectMembershipStore(resource.sql);
@@ -1524,6 +1615,13 @@ export function createPostgresRuntimeComposition(
           return rawSemanticEditProvider.edit(input);
         },
       };
+      const nativeRenderer = options.nativeExportRenderer ?? new CompositeNativeExportRenderer(
+        config.browserRunnerUrl === undefined || config.browserRunnerTokenFile === undefined ? undefined : new HttpNativeExportRenderer({
+          baseUrl: config.browserRunnerUrl, tokenFile: config.browserRunnerTokenFile, timeoutMs: config.browserRunnerTimeoutMs,
+        }));
+      const nativeExportConcurrency = new NativeExportConcurrency(2);
+      const nativeGenerationReviewer = options.nativeExportRenderer !== undefined || config.browserRunnerUrl !== undefined && config.browserRunnerTokenFile !== undefined
+        ? new RenderedNativeGenerationReviewer(nativeRenderer) : undefined;
       const provider = new PrototypeCandidateLifecycleProvider(
         adapter,
         artifactStore,
@@ -1543,7 +1641,7 @@ export function createPostgresRuntimeComposition(
         generationInteractions,
         (taskId) => facade.getCurrentTaskAttempt(taskId),
         generationImages,
-        { store: new PostgresEditableArtifactStore(resource.sql), async provider(task, attempt) {
+        { store: new PostgresEditableArtifactStore(resource.sql), ...(nativeGenerationReviewer === undefined ? {} : { reviewer: nativeGenerationReviewer }), async provider(task, attempt) {
           if (task.requestedByActorId === undefined) return generationProvider;
           const route = await accountModels.resolveRoute(task.requestedByActorId);
           if (route === undefined || route.providerId !== attempt.providerId || route.modelOrAgentId !== attempt.modelOrAgentId) throw new Error("The selected account model changed while this native edit was queued.");
@@ -1572,6 +1670,9 @@ export function createPostgresRuntimeComposition(
               const revision = revisionId === undefined ? undefined : await new PostgresEditableArtifactStore(resource.sql).getRevision(revisionId);
               if (!revision || revision.projectId !== task.projectId) throw new Error("The native task's pinned resource is unavailable.");
               return (await store.read(ref.hash, { kind: "revision", artifactId: revision.artifactId, revisionId: revision.revisionId }, actor)).bytes;
+            },
+            async readResourceBinding(binding) {
+              return store.read(binding.hash, binding.source, actor);
             },
           };
         } },
@@ -1630,13 +1731,6 @@ export function createPostgresRuntimeComposition(
           tokenFile: config.browserRunnerTokenFile,
           timeoutMs: config.browserRunnerTimeoutMs,
         });
-      const nativeRenderer = options.nativeExportRenderer ?? new CompositeNativeExportRenderer(
-        config.browserRunnerUrl === undefined || config.browserRunnerTokenFile === undefined ? undefined : new HttpNativeExportRenderer({
-          baseUrl: config.browserRunnerUrl, tokenFile: config.browserRunnerTokenFile, timeoutMs: config.browserRunnerTimeoutMs,
-        }));
-      const nativeExportConcurrency = new NativeExportConcurrency(2);
-      const nativeGenerationReviewer = options.nativeExportRenderer !== undefined || config.browserRunnerUrl !== undefined && config.browserRunnerTokenFile !== undefined
-        ? new RenderedNativeGenerationReviewer(nativeRenderer) : undefined;
       const createProjectRuntime = (config: ProductRuntimeConfig) => {
       const nativeExportActor = (identity: ProductRequestIdentity, workflowRunId?: string): NativeExportActor => ({ tenantId: config.tenantId, projectId: config.projectId, actorId: identity.actorId,
         authorization: { authMethod: identity.authMethod, ...(identity.apiTokenId === undefined ? {} : { apiTokenId: identity.apiTokenId }),

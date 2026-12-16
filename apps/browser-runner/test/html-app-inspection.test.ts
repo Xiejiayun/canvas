@@ -257,3 +257,17 @@ test("inspection catches mobile controls and text covered by a persistent bottom
     assert.ok(result.findings.some(finding => finding.code === "obscured_text" && finding.selector === "#transcript"));
   } finally { await renderer.close(); }
 });
+
+test("inspection classifies post-action ambiguous expect.selector (0 -> 2+ matches) as invalid_expectation warning", { timeout: 60_000 }, async () => {
+  const renderer = new PlaywrightUiRenderer({ maximumConcurrentRenders: 1 });
+  try {
+    const result = await renderer.inspect({
+      ...request('<!doctype html><html lang="en"><head><title>Ambiguous post-action</title></head><body><button id="add" onclick="document.body.insertAdjacentHTML(\'beforeend\',\'<p class=item>One</p><p class=item>Two</p>\')">Add items</button></body></html>'),
+      probes: [{ type: "click", selector: "#add", expect: { selector: ".item", state: "visible" } }],
+    });
+    assert.equal(result.probes[0]!.status, "failed");
+    assert.equal(result.probes[0]!.failureCode, "invalid_expectation");
+    assert.ok(result.findings.some(f => f.code === "interaction_expectation_invalid" && f.severity === "warning"));
+    assert.ok(!result.findings.some(f => f.code === "interaction_failed"));
+  } finally { await renderer.close(); }
+});

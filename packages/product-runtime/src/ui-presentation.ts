@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 
 import {
+  resolveUiPresentation,
   validatePrototypeArtifactDocument,
   type PrototypeArtifactRevisionRecord,
+  type UiAction,
   type UiNode,
   type UiPage,
   type UiPrototypeDocument,
@@ -41,8 +43,19 @@ function xml(value: string): Buffer {
   return Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>${value}`, "utf8");
 }
 
+function cleanXmlText(value: string): string {
+  let result = "";
+  for (const character of value) {
+    const code = character.codePointAt(0)!;
+    if (code === 0x09 || code === 0x0A || code === 0x0D || (code >= 0x20 && code !== 0xFFFE && code !== 0xFFFF)) {
+      result += character;
+    }
+  }
+  return result;
+}
+
 function escapeXml(value: string): string {
-  return value
+  return cleanXmlText(value)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
@@ -141,7 +154,7 @@ function textBody(
     color: string;
     fontSizePx: number;
     bold?: boolean;
-    align?: "l" | "ctr";
+    align?: "l" | "ctr" | "r";
     anchor?: "t" | "ctr";
     insetPx?: number;
   },
@@ -169,7 +182,7 @@ function shape(
     textColor?: string;
     fontSizePx?: number;
     bold?: boolean;
-    align?: "l" | "ctr";
+    align?: "l" | "ctr" | "r";
     anchor?: "t" | "ctr";
     insetPx?: number;
     description?: string;
@@ -189,8 +202,17 @@ function shape(
   return `<p:sp>${nonVisual(id, name, options.description, options.hyperlinkRelationshipId)}<p:spPr>${transform(bounds.x, bounds.y, bounds.width, bounds.height)}<a:prstGeom prst="${options.geometry ?? "rect"}"><a:avLst/></a:prstGeom>${options.fill}${line(options.lineColor)}</p:spPr>${text}</p:sp>`;
 }
 
+function describeAction(action: UiAction, pageNames: ReadonlyMap<string, string>): string {
+  if (action.type === "back") return "Navigate back";
+  if (action.type === "reset") return action.formId === undefined ? "Reset state" : `Reset form ${action.formId}`;
+  if (action.type === "set-state") return `Set ${action.key}=${action.value}`;
+  return `Submit form ${action.formId} -> ${pageNames.get(action.successPageId) ?? action.successPageId}`;
+}
+
 function nodeShape(
   node: EditableShapeNode,
+  document: UiPrototypeDocument,
+  pageNames: ReadonlyMap<string, string>,
   shapeId: number,
   offset: { x: number; y: number },
   hyperlinkRelationshipId: string | undefined,
@@ -201,46 +223,66 @@ function nodeShape(
     width: node.width,
     height: node.height,
   };
+  const resolved = resolveUiPresentation(node.presentation, document.experience);
+  const resolveToken = (val: string | undefined) => val?.startsWith("token:") ? String(document.experience?.tokens[val.slice(6)] ?? val) : val;
+  const alignMap = { left: "l", center: "ctr", right: "r" } as const;
   if (node.type === "container") {
     const root = node.parentId === undefined;
+    const bg = resolved.background ?? resolveToken(node.fill);
+    const border = resolved.borderColor ?? (root ? undefined : "E2E8F0");
     return shape(shapeId, `Container ${node.id}`, bounds, {
-      geometry: root ? "rect" : "roundRect",
-      fill: node.fill === undefined ? "<a:noFill/>" : solidFill(color(node.fill, "FFFFFF")),
-      ...(root ? {} : { lineColor: "E2E8F0" }),
+      geometry: resolved.radius === 0 ? "rect" : root && resolved.radius === undefined ? "rect" : "roundRect",
+      fill: bg === undefined ? "<a:noFill/>" : solidFill(color(bg, "FFFFFF")),
+      ...(border === undefined ? {} : { lineColor: color(border, "E2E8F0") }),
     });
   }
   if (node.type === "text") {
     return shape(shapeId, `Text ${node.id}`, bounds, {
-      fill: "<a:noFill/>",
+      fill: resolved.background === undefined ? "<a:noFill/>" : solidFill(color(resolved.background, "FFFFFF")),
       text: node.text,
-      textColor: color(node.color, "172033"),
-      fontSizePx: node.fontSize,
+      textColor: color(resolved.color ?? resolveToken(node.color), "172033"),
+      fontSizePx: resolved.fontSize ?? node.fontSize,
+      ...(resolved.fontWeight !== undefined && resolved.fontWeight >= 600 ? { bold: true } : {}),
+      ...(resolved.align === undefined ? {} : { align: alignMap[resolved.align] }),
     });
   }
   if (node.type === "button") {
+    const actionDescription = node.action === undefined ? undefined : describeAction(node.action, pageNames);
     return shape(shapeId, `Button ${node.id}`, bounds, {
-      geometry: "roundRect",
-      fill: solidFill("6D5CE7"),
+      geometry: resolved.radius === 0 ? "rect" : "roundRect",
+      fill: solidFill(color(resolved.background, "6D5CE7")),
+      ...(resolved.borderColor === undefined ? {} : { lineColor: color(resolved.borderColor, "CBD5E1") }),
       text: node.label,
-      textColor: "FFFFFF",
-      fontSizePx: 14,
-      bold: true,
-      align: "ctr",
+      textColor: color(resolved.color, "FFFFFF"),
+      fontSizePx: resolved.fontSize ?? 14,
+      bold: resolved.fontWeight === undefined ? true : resolved.fontWeight >= 600,
+      align: resolved.align === undefined ? "ctr" : alignMap[resolved.align],
       anchor: "ctr",
       insetPx: 8,
+      ...(actionDescription === undefined ? {} : { description: actionDescription }),
       ...(hyperlinkRelationshipId === undefined ? {} : { hyperlinkRelationshipId }),
     });
   }
   if (node.type === "input") {
+    const labelPart = node.label ? `${node.label}${node.required ? " *" : ""}: ` : "";
+    const optionsSummary = node.options?.length ? ` [${node.options.map(opt => opt.label).join(" | ")}]` : "";
+    const inputText = `${labelPart}${node.placeholder}${optionsSummary}`;
+    const descriptionParts = [
+      node.inputType ? `Type: ${node.inputType}` : undefined,
+      node.fieldName ? `Field: ${node.fieldName}` : undefined,
+      node.helpText ? `Help: ${node.helpText}` : undefined,
+    ].filter((part): part is string => part !== undefined);
     return shape(shapeId, `Input ${node.id}`, bounds, {
-      geometry: "roundRect",
-      fill: solidFill("FFFFFF"),
-      lineColor: "CBD5E1",
-      text: node.placeholder,
-      textColor: "718096",
-      fontSizePx: 14,
+      geometry: resolved.radius === 0 ? "rect" : "roundRect",
+      fill: solidFill(color(resolved.background, "FFFFFF")),
+      lineColor: color(resolved.borderColor, "CBD5E1"),
+      text: inputText,
+      textColor: color(resolved.color, "718096"),
+      fontSizePx: resolved.fontSize ?? 14,
+      ...(resolved.align === undefined ? {} : { align: alignMap[resolved.align] }),
       anchor: "ctr",
       insetPx: 15,
+      ...(descriptionParts.length === 0 ? {} : { description: descriptionParts.join(" · ") }),
     });
   }
   throw new Error("Unsupported editable UI presentation node");
@@ -289,9 +331,11 @@ function imageNodeShapes(
 }
 
 function slideXml(
+  document: UiPrototypeDocument,
   page: UiPage,
   slideSize: { width: number; height: number },
   pageNumbers: ReadonlyMap<string, number>,
+  pageNames: ReadonlyMap<string, string>,
 ): { bytes: Buffer; relationships: SlideRelationship[] } {
   const offset = {
     x: (slideSize.width - page.width) / 2,
@@ -313,14 +357,17 @@ function slideXml(
     }
     shapeId += 1;
     let relationshipId: string | undefined;
-    if (node.type === "button" && node.navigateToPageId !== undefined) {
-      const targetSlideNumber = pageNumbers.get(node.navigateToPageId);
-      if (targetSlideNumber !== undefined) {
-        relationshipId = `rId${relationships.length + 2}`;
-        relationships.push({ relationshipId, targetSlideNumber });
+    if (node.type === "button") {
+      const targetPageId = node.navigateToPageId ?? (node.action?.type === "submit" ? node.action.successPageId : undefined);
+      if (targetPageId !== undefined) {
+        const targetSlideNumber = pageNumbers.get(targetPageId);
+        if (targetSlideNumber !== undefined) {
+          relationshipId = `rId${relationships.length + 2}`;
+          relationships.push({ relationshipId, targetSlideNumber });
+        }
       }
     }
-    return nodeShape(node, shapeId, offset, relationshipId);
+    return nodeShape(node, document, pageNames, shapeId, offset, relationshipId);
   }).join("");
   return {
     bytes: xml(`<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld name="${escapeXml(page.name)}"><p:bg><p:bgPr>${solidFill("E9EDF5")}<a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>${pageShape}${nodeShapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`),
@@ -409,6 +456,7 @@ export function buildUiPresentation(revision: PrototypeArtifactRevisionRecord): 
   if (revision.document.kind !== "ui") throw new Error("Only UI Prototype revisions support PPTX export");
   const document = revision.document;
   if (document.pageOrder.length < 1 || document.pageOrder.length > 12) throw new Error("UI presentation supports 1 to 12 pages");
+  const maxPageHeight = document.experience?.layout === "responsive" ? 8_000 : 4_096;
   let totalNodes = 0;
   let totalTextCharacters = 0;
   let slideWidthPx = 0;
@@ -421,13 +469,16 @@ export function buildUiPresentation(revision: PrototypeArtifactRevisionRecord): 
       || page.width < 240
       || page.width > 4_032
       || page.height < 240
-      || page.height > 4_096
+      || page.height > maxPageHeight
     ) throw new Error("UI presentation page dimensions are outside the supported bounds");
     totalNodes += Object.keys(page.nodes).length;
     for (const node of Object.values(page.nodes)) {
       if (node.type === "text") totalTextCharacters += node.text.length;
       else if (node.type === "button") totalTextCharacters += node.label.length;
-      else if (node.type === "input") totalTextCharacters += node.placeholder.length;
+      else if (node.type === "input") {
+        totalTextCharacters += node.placeholder.length + (node.label?.length ?? 0) + (node.helpText?.length ?? 0)
+          + (node.options?.reduce((sum, opt) => sum + opt.label.length + opt.value.length, 0) ?? 0);
+      }
       else if (node.type === "image") totalTextCharacters += node.alt.length;
     }
     slideWidthPx = Math.max(slideWidthPx, page.width);
@@ -435,10 +486,11 @@ export function buildUiPresentation(revision: PrototypeArtifactRevisionRecord): 
   }
   if (totalNodes > 2_000 || totalTextCharacters > 1_000_000) throw new Error("UI presentation exceeds the content budget");
   const pageNumbers = new Map(document.pageOrder.map((pageId, index) => [pageId, index + 1]));
+  const pageNames = new Map(document.pageOrder.map((pageId) => [pageId, document.pages[pageId]!.name]));
   const entries = baseEntries(document, revision, slideWidthPx, slideHeightPx);
   for (const [index, pageId] of document.pageOrder.entries()) {
     const slideNumber = index + 1;
-    const slide = slideXml(document.pages[pageId]!, { width: slideWidthPx, height: slideHeightPx }, pageNumbers);
+    const slide = slideXml(document, document.pages[pageId]!, { width: slideWidthPx, height: slideHeightPx }, pageNumbers, pageNames);
     entries.push({ path: `ppt/slides/slide${slideNumber}.xml`, bytes: slide.bytes });
     entries.push({ path: `ppt/slides/_rels/slide${slideNumber}.xml.rels`, bytes: slideRelationships(slide.relationships) });
   }
