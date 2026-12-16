@@ -132,3 +132,77 @@ test("live content editing retains the third App tab, input and scripts while pa
     assert.deepEqual(document, original); assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
+
+test("live content editing preserves selection on cleared or whitespace inline elements and reports computed styles", { timeout: 60_000 }, async () => {
+  const source = `<!doctype html><html><head><style>body{font:16px Arial,sans-serif;text-align:center}.badge{font-weight:700;font-size:18px;color:rgb(22, 101, 52)}[hidden]{display:none!important}</style></head><body>
+    <p><span id="badge" class="badge">Active</span> <a id="action" href="#go">Open</a></p>
+    </body></html>`;
+  const document: HtmlPrototypeDocument = {
+    schemaVersion: 1, kind: "html", prototypeId: "live-inline", name: "Live inline", preset: "web", defaultViewport: { width: 900, height: 700 }, entrypoint: "index.html", createdAt: "2026-09-15", updatedAt: "2026-09-15",
+    files: [{ path: "index.html", content: source }],
+  };
+  const channel = "live-inline-test";
+  const rendered = renderHtmlPrototypeHtml(document, { runtimeChannel: channel, liveContentEditor: true });
+  const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+  try {
+    const page = await browser.newPage(), errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.setContent('<!doctype html><html><body><iframe id="host" sandbox="allow-scripts allow-forms" style="width:900px;height:700px"></iframe></body></html>');
+    await page.evaluate(`(() => {
+      const frame = document.querySelector("#host");
+      window.addEventListener("message", event => {
+        if (event.source === frame.contentWindow && event.data?.channel === ${JSON.stringify(channel)} && event.data.type === "canvas-html-content-state") document.body.dataset.contentState = JSON.stringify(event.data);
+      });
+      frame.srcdoc = ${JSON.stringify(rendered)};
+    })()`);
+    const wrapper = page.frameLocator("#host"), app = wrapper.frameLocator("#canvas-html-app");
+    await wrapper.locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor();
+    const outer = await (await page.locator("#host").elementHandle())!.contentFrame(); assert.ok(outer);
+    if (outer.childFrames().length === 0) await page.evaluate('document.querySelector("#host").srcdoc=document.querySelector("#host").srcdoc');
+    const command = async (message: Record<string, unknown>) => page.evaluate(`document.querySelector("#host").contentWindow.postMessage(${JSON.stringify({ ...message, channel })},"*")`);
+    const badge = getHtmlContentTargets(source).find(target => target.text === "Active")!;
+    await command({ type: "canvas-html-edit-mode", enabled: true });
+    await app.locator("html[data-canvas-live-editing]").waitFor();
+    await app.locator("#badge").click();
+    await page.waitForFunction(`JSON.parse(document.body.dataset.contentState ?? "{}").selectedId === ${JSON.stringify(badge.id)}`);
+    const initialState = JSON.parse((await page.locator("body").getAttribute("data-content-state"))!);
+    assert.equal(initialState.selectedElement?.fontWeight, "700");
+    assert.equal(initialState.selectedElement?.fontSize, "18px");
+    assert.equal(initialState.selectedElement?.color, "rgb(22, 101, 52)");
+    assert.equal(initialState.selectedElement?.textAlign, "center");
+    assert.deepEqual(initialState.computedStyles?.[badge.id], {
+      fontWeight: "700",
+      textAlign: "center",
+      color: "rgb(22, 101, 52)",
+      fontSize: "18px",
+      backgroundColor: "rgba(0, 0, 0, 0)",
+    });
+
+    // Clearing inline <span> to empty string keeps selectedId, ids membership, and non-zero selection box.
+    await command({ type: "canvas-html-content-patch", pagePath: "index.html", changes: [{ id: badge.id, text: "" }] });
+    await page.waitForFunction(`JSON.parse(document.body.dataset.contentState ?? "{}").selectedElement?.text === ""`);
+    const emptyState = JSON.parse((await page.locator("body").getAttribute("data-content-state"))!);
+    assert.equal(emptyState.selectedId, badge.id, "Empty inline element stays selected mid-edit");
+    assert.ok(emptyState.ids.includes(badge.id), "Empty selected inline element stays in editable ids");
+    const box = await app.locator("#badge").boundingBox();
+    assert.ok(box && box.width > 0 && box.height > 0, "Selected empty inline element renders a minimal clickable box");
+
+    // Typing whitespace-only text also preserves selection.
+    await command({ type: "canvas-html-content-patch", pagePath: "index.html", changes: [{ id: badge.id, text: "   " }] });
+    await page.waitForFunction(`JSON.parse(document.body.dataset.contentState ?? "{}").selectedElement?.text === "   "`);
+    const spaceState = JSON.parse((await page.locator("body").getAttribute("data-content-state"))!);
+    assert.equal(spaceState.selectedId, badge.id, "Whitespace-only inline element stays selected");
+    assert.ok(spaceState.ids.includes(badge.id));
+
+    // Retyping non-empty text works without resetting.
+    await command({ type: "canvas-html-content-patch", pagePath: "index.html", changes: [{ id: badge.id, text: "Restored badge" }] });
+    await app.locator("#badge").filter({ hasText: "Restored badge" }).waitFor();
+
+    // Hiding via display:none or visibility:hidden still drops editability.
+    const inner = await (await wrapper.locator("#canvas-html-app").elementHandle())!.contentFrame(); assert.ok(inner);
+    await inner.evaluate('document.querySelector("#badge").style.display = "none"');
+    await page.waitForFunction(`JSON.parse(document.body.dataset.contentState ?? "{}").selectedId === undefined`);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});

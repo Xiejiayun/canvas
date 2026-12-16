@@ -103,6 +103,36 @@ test("content edits reject missing targets and CSS injection instead of corrupti
   assert.throws(() => updateHtmlContent(SOURCE, target.id, { text: "a".repeat(100_001) }), /100,000/u);
 });
 
+test("content edits accept modern CSS color tokens and functions while rejecting CSS/HTML injection", () => {
+  const target = getHtmlContentTargets(SOURCE)[0]!;
+  for (const color of [
+    "var(--accent)",
+    "var(--brand_primary-500, #172033)",
+    "oklch(0.62 0.19 255)",
+    "oklch(62% 0.19 255deg / 0.8)",
+    "oklab(0.65 -0.04 0.12 / 85%)",
+    "color-mix(in oklch, var(--accent) 70%, white)",
+    "color-mix(in srgb, oklch(0.6 0.2 240) 40%, #112233 60%)",
+  ]) {
+    const next = updateHtmlContent(SOURCE, target.id, { styles: { color, backgroundColor: color } });
+    const edited = getHtmlContentTargets(next)[0]!;
+    assert.equal(edited.styles.color, color);
+    assert.equal(edited.styles.backgroundColor, color);
+  }
+  for (const unsafe of [
+    "var(--accent); display: none",
+    "var(--accent) { color: red }",
+    "var(--bad.token)",
+    "var(--accent, url(https://evil.example/a.svg))",
+    "color-mix(in srgb, <script>, white)",
+    "oklch(0.5 0.1 200); position: fixed",
+    "url(data:image/svg+xml,<svg/>)",
+    "var(--a) /* comment */",
+  ]) {
+    assert.throws(() => updateHtmlContent(SOURCE, target.id, { styles: { color: unsafe } }), /Unsupported/u, unsafe);
+  }
+});
+
 test("selection preview keeps canonical documents unchanged and does not instrument normal exports", () => {
   const app = document(), original = structuredClone(app);
   const preview = renderHtmlContentEditorHtml(app, "second.html", "test-channel");

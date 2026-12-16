@@ -306,3 +306,36 @@ test("hash and percent filenames survive entrypoints, local links and form queri
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
+
+test("top-level HTML comments mentioning <head>, tight-comma srcset, and new.target.url work in browser navigation", { timeout: 60_000 }, async () => {
+  const document: HtmlPrototypeDocument = {
+    schemaVersion: 1, kind: "html", prototypeId: "comment-head", name: "Comment head", preset: "web", defaultViewport: { width: 900, height: 700 }, entrypoint: "index.html", createdAt: "2026-09-14", updatedAt: "2026-09-14",
+    files: [
+      { path: "index.html", content: '<!DOCTYPE html><!-- <head> section notes --><html><head><title>First</title><script type="module" src="app.js"></script></head><body><h1>Commented Head</h1><img id="hero" srcset="a.svg 1x,b.svg 2x" src="a.svg" alt="Hero"><img id="dynamic"><output id="meta"></output><a href="second.html">Second</a></body></html>' },
+      { path: "second.html", content: '<!DOCTYPE html><!-- another <head attr="x"> comment --><html><head><title>Second</title></head><body><h1>Second Commented Head</h1></body></html>' },
+      { path: "a.svg", content: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="#166534"/></svg>' },
+      { path: "b.svg", content: '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="#1d4ed8"/></svg>' },
+      { path: "app.js", content: 'class Component { static url = "component-static"; constructor() { this.value = new.target.url; } } const img = document.getElementById("dynamic"); img.setAttribute("srcset", "a.svg 1x,b.svg 2x"); img.src = "a.svg"; document.getElementById("meta").textContent = new Component().value + ":" + new URL(".", import.meta.url).origin;' },
+    ],
+  };
+  const browser = await chromium.launch({ headless: true, ...(executablePath() ? { executablePath: executablePath()! } : {}) });
+  try {
+    const page = await browser.newPage({ deviceScaleFactor: 1 });
+    const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    await page.setContent(renderHtmlPrototypeHtml(document));
+    await page.locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor();
+    const app = page.frameLocator("#canvas-html-app");
+    await app.getByRole("heading", { name: "Commented Head" }).waitFor();
+    assert.equal(await app.locator("#meta").textContent(), "component-static:https://canvas-app.invalid");
+    const frame = await (await page.locator("#canvas-html-app").elementHandle())!.contentFrame(); assert.ok(frame);
+    const loaded = await frame.evaluate<{ hero: number; dynamic: number; cspPresent: boolean }>(
+      `({ hero: document.getElementById("hero").naturalWidth, dynamic: document.getElementById("dynamic").naturalWidth, cspPresent: Boolean(document.head.querySelector('meta[http-equiv="Content-Security-Policy"]')) })`
+    );
+    assert.deepEqual(loaded, { hero: 24, dynamic: 24, cspPresent: true });
+    await app.getByRole("link", { name: "Second" }).click();
+    await app.getByRole("heading", { name: "Second Commented Head" }).waitFor();
+    await page.locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor();
+    assert.equal(await page.locator("#canvas-html-app").getAttribute("data-canvas-html-error"), null);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});

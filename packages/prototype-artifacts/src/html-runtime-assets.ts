@@ -3,7 +3,15 @@ export const HTML_RUNTIME_ASSETS = String.raw`
 (() => {
   const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
   const virtual = path => new URL(path.split('/').map(encodeURIComponent).join('/'), sourceBase.origin + '/');
-  const cssBases = new Map(Object.entries(resources).filter(([, value]) => value.type === 'text/css' && value.url).map(([path, value]) => [value.url, virtual(path)]));
+  let cssBases;
+  const resourceUrl = (path, item) => {
+    if (!item.url) {
+      const body = item.prepared !== undefined ? item.prepared : item.content;
+      item.url = 'data:' + item.type + ';charset=utf-8,' + encodeURIComponent(body);
+      if (cssBases && item.type === 'text/css') cssBases.set(item.url, virtual(path));
+    }
+    return item.url;
+  };
   const styleTargets = new WeakMap();
   const baseUri = Object.getOwnPropertyDescriptor(Node.prototype,'baseURI');
   if(baseUri?.get&&baseUri.configurable)Object.defineProperty(Node.prototype,'baseURI',{...baseUri,get(){return (this.ownerDocument||this)===document?sourceBase.href:baseUri.get.call(this);}});
@@ -23,18 +31,35 @@ export const HTML_RUNTIME_ASSETS = String.raw`
     if (!own(resources, path)) return fail('Missing declared local file ' + JSON.stringify(path));
     if (/\.(?:png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp[34]|webm|ogg|wav)$/i.test(path)) return fail('Binary asset must be embedded as a data URL: ' + path);
     const item = resources[path];
-    if (item.type === 'text/css' && !item.url) return fail('Stylesheet was not prepared: ' + path);
-    return (item.url || 'data:' + item.type + ';charset=utf-8,' + encodeURIComponent(item.content)) + url.hash;
+    return resourceUrl(path, item) + url.hash;
   }
   function srcset(value) {
     const text = String(value), candidates = []; let position = 0;
     while (position < text.length) {
       while (position < text.length && /[\s,]/.test(text[position])) position++;
       if (position >= text.length) break;
-      const start = position; while (position < text.length && !/\s/.test(text[position])) position++;
-      const url = text.slice(start, position), trimmed = url.replace(/,+$/, ''); let descriptor = '';
-      if (url === trimmed) { const from = position; while (position < text.length && text[position] !== ',') position++; descriptor = text.slice(from, position); }
-      candidates.push(resource(trimmed) + descriptor); position++;
+      const start = position;
+      if (/^data:/i.test(text.slice(position, position + 5))) {
+        while (position < text.length && !/\s/.test(text[position])) position++;
+      } else {
+        while (position < text.length && !/[\s,]/.test(text[position])) position++;
+      }
+      const url = text.slice(start, position);
+      let trimmed = url;
+      while (trimmed.endsWith(',')) { trimmed = trimmed.slice(0, -1); position--; }
+      let descriptor = '';
+      if (position < text.length && /\s/.test(text[position])) {
+        const from = position;
+        let parens = 0;
+        while (position < text.length && (parens > 0 || text[position] !== ',')) {
+          if (text[position] === '(') parens++;
+          else if (text[position] === ')' && parens > 0) parens--;
+          position++;
+        }
+        descriptor = text.slice(from, position);
+      }
+      if (trimmed) candidates.push(resource(trimmed) + descriptor);
+      if (text[position] === ',') position++;
     }
     return candidates.join(', ');
   }
@@ -113,7 +138,17 @@ export const HTML_RUNTIME_ASSETS = String.raw`
     if(descriptor?.get&&descriptor.configurable)Object.defineProperty(prototype,'href',{...descriptor,get(){const value=descriptor.get.call(this);animatedOwners.set(value,this);return value;}});
   }
   property(window.SVGAnimatedString?.prototype,'baseVal',function(value){const owner=animatedOwners.get(this);return owner?attribute(owner,'href',value):value;});
-  const sheetBase = sheet => cssBases.get((sheet?.href||'').split('#')[0]) || sourceBase;
+  const sheetBase = sheet => {
+    const href = (sheet?.href || '').split('#')[0];
+    if (!href) return sourceBase;
+    if (!cssBases) {
+      cssBases = new Map();
+      for (const [path, value] of Object.entries(resources)) {
+        if (value.type === 'text/css') cssBases.set(resourceUrl(path, value), virtual(path));
+      }
+    }
+    return cssBases.get(href) || sourceBase;
+  };
   const cssBase = style => sheetBase((styleTargets.get(style)||style).parentRule?.parentStyleSheet);
   const setProperty = CSSStyleDeclaration.prototype.setProperty;
   CSSStyleDeclaration.prototype.setProperty = function(name,value,priority) { const target=styleTargets.get(this)||this;return setProperty.call(target,name,css(value,cssBase(target)),priority); };

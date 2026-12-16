@@ -1,7 +1,9 @@
 import { parse, serialize, type DefaultTreeAdapterMap } from "parse5";
 import postcss from "postcss";
+import valueParser from "postcss-value-parser";
 import type { HtmlPrototypeDocument } from "./contracts.js";
 import { renderHtmlPrototypeHtml } from "./html-renderer.js";
+export type { HtmlLiveComputedStyle, HtmlLiveContentState, HtmlLiveEditableElement } from "./html-live-content-bridge.js";
 
 export interface HtmlContentTarget {
   id: string;
@@ -89,7 +91,7 @@ export function instrumentHtmlLiveContent(source: string): string {
   }
   const walk = (node: Node): void => {
     if (isElement(node)) {
-      node.attrs = node.attrs.filter(item => !["data-canvas-live-content", "data-canvas-live-selected", "data-canvas-live-editing"].includes(item.name));
+      node.attrs = node.attrs.filter(item => !["data-canvas-live-content", "data-canvas-live-selected", "data-canvas-live-editing", "data-canvas-live-empty", "data-canvas-selected", "data-canvas-content-id"].includes(item.name));
       const slots = elements.get(node);
       if (slots) node.attrs.push({ name: "data-canvas-live-content", value: JSON.stringify(slots) });
     }
@@ -99,11 +101,93 @@ export function instrumentHtmlLiveContent(source: string): string {
   return serialize(tree);
 }
 
+const COLOR_MIX_SPACES = new Set(["srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "lab", "oklab", "xyz", "xyz-d50", "xyz-d65", "hsl", "hwb", "lch", "oklch"]);
+const HUE_INTERPOLATIONS = new Set(["shorter", "longer", "increasing", "decreasing"]);
+
+function isCssNumberOrAngleOrPercent(value: string): boolean {
+  return /^(?:none|[+-]?(?:\d+\.?\d*|\.\d+)(?:%|deg|rad|grad|turn)?)$/iu.test(value);
+}
+
+function isValidModernColorNode(node: valueParser.Node, depth = 0): boolean {
+  if (depth > 4) return false;
+  if (node.type === "word") {
+    return COLOR_NAMES.has(node.value.toLowerCase()) || /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/iu.test(node.value);
+  }
+  if (node.type !== "function") return false;
+  const fn = node.value.toLowerCase();
+  const tokens = node.nodes.filter(item => item.type !== "space" && item.type !== "comment");
+  if (fn === "var") {
+    if (tokens.length === 1) return tokens[0]?.type === "word" && /^--[a-zA-Z0-9_-]+$/u.test(tokens[0].value);
+    if (tokens.length === 3 && tokens[0]?.type === "word" && /^--[a-zA-Z0-9_-]+$/u.test(tokens[0].value) && tokens[1]?.type === "div" && tokens[1].value === ",") {
+      return isValidModernColorNode(tokens[2]!, depth + 1);
+    }
+    return false;
+  }
+  if (fn === "rgb" || fn === "rgba" || fn === "hsl" || fn === "hsla" || fn === "oklch" || fn === "oklab") {
+    const raw = valueParser.stringify(node).trim();
+    if (fn.startsWith("rgb") || fn.startsWith("hsl")) {
+      if (/^(?:rgb|hsl)a?\(\s*[+-]?(?:\d*\.)?\d+(?:deg|rad|grad|turn|%)?(?:\s*[,/]?\s+[+-]?(?:\d*\.)?\d+%?|\s*,\s*[+-]?(?:\d*\.)?\d+%?){2,3}\s*\)$/iu.test(raw)) return true;
+    }
+    // Channel values may be numbers/percentages/angles/`none` or `var(--token)` with optional `/ alpha`.
+    const channels: valueParser.Node[] = [];
+    let sawSlash = false;
+    for (const token of tokens) {
+      if (token.type === "div") {
+        if (token.value === "/" && !sawSlash && channels.length === 3) { sawSlash = true; continue; }
+        if (token.value === "," && !sawSlash && (fn.startsWith("rgb") || fn.startsWith("hsl"))) continue;
+        return false;
+      }
+      if (token.type === "word" && isCssNumberOrAngleOrPercent(token.value)) { channels.push(token); continue; }
+      if (token.type === "function" && token.value.toLowerCase() === "var" && isValidModernColorNode(token, depth + 1)) { channels.push(token); continue; }
+      return false;
+    }
+    return sawSlash ? channels.length === 4 : channels.length === 3 || ((fn.startsWith("rgb") || fn.startsWith("hsl")) && channels.length === 4);
+  }
+  if (fn === "color-mix") {
+    // color-mix(in <colorspace> [<hue> hue], <color> [<pct>], <color> [<pct>])
+    const groups: valueParser.Node[][] = [[]];
+    for (const token of tokens) {
+      if (token.type === "div" && token.value === ",") groups.push([]);
+      else groups.at(-1)!.push(token);
+    }
+    if (groups.length !== 3) return false;
+    const spaceGroup = groups[0]!;
+    if (spaceGroup.length !== 2 && spaceGroup.length !== 4) return false;
+    if (spaceGroup[0]?.type !== "word" || spaceGroup[0].value.toLowerCase() !== "in") return false;
+    if (spaceGroup[1]?.type !== "word" || !COLOR_MIX_SPACES.has(spaceGroup[1].value.toLowerCase())) return false;
+    if (spaceGroup.length === 4) {
+      if (spaceGroup[2]?.type !== "word" || !HUE_INTERPOLATIONS.has(spaceGroup[2].value.toLowerCase())) return false;
+      if (spaceGroup[3]?.type !== "word" || spaceGroup[3].value.toLowerCase() !== "hue") return false;
+    }
+    for (const candidate of [groups[1]!, groups[2]!]) {
+      if (candidate.length === 1) {
+        if (!isValidModernColorNode(candidate[0]!, depth + 1)) return false;
+      } else if (candidate.length === 2) {
+        const [first, second] = candidate;
+        const pct = (item: valueParser.Node) => item.type === "word" && /^[+-]?(?:\d+\.?\d*|\.\d+)%$/u.test(item.value);
+        if (!((isValidModernColorNode(first!, depth + 1) && pct(second!)) || (pct(first!) && isValidModernColorNode(second!, depth + 1)))) return false;
+      } else return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+const COLOR_UNSAFE = /[;{}<>]|url\s*\(|expression\s*\(|javascript:/iu;
+
+function isValidColorValue(value: string): boolean {
+  if (!value || value.length > 512 || COLOR_UNSAFE.test(value) || /[\r\n\0\\]/u.test(value)) return false;
+  const parsed = valueParser(value);
+  const nodes = parsed.nodes.filter(node => node.type !== "space" && node.type !== "comment");
+  if (nodes.length !== 1 || parsed.nodes.some(node => node.type === "comment")) return false;
+  return isValidModernColorNode(nodes[0]!);
+}
+
 function validatedStyle(name: StyleName, raw: string): string {
   const value = raw.trim();
   if (!value) return "";
   let valid = false;
-  if (name === "color" || name === "backgroundColor") valid = COLOR_NAMES.has(value.toLowerCase()) || /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/iu.test(value) || /^(?:rgb|hsl)a?\(\s*[+-]?(?:\d*\.)?\d+(?:deg|rad|turn|%)?(?:\s*[,/]?\s+[+-]?(?:\d*\.)?\d+%?|\s*,\s*[+-]?(?:\d*\.)?\d+%?){2,3}\s*\)$/iu.test(value);
+  if (name === "color" || name === "backgroundColor") valid = isValidColorValue(value);
   else if (name === "fontSize") valid = /^(?:\d+(?:\.\d+)?|\.\d+)px$/u.test(value) && Number.parseFloat(value) >= 1 && Number.parseFloat(value) <= 512;
   else if (name === "textAlign") valid = /^(?:left|center|right|justify|start|end)$/u.test(value);
   else if (name === "fontWeight") valid = /^(?:normal|bold|bolder|lighter|[1-9]00)$/u.test(value);

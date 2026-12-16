@@ -4,6 +4,12 @@ import { validatePrototypeArtifactDocument } from "./validation.js";
 import { HTML_RUNTIME_ASSETS } from "./html-runtime-assets.js";
 import { instrumentHtmlLiveContent } from "./html-content-edit.js";
 import { HTML_LIVE_CONTENT_BRIDGE, HTML_LIVE_CONTENT_HOST_BRIDGE } from "./html-live-content-bridge.js";
+export type { HtmlLiveComputedStyle, HtmlLiveContentState, HtmlLiveEditableElement } from "./html-live-content-bridge.js";
+
+const LIVE_INSTRUMENTED_CACHE = new WeakMap<HtmlPrototypeDocument, { signature: string; document: HtmlPrototypeDocument }>();
+function liveSignature(files: readonly { path: string; content: string }[]): string {
+  return files.map(file => `${file.path.length}:${file.path}=${file.content.length}:${file.content}`).join("\0");
+}
 
 /** Hosts must also use sandbox="allow-scripts allow-forms"; form-action forbids network submission. */
 export const HTML_APP_CSP = "default-src 'none'; script-src 'unsafe-inline' data: blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src 'none'; frame-src data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
@@ -119,7 +125,17 @@ export function renderHtmlPrototypeHtml(document: HtmlPrototypeDocument, options
   validatePrototypeArtifactDocument(document);
   const liveContentEditor = options.liveContentEditor === true;
   if (liveContentEditor && !options.runtimeChannel) throw new Error("Live content editing requires a runtime channel.");
-  const bundle = prepareHtmlSources(liveContentEditor ? { ...document, files: document.files.map(file => /\.html?$/iu.test(file.path) ? { ...file, content: instrumentHtmlLiveContent(file.content) } : file) } : document);
+  let sourceDocument = document;
+  if (liveContentEditor) {
+    const signature = liveSignature(document.files);
+    const cached = LIVE_INSTRUMENTED_CACHE.get(document);
+    if (cached?.signature === signature) sourceDocument = cached.document;
+    else {
+      sourceDocument = { ...document, files: document.files.map(file => /\.html?$/iu.test(file.path) ? { ...file, content: instrumentHtmlLiveContent(file.content) } : file) };
+      LIVE_INSTRUMENTED_CACHE.set(document, { signature, document: sourceDocument });
+    }
+  }
+  const bundle = prepareHtmlSources(sourceDocument);
   const bootstrap = `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(HTML_APP_CSP)}"><script type="importmap">${scriptJson({imports:bundle.imports})}</script>`;
   const pages = Object.fromEntries(Object.entries(bundle.pages).map(([path, html]) => [path, prependHtmlHead(html, bootstrap)]));
   const editorChannel = options.contentEditorChannel;
@@ -127,11 +143,17 @@ export function renderHtmlPrototypeHtml(document: HtmlPrototypeDocument, options
   const runtimeChannel = options.runtimeChannel;
   if (runtimeChannel !== undefined && (!runtimeChannel || runtimeChannel.length > 200)) throw new Error("Runtime channel must contain 1–200 characters.");
   const editorSetup = editorChannel === undefined ? "" : `const contentEditorChannel=${scriptJson(editorChannel)};`;
-  const source = `const pages=${scriptJson(pages)},resources=${scriptJson(bundle.resources)},hostChannel=${scriptJson(runtimeChannel ?? null)},bridge=${scriptJson(`const forwardEscape=${options.forwardEscape === true && runtimeChannel !== undefined};` + editorSetup + (editorChannel === undefined ? "" : CONTENT_EDITOR_BRIDGE) + (liveContentEditor ? HTML_LIVE_CONTENT_BRIDGE : "") + APP_BRIDGE)};` + String.raw`
+  const serializedResources = scriptJson(bundle.resources);
+  const source = `const pages=${scriptJson(pages)},serializedResources=${scriptJson(serializedResources)},hostChannel=${scriptJson(runtimeChannel ?? null)},bridge=${scriptJson(`const forwardEscape=${options.forwardEscape === true && runtimeChannel !== undefined};` + editorSetup + (editorChannel === undefined ? "" : CONTENT_EDITOR_BRIDGE) + (liveContentEditor ? HTML_LIVE_CONTENT_BRIDGE : "") + APP_BRIDGE)};` + String.raw`
 const frame=document.getElementById("canvas-html-app");
 const channelSeed=Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
 let navigation=0,pageChannel,state={status:"loading"};
 const notify=()=>{if(hostChannel && parent!==window)parent.postMessage({type:"canvas-html-frame-state",channel:hostChannel,...state},"*");};
+function injectHead(html,setup) {
+  let done=false;
+  const result=html.replace(/<!--[\s\S]*?-->|(<head(?:\s[^>]*)?>)/gi,(match,head)=>{if(head && !done){done=true;return head+setup;}return match;});
+  return done?result:"<head>"+setup+"</head>"+html;
+}
 function show(target) {
   let url,path;
   try {url=new URL(target,"https://canvas-app.invalid/");path=decodeURIComponent(url.pathname.slice(1));} catch {return;}
@@ -139,9 +161,9 @@ function show(target) {
   frame.dataset.canvasHtmlReady="false"; delete frame.dataset.canvasHtmlError;
   document.documentElement.dataset.canvasHtmlReady="false";
   pageChannel=channelSeed+":"+(++navigation);state={status:"loading"};notify();
-  const setup="<script>(()=>{const pagePath="+JSON.stringify(url.href).replaceAll("<","\\u003c")+",pageChannel="+JSON.stringify(pageChannel)+",resources="+JSON.stringify(resources).replaceAll("<","\\u003c")+";"+bridge+"})();<"+"/script>";
+  const setup="<script>(()=>{const pagePath="+JSON.stringify(url.href).replaceAll("<","\\u003c")+",pageChannel="+JSON.stringify(pageChannel)+",resources="+serializedResources+";"+bridge+"})();<"+"/script>";
   // Authored source in setup can contain dollar replacement patterns, including currency code.
-  frame.srcdoc=pages[path].replace(/<head(?:\s[^>]*)?>/i,head=>head+setup);
+  frame.srcdoc=injectHead(pages[path],setup);
   frame.dataset.canvasHtmlPath=path;
 }
 window.addEventListener("message",event=>{
