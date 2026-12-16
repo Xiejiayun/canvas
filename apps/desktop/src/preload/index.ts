@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
     saveSettings: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:save-settings", input) as Promise<unknown>,
     testConnection: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:test-connection", input) as Promise<unknown>,
     generatePrototype: (input: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void): Promise<unknown> => generatePrototypeWithProgress(ipcRenderer, input, onProgress, onInteraction),
+    editNative: (input: unknown, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: (interaction: GenerationInteraction) => void): Promise<unknown> => generatePrototypeWithProgress(ipcRenderer, input, onProgress, onInteraction, "models:edit-native"),
     respondToGenerationInteraction: (id: string, response: GenerationInteractionResponse): Promise<void> => ipcRenderer.invoke("models:respond-generation-interaction", id, response) as Promise<void>,
     getAccountSettings: (): Promise<unknown> => ipcRenderer.invoke("models:get-account-settings") as Promise<unknown>,
     saveAccountSettings: (input: unknown): Promise<unknown> => ipcRenderer.invoke("models:save-account-settings", input) as Promise<unknown>,

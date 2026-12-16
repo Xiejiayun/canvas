@@ -69,6 +69,33 @@ describe("desktop generation progress IPC", () => {
 });
 
 
+it("routes models:edit-native progress and interactions and cleans up listeners", async () => {
+  const events = new EventEmitter();
+  const calls: Array<{ channel: string; input: unknown; requestId: unknown; supportsInteraction: unknown }> = [];
+  const progress = { steps: [{ id: "native-edit", label: "Edit native", status: "active" }], sources: [] };
+  const interaction = { id: "perm-1", kind: "permission", toolName: "web_search", description: "Search specs" };
+  const ipc = Object.assign(events, {
+    invoke: async (channel: string, input: unknown, requestId: unknown, supportsInteraction: unknown) => {
+      calls.push({ channel, input, requestId, supportsInteraction });
+      events.emit("models:generation-progress", {}, { requestId, progress });
+      events.emit("models:generation-interaction", {}, { requestId, interaction });
+      return { summary: "Updated", providerId: "desktop:openai-responses" };
+    },
+  });
+  const onProgress = vi.fn();
+  const onInteraction = vi.fn();
+  const input = { sessionId: "s1", artifactId: "a1", revisionId: "r1", goal: "Update headline", scope: "document" };
+  await expect(generatePrototypeWithProgress(ipc, input, onProgress, onInteraction, "models:edit-native")).resolves.toEqual({
+    summary: "Updated",
+    providerId: "desktop:openai-responses",
+  });
+  expect(calls).toEqual([{ channel: "models:edit-native", input, requestId: expect.any(String), supportsInteraction: true }]);
+  expect(onProgress).toHaveBeenCalledWith(progress);
+  expect(onInteraction).toHaveBeenCalledWith(interaction);
+  expect(events.listenerCount("models:generation-progress")).toBe(0);
+  expect(events.listenerCount("models:generation-interaction")).toBe(0);
+});
+
 it("routes simultaneous questions to their generating request and removes interaction listeners", async () => {
   const events = new EventEmitter();
   const requests: Array<{ id: unknown; resolve(value: unknown): void }> = [];

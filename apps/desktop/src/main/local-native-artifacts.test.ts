@@ -226,4 +226,63 @@ describe("desktop native artifact commits", () => {
     expect((fork.revision!.document as PosterArtifactDocument).resourceOrigins).toEqual(document.resourceOrigins);
     expect(f.store.artifacts.readResource({ sessionId: "a", resource, source: { kind: "revision", artifactId: fork.artifact!.artifactId, revisionId: fork.revision!.revisionId } })).toEqual(bytes);
   });
+
+  it("lists, reads, places, forks, updates and removes non-native session prototypes without blocking sync outbox", async () => {
+    const f = fixture();
+    const { generateDemoHtmlPrototype, generateDemoPrototype } = await import("@societas/prototype-artifacts");
+    const { prototypeFromRevision } = await import("../../../product/src/shared/artifact-projection.js");
+    const htmlDoc = generateDemoHtmlPrototype({ kind: "web", prototypeId: "app-1", intent: "Workspace app", now });
+    const diagramDoc = generateDemoPrototype({ kind: "diagram", prototypeId: "diagram-1", intent: "System diagram", now });
+    const blankDoc = generateDemoPrototype({ kind: "blank", prototypeId: "blank-1", intent: "Scratchpad", now });
+    const htmlProto = prototypeFromRevision({ revisionId: "rev-app-1", revisionNumber: 1, status: "kept", document: htmlDoc as never }, { elementId: "el-app-1", elementRevision: 1, transform: { x: 20, y: 30 } });
+    const diagramProto = prototypeFromRevision({ revisionId: "rev-diagram-1", revisionNumber: 1, status: "kept", document: diagramDoc as never }, { elementId: "el-diagram-1", elementRevision: 1, transform: { x: 400, y: 30 } });
+    const blankProto = prototypeFromRevision({ revisionId: "rev-blank-1", revisionNumber: 1, status: "draft", document: blankDoc as never }, { elementId: "el-blank-1", elementRevision: 1, transform: { x: 800, y: 30 } });
+
+    f.store.save({
+      sessionId: "legacy-lib",
+      snapshot: { projectId: "project-legacy", projectName: "Legacy library", intent: "", prototypes: [htmlProto, diagramProto, blankProto], frames: [], conversations: [] },
+    });
+
+    const listed = f.store.nativeArtifacts.list({ sessionId: "legacy-lib", limit: 20 });
+    expect(listed.items.map(item => [item.artifactId, item.kind])).toEqual([
+      ["app-1", "html"],
+      ["blank-1", "blank"],
+      ["diagram-1", "diagram"],
+    ]);
+    expect(listed.items[0]?.placements).toEqual([{ boardId: "legacy-lib", placementId: "el-app-1", revisionId: "rev-app-1" }]);
+
+    const readApp = f.store.nativeArtifacts.getRevision({ sessionId: "legacy-lib", artifactId: "app-1", revisionId: "rev-app-1" });
+    expect(readApp.revision.document).toMatchObject({ kind: "html", prototypeId: "app-1" });
+    expect(f.store.nativeArtifacts.listRevisions({ sessionId: "legacy-lib", artifactId: "app-1", limit: 10 }).items).toHaveLength(1);
+
+    // Move/update non-native placement
+    const moved = await f.mutate({
+      operation: "update",
+      target: { placementId: "el-app-1", artifactId: "app-1", revisionId: "rev-app-1", elementRevision: 1 },
+      patch: { x: 120, y: 160 },
+    }, "legacy-lib");
+    expect(moved.placement).toMatchObject({ id: "el-app-1", type: "ui", elementRevision: 2, transform: { x: 120, y: 160 } });
+
+    // Fork non-native artifact
+    const forked = await f.mutate({
+      operation: "fork",
+      source: { artifactId: "app-1", revisionId: "rev-app-1" },
+      placement: { placementId: "el-app-fork", x: 500, y: 500, width: 1280, height: 800 },
+      name: "Forked App",
+    }, "legacy-lib");
+    expect(forked.forkedFrom).toEqual({ artifactId: "app-1", revisionId: "rev-app-1" });
+    expect(forked.revision?.document.name).toBe("Forked App");
+
+    // Remove original non-native placement; resource remains in library!
+    const removed = await f.mutate({
+      operation: "remove",
+      target: { placementId: "el-app-1", artifactId: "app-1", revisionId: "rev-app-1", elementRevision: 2 },
+    }, "legacy-lib");
+    expect(removed.placement).toBeNull();
+    const snapshotAfter = f.store.read("legacy-lib")!.snapshot;
+    expect((snapshotAfter.prototypes as Array<{ id: string }>).map(item => item.id)).toEqual(["el-diagram-1", "el-blank-1", "el-app-fork"]);
+    expect((f.store.nativeArtifacts.getRevision({ sessionId: "legacy-lib", artifactId: "app-1", revisionId: "rev-app-1" }).revision.document as { name: string }).name).toBe(htmlDoc.name);
+    expect(f.store.nativeArtifacts.hasNativeState("legacy-lib")).toBe(false);
+    expect(f.store.pendingSync().some(entry => entry.sessionId === "legacy-lib")).toBe(true);
+  });
 });

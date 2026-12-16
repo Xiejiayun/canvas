@@ -285,7 +285,7 @@ if (!ownsInstance) {
   ipcMain.handle("models:read-generation", (event, input: unknown) => { artifactStorage(event); return generationController().read(input); });
   ipcMain.handle("models:deliver-generation", (event, input: unknown) => { artifactStorage(event); return generationController().deliver(input); });
   ipcMain.handle("models:prepare-new-generation", (event, input: unknown) => { artifactStorage(event); return generationController().prepareNewAttempt(input); });
-  const generateWithWindow = async (event: Electron.IpcMainInvokeEvent, input: unknown, requestId?: unknown, supportsInteraction?: unknown, retained = false) => {
+  const generateWithWindow = async (event: Electron.IpcMainInvokeEvent, input: unknown, requestId?: unknown, supportsInteraction?: unknown, mode: "generate" | "resume" | "edit-native" = "generate") => {
     // Generation may stage immutable native resources, so it shares the trusted
     // application-frame boundary used by the local artifact IPC methods.
     artifactStorage(event);
@@ -308,17 +308,20 @@ if (!ownsInstance) {
         generationInteractionOwners.set(interaction.id, { senderId: event.sender.id, frameId, service });
         event.senderFrame?.send("models:generation-interaction", { requestId, interaction });
       };
-      return retained
+      return mode === "resume"
         ? await generationController().resume(input, { onProgress, signal: controller.signal, ...(onInteraction === undefined ? {} : { onInteraction }) })
-        : await service.generatePrototype(input, onProgress, controller.signal, onInteraction);
+        : mode === "edit-native"
+          ? await service.editNativePrototype(input, onProgress, controller.signal, onInteraction)
+          : await service.generatePrototype(input, onProgress, controller.signal, onInteraction);
     } finally {
       for (const id of interactionIds) generationInteractionOwners.delete(id);
       event.sender.removeListener("destroyed", cancel);
       event.sender.removeListener("did-start-navigation", navigate);
     }
   };
-  ipcMain.handle("models:generate-prototype", (event, input: unknown, requestId?: unknown, supportsInteraction?: unknown) => generateWithWindow(event, input, requestId, supportsInteraction));
-  ipcMain.handle("models:resume-generation", (event, input: unknown, requestId?: unknown, supportsInteraction?: unknown) => generateWithWindow(event, input, requestId, supportsInteraction, true));
+  ipcMain.handle("models:generate-prototype", (event, input: unknown, requestId?: unknown, supportsInteraction?: unknown) => generateWithWindow(event, input, requestId, supportsInteraction, "generate"));
+  ipcMain.handle("models:resume-generation", (event, input: unknown, requestId?: unknown, supportsInteraction?: unknown) => generateWithWindow(event, input, requestId, supportsInteraction, "resume"));
+  ipcMain.handle("models:edit-native", (event, input: unknown, requestId?: unknown, supportsInteraction?: unknown) => generateWithWindow(event, input, requestId, supportsInteraction, "edit-native"));
   ipcMain.handle("models:respond-generation-interaction", async (event, id: unknown, response: unknown) => {
     const pending = typeof id === "string" ? generationInteractionOwners.get(id) : undefined;
     if (pending === undefined || pending.senderId !== event.sender.id || pending.frameId !== `${event.senderFrame?.processId}:${event.senderFrame?.routingId}`) throw new Error("This generation request does not belong to this window.");

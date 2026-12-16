@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import type { BoardDocument, BoardElement } from "@societas/board-schema";
+import { evaluateUiPrototype, type UiPrototypeDocument } from "@societas/prototype-artifacts";
 import { unzipSync } from "fflate";
 
 import { LocalCanvasStore } from "../src/local/store.js";
@@ -134,7 +135,15 @@ test("all six native starters round-trip through admission and the offline deliv
   const { call, create, mutate } = local(testContext);
   await create();
   for (const [kind, formats] of Object.entries({ blank: [], html: ["html", "zip"], diagram: ["svg"], ui: ["html", "zip", "docx", "pptx", "xlsx"], poster: ["poster"], scene: ["scene"] })) {
-    const draft = await call<{ document: object }>("new_document", { kind, name: `Test ${kind}`, artifactId: `doc-${kind}` });
+    const draft = await call<{ document: Record<string, unknown> }>("new_document", { kind, name: `Test ${kind}`, artifactId: `doc-${kind}` });
+    if (kind === "poster") {
+      const fonts = (draft.document["content"] as { scene: { fonts: Record<string, unknown> } }).scene.fonts;
+      assert.ok("noto-regular" in fonts && "noto-bold" in fonts);
+    }
+    if (kind === "ui") {
+      assert.ok(draft.document["experience"]);
+      assert.equal(evaluateUiPrototype(draft.document as unknown as UiPrototypeDocument).automatedStatus, "passed");
+    }
     const saved = await mutate({ operation: "create", placement: placement(kind), document: draft.document, resources: [] });
     const source = pin(saved.placement);
     assert.equal((await call<Mutation>("get_resource_revision", source)).revision.document.kind, kind);
@@ -145,6 +154,18 @@ test("all six native starters round-trip through admission and the offline deliv
       assert.equal(Buffer.from(file.base64, "base64").length, file.sizeBytes);
     }
   }
+  const subApp = await call<Mutation>("create_app", {
+    boardId,
+    clientTimestamp,
+    mutationId: "app-subdir",
+    name: "Subdir App",
+    entrypoint: "pages/index.html",
+    files: [
+      { path: "pages/index.html", content: "<!doctype html><html><head><title>Nested</title></head><body>Nested Page</body></html>" },
+      { path: "assets/styles/main.css", content: "body { margin: 0; }" },
+    ],
+  });
+  assert.equal(subApp.revision.document["entrypoint"], "pages/index.html");
 });
 
 test("uploads require exact proof and read-only sessions cannot write, even by direct RPC", async testContext => {

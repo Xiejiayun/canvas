@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { CanvasApiError } from "@societas/canvas-sdk";
+import { validateEditableArtifactDocument } from "@societas/editable-artifact-contracts";
+import { evaluateUiPrototype, type UiPrototypeDocument } from "@societas/prototype-artifacts";
 
 import {
   CANVAS_MCP_TOOLS,
@@ -32,13 +34,15 @@ function client(calls: Array<{ method: string; args: unknown[] }>): CanvasClient
 }
 
 test("publishes a unique closed project tool surface with mutation annotations", () => {
-  assert.equal(CANVAS_MCP_TOOLS.length, 48);
-  assert.equal(new Set(CANVAS_MCP_TOOLS.map((tool) => tool.name)).size, 48);
+  assert.equal(CANVAS_MCP_TOOLS.length, 49);
+  assert.equal(new Set(CANVAS_MCP_TOOLS.map((tool) => tool.name)).size, 49);
   assert.equal(CANVAS_MCP_TOOLS.find(tool => tool.name === "open_canvas")?._meta?.ui.resourceUri, "ui://societas-canvas/workbench-v1.html");
   assert.ok(CANVAS_MCP_TOOLS.every((tool) => tool.inputSchema["additionalProperties"] === false));
   assert.equal(CANVAS_MCP_TOOLS.find((tool) => tool.name === "list_graphs")?.annotations.readOnlyHint, true);
   assert.equal(CANVAS_MCP_TOOLS.find((tool) => tool.name === "save_graph")?.annotations.destructiveHint, true);
   assert.equal(CANVAS_MCP_TOOLS.find((tool) => tool.name === "start_run")?.annotations.idempotentHint, true);
+  assert.equal(CANVAS_MCP_TOOLS.find((tool) => tool.name === "create_document")?.annotations.idempotentHint, true);
+  assert.match(CANVAS_MCP_TOOLS.find((tool) => tool.name === "upload_artifact_resource")?.description ?? "", /Poster: <=5 MiB image, <=4 MiB font, <=6 MiB total; Scene GLB: <=8 MiB/u);
 });
 
 test("automation and native job tools use the authenticated project and scoped arguments", async () => {
@@ -169,4 +173,93 @@ test("closes arguments and returns safe structured API failures", async () => {
   assert.deepEqual(JSON.parse(result.content[0]!.text), {
     error: { kind: "api", statusCode: 403, code: "insufficient_api_token_scope", message: "Read only", detail: { actualScope: "read" } },
   });
+});
+
+test("create_document creates valid starter envelopes across all six kinds in project mode", async () => {
+  const calls: Array<{ method: string; args: unknown[] }> = [];
+  const context = { client: client(calls), projectId: "project-1" };
+  const clientTimestamp = "2026-12-16T00:00:00.000Z";
+  for (const kind of ["blank", "diagram", "ui", "html", "poster", "scene"] as const) {
+    calls.length = 0;
+    const result = await callCanvasMcpTool("create_document", {
+      boardId: "board-1",
+      kind,
+      name: `Starter ${kind}`,
+      mutationId: `create-${kind}`,
+      clientTimestamp,
+      ...(kind === "poster" ? { artifactId: "custom-poster", placementId: "place-poster", x: 24, y: 48, width: 600, height: 800, parentId: "frame-1" } : {}),
+    }, context);
+    assert.equal(result.isError, undefined, kind);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.method, "mutateArtifact");
+    assert.equal(calls[0]?.args[0], "project-1");
+    assert.equal(calls[0]?.args[1], "board-1");
+    const mutation = calls[0]?.args[2] as {
+      operation: string;
+      mutationId: string;
+      clientTimestamp: string;
+      placement: { placementId: string; x: number; y: number; width: number; height: number; parentId?: string };
+      document: Record<string, unknown>;
+    };
+    assert.equal(mutation.operation, "create");
+    assert.equal(mutation.mutationId, `create-${kind}`);
+    assert.equal(mutation.clientTimestamp, clientTimestamp);
+    validateEditableArtifactDocument(mutation.document);
+    assert.equal(mutation.document["kind"], kind);
+    assert.equal(mutation.document["name"], `Starter ${kind}`);
+    if (kind === "poster") {
+      assert.equal(mutation.document["prototypeId"], "custom-poster");
+      assert.deepEqual(mutation.placement, { placementId: "place-poster", x: 24, y: 48, width: 600, height: 800, parentId: "frame-1" });
+      const fonts = ((mutation.document["content"] as { scene: { fonts: Record<string, unknown> } }).scene.fonts);
+      assert.ok("noto-regular" in fonts && "noto-bold" in fonts);
+    }
+    if (kind === "ui") {
+      assert.equal(evaluateUiPrototype(mutation.document as unknown as UiPrototypeDocument).automatedStatus, "passed");
+    }
+  }
+  await assert.rejects(
+    callCanvasMcpTool("create_document", { boardId: "board-1", kind: "invalid", name: "Bad", mutationId: "m1", clientTimestamp }, context),
+    McpInvalidParamsError,
+  );
+  await assert.rejects(
+    callCanvasMcpTool("create_document", { boardId: "board-1", kind: "html", name: "Bad", mutationId: "m2", clientTimestamp: "not-a-timestamp" }, context),
+    McpInvalidParamsError,
+  );
+});
+
+test("create_app accepts subdirectory HTML entrypoints up to 240 chars and rejects invalid paths", async () => {
+  const calls: Array<{ method: string; args: unknown[] }> = [];
+  const context = { client: client(calls), projectId: "project-1" };
+  const clientTimestamp = "2026-12-16T00:00:00.000Z";
+  const nestedPath = `${"nested/".repeat(25)}page.html`;
+  assert.ok(nestedPath.length > 80 && nestedPath.length <= 240);
+  const created = await callCanvasMcpTool("create_app", {
+    boardId: "board-1",
+    name: "Multi-page App",
+    entrypoint: "pages/index.html",
+    files: [
+      { path: "pages/index.html", content: "<!doctype html><html><body>Nested</body></html>" },
+      { path: nestedPath, content: "<!doctype html><html><body>Deep</body></html>" },
+    ],
+    mutationId: "app-nested",
+    clientTimestamp,
+  }, context);
+  assert.equal(created.isError, undefined);
+  const mutation = calls[0]?.args[2] as { document: { entrypoint: string; files: Array<{ path: string }> } };
+  assert.equal(mutation.document.entrypoint, "pages/index.html");
+  assert.equal(mutation.document.files[1]?.path, nestedPath);
+
+  for (const badPath of ["../index.html", "/index.html", "pages//index.html", `${"a".repeat(237)}.html`]) {
+    await assert.rejects(
+      callCanvasMcpTool("create_app", {
+        boardId: "board-1",
+        name: "Invalid App",
+        entrypoint: badPath,
+        files: [{ path: badPath, content: "<!doctype html><html><body>Bad</body></html>" }],
+        mutationId: "app-bad",
+        clientTimestamp,
+      }, context),
+      McpInvalidParamsError,
+    );
+  }
 });

@@ -1,6 +1,15 @@
 import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
-import type { ArtifactResourceBinding, ArtifactPlacementMutation, ArtifactPlacementMutationResult, ArtifactLibraryPage, ArtifactLibraryPageRequest, ArtifactLibraryRevisionPage, ArtifactLibraryRevisionRead } from "@societas/editable-artifact-contracts";
-import type { NativeUserReviewRequest, NativeUserReviewResult, NativeUserReviewState } from "@societas/editable-artifact-contracts";
+import type {
+  ArtifactResourceBinding, ArtifactPlacementMutation, ArtifactPlacementMutationResult,
+  ArtifactLibraryPage, ArtifactLibraryPageRequest, ArtifactLibraryRevisionPage, ArtifactLibraryRevisionRead,
+  NativeArtifactDocument, NewPlacement, PlacementMutationTarget,
+  SavedUserReview, SavedUserReviewRequest, SavedUserReviewResult, SavedUserReviewState,
+} from "@societas/editable-artifact-contracts";
+
+export type LocalUserReviewKind = "poster" | "scene" | "html" | "ui" | "diagram";
+export type LocalUserReview = Omit<SavedUserReview, "kind"> & { kind: LocalUserReviewKind };
+export type LocalUserReviewState = Omit<SavedUserReviewState, "latest"> & { latest: LocalUserReview | null };
+export type LocalUserReviewResult = Omit<SavedUserReviewResult, "review"> & { review: LocalUserReview };
 
 /** Issued by native generation in the main process; SQLite rechecks every receipt on save. */
 export interface LocalGeneratedArtifactResources {
@@ -44,9 +53,36 @@ export interface LocalDraftWrite extends LocalDraftTarget {
   editSequence: number;
 }
 
+export interface LocalNativeEditCommit {
+  mutationId: string;
+  clientTimestamp?: string;
+  target: PlacementMutationTarget;
+  keepPreviousPlacement?: NewPlacement;
+}
+
+export interface LocalNativeEditInput {
+  sessionId: string;
+  artifactId: string;
+  revisionId: string;
+  intent?: string;
+  goal?: string;
+  scope?: "document" | "page" | "selection";
+  pageId?: string;
+  objectIds?: string[];
+  commit?: LocalNativeEditCommit;
+}
+
+export interface LocalNativeEditResult extends LocalGeneratedArtifactResources {
+  summary: string;
+  providerId: string;
+  document: NativeArtifactDocument;
+  resources: ArtifactResourceBinding[];
+  mutationResult?: ArtifactPlacementMutationResult;
+}
+
 export interface LocalArtifactStorageApi {
-  getUserReview(input: { sessionId: string; artifactId: string; revisionId: string }): Promise<NativeUserReviewState>;
-  submitUserReview(input: { sessionId: string; request: NativeUserReviewRequest }): Promise<NativeUserReviewResult>;
+  getUserReview(input: { sessionId: string; artifactId: string; revisionId: string }): Promise<LocalUserReviewState>;
+  submitUserReview(input: { sessionId: string; request: SavedUserReviewRequest }): Promise<LocalUserReviewResult>;
   mutate(input: { sessionId: string; mutation: ArtifactPlacementMutation }): Promise<ArtifactPlacementMutationResult>;
   list(input: ArtifactLibraryPageRequest & { sessionId: string }): Promise<ArtifactLibraryPage>;
   listRevisions(input: ArtifactLibraryPageRequest & { sessionId: string; artifactId: string }): Promise<ArtifactLibraryRevisionPage>;

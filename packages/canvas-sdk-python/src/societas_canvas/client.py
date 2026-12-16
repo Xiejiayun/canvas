@@ -16,6 +16,10 @@ from .types import (
     ArtifactExport,
     ArtifactExportFormat,
     BinaryArtifactExport,
+    CanvasListResponse,
+    CanvasOrganizationInput,
+    CreateCanvasInput,
+    HttpMethod,
     InlineArtifactExport,
     NativeExportDownload,
     JsonObject,
@@ -25,7 +29,6 @@ from .types import (
 )
 
 Transport = Callable[[TransportRequest], TransportResponse]
-HttpMethod = Literal["GET", "POST"]
 
 _TOKEN_PATTERN = re.compile(r"^canvas_pat_[A-Za-z0-9_-]{43}$")
 _TERMINAL_RUN_STATUSES = frozenset(("succeeded", "failed", "cancelled"))
@@ -309,6 +312,62 @@ class CanvasClient:
                 raise TypeError("Invalid library cursor.")
             query["cursor"] = cursor
         return f"?{urlencode(query)}" if query else ""
+
+    def list_canvases(self, project_id: str) -> CanvasListResponse | JsonObject:
+        return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/canvases")
+
+    def create_canvas(
+        self,
+        project_id: str,
+        input: CreateCanvasInput | JsonObject | None = None,
+        *,
+        canvas_id: str | None = None,
+        title: str | None = None,
+        intent: str | None = None,
+    ) -> JsonObject:
+        if input is not None and any(value is not None for value in (canvas_id, title, intent)):
+            raise TypeError("Pass either an input mapping or keyword canvas_id/title/intent, not both.")
+        if input is not None:
+            if not isinstance(input, dict):
+                raise TypeError("input must be a mapping with canvasId, title, and intent.")
+            payload: JsonObject = dict(input)
+        else:
+            if not isinstance(canvas_id, str) or not canvas_id:
+                raise TypeError("canvas_id must be a non-empty string.")
+            if not isinstance(title, str) or not title:
+                raise TypeError("title must be a non-empty string.")
+            if intent is not None and not isinstance(intent, str):
+                raise TypeError("intent must be a string.")
+            payload = {"canvasId": canvas_id, "title": title, "intent": "" if intent is None else intent}
+        return self._json("POST", f"/api/v1/projects/{_segment(project_id, 'project_id')}/canvases", payload)
+
+    def delete_canvas(self, project_id: str, canvas_id: str) -> JsonObject:
+        return self._json(
+            "DELETE",
+            f"/api/v1/projects/{_segment(project_id, 'project_id')}/canvases/{_segment(canvas_id, 'canvas_id')}",
+        )
+
+    def get_canvas(self, project_id: str, board_id: str) -> JsonObject:
+        return self._json(
+            "GET",
+            f"/api/v1/projects/{_segment(project_id, 'project_id')}/canvas-board?boardId={_segment(board_id, 'board_id')}",
+            artifact_protocol=True,
+        )
+
+    def organize_canvas(
+        self,
+        project_id: str,
+        board_id: str,
+        input: CanvasOrganizationInput | JsonObject,
+    ) -> JsonObject:
+        if not isinstance(input, dict):
+            raise TypeError("input must be a JSON object.")
+        return self._json(
+            "POST",
+            f"/api/v1/projects/{_segment(project_id, 'project_id')}/canvas-organization?boardId={_segment(board_id, 'board_id')}",
+            dict(input),
+            artifact_protocol=True,
+        )
 
     def list_resources(self, project_id: str, *, limit: int | None = None, cursor: str | None = None) -> JsonObject:
         return self._json("GET", f"/api/v1/projects/{_segment(project_id, 'project_id')}/artifact-library{self._library_query(limit, cursor)}", artifact_protocol=True)

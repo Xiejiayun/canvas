@@ -100,4 +100,62 @@ describe("personal native review on the local device", () => {
     f.holder.store = new LocalSessionStore(f.path);
     expect(f.store.read("a")).toEqual(before); expect(f.read().latest).toBeNull(); expect(f.submit().review.decision).toBe("ready");
   });
+
+  it("supports personal reviews for html, ui and diagram session prototypes without creating native board transport blocks", async () => {
+    const f = await fixture();
+    const { generateDemoPrototype, generateDemoHtmlPrototype } = await import("@societas/prototype-artifacts");
+    const { prototypeFromRevision } = await import("../../../product/src/shared/artifact-projection.js");
+    const now = "2026-12-16T00:00:00.000Z";
+    const htmlDoc = generateDemoHtmlPrototype({ kind: "web", prototypeId: "html-app", intent: "Dashboard", now });
+    const uiDoc = generateDemoPrototype({ kind: "mobile", prototypeId: "ui-app", intent: "Mobile booking", now });
+    const diagramDoc = generateDemoPrototype({ kind: "diagram", prototypeId: "arch-diagram", intent: "Architecture", now });
+
+    f.store.save({
+      sessionId: "legacy-review-session",
+      snapshot: {
+        projectId: "project-legacy-reviews",
+        projectName: "Legacy review project",
+        intent: "",
+        prototypes: [
+          prototypeFromRevision({ revisionId: "rev-html-1", revisionNumber: 1, status: "kept", document: htmlDoc as never }, { elementId: "p-html", elementRevision: 1 }),
+          prototypeFromRevision({ revisionId: "rev-ui-1", revisionNumber: 1, status: "kept", document: uiDoc as never }, { elementId: "p-ui", elementRevision: 1 }),
+          prototypeFromRevision({ revisionId: "rev-diagram-1", revisionNumber: 1, status: "kept", document: diagramDoc as never }, { elementId: "p-diagram", elementRevision: 1 }),
+        ],
+        conversations: [],
+      },
+    });
+
+    for (const [artifactId, revisionId, expectedKind] of [
+      ["html-app", "rev-html-1", "html"],
+      ["ui-app", "rev-ui-1", "ui"],
+      ["arch-diagram", "rev-diagram-1", "diagram"],
+    ] as const) {
+      const initial = f.store.nativeUserReviews.get({ sessionId: "legacy-review-session", artifactId, revisionId });
+      expect(initial.latest).toBeNull();
+      expect(initial.sourceContentHash).toMatch(/^[a-f0-9]{64}$/u);
+
+      const submitted = f.store.nativeUserReviews.submit({
+        sessionId: "legacy-review-session",
+        request: {
+          schemaVersion: 1,
+          artifactId,
+          revisionId,
+          sourceContentHash: initial.sourceContentHash,
+          mutationId: randomUUID(),
+          expectedReviewId: null,
+          decision: "ready",
+          note: `Reviewed ${expectedKind}`,
+        },
+      });
+      expect(submitted.review.kind).toBe(expectedKind);
+      expect(submitted.review.decision).toBe("ready");
+    }
+
+    // Session should NOT be marked blocked by native-artifact-transport-required
+    expect(f.store.nativeArtifacts.hasNativeState("legacy-review-session")).toBe(false);
+    f.reopen();
+    expect(f.store.nativeUserReviews.get({ sessionId: "legacy-review-session", artifactId: "html-app", revisionId: "rev-html-1" }).latest?.kind).toBe("html");
+    expect(f.store.nativeUserReviews.get({ sessionId: "legacy-review-session", artifactId: "ui-app", revisionId: "rev-ui-1" }).latest?.kind).toBe("ui");
+    expect(f.store.nativeUserReviews.get({ sessionId: "legacy-review-session", artifactId: "arch-diagram", revisionId: "rev-diagram-1" }).latest?.kind).toBe("diagram");
+  });
 });
