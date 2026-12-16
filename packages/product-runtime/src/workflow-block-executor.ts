@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { validateEditableArtifactDocument, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
+import { validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
 
 import type { Artifact, ArtifactRevision, ImageRecipe, ImageRecipeStep, Provenance } from "@societas/artifacts";
 import type {
@@ -1362,6 +1363,19 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
         await this.#deps.nativeReview(artifact);
         return output("review", "review-result", { passed: true, reviewer: "native-structural-review-v1",
           checks: ["immutable_revision_readable", "source_digest_valid", "resource_manifest_exact", "resource_bytes_admitted"], visualReview: "not_performed", ...artifact });
+      }
+      if (document !== undefined && (document["kind"] === "html" || document["kind"] === "ui" || document["kind"] === "diagram" || document["kind"] === "blank")) {
+        try {
+          validatePrototypeArtifactDocument(document);
+        } catch {
+          providerFailure("artifact_review_failed", "Artifact revision failed structural validation during review.", false);
+        }
+        return output("review", "review-result", {
+          passed: true,
+          reviewer: "structural-review-v1",
+          checks: ["artifact_revision_readable", "prototype_document_valid"],
+          ...artifact,
+        });
       }
       return output("review", "review-result", {
         passed: true,

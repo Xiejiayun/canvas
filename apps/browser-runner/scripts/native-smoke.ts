@@ -19,13 +19,13 @@ async function nativeProcesses(owner: number, engine: NativeEngine, contentOnly 
       if (engine === 'chromium' ? /chrome|chromium/.test(cmd) && cmd.includes('--type=renderer')
         : contentOnly ? name === 'Web Content' || name.startsWith('Isolated Web Co')
           : /firefox|forkserver|Web Content|Isolated Web Co|Socket Process|RDD Process|Utility Process|WebExtensions|Privileged Cont/.test(name) || (name === 'Xvfb' && cmd.includes('canvas-firefox-render-'))) found.push(pid); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code !== 'ENOENT' && code !== 'ESRCH') throw error; }
   }
   return found.filter(pid => { const seen = new Set<string>(); let current: string | undefined = pid;
     while (current && !seen.has(current)) { if (current === String(owner)) return true; seen.add(current); current = parents.get(current); } return false; });
 }
 async function idleRenderers(owner: number, engine: NativeEngine, observed: string[] = []): Promise<void> {
-  const remaining = async () => [...new Set([...(await nativeProcesses(owner, engine)), ...(await Promise.all(observed.map(async pid => await readFile(`/proc/${pid}/status`).then(() => pid, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return ''; throw error; })))).filter(Boolean)])];
+  const remaining = async () => [...new Set([...(await nativeProcesses(owner, engine)), ...(await Promise.all(observed.map(async pid => await readFile(`/proc/${pid}/status`).then(() => pid, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT' || error.code === 'ESRCH') return ''; throw error; })))).filter(Boolean)])];
   for (let attempt = 0; attempt < 250; attempt++) { if (!(await remaining()).length) return; await delay(20); }
   assert.deepEqual(await remaining(), [], 'Native exports must release all renderer and private display processes.');
 }

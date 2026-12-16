@@ -84,7 +84,7 @@ async function verifyLinuxSandbox(browser: Browser): Promise<void> {
     // Another isolated request may finish between CDP enumeration and /proc read.
     // Ignore only a process proven gone; unreadable/live processes still fail closed.
     const records = (await Promise.all(renderers.map(item => status(item.id).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return null; throw error;
+      if (error.code === 'ENOENT' || error.code === 'ESRCH') return null; throw error;
     })))).filter(record => record !== null);
     if (!Number.isSafeInteger(baseline) || !records.length || records.some(record => record['NoNewPrivs'] !== '1' || record['Seccomp'] !== '2' || !/^0+$/u.test(record['CapEff'] ?? '') || !Number.isSafeInteger(Number(record['Seccomp_filters'])) || Number(record['Seccomp_filters']) <= baseline)) throw new Error('Native Chromium content-process sandbox was not active.');
   } finally { await session.detach(); }

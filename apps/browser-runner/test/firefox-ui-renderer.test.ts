@@ -28,7 +28,7 @@ test("Firefox rejects automatic navigation and active embedding before starting 
 test("Firefox native mode accepts the opaque source wrapper with offline enforcement while legacy stays passive", () => {
   const source = renderHtmlPrototypeHtml(nativeDocument);
   const html = offlineHtmlAppRenderHtml(source);
-  assert.ok(html.indexOf("Content-Security-Policy") < html.indexOf("<html"));
+  assert.ok(html.indexOf("Content-Security-Policy") > html.indexOf("<head") && html.indexOf("Content-Security-Policy") < html.indexOf("<body"));
   for (const directive of ["script-src 'unsafe-inline' data: blob:", "connect-src 'none'", "worker-src 'none'", "object-src 'none'", "form-action 'none'"]) assert.ok(html.includes(directive));
   assert.throws(() => offlineRenderHtml(source), /active content/);
   assert.throws(() => offlineHtmlAppRenderHtml(source.replace('sandbox="allow-scripts allow-forms"', 'sandbox="allow-scripts allow-forms allow-same-origin"')), /opaque sandboxed/);
@@ -37,9 +37,12 @@ test("Firefox native mode accepts the opaque source wrapper with offline enforce
 });
 
 test("Firefox render guard skips HTML comments containing <head> before injecting CSP", () => {
-  const commented = "<!doctype html><!-- <head> --><head><title>App</title></head><body><h1>Hi</h1></body>";
+  const commented = "<!DOCTYPE html><!-- <head> --><head><title>App</title></head><body><h1>Hi</h1></body>";
   const guarded = injectFirefoxRenderGuard(commented);
   assert.ok(guarded.indexOf("Content-Security-Policy") > guarded.indexOf("-->"), "CSP must be injected into the real <head>, not inside the HTML comment");
+  const wrapper = renderHtmlPrototypeHtml(nativeDocument).replace("<!doctype html>", "<!DOCTYPE html><!-- <head> -->");
+  const guardedWrapper = offlineHtmlAppRenderHtml(wrapper);
+  assert.ok(guardedWrapper.indexOf("Content-Security-Policy") > guardedWrapper.indexOf("-->"), "Wrapper CSP must skip HTML comments and land inside <head>");
 });
 
 test("Firefox preserves per-page and contact-sheet pixel limits", () => {

@@ -1226,6 +1226,34 @@ test("Prototype, Review, and Export reuse the durable workspace routes", async (
     widthPx: 640,
     heightPx: 400,
   });
+
+  // Review block validates HTML/UI/Diagram deliverables and rejects structurally invalid documents
+  const badHtmlExecutor = new ProductWorkflowBlockExecutor({ projectId: "project-1", actorId: "human-1" }, {
+    researchProvider: deterministicWorkflowResearchProvider,
+    listProvider: deterministicWorkflowListProvider,
+    tableProvider: deterministicWorkflowTableProvider,
+    deepResearchProvider: deterministicWorkflowDeepResearchProvider,
+    browserProvider: deterministicWorkflowBrowserProvider,
+    workspaceHandler: async () => ({
+      statusCode: 200,
+      body: {
+        revision: {
+          revisionId: "bad-html-rev",
+          document: { schemaVersion: 1, kind: "html", prototypeId: "bad-html", name: "Broken HTML", preset: "web", defaultViewport: { width: 1280, height: 800 }, entrypoint: "missing.html", files: [], createdAt: "2026-09-14T00:00:00.000Z", updatedAt: "2026-09-14T00:00:00.000Z" },
+        },
+      },
+    }),
+  });
+  await assert.rejects(
+    badHtmlExecutor.executeBlock(executeInput({
+      blockId: "review-bad-html",
+      kind: "review",
+      label: "Review Broken HTML",
+      position: { x: 0, y: 0 },
+      config: { rubric: "Valid source" },
+    }, [{ portId: "artifact", values: [{ kind: "artifact-revision", value: { artifactId: "bad-html", revisionId: "bad-html-rev" } }] }])),
+    /artifact_review_failed|structural validation/u,
+  );
 });
 
 test("Aerial research returns validated live evidence and rejects unknown fields", async () => {

@@ -34,19 +34,7 @@ export function offlineRenderHtml(html: string): string {
   return html.replace("<!doctype html>", `<!doctype html><meta http-equiv="Content-Security-Policy" content="${OFFLINE_CSP}"><meta name="color-scheme" content="light">`);
 }
 
-/** Native Apps use the shared source wrapper; legacy passive documents retain their stricter gate. */
-export function offlineHtmlAppRenderHtml(html: string): string {
-  if (!html.startsWith("<!doctype html>")) throw new Error("UI render HTML must be a complete document.");
-  const frames = html.match(/<iframe\b[^>]*>/giu) ?? [];
-  const frame = frames[0] ?? "";
-  const sandbox = /\bsandbox\s*=\s*(["'])(.*?)\1/iu.exec(frame)?.[2]?.trim().split(/\s+/u).sort();
-  if (frames.length !== 1 || !/\bid\s*=\s*(["'])canvas-html-app\1/u.test(frame)
-    || JSON.stringify(sandbox) !== JSON.stringify(["allow-forms", "allow-scripts"])) throw new Error("HTML App rendering requires one opaque sandboxed canvas-html-app frame.");
-  return html.replace("<!doctype html>", `<!doctype html><meta http-equiv="Content-Security-Policy" content="${HTML_APP_OFFLINE_CSP}"><meta name="color-scheme" content="light">`);
-}
-
-export function injectFirefoxRenderGuard(source: string): string {
-  const injection = `<meta http-equiv="Content-Security-Policy" content="${HTML_APP_OFFLINE_CSP}"><style>html{scrollbar-width:none!important}</style><script>window.addEventListener('error',()=>document.documentElement.dataset.canvasRenderError='true');window.addEventListener('unhandledrejection',()=>document.documentElement.dataset.canvasRenderError='true');</script>`;
+function injectCommentSafeHead(source: string, injection: string): string {
   // Skip HTML comments so a commented-out <!--<head>--> never swallows the CSP/error guard.
   let offset = 0;
   while (offset < source.length) {
@@ -68,6 +56,22 @@ export function injectFirefoxRenderGuard(source: string): string {
     return `${source.slice(0, insertAt)}<head>${injection}</head>${source.slice(insertAt)}`;
   }
   return `<!doctype html><head>${injection}</head>${source}`;
+}
+
+/** Native Apps use the shared source wrapper; legacy passive documents retain their stricter gate. */
+export function offlineHtmlAppRenderHtml(html: string): string {
+  if (!/^<!doctype html>/iu.test(html)) throw new Error("UI render HTML must be a complete document.");
+  const frames = html.match(/<iframe\b[^>]*>/giu) ?? [];
+  const frame = frames[0] ?? "";
+  const sandbox = /\bsandbox\s*=\s*(['"])(.*?)\1/iu.exec(frame)?.[2]?.trim().split(/\s+/u).sort();
+  if (frames.length !== 1 || !/\bid\s*=\s*(['"])canvas-html-app\1/u.test(frame)
+    || JSON.stringify(sandbox) !== JSON.stringify(["allow-forms", "allow-scripts"])) throw new Error("HTML App rendering requires one opaque sandboxed canvas-html-app frame.");
+  return injectCommentSafeHead(html, `<meta http-equiv="Content-Security-Policy" content="${HTML_APP_OFFLINE_CSP}"><meta name="color-scheme" content="light">`);
+}
+
+export function injectFirefoxRenderGuard(source: string): string {
+  const injection = `<meta http-equiv="Content-Security-Policy" content="${HTML_APP_OFFLINE_CSP}"><style>html{scrollbar-width:none!important}</style><script>window.addEventListener('error',()=>document.documentElement.dataset.canvasRenderError='true');window.addEventListener('unhandledrejection',()=>document.documentElement.dataset.canvasRenderError='true');</script>`;
+  return injectCommentSafeHead(source, injection);
 }
 
 export function validateFirefoxRenderBounds(value: RenderBounds, pageCount: number, maxPageHeight = 8_000): RenderBounds {
@@ -416,7 +420,7 @@ export class FirefoxRenderSession {
       try {
         const status = await readFile(`/proc/${name}/status`, "utf8");
         records.set(Number(name), Object.fromEntries(status.split("\n").filter((line) => line.includes(":")).map((line) => { const offset = line.indexOf(":"); return [line.slice(0, offset), line.slice(offset + 1).trim()]; })));
-      } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      } catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code !== "ENOENT" && code !== "ESRCH") throw error; }
     }
     const descendants = new Set([parent]);
     for (let pass = 0; pass < 8; pass++) for (const [pid, record] of records) if (descendants.has(Number(record["PPid"]))) descendants.add(pid);

@@ -222,7 +222,9 @@ export function buildUiRenderDocument(revision: PrototypeArtifactRevisionRecord)
         .replaceAll("&", "\\u0026")
         .replaceAll("\u2028", "\\u2028")
         .replaceAll("\u2029", "\\u2029");
-      html = html.replace("</body>", `<script id="canvas-html-design-pages" type="application/json">${json}</script></body>`);
+      const closeBody = html.lastIndexOf("</body>");
+      const tag = `<script id="canvas-html-design-pages" type="application/json">${json}</script></body>`;
+      html = closeBody >= 0 ? `${html.slice(0, closeBody)}${tag}${html.slice(closeBody + "</body>".length)}` : `${html}${tag}`;
     }
     if (Buffer.byteLength(html) > MAX_RENDER_HTML_BYTES) throw new Error("HTML App render document exceeds 16 MiB");
     return {
