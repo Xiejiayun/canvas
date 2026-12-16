@@ -1,5 +1,5 @@
 import type { PosterEditorHost } from './host.js';
-import type { PosterSession } from './session.js';
+import { formatPosterRevision, type PosterSession } from './session.js';
 import { resolvePageSelection } from './export-options.js';
 import { claimPdfExport, createPdfExportJob, type PdfExportJob } from './pdf-export-job.js';
 import type { PdfDownloadPlan } from './pdf-download-plan.js';
@@ -68,7 +68,7 @@ export function createPdfEditorTask(options: {
     try {
       check(); await session.whenReady(); check();
       if (session.pendingInput) throw new Error('请先完成文字编辑，再导出');
-      const scene = session.scene, sourceLabel = session.dirty ? '当前草稿' : `正式版本 v${session.baseRevisionId}`;
+      const scene = session.scene, sourceLabel = session.dirty ? '当前草稿' : `正式版本 ${formatPosterRevision(session.baseRevisionId)}`;
       const pageIds = resolvePageSelection(scene, currentPageId, scope === 'default' ? 'all' : scope, range);
       const pageLabels = Object.freeze(Object.fromEntries(pageIds.map(id => [id, `${scene.pageOrder.indexOf(id) + 1} · ${scene.pages[id].name}`])));
       // Capture scene/settings/resources synchronously before the lazy PDF import.

@@ -90,6 +90,11 @@ function sourceFor(bytes: Uint8Array): Source {
 export function normalizedAdjustments(value?: ImageElement['adjustments']): [number, number, number, boolean] {
   return [value?.brightness ?? 0, value?.contrast ?? 0, value?.saturation ?? 0, value?.grayscale ?? false];
 }
+function v4TextResourcePart(id: string, element: Extract<PosterDraftScene['elements'][string], { defaultStyle: unknown }>, fonts: PosterDraftScene['fonts']) {
+  const usedIds = [...new Set([element.defaultStyle.fontId, ...element.runs.map(run => run.style.fontId)])].sort();
+  const usedFonts = usedIds.map(fontId => [fontId, fonts[fontId] ?? null]);
+  return ['v4-text', id, element.text, element.defaultStyle, element.runs, element.paragraph, element.flow, element.width, element.height, usedFonts];
+}
 function describePage(scene: PosterDraftScene, bytes: LocalAssetBytes, pageId: string) {
   const parts: unknown[] = [], images: { id: string; assetId: string; source: Source; asset: PosterDraftScene['assets'][string]; adjustment: ReturnType<typeof normalizedAdjustments> }[] = [];
   const pinnedSources = new Set<Source>(), assetSources = new Map<string, Source>();
@@ -105,7 +110,7 @@ function describePage(scene: PosterDraftScene, bytes: LocalAssetBytes, pageId: s
         parts.push(['image', id, element.assetId, asset.mediaType, asset.width, asset.height, asset.byteLength, source.token, adjustment]);
         images.push({ id, assetId: element.assetId, source, asset, adjustment });
       } else if (element.type === 'text' && 'defaultStyle' in element) {
-        parts.push(['v4-text', id, element, scene.fonts]);
+        parts.push(v4TextResourcePart(id, element, scene.fonts));
         if (scene.schemaVersion === 4) for (const fontId of new Set([element.defaultStyle.fontId, ...element.runs.map(run => run.style.fontId)])) {
           const font = scene.fonts[fontId];
           if (font?.kind !== 'user') continue;

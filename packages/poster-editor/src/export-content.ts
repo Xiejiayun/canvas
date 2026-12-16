@@ -1,12 +1,13 @@
 import { effectivePageSize, hydratePosterContent, type PosterContent, type ReadPosterResource } from '@societas/poster-core';
 import { exportRaster } from './render.js';
 import { exportPdf, exportSvg } from './vector-export.js';
-import { PdfBatchesRequiredError, PdfConfirmationRequiredError } from './pdf-export-job.js';
+import { createPdfExportJob, PdfBatchesRequiredError, PdfConfirmationRequiredError } from './pdf-export-job.js';
+import { normalizePdfSettings } from './print-settings.js';
 import { validateFontSources } from './v4-text-resources.js';
 import { validateAssets } from './page-resources.js';
 
 export type PosterExportOptions = ({ format: 'png' | 'jpeg' | 'svg'; pageId: string; multiplier?: 1 | 2; transparent?: boolean; quality?: number }
-  | { format: 'pdf'; pageIds: string[]; quality?: number }) & { signal?: AbortSignal };
+  | { format: 'pdf'; pageIds: string[]; quality?: number; confirmIssues?: boolean }) & { signal?: AbortSignal };
 export interface PosterExportResult { bytes: Uint8Array; mediaType: 'image/png' | 'image/jpeg' | 'image/svg+xml' | 'application/pdf'; pageCount: number; widthPx?: number; heightPx?: number }
 export class PosterExportReviewRequiredError extends Error {
   constructor(readonly code: 'needs_confirmation' | 'needs_batches', message: string, readonly details: unknown) { super(message); this.name = 'PosterExportReviewRequiredError'; }
@@ -24,7 +25,17 @@ export async function exportPosterContent(content: PosterContent, resolveResourc
   if (options.format === 'pdf') {
     if (!Array.isArray(options.pageIds) || options.pageIds.length === 0 || new Set(options.pageIds).size !== options.pageIds.length || options.pageIds.some(id => !Object.hasOwn(loaded.scene.pages, id))) throw new Error('PDF 页面选择无效');
     try {
-      const bytes = await exportPdf(loaded.scene, loaded.assets, [...options.pageIds], { quality, ...(signal ? { signal } : {}) });
+      const bytes = options.confirmIssues
+        ? await (async () => {
+          const job = createPdfExportJob({ scene: loaded.scene, bytes: loaded.assets, pageIds: [...options.pageIds], title: 'Poster', settings: normalizePdfSettings({ photoQuality: quality }) }, { signal });
+          try {
+            const plan = await job.ready;
+            if (plan.batches.length !== 1) throw new PdfBatchesRequiredError(plan.batches.length);
+            const file = await plan.acquireBatch(0, signal);
+            try { return file.bytes; } finally { file.release(); }
+          } finally { job.release(); }
+        })()
+        : await exportPdf(loaded.scene, loaded.assets, [...options.pageIds], { quality, ...(signal ? { signal } : {}) });
       signal?.throwIfAborted(); return { bytes, mediaType: 'application/pdf', pageCount: options.pageIds.length };
     } catch (error) {
       if (error instanceof PdfBatchesRequiredError) throw new PosterExportReviewRequiredError('needs_batches', error.message, { batchCount: error.batchCount });

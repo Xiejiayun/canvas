@@ -15,6 +15,8 @@ import { decodePosterClipboard } from './system-clipboard.js';
 export type { PreparedPosterImport, ScenePreviewBasis, ScenePreviewInput } from './preview-transaction.js';
 
 const textOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+const isUuidRevision = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+export const formatPosterRevision = (value: string) => isUuidRevision(value) ? `#${value.slice(0, 8)}` : /^v\d/i.test(value) ? value : `v${value}`;
 export interface PosterBudgetUsage {
   readonly currentAssetBytes: number;
   readonly retainedAssetBytes: number;
@@ -98,12 +100,13 @@ export class PosterSession {
       const scene = clonePoster(this.scene), bytes = copyBytes(this.bytes), revision = this.#revision;
       this.#ready = admitPosterFontSources(scene, bytes, this.#fontAdmission()).then(() => {
         this.#live(); if (this.#revision !== revision) return;
-        this.#loading = false; this.status = this.readOnly ? '只读' : `已保存为 v${this.baseRevisionId}`; this.#notify();
+        this.#loading = false; this.status = this.readOnly ? '只读' : `已保存为 ${formatPosterRevision(this.baseRevisionId)}`; this.#notify();
       }, error => { if (this.#revision === revision) { this.#loading = false; this.#assetFailure = true; this.#fail(error, '字体素材验证失败'); } throw error; });
       void this.#ready.catch(() => {});
     }
   }
 
+  get revision(): number { return this.#revision; }
   get baseRevisionId(): string { return this.#baseRevisionId; }
   set baseRevisionId(value: string) { if (value !== this.#baseRevisionId) this.#invalidatePreview(); this.#baseRevisionId = value; }
   get readOnly(): boolean { return this.#readOnly; }
@@ -211,6 +214,7 @@ export class PosterSession {
   #content(scene = this.scene, savedScene = this.#savedScene, undo = this.#undo, redo = this.#redo, migrationSource = this.#migrationSource): DraftContent {
     return { version: scene.schemaVersion, scene, savedScene, undo, redo, dirty: !this.#cache.equal(scene, savedScene), ...(scene.schemaVersion !== 1 ? { migrationSource } : {}) };
   }
+  sameCommittedScene(scene: PosterDraftScene): boolean { return this.#cache.equal(this.scene, scene); }
   #formalBudget(): PosterBudgetUsage {
     // Formal readability is governed by the immutable snapshot contract. A
     // complete local draft can be larger because it also retains savedScene.
@@ -287,7 +291,7 @@ export class PosterSession {
     this.error = null;
     // The immediately published, validated admission already compared its
     // content with the saved base. Public reads still inspect live content.
-    this.status = this.conflict ? '版本冲突，草稿已保留' : this.#saving ? '正在提交，新编辑保留为草稿' : dirty ? '未保存' : `已保存为 v${this.baseRevisionId}`;
+    this.status = this.conflict ? '版本冲突，草稿已保留' : this.#saving ? '正在提交，新编辑保留为草稿' : dirty ? '未保存' : `已保存为 ${formatPosterRevision(this.baseRevisionId)}`;
     this.#notify();
     this.#cancelTimer();
     this.#draftTimer = setTimeout(() => {
@@ -368,7 +372,7 @@ export class PosterSession {
       await this.host.saveDraft({ baseRevisionId, format, bytes: Uint8Array.from(bytes).buffer, state: { dirty }, editSequence: revision, scene: projectedScene, resources: projectedBytes });
       if (!this.#disposed && this.#revision === revision && !this.#saving) {
         this.error = null;
-        this.status = this.conflict ? '版本冲突，草稿已保留' : this.dirty ? '本地草稿已保存' : `已保存为 v${this.baseRevisionId}`;
+        this.status = this.conflict ? '版本冲突，草稿已保留' : this.dirty ? '本地草稿已保存' : `已保存为 ${formatPosterRevision(this.baseRevisionId)}`;
         this.#notify();
       }
     });
@@ -391,14 +395,14 @@ export class PosterSession {
       await this.#draftQueue;
       const draft = await this.host.loadDraft({});
       this.#live();
-      if (!draft || draft.bytes.byteLength === 0) { this.#originalDraft = null; this.#draftUnread = false; this.error = null; this.status = `已保存为 v${this.baseRevisionId}`; return; }
+      if (!draft || draft.bytes.byteLength === 0) { this.#originalDraft = null; this.#draftUnread = false; this.error = null; this.status = `已保存为 ${formatPosterRevision(this.baseRevisionId)}`; return; }
       // Preserve the exact transport before parsing; even an unknown/corrupt
       // envelope must have a lossless escape path and must never be overwritten.
       this.#originalDraft = { bytes: Uint8Array.from(new Uint8Array(draft.bytes)), format: draft.format };
       if (typeof draft.baseRevisionId !== 'string' || !draft.baseRevisionId || ![draftFormat(1), draftFormat(2), draftFormat(3), draftFormat(4)].includes(draft.format)) throw new Error('草稿格式不兼容，原草稿已保留。');
       const restored = decodeDraft(this.#originalDraft.bytes);
       if (draft.format !== draftFormat(restored.state.version) || restored.state.version !== this.scene.schemaVersion) throw new Error('草稿与文档格式版本不一致，请导出恢复包迁移。');
-      if (!restored.state.dirty && draft.baseRevisionId !== this.baseRevisionId) { this.#draftUnread = false; this.error = null; this.status = `已保存为 v${this.baseRevisionId}`; return; }
+      if (!restored.state.dirty && draft.baseRevisionId !== this.baseRevisionId) { this.#draftUnread = false; this.error = null; this.status = `已保存为 ${formatPosterRevision(this.baseRevisionId)}`; return; }
       if (restored.missingSavedAssetIds.length) {
         // Legacy M1 omitted bytes used only by savedScene. loadDraft is scoped
         // to this Host document; only its exact currently authorized formal base
@@ -425,7 +429,7 @@ export class PosterSession {
       if (!alreadyFormal) this.baseRevisionId = draft.baseRevisionId;
       this.conflict = (!sameBase && !alreadyFormal) || (!!this.#pending && this.#pending.revisionId !== this.baseRevisionId);
       this.#revision++; this.#draftUnread = false; this.#assetFailure = false; this.error = null;
-      this.status = this.conflict ? '发现旧基版草稿，请先导出或查看最新版本' : this.dirty ? '本地草稿已恢复' : `已保存为 v${this.baseRevisionId}`;
+      this.status = this.conflict ? '发现旧基版草稿，请先导出或查看最新版本' : this.dirty ? '本地草稿已恢复' : `已保存为 ${formatPosterRevision(this.baseRevisionId)}`;
     } catch (error) { this.#draftUnread = true; this.#fail(error, '草稿恢复失败，原草稿已保留'); throw error; }
     finally { this.#restoring = false; this.#notify(); }
   }
@@ -457,12 +461,12 @@ export class PosterSession {
         this.#savedScene = scene;
         this.#formal = { scene, bytes: copyBytes(bytes), baseRevisionId: committed.revisionId };
         if (this.#pending?.revisionId === committed.revisionId) { this.#pending = null; this.conflict = false; }
-        this.status = this.dirty ? `已保存为 v${committed.revisionId}，另有本地编辑` : `已保存为 v${committed.revisionId}`;
+        this.status = this.dirty ? `已保存为 ${formatPosterRevision(committed.revisionId)}，另有本地编辑` : `已保存为 ${formatPosterRevision(committed.revisionId)}`;
         // A is formal now. B and history remain local, with the advanced base.
         await this.flushDraft();
       } catch (error) {
         if (/conflict|current pointer|observed current|基线|基版|冲突/i.test(textOf(error))) this.conflict = true;
-        this.#fail(error, committedVersion !== null ? `已保存为 v${committedVersion}，但本地草稿保存失败` : this.conflict ? '版本冲突，草稿已保留' : '保存失败，草稿已保留');
+        this.#fail(error, committedVersion !== null ? `已保存为 ${formatPosterRevision(committedVersion)}，但本地草稿保存失败` : this.conflict ? '版本冲突，草稿已保留' : '保存失败，草稿已保留');
         throw error;
       } finally {
         this.#inFlightScene = null;

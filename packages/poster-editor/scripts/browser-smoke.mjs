@@ -21,6 +21,24 @@ try {
   await page.locator('.canvas-loading').waitFor({state: 'hidden', timeout: 60000});
   assert.equal(await page.locator('.canvas-error').count(), 0);
   await page.screenshot({path: resolve(output, 'editor-loaded.png')});
+  const countBeforeImmediateKey = await page.getByTestId('poster-editor').getAttribute('data-element-count');
+  await page.keyboard.press('r');
+  assert.equal(Number(await page.getByTestId('poster-editor').getAttribute('data-element-count')), Number(countBeforeImmediateKey) + 1);
+  assert.equal(await page.getByRole('button', {name: '添加元素评论', exact: true}).count(), 0);
+  await page.getByRole('button', {name: '键盘快捷键', exact: true}).click();
+  await page.getByRole('dialog', {name: '键盘快捷键'}).waitFor();
+  await page.keyboard.press('Delete');
+  assert.equal(Number(await page.getByTestId('poster-editor').getAttribute('data-element-count')), Number(countBeforeImmediateKey) + 1);
+  const escapesBeforeModal = await page.evaluate(() => globalThis.posterBrowserTest.hostEscapes());
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', {name: '键盘快捷键'}).waitFor({state: 'hidden'});
+  assert.equal(await page.evaluate(() => globalThis.posterBrowserTest.hostEscapes()), escapesBeforeModal);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => globalThis.posterBrowserTest.hostEscapes()), escapesBeforeModal);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => globalThis.posterBrowserTest.hostEscapes()), escapesBeforeModal + 1);
+  await page.keyboard.press('Control+z');
+  assert.equal(await page.getByTestId('poster-editor').getAttribute('data-element-count'), countBeforeImmediateKey);
   const pages = await page.locator('.page-tab').count(); assert.equal(pages, 6);
   await page.locator('.page-tab').nth(1).click();
   await page.getByTestId('poster-editor').locator('input[aria-label="页面名称"]').fill('第二页中文整合验证');
@@ -41,6 +59,7 @@ try {
   await dialog.getByRole('button', {name: '完成编辑', exact: true}).click();
   await page.getByTestId('save-version').click();
   await page.waitForFunction(() => globalThis.posterBrowserTest.value().content.scene.pages[globalThis.posterBrowserTest.value().content.scene.pageOrder[1]].name === '第二页中文整合验证');
+  assert.match(await page.locator('.save-state').innerText(), /已保存为 #[0-9a-f]{8}$/i);
   assert.equal(await page.evaluate(id => globalThis.posterBrowserTest.value().content.scene.elements[id].text, textId), '中文');
   assert.equal(await page.evaluate(id => globalThis.posterBrowserTest.value().content.scene.elements[id].defaultStyle.fontId, textId), 'noto-regular');
   assert.equal(await page.evaluate(() => globalThis.posterBrowserTest.boardUndo()), 0);
@@ -50,10 +69,19 @@ try {
   await page.locator('.page-tab').nth(1).click();
   assert.equal(await page.getByLabel('页面名称', {exact: true}).inputValue(), '第二页中文整合验证');
   await page.getByLabel('页面名称', {exact: true}).fill('未保存草稿恢复验证');
-  await page.getByTestId('close-editor').click(); await page.getByTestId('reopen-editor').click();
-  await page.getByTestId('poster-editor').waitFor(); await page.locator('.page-tab').nth(1).click();
-  assert.equal(await page.getByLabel('页面名称', {exact: true}).inputValue(), '未保存草稿恢复验证');
-  await page.locator('.canvas-poster-editor').first().focus(); await page.keyboard.press('Control+z');
+  await page.getByTestId('close-editor').click();
+  await page.getByTestId('poster-preview-page-indicator').waitFor();
+  assert.equal(await page.getByTestId('poster-preview-page-indicator').innerText(), '1 / 6');
+  await page.getByRole('button', {name: '下一页', exact: true}).click();
+  assert.equal(await page.getByTestId('poster-preview-page-indicator').innerText(), '2 / 6');
+  assert.equal(await page.getByTestId('poster-preview-page-title').innerText(), '第二页中文整合验证');
+  await page.evaluate(() => globalThis.posterBrowserTest.setPreviewWidth(1200));
+  await page.locator('.canvas-poster-preview img.page-preview').waitFor({timeout: 60000});
+  await page.evaluate(() => globalThis.posterBrowserTest.setPreviewWidth(280));
+  await page.getByTestId('reopen-editor').click();
+  await page.getByTestId('poster-editor').waitFor(); await page.locator('.canvas-loading').waitFor({state: 'hidden', timeout: 60000});
+  await page.keyboard.press('Control+z');
+  await page.locator('.page-tab').nth(1).click();
   assert.equal(await page.getByLabel('页面名称', {exact: true}).inputValue(), '第二页中文整合验证');
   assert.equal(await page.evaluate(() => globalThis.posterBrowserTest.boardUndo()), 0);
   await page.getByTestId('outside-input').focus(); await page.keyboard.press('Control+z');
@@ -111,6 +139,42 @@ try {
   await page.screenshot({path: resolve(output, 'editor-after-roundtrip.png')});
   const pdf = downloads.find(file => file.contentType === 'application/pdf');
   assert.ok(pdf); assert.equal(Buffer.from(pdf.base64, 'base64').subarray(0, 5).toString(), '%PDF-');
+  const exportOptionsCheck = await page.evaluate(async () => {
+    const saved = structuredClone(globalThis.posterBrowserTest.value().content);
+    const pageId = saved.scene.pageOrder[0];
+    const transparentPng = await globalThis.posterBrowserTest.exportContent(saved, {format: 'png', pageId, transparent: true});
+    const transparentSvg = await globalThis.posterBrowserTest.exportContent(saved, {format: 'svg', pageId, transparent: true});
+    const shadowContent = structuredClone(saved);
+    const pageSize = shadowContent.scene.pages[pageId].size ?? shadowContent.scene.pageSize;
+    shadowContent.scene.elements['test-heavy-shadow'] = {
+      type: 'shape', name: 'Heavy shadow', kind: 'rect',
+      width: pageSize.width, height: pageSize.height,
+      transform: [1, 0, 0, 1, 0, 0], opacity: 1, hidden: false, locked: false,
+      fill: '#112233', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0,
+      ...(shadowContent.scene.schemaVersion === 4 ? {blendMode: 'normal'} : {}),
+      shadow: {color: '#00000099', blur: 80, offsetX: 20, offsetY: 20},
+    };
+    shadowContent.scene.pages[pageId].childIds.push('test-heavy-shadow');
+    let unconfirmedCode = null;
+    try {
+      await globalThis.posterBrowserTest.exportContent(shadowContent, {format: 'pdf', pageIds: [pageId]});
+    } catch (err) {
+      unconfirmedCode = globalThis.posterBrowserTest.isReviewRequiredError(err);
+    }
+    const confirmedPdf = await globalThis.posterBrowserTest.exportContent(shadowContent, {format: 'pdf', pageIds: [pageId], confirmIssues: true});
+    return {
+      pngMedia: transparentPng.mediaType,
+      pngBytes: transparentPng.bytes.length,
+      svgText: new TextDecoder().decode(transparentSvg.bytes).slice(0, 400),
+      unconfirmedCode,
+      pdfHeader: new TextDecoder().decode(confirmedPdf.bytes.subarray(0, 5)),
+    };
+  });
+  assert.equal(exportOptionsCheck.pngMedia, 'image/png');
+  assert.ok(exportOptionsCheck.pngBytes > 100);
+  assert.match(exportOptionsCheck.svgText, /<svg/);
+  assert.equal(exportOptionsCheck.unconfirmedCode, 'needs_confirmation');
+  assert.equal(exportOptionsCheck.pdfHeader, '%PDF-');
   const report = {playwright: require('playwright/package.json').version, pages, formats: downloads.map(file => file.contentType), errors, results: ['real fonts/WASM/photos', 'six pages', 'second-page Chinese rich text/IME/font change', 'save CAS/reopen', 'independent placement B', 'draft restore/keyboard undo ownership', 'offline image draft/reopen/online save', 'close during loading preserves original envelope', 'native import/edit/undo/redo', 'native/PNG/JPEG/SVG/PDF exports']};
   await writeFile(resolve(output, 'report.json'), JSON.stringify(report, null, 2)); console.log(JSON.stringify(report));
 } catch (error) {

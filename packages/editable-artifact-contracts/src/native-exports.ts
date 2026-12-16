@@ -3,10 +3,10 @@ export type { MeshExportReport } from "@societas/scene-core";
 /** Fixed-revision exports never resolve a mutable head or a local editor draft. */
 export type NativeExportKind = "poster" | "scene";
 export type PosterExportSelection =
-  | { kind: "poster"; format: "png"; options: { pageId: string; scale: number } }
+  | { kind: "poster"; format: "png"; options: { pageId: string; scale: number; transparent?: boolean } }
   | { kind: "poster"; format: "jpeg"; options: { pageId: string; scale: number; quality: number } }
-  | { kind: "poster"; format: "svg"; options: { pageId: string } }
-  | { kind: "poster"; format: "pdf"; options: { pageIds: string[]; quality: number } }
+  | { kind: "poster"; format: "svg"; options: { pageId: string; transparent?: boolean } }
+  | { kind: "poster"; format: "pdf"; options: { pageIds: string[]; quality: number; confirmIssues?: boolean } }
   | { kind: "poster"; format: "poster"; options: Record<string, never> };
 export type SceneExportSelection =
   | { kind: "scene"; format: "png"; options: { viewId: string; width: number; height: number } }
@@ -14,10 +14,10 @@ export type SceneExportSelection =
 export type NativeExportSelection = PosterExportSelection | SceneExportSelection;
 export type NativeExportFormat = NativeExportSelection["format"];
 export type NativeExportRequest = { schemaVersion: 1; idempotencyKey: string } & (
-  | { format: "png"; options: { pageId: string; scale?: number } | { viewId: string; width: number; height: number } }
+  | { format: "png"; options: { pageId: string; scale?: number; transparent?: boolean } | { viewId: string; width: number; height: number } }
   | { format: "jpeg"; options: { pageId: string; scale?: number; quality?: number } }
-  | { format: "svg"; options: { pageId: string } }
-  | { format: "pdf"; options: { pageIds: string[]; quality?: number } }
+  | { format: "svg"; options: { pageId: string; transparent?: boolean } }
+  | { format: "pdf"; options: { pageIds: string[]; quality?: number; confirmIssues?: boolean } }
   | { format: "poster" | "glb" | "stl" | "scene"; options: Record<string, never> }
 );
 export type NormalizedNativeExportRequest = { schemaVersion: 1; idempotencyKey: string } & NativeExportSelection;
@@ -113,6 +113,11 @@ function number(value: unknown, path: string, min: number, max: number, integer 
   if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max || (integer && !Number.isSafeInteger(value))) fail(path, `must be ${integer ? "an integer" : "a number"} between ${min} and ${max}`);
   return value;
 }
+function optionalFlag(value: unknown, path: string): true | undefined {
+  if (value === undefined || value === false) return undefined;
+  if (value === true) return true;
+  return fail(path, "must be a boolean");
+}
 /** Reports cross process and persistence boundaries, so keep their shape and allocations bounded. */
 export function parseMeshExportReport(value: unknown, expectedFormat?: string): MeshExportReport {
   const input = record(value, "meshReport");
@@ -160,20 +165,28 @@ export function parseNativeExportSelection(value: unknown): NativeExportSelectio
   const kind = input["kind"], format = input["format"];
   if (kind === "poster") {
     if (format === "png" || format === "jpeg") {
-      closed(options, format === "png" ? ["pageId", "scale"] : ["pageId", "scale", "quality"], "export.options");
+      closed(options, format === "png" ? ["pageId", "scale", "transparent"] : ["pageId", "scale", "quality"], "export.options");
       const base = { pageId: identity(options["pageId"], "export.options.pageId"), scale: number(options["scale"] === undefined ? 1 : options["scale"], "export.options.scale", 1, 2, true) };
-      return format === "png" ? { kind, format, options: base } : { kind, format, options: { ...base, quality: number(options["quality"] === undefined ? 0.9 : options["quality"], "export.options.quality", 0.1, 1) } };
+      if (format === "png") {
+        const transparent = optionalFlag(options["transparent"], "export.options.transparent");
+        return { kind, format, options: transparent ? { ...base, transparent } : base };
+      }
+      return { kind, format, options: { ...base, quality: number(options["quality"] === undefined ? 0.9 : options["quality"], "export.options.quality", 0.1, 1) } };
     }
     if (format === "svg") {
-      closed(options, ["pageId"], "export.options");
-      return { kind, format, options: { pageId: identity(options["pageId"], "export.options.pageId") } };
+      closed(options, ["pageId", "transparent"], "export.options");
+      const pageId = identity(options["pageId"], "export.options.pageId");
+      const transparent = optionalFlag(options["transparent"], "export.options.transparent");
+      return { kind, format, options: transparent ? { pageId, transparent } : { pageId } };
     }
     if (format === "pdf") {
-      closed(options, ["pageIds", "quality"], "export.options");
+      closed(options, ["pageIds", "quality", "confirmIssues"], "export.options");
       if (!Array.isArray(options["pageIds"]) || !options["pageIds"].length || options["pageIds"].length > 20) fail("export.options.pageIds", "requires 1 through 20 ordered pages");
       const pageIds = options["pageIds"].map((id, index) => identity(id, `export.options.pageIds[${index}]`));
       if (new Set(pageIds).size !== pageIds.length) fail("export.options.pageIds", "must contain unique pages");
-      return { kind, format, options: { pageIds, quality: number(options["quality"] === undefined ? 0.9 : options["quality"], "export.options.quality", 0.1, 1) } };
+      const confirmIssues = optionalFlag(options["confirmIssues"], "export.options.confirmIssues");
+      const quality = number(options["quality"] === undefined ? 0.9 : options["quality"], "export.options.quality", 0.1, 1);
+      return { kind, format, options: confirmIssues ? { pageIds, quality, confirmIssues } : { pageIds, quality } };
     }
     if (format === "poster") { closed(options, [], "export.options"); return { kind, format, options: {} }; }
   }

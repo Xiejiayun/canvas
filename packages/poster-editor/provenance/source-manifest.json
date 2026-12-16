@@ -132,7 +132,8 @@
       "path": "src/editor.tsx",
       "sourceSha256": "e5812b75c622c6cb690b3d47e8b1bb2539ad4f0d782d84c6529308b206cfa33c",
       "originalPath": "provenance/upstream/src/editor.tsx.source",
-      "adaptedSha256": "2ba6bfcd669be912c744949ef1f47c6867786c7f5c1da177da1a1e6ca4b2fd5b"
+      "adaptedSha256": "1f58fed3ba0284e85876a52f18a64d53f76a3092842a4781163d3704976f1eac",
+      "notes": "Guard keyboard shortcuts during IME (keyCode 229) and shortcuts/discard dialogs, propagate unhandled Escape to host, replace per-render JSON.stringify(s.scene) with session revision/reference checks, format UUID revision labels, and hide element comment button when onComment is absent."
     },
     {
       "sourcePath": "packages/view-poster/src/export-options.ts",
@@ -202,7 +203,8 @@
       "path": "src/m4-editor.css",
       "sourceSha256": "1e25dabc3ff69bd14cf82e1bca85892f1a3a66d20099666e839b28f39193abf8",
       "originalPath": "provenance/upstream/src/m4-editor.css.source",
-      "adaptedSha256": "fc4e44bb8456ad5a3f9a5b789a939826d62dfaf1a3d42417b6dd1402baee2061"
+      "adaptedSha256": "8e9e4f5fd93440eca1f68ce80939ade63371a2cbc261c7db40e46dd86c2e4e83",
+      "notes": "Fix --ud-text-primary fallback variable to --ud-text and replace hardcoded light colors with --ud-* theme variables."
     },
     {
       "sourcePath": "packages/view-poster/src/migration-review-dialog.tsx",
@@ -223,14 +225,16 @@
       "path": "src/page-preview.tsx",
       "sourceSha256": "bd671f36d29e32a7da1090b3c0dc5fafdfc06f0419c38c5746199942672923c7",
       "originalPath": "provenance/upstream/src/page-preview.tsx.source",
-      "adaptedSha256": "dd9a8485122c0e72e3e18406019f94f3eae1f49dd9ca130be6b7b6f6a351666b"
+      "adaptedSha256": "36129217aa374954861ea71704ad17116b73dcaaed72dfad5c711f83952165fb",
+      "notes": "Cap PagePreview effective pixelRatio so rendered pixel count stays within PREVIEW_CACHE_LIMITS.outputPixels (4,000,000)."
     },
     {
       "sourcePath": "packages/view-poster/src/page-resources.ts",
       "path": "src/page-resources.ts",
       "sourceSha256": "0ad617bccff9a2a7b4290caab5da3862dd9d464399b3b1d9eebd591ec99e4839",
       "originalPath": "provenance/upstream/src/page-resources.ts.source",
-      "adaptedSha256": "eb466db56ccad32c925a3790fcafc0dbbfbdba67e5fa8affd84b1547cb8ce302"
+      "adaptedSha256": "9be224e0ceeb27bc7983bbb8e9f547686edae330d3bd24e7bc0da9084f6b6fc7",
+      "notes": "Scope v4-text pageResourceKey segments to layout-relevant fields and referenced fonts so transform drags do not re-serialize full element payloads."
     },
     {
       "sourcePath": "packages/view-poster/src/paint-controls.tsx",
@@ -272,7 +276,8 @@
       "path": "src/pdf-editor-task.ts",
       "sourceSha256": "723b17b75b04e78cba95b415210cc7a6f56544a0538ac4e13063f97cd632fdef",
       "originalPath": "provenance/upstream/src/pdf-editor-task.ts.source",
-      "adaptedSha256": "a36e9972389acb0779f014a88e412a408c1afeca4a1d067e05f03df304c49bf6"
+      "adaptedSha256": "4375ef8aee2b1c688c4940d235ef9bd5341e081235e9e4314934941993d1c6bd",
+      "notes": "Format baseRevisionId via formatPosterRevision in PDF export source labels."
     },
     {
       "sourcePath": "packages/view-poster/src/pdf-export-dialog.tsx",
@@ -356,7 +361,8 @@
       "path": "src/poster-canvas.tsx",
       "sourceSha256": "b22be19981bf4d0554bb1f9ca23b2da9891acc494352602e66117dac5607b860",
       "originalPath": "provenance/upstream/src/poster-canvas.tsx.source",
-      "adaptedSha256": "b0398e14a3f9fd9c1f44188d1a838a45a697fa2ef0d2b6be5a16284b8dc00087"
+      "adaptedSha256": "777166f26be0a1c7eda5f092b8cf5e353a9cc33565ec733dda6362e2d4d78d1d",
+      "notes": "Cache serialized scene.fonts string per fonts table object reference via WeakMap during CanvasController reconciliation."
     },
     {
       "sourcePath": "packages/view-poster/src/preview-transaction.ts",
@@ -440,7 +446,8 @@
       "path": "src/session.ts",
       "sourceSha256": "dda6901ca95d423745ebd07e872fde04d2a96da3a2b6c21d16cde145c71009a9",
       "originalPath": "provenance/upstream/src/session.ts.source",
-      "adaptedSha256": "d4dd965fd5eb3a37a457089952f766fbdf68f0529eb88210db070db2720dfd5a"
+      "adaptedSha256": "1d1c5058af76d68ea57ebb9022d405eefa93789054fd501b6d754714087c7817",
+      "notes": "Add formatPosterRevision helper for compact UUID revision labels and expose O(1) revision counter and sameCommittedScene check."
     },
     {
       "sourcePath": "packages/view-poster/src/studio.css",
@@ -545,7 +552,8 @@
       "path": "src/use-viewport-camera.ts",
       "sourceSha256": "2a96175a91dbec697f1153fa402ea01fa188688be3270293cf4a64355e564ec7",
       "originalPath": "provenance/upstream/src/use-viewport-camera.ts.source",
-      "adaptedSha256": "6f43424e9baf960c356d2901f3cda33530a0eab2815023ca798e8d8398abbabd"
+      "adaptedSha256": "770f9fa67707a2c46a0e65bacb064f11556ea49d3dc1ab93c82697a25dde71bf",
+      "notes": "Guard viewport camera shortcuts during IME (keyCode 229) and only preventDefault on Escape when hand tool or active pan drag is cancelled."
     },
     {
       "sourcePath": "packages/view-poster/src/v4-text-resources.ts",
