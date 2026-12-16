@@ -1,10 +1,74 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
-  nativeUserReviewId, parseNativeUserReview, parseNativeUserReviewRequest, plainRecord, validateEditableArtifactDocument,
-  type NativeUserReview, type NativeUserReviewResult, type NativeUserReviewState,
+  ArtifactValidationError, nativeUserReviewId, parseNativeUserReviewRequest, plainRecord, validateEditableArtifactDocument,
+  type SavedUserReviewDecision,
 } from "@societas/editable-artifact-contracts";
+import type { LocalUserReview, LocalUserReviewKind, LocalUserReviewResult, LocalUserReviewState } from "../shared/artifact-storage.js";
 import type { LocalNativeArtifacts } from "./local-native-artifacts.js";
+
+export const LOCAL_USER_REVIEW_KINDS = Object.freeze(["poster", "scene", "html", "ui", "diagram"] as const);
+
+function isLocalUserReviewKind(value: unknown): value is LocalUserReviewKind {
+  return typeof value === "string" && (LOCAL_USER_REVIEW_KINDS as readonly string[]).includes(value);
+}
+
+function hasControls(value: string, multiline = false): boolean {
+  return [...value].some(character => {
+    const code = character.charCodeAt(0);
+    return code === 127 || code < 32 && !(multiline && [9, 10, 13].includes(code));
+  });
+}
+
+export function parseLocalUserReview(value: unknown): LocalUserReview {
+  const input = plainRecord(value, "review");
+  const keys = ["schemaVersion", "reviewId", "projectId", "artifactId", "revisionId", "sourceContentHash", "kind", "actorId", "actorDisplayName", "previousReviewId", "decision", "note", "createdAt"];
+  if (Object.keys(input).length !== keys.length || keys.some(key => !Object.hasOwn(input, key))) {
+    throw new ArtifactValidationError("review", "has missing or unexpected fields");
+  }
+  if (input["schemaVersion"] !== 1 || !isLocalUserReviewKind(input["kind"])) {
+    throw new ArtifactValidationError("review", "requires a supported saved-revision review");
+  }
+  const createdAt = input["createdAt"];
+  if (typeof createdAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(createdAt) || !Number.isFinite(Date.parse(createdAt)) || new Date(createdAt).toISOString() !== createdAt) {
+    throw new ArtifactValidationError("review.createdAt", "requires a canonical UTC timestamp");
+  }
+  const actorDisplayName = input["actorDisplayName"];
+  if (typeof actorDisplayName !== "string" || !actorDisplayName.trim() || actorDisplayName.length > 320 || hasControls(actorDisplayName)) {
+    throw new ArtifactValidationError("review.actorDisplayName", "requires a bounded reviewer name");
+  }
+  const decision = input["decision"];
+  if (decision !== "ready" && decision !== "needs_changes" && decision !== "withdrawn") {
+    throw new ArtifactValidationError("review.decision", "is unsupported");
+  }
+  const note = input["note"];
+  if (typeof note !== "string" || note.length > 2000 || hasControls(note, true)) {
+    throw new ArtifactValidationError("review.note", "requires at most 2000 characters of text");
+  }
+  if (decision === "needs_changes" && !note.trim()) {
+    throw new ArtifactValidationError("review.note", "explain what needs to change");
+  }
+  const sourceContentHash = input["sourceContentHash"];
+  if (typeof sourceContentHash !== "string" || !/^[a-f0-9]{64}$/u.test(sourceContentHash)) {
+    throw new ArtifactValidationError("review.sourceContentHash", "requires the saved revision's SHA-256");
+  }
+  const previousReviewId = input["previousReviewId"] === null ? null : nativeUserReviewId(input["previousReviewId"], "review.previousReviewId");
+  return {
+    schemaVersion: 1,
+    reviewId: nativeUserReviewId(input["reviewId"], "review.reviewId"),
+    projectId: nativeUserReviewId(input["projectId"], "review.projectId"),
+    artifactId: nativeUserReviewId(input["artifactId"], "review.artifactId"),
+    revisionId: nativeUserReviewId(input["revisionId"], "review.revisionId"),
+    sourceContentHash,
+    kind: input["kind"],
+    actorId: nativeUserReviewId(input["actorId"], "review.actorId"),
+    actorDisplayName,
+    previousReviewId,
+    decision: decision as SavedUserReviewDecision,
+    note,
+    createdAt,
+  };
+}
 
 interface ReviewRow { project_id: string; actor_id: string; artifact_id: string; revision_id: string; review_id: string; sequence: number; request_hash: string; review_json: string }
 function envelope(raw: unknown, fields: readonly string[]) {
@@ -19,8 +83,8 @@ function canonical(value: unknown): string {
   return `{${Object.keys(record).sort().map(key => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`;
 }
 const digest = (value: unknown) => createHash("sha256").update(canonical(value)).digest("hex");
-function reviewFrom(row: ReviewRow): NativeUserReview {
-  const review = parseNativeUserReview(JSON.parse(row.review_json));
+function reviewFrom(row: ReviewRow): LocalUserReview {
+  const review = parseLocalUserReview(JSON.parse(row.review_json));
   if (review.projectId !== row.project_id || review.actorId !== row.actor_id || review.artifactId !== row.artifact_id || review.revisionId !== row.revision_id || review.reviewId !== row.review_id) throw new Error("本机验收记录的身份不一致。");
   return review;
 }
@@ -46,7 +110,7 @@ export class LocalNativeUserReviews {
     );`);
   }
 
-  #source(sessionId: string, artifactId: string, revisionId: string) {
+  #source(sessionId: string, artifactId: string, revisionId: string, persistForWrite = false) {
     const session = this.database.prepare("SELECT project_id, account_id FROM desktop_session WHERE session_id = ? AND archived_at IS NULL").get(sessionId) as { project_id: string; account_id: string | null } | undefined;
     if (!session) throw new Error("本机画布不存在或已归档。");
     const account = this.activeAccount();
@@ -54,14 +118,36 @@ export class LocalNativeUserReviews {
     // Signing in or out selects a different local reviewer; it never reattributes old decisions.
     const actorId = account === undefined ? "desktop:local" : `desktop:account:${digest(account)}`;
     const stored = this.database.prepare("SELECT record_json FROM desktop_native_artifact WHERE project_id=? AND artifact_id=?").get(session.project_id, artifactId) as { record_json: string } | undefined;
-    const artifact = stored ? plainRecord(JSON.parse(stored.record_json), "localReview.artifact") : undefined;
-    if (!artifact || artifact["deletedAt"] || artifact["projectId"] !== session.project_id || artifact["artifactId"] !== artifactId) throw new Error("已保存作品不存在或已删除。");
-    const { revision } = this.artifacts.getRevision({ sessionId, artifactId, revisionId });
+    const storedArtifact = stored ? plainRecord(JSON.parse(stored.record_json), "localReview.artifact") : undefined;
+    if (storedArtifact && (storedArtifact["deletedAt"] || storedArtifact["projectId"] !== session.project_id || storedArtifact["artifactId"] !== artifactId)) {
+      throw new Error("已保存作品不存在或已删除。");
+    }
+    let resolvedArtifactKind: unknown = storedArtifact?.["kind"];
+    let revision: ReturnType<LocalNativeArtifacts["getRevision"]>["revision"];
+    try {
+      if (persistForWrite) {
+        const ensured = this.artifacts.ensurePersistedRevision(sessionId, artifactId, revisionId);
+        resolvedArtifactKind = ensured.artifact.kind;
+        revision = { ...ensured.revision, documentSupport: "editable", capabilities: { read: true, place: true, fork: true, pin: true } };
+      } else {
+        const read = this.artifacts.getRevision({ sessionId, artifactId, revisionId });
+        resolvedArtifactKind = resolvedArtifactKind ?? read.artifact.kind;
+        revision = read.revision;
+      }
+    } catch {
+      if (!storedArtifact) throw new Error("已保存作品不存在或已删除。");
+      throw new Error("已保存版本与其内容摘要不一致。");
+    }
     validateEditableArtifactDocument(revision.document);
-    if (revision.projectId !== session.project_id || revision.artifactId !== artifactId || revision.revisionId !== revisionId
-      || revision.document.prototypeId !== artifactId || revision.document.kind !== "poster" && revision.document.kind !== "scene"
-      || revision.document.kind !== artifact["kind"]
-      || digest(revision.document) !== revision.contentHash) throw new Error("已保存版本与其内容摘要不一致。");
+    if (
+      revision.projectId !== session.project_id
+      || revision.artifactId !== artifactId
+      || revision.revisionId !== revisionId
+      || revision.document.prototypeId !== artifactId
+      || !isLocalUserReviewKind(revision.document.kind)
+      || revision.document.kind !== resolvedArtifactKind
+      || digest(revision.document) !== revision.contentHash
+    ) throw new Error("已保存版本与其内容摘要不一致。");
     return { projectId: session.project_id, actorId, kind: revision.document.kind, sourceContentHash: revision.contentHash };
   }
   #latest(projectId: string, actorId: string, artifactId: string, revisionId: string) {
@@ -69,12 +155,12 @@ export class LocalNativeUserReviews {
       .get(projectId, actorId, artifactId, revisionId) as ReviewRow | undefined;
   }
 
-  get(raw: unknown): NativeUserReviewState {
+  get(raw: unknown): LocalUserReviewState {
     const input = envelope(raw, ["sessionId", "artifactId", "revisionId"]);
     const sessionId = nativeUserReviewId(input["sessionId"], "localReview.sessionId"), artifactId = nativeUserReviewId(input["artifactId"], "localReview.artifactId"), revisionId = nativeUserReviewId(input["revisionId"], "localReview.revisionId");
     this.database.exec("BEGIN");
     try {
-      const source = this.#source(sessionId, artifactId, revisionId), row = this.#latest(source.projectId, source.actorId, artifactId, revisionId);
+      const source = this.#source(sessionId, artifactId, revisionId, false), row = this.#latest(source.projectId, source.actorId, artifactId, revisionId);
       const latest = row ? reviewFrom(row) : null;
       if (latest && latest.sourceContentHash !== source.sourceContentHash) throw new Error("验收记录与已保存版本不一致。");
       this.database.exec("COMMIT");
@@ -82,11 +168,11 @@ export class LocalNativeUserReviews {
     } catch (error) { this.database.exec("ROLLBACK"); throw error; }
   }
 
-  submit(raw: unknown): NativeUserReviewResult {
+  submit(raw: unknown): LocalUserReviewResult {
     const input = envelope(raw, ["sessionId", "request"]), sessionId = nativeUserReviewId(input["sessionId"], "localReview.sessionId"), request = parseNativeUserReviewRequest(input["request"]);
     this.database.exec("BEGIN IMMEDIATE");
     try {
-      const source = this.#source(sessionId, request.artifactId, request.revisionId);
+      const source = this.#source(sessionId, request.artifactId, request.revisionId, true);
       if (source.sourceContentHash !== request.sourceContentHash) throw new Error("请重新打开准确的已保存版本后再验收。");
       const requestHash = digest(request);
       const replay = this.database.prepare("SELECT * FROM desktop_native_user_review WHERE project_id=? AND actor_id=? AND mutation_id=?")
@@ -102,7 +188,7 @@ export class LocalNativeUserReviews {
       if (latest) reviewFrom(latest);
       const sequence = (latest?.sequence ?? 0) + 1;
       if (!Number.isSafeInteger(sequence)) throw new Error("本机验收记录的顺序无效。");
-      const review = parseNativeUserReview({ schemaVersion: 1, ...source, reviewId: randomUUID(), artifactId: request.artifactId, revisionId: request.revisionId,
+      const review = parseLocalUserReview({ schemaVersion: 1, ...source, reviewId: randomUUID(), artifactId: request.artifactId, revisionId: request.revisionId,
         actorDisplayName: "本机用户", previousReviewId: request.expectedReviewId, decision: request.decision, note: request.note, createdAt: new Date().toISOString() });
       this.database.prepare(`INSERT INTO desktop_native_user_review
         (project_id,actor_id,review_id,artifact_id,revision_id,previous_review_id,sequence,mutation_id,request_hash,review_json) VALUES (?,?,?,?,?,?,?,?,?,?)`)

@@ -1,55 +1,15 @@
-import type { CanvasNativeExportRequest, CanvasWebhookEventType, CanvasWorkflowScheduleCadence } from "@societas/canvas-sdk";
+import { createHash } from "node:crypto";
+import type { CanvasArtifactMutation, CanvasNativeExportRequest, CanvasWebhookEventType, CanvasWorkflowScheduleCadence } from "@societas/canvas-sdk";
 import { NativeExportValidationError, parseNativeExportRequest } from "@societas/editable-artifact-contracts/native-exports";
+import { projectTools, webhookEvents } from "./project-tool-definitions.js";
+import { defaultDocumentSize, STARTER_DOCUMENT_KINDS, starterDocument, type StarterDocumentKind } from "./starter-documents.js";
 import {
-  binaryResult, createAnnotations, idempotencySchema, integer, McpInvalidParamsError, mutateAnnotations,
-  objectSchema, plainObject, readAnnotations, renderOptions, result, segment, segmentSchema, stringArray, text,
+  binaryResult, integer, McpInvalidParamsError, plainObject, result, segment, stringArray, text,
   type McpToolDefinition, type McpToolResult,
 } from "./tool-support.js";
 import type { CanvasMcpToolContext } from "./tools.js";
 
-const webhookEvents: CanvasWebhookEventType[] = [
-  "workflow.run.created.v1", "workflow.run.started.v1", "workflow.run.cancel_requested.v1", "workflow.run.succeeded.v1", "workflow.run.failed.v1", "workflow.run.cancelled.v1",
-  "workflow.block.started.v1", "workflow.block.succeeded.v1", "workflow.block.failed.v1", "agent.task.queued.v1", "agent.attempt.completed.v1", "agent.attempt.terminal.v1", "board.transaction.accepted.v1",
-];
-const schedule = objectSchema({ scheduleId: segmentSchema }, ["scheduleId"]);
-const job = objectSchema({ exportId: segmentSchema }, ["exportId"]);
-const positive = { type: "integer", minimum: 1, maximum: 1000 };
-const change = { ...mutateAnnotations, idempotentHint: false };
-export const projectTools: readonly McpToolDefinition[] = [
-  {
-    name: "create_native_export", title: "Start native export", description: "Queue a pinned Poster (pageId for PNG/JPEG/SVG; ordered pageIds for PDF) or Scene (viewId, width, height for PNG) export. Use options {} for native files, GLB and certified STL. Poll get_native_export.",
-    inputSchema: objectSchema({ artifactId: segmentSchema, revisionId: segmentSchema, idempotencyKey: idempotencySchema,
-      format: { enum: ["png", "jpeg", "svg", "pdf", "poster", "scene", "glb", "stl"] }, options: renderOptions,
-    }, ["artifactId", "revisionId", "format", "options", "idempotencyKey"]), annotations: createAnnotations,
-  },
-  { name: "get_native_export", title: "Inspect native export", description: "Read a durable export job and its renderer result or failure.", inputSchema: job, annotations: readAnnotations },
-  { name: "cancel_native_export", title: "Cancel native export", description: "Cancel a pending export job.", inputSchema: job, annotations: change },
-  { name: "retry_native_export", title: "Retry native export", description: "Retry an eligible export using the same pinned request.", inputSchema: job, annotations: change },
-  { name: "download_native_export", title: "Download native export", description: "Download a successful export as bounded base64 by ID, not by URL.", inputSchema: job, annotations: readAnnotations },
-  { name: "list_schedules", title: "List schedules", description: "List project schedules, optionally filtered by graph.", inputSchema: objectSchema({ graphId: segmentSchema }), annotations: readAnnotations },
-  { name: "get_schedule", title: "Inspect schedule", description: "Read schedule status, policy, and next run.", inputSchema: schedule, annotations: readAnnotations },
-  { name: "list_schedule_triggers", title: "List schedule triggers", description: "Read trigger history and the associated run IDs.", inputSchema: schedule, annotations: readAnnotations },
-  {
-    name: "create_schedule", title: "Schedule a workflow", description: "Schedule recurring runs only on explicit request. Daily/weekly use HH:mm and IANA time zone, weekdays 1–7. Custom uses intervalMinutes and ISO startsAt.",
-    inputSchema: objectSchema({ graphId: segmentSchema, name: segmentSchema, idempotencyKey: idempotencySchema,
-      cadence: objectSchema({ kind: { enum: ["daily", "weekly", "custom"] }, timeOfDay: segmentSchema, timeZone: segmentSchema,
-        daysOfWeek: { type: "array", items: { type: "integer", minimum: 1, maximum: 7 }, minItems: 1, maxItems: 7, uniqueItems: true },
-        intervalMinutes: { type: "integer", minimum: 60, maximum: 43200 }, startsAt: segmentSchema,
-      }, ["kind"]), policy: objectSchema({ maxParallelism: positive, maxAttemptsPerBlock: positive }, ["maxParallelism", "maxAttemptsPerBlock"]),
-    }, ["graphId", "name", "cadence", "idempotencyKey"]), annotations: { ...createAnnotations, openWorldHint: true },
-  },
-  { name: "pause_schedule", title: "Pause schedule", description: "Pause future triggers without deleting history.", inputSchema: schedule, annotations: change },
-  { name: "resume_schedule", title: "Resume schedule", description: "Resume future workflow triggers.", inputSchema: schedule, annotations: { ...change, openWorldHint: true } },
-  { name: "list_webhooks", title: "List webhooks", description: "List project webhook subscriptions (owner only).", inputSchema: objectSchema({}), annotations: readAnnotations },
-  { name: "list_webhook_deliveries", title: "List webhook deliveries", description: "Read delivery status, optionally filtered by subscription.", inputSchema: objectSchema({ subscriptionId: segmentSchema }), annotations: readAnnotations },
-  { name: "disable_webhook", title: "Disable webhook", description: "Disable an active webhook (owner only).", inputSchema: objectSchema({ subscriptionId: segmentSchema }, ["subscriptionId"]), annotations: change },
-  {
-    name: "create_webhook", title: "Create webhook", description: "Owner only. Send selected events to an explicitly approved HTTPS endpoint. The signing key is shown only in the App, not in model content.",
-    inputSchema: objectSchema({ name: segmentSchema, endpointUrl: { type: "string", format: "uri" }, idempotencyKey: idempotencySchema,
-      eventTypes: { type: "array", minItems: 1, uniqueItems: true, items: { enum: webhookEvents } },
-    }, ["name", "endpointUrl", "eventTypes", "idempotencyKey"]), annotations: { ...createAnnotations, openWorldHint: true }, _meta: { ui: { visibility: ["app"] } },
-  },
-];
+export { projectTools };
 
 function cadence(value: unknown): CanvasWorkflowScheduleCadence {
   const input = plainObject(value, "cadence", ["kind", "daysOfWeek", "timeOfDay", "timeZone", "startsAt", "intervalMinutes"]);
@@ -68,6 +28,50 @@ function cadence(value: unknown): CanvasWorkflowScheduleCadence {
   throw new McpInvalidParamsError("Invalid schedule cadence.");
 }
 
+function createDocumentMutation(input: Record<string, unknown>, boardId: string): CanvasArtifactMutation {
+  const rawKind = text(input.kind, "kind");
+  if (!(STARTER_DOCUMENT_KINDS as readonly string[]).includes(rawKind)) {
+    throw new McpInvalidParamsError("kind must be html, ui, diagram, blank, poster or scene.");
+  }
+  const kind = rawKind as StarterDocumentKind;
+  const name = text(input.name, "name").trim();
+  if (!name) throw new McpInvalidParamsError("name must be a non-empty string.");
+  const mutationId = text(input.mutationId, "mutationId");
+  const clientTimestamp = text(input.clientTimestamp, "clientTimestamp");
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(clientTimestamp) || !Number.isFinite(Date.parse(clientTimestamp))) {
+    throw new McpInvalidParamsError("clientTimestamp must be an ISO UTC timestamp.");
+  }
+  const canonicalTimestamp = new Date(clientTimestamp).toISOString();
+  const key = createHash("sha256").update(JSON.stringify([boardId, mutationId])).digest("hex").slice(0, 32);
+  const artifactId = input.artifactId === undefined ? `${kind}-${key}` : segment(input.artifactId, "artifactId");
+  const placementId = input.placementId === undefined ? `doc-${key}` : segment(input.placementId, "placementId");
+  const parentId = input.parentId === undefined ? undefined : segment(input.parentId, "parentId");
+  const defaults = defaultDocumentSize(kind);
+  const coord = (field: "x" | "y" | "width" | "height", fallback: number): number => {
+    const value = input[field] === undefined ? fallback : input[field];
+    if (typeof value !== "number" || !Number.isFinite(value) || ((field === "width" || field === "height") && value <= 0)) {
+      throw new McpInvalidParamsError(`Invalid ${field}.`);
+    }
+    return value;
+  };
+  const document = starterDocument(kind, name, artifactId, canonicalTimestamp);
+  return {
+    operation: "create",
+    mutationId,
+    clientTimestamp,
+    resources: [],
+    placement: {
+      placementId,
+      x: coord("x", 0),
+      y: coord("y", 0),
+      width: coord("width", defaults.width),
+      height: coord("height", defaults.height),
+      ...(parentId === undefined ? {} : { parentId }),
+    },
+    document: document as unknown as CanvasArtifactMutation extends { document: infer D } ? D : never,
+  } as CanvasArtifactMutation;
+}
+
 export async function callProjectTool(definition: McpToolDefinition, args: unknown, context: Extract<CanvasMcpToolContext, { mode?: "project" }>): Promise<McpToolResult> {
   const input = plainObject(args, "arguments", Object.keys(definition.inputSchema.properties as object));
   const { client, projectId } = context;
@@ -75,6 +79,10 @@ export async function callProjectTool(definition: McpToolDefinition, args: unkno
   const id = (key: string) => segment(input[key], key);
   const optional = (key: string) => input[key] === undefined ? undefined : id(key);
   switch (definition.name) {
+    case "create_document": {
+      const boardId = id("boardId");
+      return result(await client.mutateArtifact(projectId, boardId, createDocumentMutation(input, boardId), opts));
+    }
     case "create_native_export": {
       const request = { schemaVersion: 1, format: input.format, options: input.options, idempotencyKey: text(input.idempotencyKey, "idempotencyKey") };
       const scene = ["scene", "glb", "stl"].includes(String(input.format)) || (input.format === "png" && input.options && Object.hasOwn(input.options, "viewId"));

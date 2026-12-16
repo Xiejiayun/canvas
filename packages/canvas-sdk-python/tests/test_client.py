@@ -274,6 +274,78 @@ class CanvasClientTests(unittest.TestCase):
         self.assertEqual(exported.filename, "report.pdf")
         self.assertEqual(exported.content_hash, f"sha256:{'b' * 64}")
 
+    def test_manages_canvases_boards_and_delete_requests_matching_ts_sdk(self) -> None:
+        calls: list[TransportRequest] = []
+
+        def transport(request: TransportRequest) -> TransportResponse:
+            calls.append(request)
+            if request.method == "DELETE":
+                return response({"deleted": True, "canvasId": "canvas one"})
+            if request.url.endswith("/canvases") and request.method == "GET":
+                return response({"canvases": [{"canvasId": "canvas one", "title": "Main", "intent": "Explore"}]})
+            if request.url.endswith("/canvases") and request.method == "POST":
+                return response({"canvas": {"canvasId": "canvas one", "title": "Main", "intent": "Explore"}, "replayed": False})
+            if "/canvas-board?" in request.url:
+                return response({"boardId": "canvas one", "board": {"id": "canvas one", "boardRevision": 3, "elements": {}}})
+            if "/canvas-organization?" in request.url:
+                return response({"boardId": "canvas one", "board": {"id": "canvas one", "boardRevision": 4}, "replayed": False})
+            raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+        client = CanvasClient(base_url="https://canvas.example", token=TOKEN, transport=transport)
+        listed = client.list_canvases("project one")
+        self.assertEqual(listed["canvases"][0]["canvasId"], "canvas one")
+
+        created_dict = client.create_canvas("project one", {"canvasId": "canvas one", "title": "Main", "intent": "Explore"})
+        self.assertEqual(created_dict["replayed"], False)
+
+        created_kw = client.create_canvas("project one", canvas_id="canvas one", title="Main", intent="Explore")
+        self.assertEqual(created_kw["replayed"], False)
+
+        board = client.get_canvas("project one", "canvas one")
+        self.assertEqual(board["boardId"], "canvas one")
+
+        organization = {
+            "action": "create_frame",
+            "idempotencyKey": "org-1",
+            "clientTimestamp": "2026-12-16T00:00:00.000Z",
+            "expectedBoardRevision": 3,
+            "name": "Flow",
+            "frame": {"x": 10, "y": 20, "width": 800, "height": 600},
+            "children": [{"elementId": "el-1", "x": 30, "y": 40}],
+        }
+        organized = client.organize_canvas("project one", "canvas one", organization)
+        self.assertEqual(organized["board"]["boardRevision"], 4)
+
+        deleted = client.delete_canvas("project one", "canvas one")
+        self.assertEqual(deleted, {"deleted": True, "canvasId": "canvas one"})
+
+        self.assertEqual(len(calls), 6)
+        self.assertEqual((calls[0].method, calls[0].url), ("GET", "https://canvas.example/api/v1/projects/project%20one/canvases"))
+        self.assertNotIn("X-Canvas-Artifact-Capabilities", calls[0].headers)
+        self.assertIsNone(calls[0].body)
+
+        self.assertEqual((calls[1].method, calls[1].url), ("POST", "https://canvas.example/api/v1/projects/project%20one/canvases"))
+        self.assertEqual(json.loads(calls[1].body or b""), {"canvasId": "canvas one", "title": "Main", "intent": "Explore"})
+        self.assertEqual(calls[1].body, calls[2].body)
+        self.assertNotIn("X-Canvas-Artifact-Capabilities", calls[1].headers)
+
+        self.assertEqual((calls[3].method, calls[3].url), ("GET", "https://canvas.example/api/v1/projects/project%20one/canvas-board?boardId=canvas%20one"))
+        self.assertIn("X-Canvas-Artifact-Capabilities", calls[3].headers)
+
+        self.assertEqual((calls[4].method, calls[4].url), ("POST", "https://canvas.example/api/v1/projects/project%20one/canvas-organization?boardId=canvas%20one"))
+        self.assertEqual(json.loads(calls[4].body or b""), organization)
+        self.assertIn("X-Canvas-Artifact-Capabilities", calls[4].headers)
+
+        self.assertEqual((calls[5].method, calls[5].url), ("DELETE", "https://canvas.example/api/v1/projects/project%20one/canvases/canvas%20one"))
+        self.assertIsNone(calls[5].body)
+        self.assertNotIn("Content-Type", calls[5].headers)
+        self.assertNotIn("X-Canvas-Artifact-Capabilities", calls[5].headers)
+
+        with self.assertRaises(TypeError):
+            client.create_canvas("project one", {"canvasId": "c1", "title": "Main", "intent": ""}, canvas_id="c1")
+        with self.assertRaises(TypeError):
+            client.delete_canvas("project one", "bad/segment")
+
 
 if __name__ == "__main__":
     unittest.main()

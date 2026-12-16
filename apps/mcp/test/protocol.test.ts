@@ -36,7 +36,7 @@ test("per-request clients can discover Canvas or call tools directly without ini
   assert.deepEqual(discovery.result?.supportedVersions.slice(0, 2), ["2026-07-28", "2025-11-25"]);
   assert.equal(discovery.result?.resultType, "complete");
   assert.equal(discovery.result?._meta["io.modelcontextprotocol/serverInfo"]?.name, "societas-canvas");
-  assert.equal((await send("tools/list", { _meta })).result?.tools.length, 48);
+  assert.equal((await send("tools/list", { _meta })).result?.tools.length, 49);
   const newer = await send("tools/call", { _meta: { ..._meta, [version]: "2099-01-01" }, name: "list_graphs" });
   assert.equal(newer.error?.code, -32022);
   assert.deepEqual(newer.error?.data.supported, discovery.result?.supportedVersions);
@@ -48,7 +48,7 @@ test("per-request clients can discover Canvas or call tools directly without ini
 test("lists tools, calls tools, and acknowledges notifications without a body", async () => {
   const listed = await handleMcpPayload({ jsonrpc: "2.0", id: "list", method: "tools/list", params: {} }, context);
   const listBody = listed.body as { result: { tools: unknown[] } };
-  assert.equal(listBody.result.tools.length, 48);
+  assert.equal(listBody.result.tools.length, 49);
 
   const called = await handleMcpPayload({ jsonrpc: "2.0", id: "call", method: "tools/call", params: { name: "list_graphs", arguments: {} } }, context);
   const callBody = called.body as { result: { content: Array<{ text: string }> } };

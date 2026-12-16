@@ -2,13 +2,25 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { isDiagramType, parseHtmlAppPurpose, type DemoGenerationKind } from "@societas/prototype-artifacts";
 import { parseArtifactEditInput, type ArtifactEditInput } from "@societas/product-runtime/artifact-edit-input";
-import type { GenerationInteraction, GenerationInteractionResponse } from "@societas/product-runtime/generation-interaction";
+import {
+  parseGenerationInteractionRequest, parseGenerationInteractionResponse,
+  type GenerationInteraction, type GenerationInteractionHandler, type GenerationInteractionRequest, type GenerationInteractionResponse,
+} from "@societas/product-runtime/generation-interaction";
+import { GenerationFailure } from "@societas/product-runtime/generation-failure";
 import { OpenAiPrototypeGenerationProvider, type PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
-import { generateRequestedArtifact, parseAccountGenerationBinding, type AccountGenerationBinding, type HtmlAppInspector, type NativeGenerationInput } from "@societas/product-runtime";
+import {
+  generateRequestedArtifact, nativeGenerationResources, parseAccountGenerationBinding,
+  type AccountGenerationBinding, type HtmlAppInspector, type NativeGenerationInput,
+} from "@societas/product-runtime";
 import { parsePrototypeGenerationImages, parsePrototypeGenerationImageReferences, type PrototypeGenerationImage, type PrototypeGenerationImageReference } from "@societas/product-runtime/generation-images";
-import { collectArtifactResourceRefs, readArtifactDocument } from "@societas/editable-artifact-contracts";
+import {
+  collectArtifactResourceRefs, parseArtifactPlacementMutation, parseNativeArtifactEditScope, readArtifactDocument,
+  validateNativeEditScopeForDocument, validateScopedNativeArtifactEdit,
+  type NativeArtifactEditScope,
+} from "@societas/editable-artifact-contracts";
 import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
-import type { LocalGeneratedArtifactResources } from "../shared/artifact-storage.js";
+import type { LocalGeneratedArtifactResources, LocalNativeEditCommit, LocalNativeEditResult } from "../shared/artifact-storage.js";
+import type { LocalNativeArtifacts } from "./local-native-artifacts.js";
 import type { LocalSessionStore } from "./local-session-store.js";
 
 import { normalizeModelSettings, type ModelSettingsDraft, type ModelSettingsStore, type PublicModelSettings } from "./model-settings.js";
@@ -26,6 +38,15 @@ export interface GeneratePrototypeInput {
   referenceImages?: PrototypeGenerationImage[];
 }
 
+export interface EditNativePrototypeInput {
+  sessionId: string;
+  artifactId: string;
+  revisionId: string;
+  intent: string;
+  editScope: NativeArtifactEditScope;
+  commit?: LocalNativeEditCommit;
+}
+
 export interface ModelConnectionResult {
   ok: true;
   models: string[];
@@ -36,10 +57,27 @@ export type DesktopGenerationBinding =
   | { source: "local"; revision: string; connection: Omit<PublicModelSettings, "hasApiKey"> }
   | { source: "account"; revision: string; actorId: string; origin: string; connection: AccountGenerationBinding };
 
+type DesktopNativeStorage = Pick<LocalSessionStore, "read" | "artifacts"> & {
+  nativeArtifacts?: Pick<LocalNativeArtifacts, "getRevision" | "mutate">;
+};
+
+interface PendingLocalInteraction {
+  request: GenerationInteractionRequest;
+  respond(response: GenerationInteractionResponse): void;
+  reject(error: Error): void;
+}
+
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined;
+}
+
+function boundedId(value: unknown, label: string, maximum = 240): string {
+  if (typeof value !== "string" || !value.trim() || value.length > maximum || [...value].some(character => character.charCodeAt(0) < 32)) {
+    throw new Error(`${label} is invalid.`);
+  }
+  return value;
 }
 
 export function parseDesktopGenerationInput(value: unknown): GeneratePrototypeInput {
@@ -68,15 +106,126 @@ export function parseDesktopGenerationInput(value: unknown): GeneratePrototypeIn
     ...(imageReferences.length === 0 ? {} : { imageReferences }), ...(referenceImages.length === 0 ? {} : { referenceImages }) };
 }
 
+export function parseDesktopNativeEditInput(value: unknown): EditNativePrototypeInput {
+  const input = record(value);
+  if (input === undefined) throw new Error("Native edit input must be an object.");
+  const allowed = ["sessionId", "artifactId", "revisionId", "intent", "goal", "scope", "pageId", "objectIds", "commit"];
+  if (Object.keys(input).some(key => !allowed.includes(key))) throw new Error("Native edit input contains an unsupported field.");
+  const sessionId = boundedId(input["sessionId"], "Native edit session id", 1024);
+  const artifactId = boundedId(input["artifactId"], "Native edit artifact id");
+  const revisionId = boundedId(input["revisionId"], "Native edit revision id");
+  if (input["intent"] !== undefined && input["goal"] !== undefined && input["intent"] !== input["goal"]) {
+    throw new Error("Native edit input cannot specify conflicting intent and goal fields.");
+  }
+  const rawIntent = input["intent"] ?? input["goal"];
+  if (typeof rawIntent !== "string" || rawIntent.trim() === "" || rawIntent.length > 10_000) {
+    throw new Error("Native edit intent must be a non-empty string of at most 10000 characters.");
+  }
+  const editScope = parseNativeArtifactEditScope({
+    scope: input["scope"] ?? "document",
+    pageId: input["pageId"] ?? "",
+    objectIds: input["objectIds"] ?? [],
+  });
+  let commit: LocalNativeEditCommit | undefined;
+  if (input["commit"] !== undefined) {
+    const rawCommit = record(input["commit"]);
+    if (rawCommit === undefined || Object.keys(rawCommit).some(key => !["mutationId", "clientTimestamp", "target", "keepPreviousPlacement"].includes(key))) {
+      throw new Error("Native edit commit configuration is invalid.");
+    }
+    const target = record(rawCommit["target"]);
+    if (target === undefined || Object.keys(target).some(key => !["placementId", "artifactId", "revisionId", "elementRevision"].includes(key))) {
+      throw new Error("Native edit target is invalid.");
+    }
+    const placementId = boundedId(target["placementId"], "Native edit placement id");
+    const targetArtifactId = boundedId(target["artifactId"], "Native edit target artifact id");
+    const targetRevisionId = boundedId(target["revisionId"], "Native edit target revision id");
+    const elementRevision = target["elementRevision"];
+    if (!Number.isSafeInteger(elementRevision) || (elementRevision as number) < 1) {
+      throw new Error("Native edit target element revision is invalid.");
+    }
+    if (targetArtifactId !== artifactId || targetRevisionId !== revisionId) {
+      throw new Error("Native edit commit target must match the pinned artifact and revision.");
+    }
+    const mutationId = boundedId(rawCommit["mutationId"], "Native edit mutation id");
+    const clientTimestamp = rawCommit["clientTimestamp"] === undefined ? undefined : boundedId(rawCommit["clientTimestamp"], "Native edit client timestamp", 64);
+    let keepPreviousPlacement: LocalNativeEditCommit["keepPreviousPlacement"];
+    if (rawCommit["keepPreviousPlacement"] !== undefined) {
+      const parsed = parseArtifactPlacementMutation({
+        operation: "place",
+        mutationId,
+        clientTimestamp: clientTimestamp ?? "1970-01-01T00:00:00.000Z",
+        source: { artifactId, revisionId },
+        placement: rawCommit["keepPreviousPlacement"],
+      });
+      if (parsed.operation !== "place") throw new Error("Native edit previous placement is invalid.");
+      keepPreviousPlacement = parsed.placement;
+    }
+    commit = {
+      mutationId,
+      ...(clientTimestamp === undefined ? {} : { clientTimestamp }),
+      target: { placementId, artifactId, revisionId, elementRevision: elementRevision as number },
+      ...(keepPreviousPlacement === undefined ? {} : { keepPreviousPlacement }),
+    };
+  }
+  return { sessionId, artifactId, revisionId, intent: rawIntent.trim(), editScope, ...(commit === undefined ? {} : { commit }) };
+}
+
 export class DesktopModelService {
   readonly #settings: ModelSettingsStore;
   readonly #fetch: typeof fetch;
   readonly #account: AccountModelClient | undefined;
+  readonly #localInteractions = new Map<string, PendingLocalInteraction>();
 
-  constructor(settings: ModelSettingsStore, fetchImpl: typeof fetch = fetch, account?: AccountModelClient, private readonly copilot?: DesktopCopilotService, private readonly htmlAppInspector?: HtmlAppInspector, private readonly nativeStorage?: Pick<LocalSessionStore, "read" | "artifacts">) {
+  constructor(settings: ModelSettingsStore, fetchImpl: typeof fetch = fetch, account?: AccountModelClient, private readonly copilot?: DesktopCopilotService, private readonly htmlAppInspector?: HtmlAppInspector, private readonly nativeStorage?: DesktopNativeStorage) {
     this.#settings = settings;
     this.#fetch = fetchImpl;
     this.#account = account;
+  }
+
+  #openLocalInteractions(onInteraction: ((interaction: GenerationInteraction) => void) | undefined, signal?: AbortSignal): { handler?: GenerationInteractionHandler; close(): void } {
+    if (onInteraction === undefined) return { close: () => {} };
+    const ids = new Set<string>();
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      signal?.removeEventListener("abort", close);
+      for (const id of ids) {
+        const pending = this.#localInteractions.get(id);
+        this.#localInteractions.delete(id);
+        pending?.reject(new Error("This generation request is no longer active."));
+      }
+      ids.clear();
+    };
+    signal?.addEventListener("abort", close, { once: true });
+    if (signal?.aborted) close();
+    const handler: GenerationInteractionHandler = async (rawRequest) => {
+      signal?.throwIfAborted();
+      if (closed) throw new Error("This generation request is no longer active.");
+      if (ids.size >= 32 || this.#localInteractions.size >= 1000) throw new Error("Too many pending generation interactions.");
+      const request = parseGenerationInteractionRequest(rawRequest);
+      const id = randomUUID();
+      const interaction: GenerationInteraction = { ...request, id };
+      return new Promise<GenerationInteractionResponse>((resolve, reject) => {
+        const clear = () => {
+          ids.delete(id);
+          this.#localInteractions.delete(id);
+        };
+        ids.add(id);
+        this.#localInteractions.set(id, {
+          request,
+          respond: response => { clear(); resolve(response); },
+          reject: error => { clear(); reject(error); },
+        });
+        try {
+          onInteraction(interaction);
+        } catch (error) {
+          clear();
+          reject(error instanceof Error ? error : new Error(String(error)));
+        }
+      });
+    };
+    return { handler, close };
   }
 
   async testConnection(value: unknown): Promise<ModelConnectionResult> {
@@ -141,6 +290,12 @@ export class DesktopModelService {
   }
 
   async respondToGenerationInteraction(id: string, response: GenerationInteractionResponse): Promise<void> {
+    const local = this.#localInteractions.get(id);
+    if (local !== undefined) {
+      const validated = parseGenerationInteractionResponse(response, local.request);
+      local.respond(validated);
+      return;
+    }
     if (this.#account === undefined) throw new Error("Canvas account server is not configured.");
     await this.#account.respondToGenerationInteraction(id, response);
   }
@@ -244,25 +399,181 @@ export class DesktopModelService {
         return { resource: structuredClone(resource), bytes };
       },
     } : {};
-    const result = await generateRequestedArtifact(provider, {
-      kind: input.artifactKind,
-      prototypeId: input.prototypeId,
-      intent: input.intent,
-      ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
-      ...(input.artifactEdit === undefined ? {} : { artifactEdit: input.artifactEdit }),
-      ...(input.referenceImages === undefined ? {} : { referenceImages: input.referenceImages }),
-      now: new Date().toISOString(),
-      onProgress,
-      signal,
-      ...resourcePorts,
-    });
-    if (native) {
-      assertSession();
-      if (!("generatedResources" in result)) throw new Error("Native generation did not return its resource receipts.");
-      const hashes = new Set(collectArtifactResourceRefs(result.document).map(resource => resource.hash));
-      return { ...result, generatedResources: result.generatedResources.filter(item => hashes.has(item.resource.hash)), resourceSessionId: sessionId! };
+    const localInteractions = this.#openLocalInteractions(onInteraction, signal);
+    try {
+      const result = await generateRequestedArtifact(provider, {
+        kind: input.artifactKind,
+        prototypeId: input.prototypeId,
+        intent: input.intent,
+        ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
+        ...(input.artifactEdit === undefined ? {} : { artifactEdit: input.artifactEdit }),
+        ...(input.referenceImages === undefined ? {} : { referenceImages: input.referenceImages }),
+        now: new Date().toISOString(),
+        onProgress,
+        signal,
+        ...(localInteractions.handler === undefined ? {} : { onInteraction: localInteractions.handler }),
+        ...resourcePorts,
+      });
+      if (native) {
+        assertSession();
+        if (!("generatedResources" in result)) throw new Error("Native generation did not return its resource receipts.");
+        const hashes = new Set(collectArtifactResourceRefs(result.document).map(resource => resource.hash));
+        return { ...result, generatedResources: result.generatedResources.filter(item => hashes.has(item.resource.hash)), resourceSessionId: sessionId! };
+      }
+      return result;
+    } finally {
+      localInteractions.close();
     }
-    return result;
+  }
+
+  async editNativePrototype(
+    value: unknown,
+    onProgress?: (progress: PrototypeGenerationProgress) => void,
+    signal?: AbortSignal,
+    onInteraction?: (interaction: GenerationInteraction) => void,
+    binding?: DesktopGenerationBinding,
+  ): Promise<LocalNativeEditResult> {
+    const input = parseDesktopNativeEditInput(value);
+    if (binding !== undefined) this.assertGenerationBinding(binding);
+    if (this.#settings.usesAccountSource()) {
+      throw new Error("Desktop native AI editing requires a local model connection. Configure a local OpenAI-compatible model in Model Settings, or edit in the web Canvas.");
+    }
+    const session = this.nativeStorage?.read(input.sessionId);
+    const nativeArtifacts = this.nativeStorage?.nativeArtifacts;
+    if (session === undefined || nativeArtifacts === undefined) {
+      throw new Error("Create and save the local Canvas session before editing native content.");
+    }
+    const assertSession = () => {
+      signal?.throwIfAborted();
+      const current = this.nativeStorage?.read(input.sessionId);
+      if (current === undefined || current.projectId !== session.projectId || current.accountId !== session.accountId) {
+        throw new Error("The local generation session is no longer available.");
+      }
+    };
+    const pinned = nativeArtifacts.getRevision({ sessionId: input.sessionId, artifactId: input.artifactId, revisionId: input.revisionId });
+    if (pinned.artifact.headRevisionId !== input.revisionId) {
+      throw new Error("Native editing requires the current artifact head; fork historical revisions before editing.");
+    }
+    const readPinned = readArtifactDocument(pinned.revision.document);
+    if (readPinned.status !== "supported" || (readPinned.document.kind !== "poster" && readPinned.document.kind !== "scene")) {
+      throw new Error("Native AI editing supports Poster and 3D Scene documents.");
+    }
+    const baseDocument = readPinned.document;
+    validateNativeEditScopeForDocument(baseDocument, input.editScope);
+    const settings = this.#settings.resolve();
+    const provider = new OpenAiPrototypeGenerationProvider({
+      baseUrl: settings.baseUrl,
+      model: settings.model,
+      timeoutMs: settings.timeoutMs,
+      protocol: settings.protocol,
+      ...(settings.apiKey === undefined ? {} : { apiKey: settings.apiKey }),
+      providerId: `desktop:${settings.protocol}`,
+      fetchImpl: this.#fetch,
+      htmlAppInspector: this.htmlAppInspector,
+    });
+    const baseResources = new Map(collectArtifactResourceRefs(baseDocument).map(resource => [resource.hash, resource]));
+    const stagedUploads = new Map<string, { resource: ArtifactResourceRef; uploadId: string }>();
+    const progress: PrototypeGenerationProgress = {
+      steps: [
+        { id: "native-edit", label: baseDocument.kind === "scene" ? "应用三维场景编辑操作" : "应用海报编辑操作", status: "active" },
+        { id: "native-validate", label: "校验编辑范围与资源完整性", status: "pending" },
+        ...(input.commit === undefined ? [] : [{ id: "native-commit", label: "保存更新后的本机版本", status: "pending" as const }]),
+      ],
+      sources: [],
+    };
+    const publish = () => onProgress?.(structuredClone(progress));
+    publish();
+    const localInteractions = this.#openLocalInteractions(onInteraction, signal);
+    try {
+      const now = new Date().toISOString();
+      const edit = await provider.editNative({
+        document: structuredClone(baseDocument),
+        editScope: input.editScope,
+        intent: input.intent,
+        now,
+        ...(signal === undefined ? {} : { signal }),
+        ...(localInteractions.handler === undefined ? {} : { onInteraction: localInteractions.handler }),
+        stageResource: async (resource, bytes) => {
+          assertSession();
+          const staged = this.nativeStorage!.artifacts.stageResource({ sessionId: input.sessionId, uploadId: randomUUID(), resource, bytes });
+          stagedUploads.set(staged.resource.hash, { resource: structuredClone(staged.resource), uploadId: staged.uploadId });
+          return { hash: staged.resource.hash, source: { kind: "upload", uploadId: staged.uploadId } };
+        },
+        readResource: async resource => {
+          assertSession();
+          const staged = stagedUploads.get(resource.hash);
+          if (staged !== undefined) {
+            if (staged.resource.mediaType !== resource.mediaType || staged.resource.sizeBytes !== resource.sizeBytes) {
+              throw new Error("Staged native resource metadata does not match.");
+            }
+            return this.nativeStorage!.artifacts.readResource({ sessionId: input.sessionId, resource: staged.resource, source: { kind: "upload", uploadId: staged.uploadId } });
+          }
+          const inherited = baseResources.get(resource.hash);
+          if (inherited === undefined || inherited.mediaType !== resource.mediaType || inherited.sizeBytes !== resource.sizeBytes) {
+            throw new Error("Requested resource does not belong to the pinned native revision.");
+          }
+          return this.nativeStorage!.artifacts.readResource({
+            sessionId: input.sessionId,
+            resource: inherited,
+            source: { kind: "revision", artifactId: input.artifactId, revisionId: input.revisionId },
+          });
+        },
+      });
+      assertSession();
+      progress.steps[0]!.status = "complete";
+      progress.steps[1]!.status = "active";
+      publish();
+      const generatedResources = edit.generatedResources ?? [];
+      const validated = validateScopedNativeArtifactEdit(baseDocument, edit.document, input.editScope, {
+        admittedResources: generatedResources.map(item => item.resource),
+      });
+      const resources = nativeGenerationResources(
+        validated,
+        { revisionId: input.revisionId, contentHash: pinned.revision.contentHash, document: baseDocument },
+        generatedResources,
+      );
+      progress.steps[1]!.status = "complete";
+      let mutationResult: LocalNativeEditResult["mutationResult"];
+      if (input.commit !== undefined) {
+        progress.steps[2]!.status = "active";
+        publish();
+        assertSession();
+        mutationResult = await nativeArtifacts.mutate({
+          sessionId: input.sessionId,
+          mutation: {
+            operation: "save",
+            mutationId: input.commit.mutationId,
+            clientTimestamp: input.commit.clientTimestamp ?? now,
+            target: input.commit.target,
+            expectedHeadRevisionId: input.revisionId,
+            document: validated,
+            resources,
+            ...(input.commit.keepPreviousPlacement === undefined ? {} : { keepPreviousPlacement: input.commit.keepPreviousPlacement }),
+          },
+        });
+        progress.steps[2]!.status = "complete";
+      }
+      publish();
+      const retainedHashes = new Set(collectArtifactResourceRefs(validated).map(ref => ref.hash));
+      const usedGenerated = generatedResources.filter(item => retainedHashes.has(item.resource.hash));
+      return {
+        summary: edit.summary,
+        providerId: edit.providerId,
+        document: validated,
+        resources,
+        resourceSessionId: input.sessionId,
+        generatedResources: usedGenerated,
+        ...(mutationResult === undefined ? {} : { mutationResult }),
+      };
+    } catch (error) {
+      const active = progress.steps.find(step => step.status === "active");
+      if (active !== undefined) active.status = "failed";
+      publish();
+      if (error instanceof GenerationFailure) throw error;
+      throw error;
+    } finally {
+      localInteractions.close();
+    }
   }
 
   async getSettings(): Promise<PublicModelSettings> {

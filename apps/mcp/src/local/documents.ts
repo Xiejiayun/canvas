@@ -2,36 +2,20 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { CanvasApiError, type CanvasArtifactExport, type CanvasArtifactExportFormat, type CanvasNativeExportDownload, type CanvasResourceRef } from "@societas/canvas-sdk";
-import { validateEditableArtifactDocument, type EditableArtifactDocument, type EditableArtifactRevisionRecord } from "@societas/editable-artifact-contracts";
-import { exportNativePoster, hydratePosterContent, initialPosterScene } from "@societas/poster-core";
+import type { EditableArtifactDocument, EditableArtifactRevisionRecord } from "@societas/editable-artifact-contracts";
+import { exportNativePoster, hydratePosterContent } from "@societas/poster-core";
 import { createNodePosterFontValidator } from "@societas/poster-core/node";
 import { buildUiDeliverable, buildUiDocument, buildUiPresentation, buildUiWorkbook, diagramToSvg } from "@societas/product-runtime/offline-exports";
-import { generateDemoPrototype } from "@societas/prototype-artifacts";
-import { createEmptySpaceDocument, exportNative, exportSceneStl } from "@societas/scene-core";
+import { exportNative, exportSceneStl } from "@societas/scene-core";
+import { starterDocument } from "../starter-documents.js";
+
+export { starterDocument };
 
 const runtimeDirectory = fileURLToPath(new URL("./poster-text-runtime/", import.meta.url));
 export const admission = { validateFontSources: createNodePosterFontValidator(existsSync(runtimeDirectory) ? { runtimeDirectory } : {}) };
 
 export function digest(bytes: string | Uint8Array): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-}
-
-export function starterDocument(kind: string, name: string, prototypeId: string): EditableArtifactDocument {
-  const now = new Date().toISOString();
-  const base = { schemaVersion: 1 as const, prototypeId, name, createdAt: now, updatedAt: now };
-  let document: EditableArtifactDocument;
-  switch (kind) {
-    case "blank": document = { ...base, kind }; break;
-    case "poster": document = { ...base, kind, content: { format: "canvas-poster/1", scene: initialPosterScene(), resources: {} } }; break;
-    case "scene": document = { ...base, kind, content: createEmptySpaceDocument() }; break;
-    case "diagram": document = { ...base, kind, diagramType: "flowchart", nodeOrder: [], nodes: {}, edgeOrder: [], edges: {} }; break;
-    case "html": document = { ...base, kind, preset: "web", purpose: "prototype", defaultViewport: { width: 1280, height: 800 }, entrypoint: "index.html",
-      files: [{ path: "index.html", content: '<!doctype html><html><head><meta charset="utf-8"><title>Canvas</title></head><body><main></main></body></html>' }] }; break;
-    case "ui": document = { ...generateDemoPrototype({ kind: "web", intent: name, prototypeId, now }), name }; break;
-    default: throw new CanvasApiError(400, "invalid_document_kind", "Select a supported Canvas document kind.");
-  }
-  validateEditableArtifactDocument(document);
-  return document;
 }
 
 function file(bytes: Uint8Array, filename: string, mediaType: string): CanvasNativeExportDownload {

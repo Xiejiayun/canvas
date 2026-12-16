@@ -9,7 +9,8 @@ window.canvasEditors = ({ state, id, stamp, selected, call, placement, ref, targ
   function create() {
     dialog("新建作品");
     const title = input(); title.maxLength = 240; title.placeholder = "作品名称";
-    const options = [...kinds, ...(available("new_document") ? native : []), ["json", "导入 Canvas JSON"]];
+    const canCreateStarter = available("new_document") || available("create_document");
+    const options = [...kinds, ...(canCreateStarter ? native : []), ["json", "导入 Canvas JSON"]];
     const choice = select(options);
     fields.append(field("名称", title), field("类型", choice));
     submit("下一步", async () => {
@@ -17,6 +18,10 @@ window.canvasEditors = ({ state, id, stamp, selected, call, placement, ref, targ
       if (!name) throw new Error("请输入名称。");
       if (kinds.some(([key]) => key === choice.value)) {
         appSource({ name, preset: choice.value, entrypoint: "index.html", files: [{ path: "index.html", content: starter }] });
+      } else if (choice.value !== "json" && !available("new_document") && available("create_document")) {
+        const { x, y } = placement();
+        const created = await call("create_document", { boardId: state.board.id, ...stamp(), kind: choice.value, name, x, y });
+        await afterWrite(created.placement.id, true);
       } else {
         const draft = choice.value === "json" ? { document: { name }, resources: [] }
           : await call("new_document", { kind: choice.value, name, artifactId: id() });
@@ -54,7 +59,7 @@ window.canvasEditors = ({ state, id, stamp, selected, call, placement, ref, targ
     showFile();
     const tabs = row(picker);
     if (!reason) {
-      const path = input("", "text", false); path.placeholder = "例如 styles.css"; path.maxLength = 512;
+      const path = input("", "text", false); path.placeholder = "例如 styles.css 或 pages/index.html"; path.maxLength = 240;
       tabs.append(field("新文件路径", path), button("添加文件", () => {
         const next = path.value.trim();
         if (!next || files.some(file => file.path === next)) throw new Error("请填写不重复的相对路径。");
@@ -92,9 +97,9 @@ window.canvasEditors = ({ state, id, stamp, selected, call, placement, ref, targ
     details.append(element("summary", "资源绑定与上传"), field("绑定数组（须与文档中的资源哈希一致）", proofs));
     const file = input("", "file", false);
     const info = element("pre"); info.hidden = true;
-    details.append(field("图片、字体或 GLB（最多 8 MiB）", file), button("上传并添加绑定", async () => {
+    details.append(field("图片、字体或 GLB（Poster: <=5 MiB image, <=4 MiB font, <=6 MiB total; Scene GLB: <=8 MiB）", file), button("上传并添加绑定", async () => {
       const asset = file.files[0];
-      if (!asset || !asset.size || asset.size > 8 * 1024 * 1024) throw new Error("请选择不超过 8 MiB 的文件。");
+      if (!asset || !asset.size || asset.size > 8 * 1024 * 1024) throw new Error("请选择不超过上限的文件（Poster: <=5 MiB image, <=4 MiB font, <=6 MiB total; Scene GLB: <=8 MiB）。");
       const resources = JSON.parse(proofs.value);
       const types = { glb: "model/gltf-binary", ttf: "font/ttf", otf: "font/otf", woff2: "font/woff2" };
       const mediaType = types[asset.name.split(".").at(-1).toLowerCase()] ?? asset.type;

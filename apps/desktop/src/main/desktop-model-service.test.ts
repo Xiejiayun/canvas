@@ -1,17 +1,24 @@
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { DesktopModelService } from "./desktop-model-service";
+import { LocalSessionStore } from "./local-session-store";
 import { ModelSettingsStore, type CredentialCipher } from "./model-settings";
 import { AccountModelClient } from "./account-model-client";
 import { DesktopCopilotService } from "./desktop-copilot-service";
 import { generateDemoPrototype } from "@societas/prototype-artifacts";
+import { builtinFontsForVersion, elementBase, initialPosterScene, applyOperations as applyPosterOperations } from "@societas/poster-core";
+import { createEmptyDocument, applyOperations as applySceneOperations } from "@societas/scene-core";
+import type { PosterArtifactDocument, SceneArtifactDocument } from "@societas/editable-artifact-contracts";
 import type { HtmlAppInspector } from "@societas/product-runtime";
+import type { GenerationInteraction } from "@societas/product-runtime/generation-interaction";
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
 import { htmlDesignBriefFixture, isHtmlDesignRequest } from "../../../../packages/product-runtime/test/fixtures/html-design.js";
 import { UI_UX_PRO_MAX_LICENSE } from "../../../../packages/product-runtime/src/ui-ux-pro-max-data.js";
+import { fixtureResponse, subject, tableOperations, tablePlan, tableSearchReceipt } from "../../../../scripts/test-support/scene-modeling.js";
 
 const directories: string[] = [];
 const cipher: CredentialCipher = {
@@ -319,4 +326,290 @@ it("preserves Design and Prototype across Desktop account generation and rejects
   expect(requests).toEqual([input, { ...input, purpose: "design" }, { ...input, purpose: "prototype" }]);
   for (const purpose of ["auto", null, "interactive"]) await expect(service.generatePrototype({ ...input, purpose })).rejects.toThrow("purpose");
   expect(requests).toHaveLength(3);
+});
+
+describe("DesktopModelService local-model interactions and native AI editing", () => {
+  const structuredOutput = (payload: unknown) => Response.json({
+    status: "completed",
+    output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: JSON.stringify(payload) }] }],
+  });
+
+  it("forwards web_search permission and clarify() question interactions during local-model 3D Scene generation", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "canvas-local-scene-interactions-"));
+    directories.push(directory);
+    const settings = new ModelSettingsStore(directory, cipher);
+    settings.save({ protocol: "openai-responses", baseUrl: "http://127.0.0.1:11434/v1", model: "local-scene-model", timeoutMs: 30_000 });
+    const store = new LocalSessionStore(":memory:");
+    try {
+      store.save({
+        sessionId: "scene-session",
+        snapshot: { projectId: "project-scene", projectName: "Scene test", intent: "", prototypes: [], conversations: [] },
+      });
+      let askedClarification = false;
+      const operations: string[] = [];
+      const service = new DesktopModelService(settings, async (_url, init) => {
+        const body = JSON.parse(String(init?.body));
+        const formatName = body.text?.format?.name ?? "web_search";
+        operations.push(formatName);
+        if (formatName === "web_search") {
+          expect(body.input).toBe(subject);
+          return Response.json(tableSearchReceipt());
+        }
+        if (formatName === "canvas_scene_plan") {
+          const planInput = JSON.parse(String(body.input));
+          if (planInput.search === "required") {
+            return structuredOutput({ decision: { action: "search", subject } });
+          }
+          if (!planInput.clarification) {
+            askedClarification = true;
+            return structuredOutput({ decision: { action: "clarify", question: "请确认桌面采用哑光白色饰面？" } });
+          }
+          expect(planInput.clarification).toBe("确认哑光白色饰面");
+          return structuredOutput({ decision: { action: "build", plan: tablePlan } });
+        }
+        expect(formatName).toBe("canvas_native_edit");
+        return structuredOutput(fixtureResponse(tableOperations()));
+      }, undefined, undefined, undefined, store);
+
+      const seenInteractions: GenerationInteraction[] = [];
+      const result = await service.generatePrototype(
+        {
+          sessionId: "scene-session",
+          prototypeId: "research-table",
+          artifactKind: "scene",
+          intent: `先查官网，按实际尺寸制作“${subject}”白色边桌。`,
+        },
+        undefined,
+        undefined,
+        (interaction) => {
+          seenInteractions.push(interaction);
+          queueMicrotask(() => {
+            if (interaction.kind === "permission") {
+              void service.respondToGenerationInteraction(interaction.id, { kind: "permission", approved: true });
+            } else {
+              void service.respondToGenerationInteraction(interaction.id, { kind: "answer", answer: "确认哑光白色饰面", wasFreeform: true });
+            }
+          });
+        },
+      );
+
+      expect(askedClarification).toBe(true);
+      expect(seenInteractions.map(item => item.kind)).toEqual(["permission", "question"]);
+      expect(operations).toEqual(["canvas_scene_plan", "web_search", "canvas_scene_plan", "canvas_scene_plan", "canvas_native_edit"]);
+      expect(result.document).toMatchObject({ kind: "scene", prototypeId: "research-table" });
+      expect(result.resourceSessionId).toBe("scene-session");
+      await expect(service.respondToGenerationInteraction(seenInteractions[0]!.id, { kind: "cancel" })).rejects.toThrow(/not configured|no longer active/u);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("edits saved Poster and Scene revisions via editNativePrototype with scoped validation and optional atomic commit", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "canvas-local-native-edit-"));
+    directories.push(directory);
+    const settings = new ModelSettingsStore(directory, cipher);
+    settings.save({ protocol: "openai-responses", baseUrl: "http://127.0.0.1:11434/v1", model: "local-native-editor", timeoutMs: 30_000 });
+    const store = new LocalSessionStore(":memory:");
+    const now = "2026-12-16T00:00:00.000Z";
+    try {
+      store.save({
+        sessionId: "native-edit-session",
+        snapshot: { projectId: "project-native-edit", projectName: "Native edit", intent: "", prototypes: [], conversations: [] },
+      });
+
+      const posterScene = initialPosterScene(4);
+      posterScene.fonts = structuredClone(builtinFontsForVersion(4));
+      const posterWithHeadline = applyPosterOperations(posterScene, [{
+        type: "addElement",
+        pageId: "page-1",
+        elementId: "headline",
+        element: {
+          ...elementBase("Headline", 600, 120),
+          blendMode: "normal",
+          type: "text",
+          text: "Original title",
+          defaultStyle: {
+            fontId: "noto-bold",
+            fontSize: 64,
+            fill: "#172B28",
+            letterSpacing: 0,
+            italic: false,
+            underline: false,
+            strikethrough: false,
+          },
+          runs: [{
+            start: 0,
+            end: "Original title".length,
+            style: {
+              fontId: "noto-bold",
+              fontSize: 64,
+              fill: "#172B28",
+              letterSpacing: 0,
+              italic: false,
+              underline: false,
+              strikethrough: false,
+            },
+          }],
+          paragraph: { lineHeight: 1.2, align: "left", verticalAlign: "top" },
+          flow: { kind: "box" },
+        },
+      }]);
+      const posterDoc: PosterArtifactDocument = {
+        schemaVersion: 1,
+        kind: "poster",
+        prototypeId: "poster-1",
+        name: "Launch Poster",
+        createdAt: now,
+        updatedAt: now,
+        content: { format: "canvas-poster/1", scene: posterWithHeadline, resources: {} },
+      };
+      const createdPoster = await store.nativeArtifacts.mutate({
+        sessionId: "native-edit-session",
+        mutation: {
+          operation: "create",
+          mutationId: randomUUID(),
+          clientTimestamp: now,
+          document: posterDoc,
+          resources: [],
+          placement: { placementId: "poster-placement", x: 0, y: 0, width: 540, height: 720 },
+        },
+      });
+
+      const nodeA = "11111111-1111-4111-8111-111111111111";
+      const nodeB = "22222222-2222-4222-8222-222222222222";
+      const matId = "33333333-3333-4333-8333-333333333333";
+      const sceneContent = applySceneOperations(createEmptyDocument(), [
+        {
+          type: "createNode",
+          id: nodeA,
+          node: {
+            kind: "primitive",
+            name: "Selected Cube",
+            parentId: null,
+            order: 0,
+            visible: true,
+            locked: false,
+            transform: { position: [0, 0.5, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+            geometry: { type: "box", width: 1, height: 1, depth: 1 },
+            materialId: matId,
+          },
+          material: { name: "Mat", type: "standard", baseColor: "#cccccc", roughness: 0.5, metalness: 0 },
+        },
+        {
+          type: "createNode",
+          id: nodeB,
+          node: {
+            kind: "primitive",
+            name: "Unselected Cube",
+            parentId: null,
+            order: 1,
+            visible: true,
+            locked: false,
+            transform: { position: [2, 0.5, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+            geometry: { type: "box", width: 1, height: 1, depth: 1 },
+            materialId: matId,
+          },
+        },
+      ]).document;
+      const sceneDoc: SceneArtifactDocument = {
+        schemaVersion: 1,
+        kind: "scene",
+        prototypeId: "scene-1",
+        name: "Two Cubes",
+        createdAt: now,
+        updatedAt: now,
+        content: sceneContent,
+      };
+      const createdScene = await store.nativeArtifacts.mutate({
+        sessionId: "native-edit-session",
+        mutation: {
+          operation: "create",
+          mutationId: randomUUID(),
+          clientTimestamp: now,
+          document: sceneDoc,
+          resources: [],
+          placement: { placementId: "scene-placement", x: 700, y: 0, width: 960, height: 640 },
+        },
+      });
+
+      let violateSceneSelection = false;
+      const service = new DesktopModelService(settings, async (_url, init) => {
+        const body = JSON.parse(String(init?.body));
+        expect(body.text.format.name).toBe("canvas_native_edit");
+        if (String(body.input).includes('"prototypeId":"poster-1"')) {
+          return structuredOutput({
+            summary: "Updated poster headline",
+            operationsJson: JSON.stringify([{ type: "updateText", elementId: "headline", text: "Updated Desktop Headline" }]),
+          });
+        }
+        const targetNode = violateSceneSelection ? nodeB : nodeA;
+        return structuredOutput({
+          summary: "Moved selected cube",
+          operationsJson: JSON.stringify([{ type: "setTransform", id: targetNode, transform: { position: [0, 1.5, 0] } }]),
+        });
+      }, undefined, undefined, undefined, store);
+
+      const progressUpdates: PrototypeGenerationProgress[] = [];
+      const posterEdited = await service.editNativePrototype(
+        {
+          sessionId: "native-edit-session",
+          artifactId: "poster-1",
+          revisionId: createdPoster.revision!.revisionId,
+          goal: "Update the headline text",
+          scope: "page",
+          pageId: "page-1",
+          objectIds: [],
+          commit: {
+            mutationId: "edit-poster-1",
+            clientTimestamp: now,
+            target: {
+              placementId: "poster-placement",
+              artifactId: "poster-1",
+              revisionId: createdPoster.revision!.revisionId,
+              elementRevision: createdPoster.placement!.elementRevision,
+            },
+          },
+        },
+        update => progressUpdates.push(update),
+      );
+      expect(posterEdited.summary).toBe("Updated poster headline");
+      expect(posterEdited.mutationResult?.revision?.revisionNumber).toBe(2);
+      expect((posterEdited.document as PosterArtifactDocument).content.scene.elements["headline"]).toMatchObject({ text: "Updated Desktop Headline" });
+      expect(progressUpdates.at(-1)?.steps.every(step => step.status === "complete")).toBe(true);
+
+      // Historical revision must be rejected before editing
+      await expect(service.editNativePrototype({
+        sessionId: "native-edit-session",
+        artifactId: "poster-1",
+        revisionId: createdPoster.revision!.revisionId,
+        goal: "Edit old revision",
+        scope: "document",
+      })).rejects.toThrow(/current artifact head/u);
+
+      // Scoped Scene selection edit succeeds when touching only selected node
+      const sceneEdited = await service.editNativePrototype({
+        sessionId: "native-edit-session",
+        artifactId: "scene-1",
+        revisionId: createdScene.revision!.revisionId,
+        intent: "Raise the selected cube",
+        scope: "selection",
+        objectIds: [nodeA],
+      });
+      expect((sceneEdited.document as SceneArtifactDocument).content.scene.nodes[nodeA]?.transform.position).toEqual([0, 1.5, 0]);
+      expect(sceneEdited.mutationResult).toBeUndefined();
+
+      // Out-of-scope Scene edit is rejected
+      violateSceneSelection = true;
+      await expect(service.editNativePrototype({
+        sessionId: "native-edit-session",
+        artifactId: "scene-1",
+        revisionId: createdScene.revision!.revisionId,
+        intent: "Move unselected cube",
+        scope: "selection",
+        objectIds: [nodeA],
+      })).rejects.toThrow();
+    } finally {
+      store.close();
+    }
+  });
 });
