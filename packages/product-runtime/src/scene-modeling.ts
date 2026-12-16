@@ -8,7 +8,7 @@ export const SCENE_LIGHT_BUDGET_GUIDANCE = `The complete scene permits at most $
 
 /** Format upgrades are chosen before inference, never inferred from untrusted model output. */
 export function requestsSceneSourceModeling(intent: string): boolean {
-  return /参数化|草图|拉伸|旋转体|布尔|机械|装配|关节|机构|净空|干涉|户型|平面图|墙体|门洞|窗洞|圆角板|棱柱|空心(?:圆柱|管|方管)|\b(?:cad|parametric|sketch|extrusion|extruded?|revolve|boolean|assembly|mechanism|joint|clearance|floor\s*plan|stl|rounded plate|hollow (?:tube|cylinder)|polygonal prism)\b/i.test(intent);
+  return /参数化|草图|拉伸|旋转体|布尔|机械|装配|关节|机构|净空|干涉|户型|平面图|墙体|门洞|窗洞|客厅|房间|室内|办公室|工位|建筑|展厅|开口|凹槽|三视图|正交|圆角板|棱柱|空心(?:圆柱|管|方管)|\b(?:cad|parametric|sketch|extrusion|extruded?|revolve|boolean|assembly|mechanism|joint|clearance|floor\s*plan|room|living\s*room|interior|office|workstation|architecture|architectural|building|showroom|cutout|recess|orthographic|stl|rounded plate|hollow (?:tube|cylinder)|polygonal prism)\b/iu.test(intent);
 }
 
 export function sceneModelOperationsPrompt(document: SceneDocument): string {

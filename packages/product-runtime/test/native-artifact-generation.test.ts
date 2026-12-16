@@ -293,3 +293,89 @@ test("validation retry carries the rejected proposal only until a valid candidat
   assert.equal(edits, 3); assert.equal(reviews, 2);
   assert.ok(!JSON.stringify(checkpoints).includes("#abcdef"), "rejected operations are neither saved content nor checkpoint metadata");
 });
+
+test("Poster generation seeds v4 documents, stages asset referenceImages, and prunes unused staged assets", async () => {
+  const seed = emptyNativeGenerationDocument({ ...base, kind: "poster" });
+  assert.equal(seed.kind, "poster");
+  assert.equal(seed.content.scene.schemaVersion, 4);
+  const onePixelPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
+  const stagedUploads: Array<{ hash: string; uploadId: string }> = [];
+  let seenAssetIds: string[] = [];
+  const provider: PrototypeGenerationProvider = {
+    id: "fixture",
+    async generate() { throw new Error("unused"); },
+    async editNative(input) {
+      assert.equal(input.document.kind, "poster");
+      assert.equal(input.document.content.scene.schemaVersion, 4);
+      assert.equal(input.referenceImages?.length, 2);
+      seenAssetIds = Object.keys(input.document.content.scene.assets);
+      assert.equal(seenAssetIds.length, 2, "both asset images are staged before inference");
+      assert.match(input.intent, /POSTER ASSET admitted/);
+      return parseNativeArtifactEditResult({
+        summary: "Poster v4 with attached photo",
+        operationsJson: JSON.stringify([
+          {
+            type: "addElement",
+            pageId: "page-1",
+            elementId: "hero-photo",
+            element: {
+              type: "image",
+              name: "Hero Photo",
+              transform: [1, 0, 0, 1, 80, 100],
+              width: 600,
+              height: 400,
+              opacity: 1,
+              locked: false,
+              hidden: false,
+              blendMode: "normal",
+              assetId: seenAssetIds[0],
+              fit: "cover",
+              crop: { x: 0, y: 0, width: 1, height: 1 },
+            },
+          },
+          {
+            type: "addElement",
+            pageId: "page-1",
+            elementId: "headline",
+            element: {
+              type: "text",
+              name: "Headline",
+              text: "Poster v4 Launch",
+              transform: [1, 0, 0, 1, 80, 540],
+              width: 900,
+              height: 180,
+              opacity: 1,
+              locked: false,
+              hidden: false,
+              blendMode: "normal",
+              defaultStyle: { fontId: "noto-bold", fontSize: 72, fill: "#172B28", letterSpacing: 0, italic: false, underline: false, strikethrough: false },
+              runs: [],
+              paragraph: { align: "left", verticalAlign: "top", lineHeight: 1.15 },
+              flow: { kind: "box" },
+            },
+          },
+        ]),
+      }, input, "fixture");
+    },
+  };
+  const secondPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
+  // Create a valid 2x1 PNG using workflow-image-provider's rasterizer via SVG
+  const svgTwoByOne = Buffer.from('<svg data-canvas-image="1" width="2" height="1" viewBox="0 0 2 1" xmlns="http://www.w3.org/2000/svg"><rect width="2" height="1" fill="#336699"/></svg>');
+  void secondPng;
+  const result = await generateNativeArtifact(provider, {
+    ...base,
+    kind: "poster",
+    referenceImages: [
+      { revisionId: "img-used", name: "Hero Photo", role: "asset", mediaType: "image/png", base64: onePixelPng.toString("base64"), width: 1, height: 1 },
+      { revisionId: "img-unused", name: "Unused Extra", role: "asset", mediaType: "image/svg+xml" as "image/png", base64: svgTwoByOne.toString("base64"), width: 2, height: 1 },
+    ],
+    stageResource: async (resource) => {
+      const uploadId = `upload-${stagedUploads.length + 1}`;
+      stagedUploads.push({ hash: resource.hash, uploadId });
+      return { hash: resource.hash, source: { kind: "upload", uploadId } };
+    },
+  });
+  assert.equal(stagedUploads.length, 2);
+  assert.equal(result.document.kind, "poster");
+  assert.deepEqual(Object.keys(result.document.content.scene.assets), [seenAssetIds[0]!], "unused staged asset must be pruned before commit");
+});

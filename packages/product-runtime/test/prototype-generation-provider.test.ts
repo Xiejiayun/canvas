@@ -631,3 +631,31 @@ test("OpenAiPrototypeGenerationProvider with requirePublicAddress blocks private
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   }
 });
+
+test("OpenAiPrototypeGenerationProvider enforces timeoutMs on editNative and reviewNative with generation_provider_timeout", async () => {
+  const { emptyNativeGenerationDocument } = await import("../src/native-artifact-generation.js");
+  const seed = emptyNativeGenerationDocument({ kind: "scene", prototypeId: "timeout-scene", intent: "Simple sphere", now: input.now });
+  const provider = new OpenAiPrototypeGenerationProvider({
+    baseUrl: "http://model.test/v1",
+    model: "test-model",
+    protocol: "openai-responses",
+    timeoutMs: 40,
+    fetchImpl: async (_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    }),
+  });
+  await assert.rejects(
+    provider.editNative({ document: seed, editScope: { scope: "document", pageId: "", objectIds: [] }, intent: "Add a sphere", now: input.now }),
+    error => generationFailureDetails(error).code === "generation_provider_timeout",
+  );
+  const onePixelPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
+  await assert.rejects(
+    provider.reviewNative({
+      document: seed,
+      intent: "Add a sphere",
+      selection: { kind: "scene", viewId: "default" },
+      image: { mediaType: "image/png", base64: onePixelPng.toString("base64"), width: 1, height: 1 },
+    }),
+    error => generationFailureDetails(error).code === "generation_provider_timeout",
+  );
+});

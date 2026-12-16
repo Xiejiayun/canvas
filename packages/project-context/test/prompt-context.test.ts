@@ -116,3 +116,86 @@ test("HTML references identify canonical files and preserve source excerpts with
   assert.match(projection.text, /#235747/);
   assert.ok(projection.characterCount <= MAX_PROMPT_CONTEXT_CHARACTERS);
 });
+
+test("Poster and 3D Scene references produce bounded semantic summaries instead of raw JSON dumps", () => {
+  const poster = {
+    schemaVersion: 1 as const,
+    kind: "poster" as const,
+    prototypeId: "poster-1",
+    name: "Autumn Jazz Night",
+    createdAt: context.createdAt,
+    updatedAt: context.createdAt,
+    content: {
+      format: "canvas-poster/1",
+      scene: {
+        schemaVersion: 4,
+        pageOrder: ["page-1"],
+        pages: {
+          "page-1": {
+            id: "page-1",
+            name: "Cover",
+            size: { width: 1080, height: 1350 },
+            background: { kind: "linear", from: [0, 0], to: [1, 1], stops: [{ offset: 0, color: "#121826" }, { offset: 1, color: "#2b3a55" }] },
+            childIds: ["headline", "accent"],
+          },
+        },
+        elements: {
+          headline: {
+            type: "text",
+            name: "Headline",
+            text: "Autumn Jazz Quartet",
+            width: 880,
+            height: 200,
+            hidden: false,
+            defaultStyle: { fontId: "noto-bold", fontSize: 88, fill: "#F8FAFC" },
+          },
+          accent: {
+            type: "shape",
+            kind: "ellipse",
+            name: "Accent Moon",
+            width: 220,
+            height: 220,
+            hidden: false,
+            fill: "#EAB308",
+          },
+        },
+        assets: { photo: { byteLength: 5_000_000, mediaType: "image/png", width: 2000, height: 2000 } },
+        fonts: { "noto-bold": { name: "Noto Sans Bold" } },
+      },
+      resources: {},
+    },
+  };
+  const scene = {
+    schemaVersion: 1 as const,
+    kind: "scene" as const,
+    prototypeId: "scene-1",
+    name: "Studio Loft",
+    createdAt: context.createdAt,
+    updatedAt: context.createdAt,
+    content: {
+      version: 10,
+      space: { rooms: { r1: { name: "Main Studio" } } },
+      scene: {
+        nodes: {
+          n1: { kind: "primitive", name: "North Wall", visible: true, geometry: { type: "box", width: 4.5, height: 2.8, depth: 0.2 } },
+        },
+        materials: {
+          m1: { name: "Warm Plaster", baseColor: "#EAE4DC" },
+        },
+        views: { default: { name: "Overview" } },
+      },
+    },
+  };
+  const projection = buildPromptContextProjection(context, [
+    { label: "Event Poster", boardElementId: "poster-el", artifactRevisionId: "poster-rev-1", document: poster },
+    { label: "Loft Scene", boardElementId: "scene-el", artifactRevisionId: "scene-rev-1", document: scene },
+  ]);
+  assert.match(projection.text, /Native Poster \(schemaVersion=4; pages=1; assets=1; fonts=noto-bold\)/);
+  assert.match(projection.text, /Autumn Jazz Quartet/);
+  assert.match(projection.text, /linear-gradient\(#121826->#2b3a55\)/);
+  assert.match(projection.text, /Native 3D Scene \(version=10; nodes=1; materials=1; views=default\)/);
+  assert.match(projection.text, /Space rooms: Main Studio/);
+  assert.match(projection.text, /North Wall \(primitive\/box 4\.50x2\.80x0\.20m\)/);
+  assert.doesNotMatch(projection.text, /"byteLength":5000000/);
+  assert.ok(projection.characterCount <= MAX_PROMPT_CONTEXT_CHARACTERS);
+});

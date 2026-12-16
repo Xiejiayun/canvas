@@ -18,7 +18,7 @@ const operations: SceneOperation[] = [
 ];
 
 test("CAD generation chooses v10 before inference while simple scenes keep v1", () => {
-  for (const intent of ["参数化建模支架", "Create a CAD bracket", "3D floor plan", "旋转体与布尔运算", "Add an assembly joint"]) assert.equal(requestsSceneSourceModeling(intent), true);
+  for (const intent of ["参数化建模支架", "Create a CAD bracket", "3D floor plan", "旋转体与布尔运算", "Add an assembly joint", "Create a 3D living room interior", "Design a modern office workstation room", "Architectural building cutout"]) assert.equal(requestsSceneSourceModeling(intent), true);
   for (const intent of ["Simple sphere", "Create a scene with two boxes"]) assert.equal(requestsSceneSourceModeling(intent), false);
   const advanced = emptyNativeGenerationDocument(base); assert.equal(advanced.kind, "scene"); assert.equal(advanced.content.version, 10);
   const legacy = emptyNativeGenerationDocument({ ...base, intent: "Simple sphere" }); assert.equal(legacy.kind, "scene"); assert.equal(legacy.content.version, 1);

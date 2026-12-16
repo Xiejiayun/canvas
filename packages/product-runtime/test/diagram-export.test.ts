@@ -19,6 +19,10 @@ test("exports a native Diagram as standalone SVG", () => {
   assert.match(svg, /Architecture &amp; operations/);
   assert.match(svg, /marker-end="url\(#arrow\)"/);
   assert.match(svg, /<rect /);
+
+  const depDiagram = structuredClone(diagram);
+  depDiagram.edges[depDiagram.edgeOrder[0]!]!.kind = "dependency";
+  assert.match(diagramToSvg(depDiagram), /stroke-dasharray="6 4"/);
 });
 
 test("PNG renders the same complete SVG through the isolated renderer", async () => {

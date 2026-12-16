@@ -1,4 +1,4 @@
-import { MAX_HTML_APP_BYTES, MAX_HTML_APP_FILES, type GeneratedSourceFile } from "@societas/prototype-artifacts";
+import { collectHtmlScriptReferences, MAX_HTML_APP_BYTES, MAX_HTML_APP_FILES, type GeneratedSourceFile } from "@societas/prototype-artifacts";
 import { HTML_DESIGN_FONTS, HTML_DESIGN_ICON_LICENSE, HTML_DESIGN_ICON_PATHS } from "./html-design-assets-data.js";
 import { HTML_DESIGN_ICON_SHORTLIST } from "./html-design-icon-catalog.js";
 import { HTML_DESIGN_MEDIA_GUIDANCE, materializeHtmlDesignMedia } from "./html-design-media.js";
@@ -44,14 +44,30 @@ function sprite(): string {
 
 function requestedAssets(files: GeneratedSourceFile[]): Set<string> {
   const paths = new Set<string>();
-  for (const file of files) {
-    if (!/\.(?:html?|css|m?js|svg)$/iu.test(file.path) || file.path.startsWith(DIRECTORY)) continue;
+  const scan = (source: string, basePath: string) => {
     // Literal HTML attributes, CSS URLs/imports and JavaScript resource strings.
     // Resolve relative paths just as the canonical offline source preparer does.
-    const references = file.content.matchAll(/(?:^|[\s"'`(=])((?:\.{1,2}\/|\/)*canvas-assets\/(?:typography\.css|icons(?:\/[a-z0-9-]+)?\.svg)(?:[?#][^\s"'`()<>]*)?)(?=$|[\s"'`()<>])/gu);
+    const references = source.matchAll(/(?:^|[\s"'`(=])((?:\.{1,2}\/|\/)*canvas-assets\/(?:typography\.css|icons(?:\/[a-z0-9-]+)?\.svg)(?:[?#][^\s"'`()<>]*)?)(?=$|[\s"'`()<>])/gu);
     for (const match of references) {
-      const url = new URL(match[1]!, `${SOURCE_ORIGIN}${file.path}`);
-      const path = url.pathname.slice(1);
+      const base = `${SOURCE_ORIGIN}${basePath.split("/").map(encodeURIComponent).join("/")}`;
+      const url = new URL(match[1]!, base);
+      const path = decodeURIComponent(url.pathname.slice(1));
+      if (path.startsWith(DIRECTORY)) paths.add(path);
+    }
+  };
+  for (const file of files) {
+    if (!/\.(?:html?|css|svg)$/iu.test(file.path) || file.path.startsWith(DIRECTORY)) continue;
+    const source = /\.html?$/iu.test(file.path) ? file.content.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/giu, "") : file.content;
+    scan(source, file.path);
+  }
+  for (const { reference, basePath } of collectHtmlScriptReferences(files)) scan(reference, basePath);
+  for (const file of files) {
+    if (!/\.m?js$/iu.test(file.path) || file.path.startsWith(DIRECTORY)) continue;
+    // Catch standalone JS modules not yet linked from HTML, resolving root-relative canvas-assets/ safely.
+    for (const match of file.content.matchAll(/(?:^|[\s"'`(=])((?:\.{1,2}\/|\/)*canvas-assets\/(?:typography\.css|icons(?:\/[a-z0-9-]+)?\.svg)(?:[?#][^\s"'`()<>]*)?)(?=$|[\s"'`()<>])/gu)) {
+      const ref = match[1]!;
+      const base = ref.startsWith("canvas-assets/") ? `${SOURCE_ORIGIN}index.html` : `${SOURCE_ORIGIN}${file.path.split("/").map(encodeURIComponent).join("/")}`;
+      const path = decodeURIComponent(new URL(ref, base).pathname.slice(1));
       if (path.startsWith(DIRECTORY)) paths.add(path);
     }
   }

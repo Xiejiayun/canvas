@@ -8,7 +8,7 @@ import { prepareNativeArtifactEditResult } from "../src/native-artifact-edit-pro
 import { RenderedNativeGenerationReviewer } from "../src/native-generation-review.js";
 import { GenerationFailure, type GenerationFailureCode } from "../src/generation-failure.js";
 import { inspectedHtmlGenerationProvider } from "../src/html-generation-boundary.js";
-import { publicSceneSubject, sceneRoute, type SceneDecision, type SceneModelingPlan } from "../src/scene-modeling-plan.js";
+import { publicSceneSubject, requestedTolerance, sceneRoute, type SceneDecision, type SceneModelingPlan } from "../src/scene-modeling-plan.js";
 
 const failure = (code: GenerationFailureCode) => (error: unknown) => error instanceof GenerationFailure && error.code === code;
 const project = (revision = "r1") => {
@@ -318,4 +318,11 @@ test("declining network access permits an explicitly clarified illustration, nev
     assert.equal(result.progress.warnings?.[0]?.code, "generation_web_search_incomplete");
     assert.match(result.progress.steps.find(step => step.id === "scene-plan")!.label, /所有成品尺寸都是示意值/);
   }
+});
+
+test("requestedTolerance prioritizes clarification answers including bare millimeter values", () => {
+  assert.equal(requestedTolerance("制作一个支架", "0.5 mm"), 0.0005);
+  assert.equal(requestedTolerance("制作一个支架", "±0.25mm"), 0.00025);
+  assert.equal(requestedTolerance("公差 ±1 mm 的支架", "公差 ±0.2 mm"), 0.0002);
+  assert.equal(requestedTolerance("公差 ±0.4 mm 的支架", "宽度 50 mm"), 0.0004);
 });

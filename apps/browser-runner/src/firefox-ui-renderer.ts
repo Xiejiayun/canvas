@@ -34,21 +34,50 @@ export function offlineRenderHtml(html: string): string {
   return html.replace("<!doctype html>", `<!doctype html><meta http-equiv="Content-Security-Policy" content="${OFFLINE_CSP}"><meta name="color-scheme" content="light">`);
 }
 
-/** Native Apps use the shared source wrapper; legacy passive documents retain their stricter gate. */
-export function offlineHtmlAppRenderHtml(html: string): string {
-  if (!html.startsWith("<!doctype html>")) throw new Error("UI render HTML must be a complete document.");
-  const frames = html.match(/<iframe\b[^>]*>/giu) ?? [];
-  const frame = frames[0] ?? "";
-  const sandbox = /\bsandbox\s*=\s*(["'])(.*?)\1/iu.exec(frame)?.[2]?.trim().split(/\s+/u).sort();
-  if (frames.length !== 1 || !/\bid\s*=\s*(["'])canvas-html-app\1/u.test(frame)
-    || JSON.stringify(sandbox) !== JSON.stringify(["allow-forms", "allow-scripts"])) throw new Error("HTML App rendering requires one opaque sandboxed canvas-html-app frame.");
-  return html.replace("<!doctype html>", `<!doctype html><meta http-equiv="Content-Security-Policy" content="${HTML_APP_OFFLINE_CSP}"><meta name="color-scheme" content="light">`);
+function injectCommentSafeHead(source: string, injection: string): string {
+  // Skip HTML comments so a commented-out <!--<head>--> never swallows the CSP/error guard.
+  let offset = 0;
+  while (offset < source.length) {
+    const commentStart = source.indexOf("<!--", offset);
+    const searchSlice = commentStart < 0 ? source.slice(offset) : source.slice(offset, commentStart);
+    const match = /<head(?:\s[^>]*)?>/iu.exec(searchSlice);
+    if (match !== null) {
+      const insertAt = offset + match.index + match[0].length;
+      return source.slice(0, insertAt) + injection + source.slice(insertAt);
+    }
+    if (commentStart < 0) break;
+    const commentEnd = source.indexOf("-->", commentStart + 4);
+    if (commentEnd < 0) break;
+    offset = commentEnd + 3;
+  }
+  const htmlMatch = /<html(?:\s[^>]*)?>/iu.exec(source);
+  if (htmlMatch !== null) {
+    const insertAt = htmlMatch.index + htmlMatch[0].length;
+    return `${source.slice(0, insertAt)}<head>${injection}</head>${source.slice(insertAt)}`;
+  }
+  return `<!doctype html><head>${injection}</head>${source}`;
 }
 
-export function validateFirefoxRenderBounds(value: RenderBounds, pageCount: number): RenderBounds {
+/** Native Apps use the shared source wrapper; legacy passive documents retain their stricter gate. */
+export function offlineHtmlAppRenderHtml(html: string): string {
+  if (!/^<!doctype html>/iu.test(html)) throw new Error("UI render HTML must be a complete document.");
+  const frames = html.match(/<iframe\b[^>]*>/giu) ?? [];
+  const frame = frames[0] ?? "";
+  const sandbox = /\bsandbox\s*=\s*(['"])(.*?)\1/iu.exec(frame)?.[2]?.trim().split(/\s+/u).sort();
+  if (frames.length !== 1 || !/\bid\s*=\s*(['"])canvas-html-app\1/u.test(frame)
+    || JSON.stringify(sandbox) !== JSON.stringify(["allow-forms", "allow-scripts"])) throw new Error("HTML App rendering requires one opaque sandboxed canvas-html-app frame.");
+  return injectCommentSafeHead(html, `<meta http-equiv="Content-Security-Policy" content="${HTML_APP_OFFLINE_CSP}"><meta name="color-scheme" content="light">`);
+}
+
+export function injectFirefoxRenderGuard(source: string): string {
+  const injection = `<meta http-equiv="Content-Security-Policy" content="${HTML_APP_OFFLINE_CSP}"><style>html{scrollbar-width:none!important}</style><script>window.addEventListener('error',()=>document.documentElement.dataset.canvasRenderError='true');window.addEventListener('unhandledrejection',()=>document.documentElement.dataset.canvasRenderError='true');</script>`;
+  return injectCommentSafeHead(source, injection);
+}
+
+export function validateFirefoxRenderBounds(value: RenderBounds, pageCount: number, maxPageHeight = 8_000): RenderBounds {
   const valid = (rectangle: Rectangle, width: number, height: number) => [rectangle.x, rectangle.y, rectangle.width, rectangle.height].every(Number.isFinite)
     && rectangle.x >= 0 && rectangle.y >= 0 && rectangle.width >= 1 && rectangle.height >= 1 && rectangle.width <= width && rectangle.height <= height;
-  if (!Array.isArray(value.pages) || value.pages.length !== pageCount || value.pages.some((page) => !valid(page, 4096, 4096))) throw new Error("UI render page dimensions exceeded the supported bounds.");
+  if (!Array.isArray(value.pages) || value.pages.length !== pageCount || value.pages.some((page) => !valid(page, 4096, maxPageHeight))) throw new Error("UI render page dimensions exceeded the supported bounds.");
   if (!valid(value.document, 16_384, 65_535)
     || Math.ceil(value.document.width) * Math.ceil(value.document.height) > 100_000_000
     || value.pages.reduce((total, page) => total + Math.ceil(page.width) * Math.ceil(page.height), 0) > 100_000_000) throw new Error("UI render exceeded the total pixel budget.");
@@ -249,28 +278,65 @@ export class FirefoxRenderSession {
     })()`);
   }
 
-  async loadHtmlApp(html: string, viewportWidth: number, viewportHeight: number): Promise<RenderBounds> {
+  async loadHtmlAppSources(html: string, viewportWidth: number, viewportHeight: number, expectedPageCount: number): Promise<string[]> {
     this.#nativeApp = true;
     this.#allowAppFrame = true;
     await this.command("browsingContext.setViewport", { context: this.#context, viewport: { width: viewportWidth, height: viewportHeight }, devicePixelRatio: 1 });
     await this.evaluate(`(() => { document.open(); document.write(${JSON.stringify(html)}); document.close(); return true; })()`);
-    const source = await this.evaluate<string>(`(async () => {
+    const extracted = await this.evaluate<{ paths: Array<string | null>; firstSource: string }>(`(async () => {
       const frames = document.querySelectorAll('iframe');
       const app = document.getElementById('canvas-html-app');
       if (frames.length !== 1 || frames[0] !== app || [...app.sandbox].sort().join(' ') !== 'allow-forms allow-scripts') throw new Error('HTML App sandbox mismatch');
-      for (let attempt = 0; app.dataset.canvasHtmlReady !== 'true'; attempt++) {
-        if (app.dataset.canvasHtmlError || attempt >= 280) throw new Error('HTML App source did not become ready');
-        await new Promise(resolve => setTimeout(resolve, 100));
+      const waitReady = async (expectedPath) => {
+        for (let attempt = 0; ; attempt++) {
+          if (app.dataset.canvasHtmlError) throw new Error('HTML App runtime failed: ' + app.dataset.canvasHtmlError.slice(0, 500));
+          if (app.dataset.canvasHtmlReady === 'true' && (!expectedPath || app.dataset.canvasHtmlPath === expectedPath)) break;
+          if (attempt >= 280) throw new Error('HTML App source did not become ready');
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        if (app.dataset.canvasHtmlError || !app.srcdoc) throw new Error('HTML App source failed');
+        return app.srcdoc;
+      };
+      const planEl = document.getElementById('canvas-html-design-pages');
+      let plan = null;
+      if (planEl && planEl.textContent) {
+        try {
+          const parsed = JSON.parse(planEl.textContent);
+          if (Array.isArray(parsed) && parsed.every(item => typeof item === 'string')) plan = parsed;
+        } catch {}
       }
-      if (app.dataset.canvasHtmlError || !app.srcdoc) throw new Error('HTML App source failed');
-      return app.srcdoc;
+      const paths = plan ?? [null];
+      return { paths, firstSource: await waitReady(paths[0]) };
     })()`);
-    // The renderer owns an empty browser process, never a Canvas application tab.
-    // Load only the prepared initial source at top level to avoid offscreen iframe
-    // painting gaps. Client previews and standalone exports keep their opaque frame.
+    const sources = [extracted.firstSource];
+    for (let i = 1; i < extracted.paths.length; i++) {
+      const path = extracted.paths[i]!;
+      const href = "https://canvas-app.invalid/" + path.split("/").map(encodeURIComponent).join("/");
+      await this.evaluate(`(() => { const app = document.getElementById('canvas-html-app'); app.dataset.canvasHtmlReady = 'false'; delete app.dataset.canvasHtmlError; return true; })()`);
+      await this.evaluate(`(() => { const a = document.createElement('a'); a.setAttribute('data-canvas-app-target', ${JSON.stringify(href)}); document.body.append(a); a.click(); a.remove(); return true; })()`, true);
+      const nextSource = await this.evaluate<string>(`(async () => {
+        const app = document.getElementById('canvas-html-app');
+        for (let attempt = 0; ; attempt++) {
+          if (app.dataset.canvasHtmlError) throw new Error('HTML App runtime failed: ' + app.dataset.canvasHtmlError.slice(0, 500));
+          if (app.dataset.canvasHtmlReady === 'true' && app.dataset.canvasHtmlPath === ${JSON.stringify(path)}) break;
+          if (attempt >= 280) throw new Error('HTML App source did not become ready');
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        if (app.dataset.canvasHtmlError || !app.srcdoc) throw new Error('HTML App source failed');
+        return app.srcdoc;
+      })()`);
+      sources.push(nextSource);
+    }
+    if (sources.length !== expectedPageCount) {
+      throw new Error("HTML App page count did not match the request.");
+    }
     this.#allowAppFrame = false;
+    return sources;
+  }
+
+  async loadPreparedHtmlPage(source: string, viewportWidth: number): Promise<RenderBounds> {
     await this.command("browsingContext.navigate", { context: this.#context, url: "about:blank", wait: "complete" });
-    const guardedSource = source.replace(/<head(?:\s[^>]*)?>/iu, (head) => `${head}<meta http-equiv="Content-Security-Policy" content="${HTML_APP_OFFLINE_CSP}"><style>html{scrollbar-width:none!important}</style><script>window.addEventListener('error',()=>document.documentElement.dataset.canvasRenderError='true');window.addEventListener('unhandledrejection',()=>document.documentElement.dataset.canvasRenderError='true');</script>`);
+    const guardedSource = injectFirefoxRenderGuard(source);
     await this.evaluate(`(() => { document.open(); document.write(${JSON.stringify(guardedSource)}); document.close(); return true; })()`);
     return this.evaluate(`(async () => {
       if (document.readyState !== 'complete') await new Promise(resolve => window.addEventListener('load', resolve, {once:true}));
@@ -283,6 +349,23 @@ export class FirefoxRenderSession {
     })()`);
   }
 
+  async loadHtmlApp(html: string, viewportWidth: number, viewportHeight: number): Promise<RenderBounds> {
+    const sources = await this.loadHtmlAppSources(html, viewportWidth, viewportHeight, 1);
+    return this.loadPreparedHtmlPage(sources[0]!, viewportWidth);
+  }
+
+  async syncAppFrameRuntimeError(): Promise<void> {
+    const error = await this.evaluate<string | null>(`(() => document.getElementById('canvas-html-app')?.dataset?.canvasHtmlError ?? null)()`);
+    if (
+      error
+      && !/^An App (?:img|video|audio|source)\b[\s\S]*could not load/u.test(error)
+      && !this.runtimeErrors.includes(error)
+      && this.runtimeErrors.length < 20
+    ) {
+      this.runtimeErrors.push(error.slice(0, 900));
+    }
+  }
+
   async loadInspection(html: string, viewport: { width: number; height: number }): Promise<void> {
     this.#nativeApp = true;
     this.#allowAppFrame = true;
@@ -292,12 +375,13 @@ export class FirefoxRenderSession {
     await this.evaluate(`(async () => {
       const app = document.getElementById('canvas-html-app');
       if (document.querySelectorAll('iframe').length !== 1 || !app || [...app.sandbox].sort().join(' ') !== 'allow-forms allow-scripts') throw new Error('HTML App sandbox mismatch');
-      for (let attempt = 0; app.dataset.canvasHtmlReady !== 'true'; attempt++) {
-        if (app.dataset.canvasHtmlError || attempt >= 280) throw new Error('HTML App source did not become ready');
+      for (let attempt = 0; app.dataset.canvasHtmlReady !== 'true' && !app.dataset.canvasHtmlError; attempt++) {
+        if (attempt >= 280) throw new Error('HTML App source did not become ready');
         await new Promise(resolve => setTimeout(resolve, 100));
       }
       return true;
     })()`);
+    await this.syncAppFrameRuntimeError();
   }
 
   async inspectionProbe(probe: HtmlAppInspectionProbe): Promise<void> {
@@ -336,7 +420,7 @@ export class FirefoxRenderSession {
       try {
         const status = await readFile(`/proc/${name}/status`, "utf8");
         records.set(Number(name), Object.fromEntries(status.split("\n").filter((line) => line.includes(":")).map((line) => { const offset = line.indexOf(":"); return [line.slice(0, offset), line.slice(offset + 1).trim()]; })));
-      } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      } catch (error) { const code = (error as NodeJS.ErrnoException).code; if (code !== "ENOENT" && code !== "ESRCH") throw error; }
     }
     const descendants = new Set([parent]);
     for (let pass = 0; pass < 8; pass++) for (const [pid, record] of records) if (descendants.has(Number(record["PPid"]))) descendants.add(pid);
@@ -440,9 +524,9 @@ export class FirefoxUiRenderer implements UiRenderer {
       await session.loadInspection(guarded, input.viewport);
       await session.verifySandbox();
       return await inspectHtmlApp(input, FIREFOX_UI_RENDERER_VERSION, {
-        evaluate: async <T>(expression: string) => { await session.evaluate(INSPECTION_FRAME_READY_SCRIPT); return session.evaluate<T>(expression, true); },
-        probe: probe => session.inspectionProbe(probe),
-        screenshot: () => session.screenshot({ x: 0, y: 0, ...input.viewport }),
+        evaluate: async <T>(expression: string) => { await session.evaluate(INSPECTION_FRAME_READY_SCRIPT); await session.syncAppFrameRuntimeError(); return session.evaluate<T>(expression, true); },
+        probe: async probe => { await session.inspectionProbe(probe); await session.syncAppFrameRuntimeError(); },
+        screenshot: async () => { await session.syncAppFrameRuntimeError(); return session.screenshot({ x: 0, y: 0, ...input.viewport }); },
         runtimeErrors: () => session.runtimeErrors,
       });
     } finally {
@@ -462,24 +546,63 @@ export class FirefoxUiRenderer implements UiRenderer {
       await session.start(this.#options.executablePath ?? firefox.executablePath());
       await session.evaluate("true");
       await session.verifySandbox();
-      const bounds = validateFirefoxRenderBounds(input.renderMode === "html-app"
-        ? await session.loadHtmlApp(html, input.viewportWidth, input.viewportHeight ?? 720)
-        : await session.load(html, input.viewportWidth), input.pageCount);
-      await session.verifySandbox();
-      let bytes: Buffer;
-      if (input.format === "png" || input.renderMode === "html-app") {
-        bytes = await session.screenshot(bounds.document);
-        if (bytes.length < 24 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE)
-          || bytes.readUInt32BE(16) !== Math.ceil(bounds.document.width) || bytes.readUInt32BE(20) !== Math.ceil(bounds.document.height)) throw new Error(`Firefox produced invalid PNG dimensions or signature (expected ${Math.ceil(bounds.document.width)}x${Math.ceil(bounds.document.height)}, received ${bytes.length < 24 ? "invalid" : `${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`}).`);
+      if (input.renderMode === "html-app") {
+        const sources = await session.loadHtmlAppSources(html, input.viewportWidth, input.viewportHeight ?? 720, input.pageCount);
+        await session.verifySandbox();
+        const pagePngs: Buffer[] = [];
+        const pageRects: Rectangle[] = [];
+        let totalPixels = 0;
+        let maxWidth = 0;
+        let stackedHeight = 0;
+        for (const source of sources) {
+          const pageBounds = validateFirefoxRenderBounds(await session.loadPreparedHtmlPage(source, input.viewportWidth), 1, 65_535);
+          totalPixels += Math.ceil(pageBounds.document.width) * Math.ceil(pageBounds.document.height);
+          if (totalPixels > 100_000_000) throw new Error("UI render exceeded the total pixel budget.");
+          const png = await session.screenshot(pageBounds.document);
+          if (png.length < 24 || !png.subarray(0, 8).equals(PNG_SIGNATURE)
+            || png.readUInt32BE(16) !== Math.ceil(pageBounds.document.width) || png.readUInt32BE(20) !== Math.ceil(pageBounds.document.height)) {
+            throw new Error(`Firefox produced invalid PNG dimensions or signature (expected ${Math.ceil(pageBounds.document.width)}x${Math.ceil(pageBounds.document.height)}, received ${png.length < 24 ? "invalid" : `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`}).`);
+          }
+          pagePngs.push(png);
+          pageRects.push(pageBounds.document);
+          maxWidth = Math.max(maxWidth, Math.ceil(pageBounds.document.width));
+          stackedHeight += Math.ceil(pageBounds.document.height) + (pagePngs.length > 1 ? 24 : 0);
+        }
+        let bytes: Buffer;
+        let widthPx = maxWidth;
+        let heightPx = Math.min(65_535, stackedHeight);
         if (input.format === "pdf") {
           const pdf = await PDFDocument.create({ updateMetadata: false });
           pdf.setTitle("Canvas HTML App"); pdf.setAuthor("Canvas"); pdf.setCreator(FIREFOX_UI_RENDERER_VERSION); pdf.setProducer(FIREFOX_UI_RENDERER_VERSION);
           pdf.setCreationDate(FIXED_DATE); pdf.setModificationDate(FIXED_DATE);
-          const image = await pdf.embedPng(bytes);
-          const width = bounds.document.width * .75, height = bounds.document.height * .75;
-          pdf.addPage([width, height]).drawImage(image, { x: 0, y: 0, width, height });
+          for (let i = 0; i < pagePngs.length; i++) {
+            const image = await pdf.embedPng(pagePngs[i]!);
+            const width = pageRects[i]!.width * .75, height = pageRects[i]!.height * .75;
+            pdf.addPage([width, height]).drawImage(image, { x: 0, y: 0, width, height });
+          }
           bytes = Buffer.from(await pdf.save({ useObjectStreams: false, addDefaultPage: false, objectsPerTick: Number.POSITIVE_INFINITY, updateFieldAppearances: false }));
+        } else if (pagePngs.length === 1) {
+          bytes = pagePngs[0]!;
+        } else {
+          if (stackedHeight > 65_535 || maxWidth * stackedHeight > 100_000_000) throw new Error("UI render exceeded the total pixel budget.");
+          const sheetHtml = `<!doctype html><html><head><style>html,body{margin:0;padding:0;background:#eef1f7}.sheet{display:flex;flex-direction:column;gap:24px;width:${maxWidth}px}img{display:block}</style></head><body><main class="sheet">${pagePngs.map(buf => `<img src="data:image/png;base64,${buf.toString("base64")}">`).join("")}</main></body></html>`;
+          const sheetBounds = await session.loadPreparedHtmlPage(sheetHtml, maxWidth);
+          bytes = await session.screenshot(sheetBounds.document);
+          widthPx = Math.ceil(sheetBounds.document.width);
+          heightPx = Math.ceil(sheetBounds.document.height);
         }
+        signal.throwIfAborted();
+        if (bytes.length > input.maxOutputBytes) throw new Error("UI render exceeded maxOutputBytes.");
+        return { schemaVersion: 1, renderId: input.renderId, format: input.format, mediaType: input.format === "png" ? "image/png" : "application/pdf", base64: bytes.toString("base64"), bytes: bytes.length,
+          sha256: sha256(bytes), htmlSha256: input.htmlSha256, pageCount: input.pageCount, widthPx, heightPx, rendererVersion: FIREFOX_UI_RENDERER_VERSION };
+      }
+      const bounds = validateFirefoxRenderBounds(await session.load(html, input.viewportWidth), input.pageCount);
+      await session.verifySandbox();
+      let bytes: Buffer;
+      if (input.format === "png") {
+        bytes = await session.screenshot(bounds.document);
+        if (bytes.length < 24 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE)
+          || bytes.readUInt32BE(16) !== Math.ceil(bounds.document.width) || bytes.readUInt32BE(20) !== Math.ceil(bounds.document.height)) throw new Error(`Firefox produced invalid PNG dimensions or signature (expected ${Math.ceil(bounds.document.width)}x${Math.ceil(bounds.document.height)}, received ${bytes.length < 24 ? "invalid" : `${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`}).`);
       } else {
         const pdf = await PDFDocument.create({ updateMetadata: false });
         pdf.setTitle("Canvas UI deliverable"); pdf.setAuthor("Canvas"); pdf.setCreator(FIREFOX_UI_RENDERER_VERSION); pdf.setProducer(FIREFOX_UI_RENDERER_VERSION);

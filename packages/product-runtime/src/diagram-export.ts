@@ -3,6 +3,9 @@ import { createHash } from "node:crypto";
 import { diagramSvgBounds, diagramSvgNodeShape, diagramSvgNodeStyle, renderDiagramSvg, type DiagramPrototypeDocument, type DiagramSvgInput } from "@societas/prototype-artifacts";
 import type { DiagramRenderDocument, UiDeliverableRenderer } from "./ui-deliverable-renderer.js";
 
+export const DIAGRAM_SVG_BUILDER_VERSION = "canvas-diagram-svg@1";
+export const DIAGRAM_JSON_BUILDER_VERSION = "canvas-diagram-json@1";
+
 function diagramSvgInput(document: DiagramPrototypeDocument): DiagramSvgInput {
   return {
     title: document.name, diagramType: document.diagramType, width: 960, height: 620,
@@ -12,7 +15,14 @@ function diagramSvgInput(document: DiagramPrototypeDocument): DiagramSvgInput {
     }),
     edges: document.edgeOrder.flatMap((id) => {
       const edge = document.edges[id];
-      return edge === undefined ? [] : [{ id: edge.id, sourceId: edge.sourceNodeId, targetId: edge.targetNodeId, kind: edge.kind, ...(edge.label === undefined ? {} : { label: edge.label }) }];
+      return edge === undefined ? [] : [{
+        id: edge.id,
+        sourceId: edge.sourceNodeId,
+        targetId: edge.targetNodeId,
+        kind: edge.kind,
+        dashed: edge.kind === "dependency",
+        ...(edge.label === undefined ? {} : { label: edge.label }),
+      }];
     }),
   };
 }

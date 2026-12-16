@@ -1544,3 +1544,36 @@ test("Generation cannot save a provider result after cancellation", async () => 
   assert.deepEqual(setup.commands, []);
   assert.equal((await setup.persistence.getLatestBoardSnapshot("board-demo"))?.boardSequence, 4);
 });
+
+test("Generation fails fast with 409 generation_variant_kind_conflict before invoking provider on incompatible variant base", async () => {
+  const diagramBase = generateDemoPrototype({ kind: "diagram", prototypeId: "artifact-1", intent: "Flowchart", now: SAVED_AT });
+  const setup = await durablePort({ document: diagramBase, placementCount: 0 });
+  let providerCalls = 0;
+  const handler = createWorkspaceReadHandler(setup.product, {
+    projectId: "project-demo",
+    boardId: "board-demo",
+    enabledModelIds: ["model-1"],
+  }, { now: () => SAVED_AT }, {
+    id: "github-copilot",
+    async generate() {
+      providerCalls++;
+      throw new Error("Provider must not be invoked when variantBaseRevisionId is incompatible");
+    },
+  });
+  const response = await handler({
+    method: "POST",
+    path: "/api/projects/project-demo/generations",
+    body: {
+      idempotencyKey: "incompatible-variant",
+      intent: "Create a web app variant",
+      kind: "web",
+      scope: "prototype",
+      anchor: { x: 400, y: 200 },
+      modelId: "model-1",
+      variantBaseRevisionId: "artifact-revision-2",
+    },
+  });
+  assert.equal(response.statusCode, 409);
+  assert.equal((response.body as { rejection: { code: string } }).rejection.code, "generation_variant_kind_conflict");
+  assert.equal(providerCalls, 0);
+});

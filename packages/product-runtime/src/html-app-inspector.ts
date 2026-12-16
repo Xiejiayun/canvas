@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { readCachedTokenFile } from "./token-file-cache.js";
 
-import { parseHtmlAppInspection, parseHtmlAppInspectionRequest, type HtmlAppInspection, type HtmlAppInspectionProbe } from "@societas/browser-protocol";
+import { MAX_INSPECT_HTML_BYTES, parseHtmlAppInspection, parseHtmlAppInspectionRequest, type HtmlAppInspection, type HtmlAppInspectionProbe } from "@societas/browser-protocol";
+
+export { MAX_INSPECT_HTML_BYTES };
 
 export type { HtmlAppInspection, HtmlAppInspectionProbe } from "@societas/browser-protocol";
 
@@ -33,7 +35,7 @@ export class HttpHtmlAppInspector implements HtmlAppInspector {
   async inspect(input: Parameters<HtmlAppInspector["inspect"]>[0]): Promise<HtmlAppInspection> {
     input.signal?.throwIfAborted();
     const bytes = Buffer.from(input.html);
-    if (bytes.length > 5_000_000 || hash(bytes) !== input.htmlContentHash) throw new Error("HTML inspection source bytes or digest were invalid.");
+    if (bytes.length > MAX_INSPECT_HTML_BYTES || hash(bytes) !== input.htmlContentHash) throw new Error("HTML inspection source bytes or digest were invalid.");
     const token = await readCachedTokenFile(this.#options.tokenFile, this.#options.readToken);
     if (token.length < 24) throw new Error("Browser runner token file is empty or invalid.");
     const maximumOutputBytes = 8_000_000;

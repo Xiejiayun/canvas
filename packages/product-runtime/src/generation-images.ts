@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { GeneratedSourceFile } from "@societas/prototype-artifacts";
-import { inspectImageBytes } from "./workflow-image-provider.js";
+import { ensureRasterWorkflowImage, inspectImageBytes } from "./workflow-image-provider.js";
 
 export interface PrototypeGenerationImageReference {
   revisionId: string;
@@ -42,22 +42,38 @@ export function parsePrototypeGenerationImageReferences(value: unknown): Prototy
   return result;
 }
 
+export interface ParsePrototypeGenerationImagesOptions {
+  maxSingleBytes?: number;
+  maxAssetBytes?: number;
+  maxTotalBytes?: number;
+  allowCanvasSvg?: boolean;
+}
+
 /** Validate actual bytes and dimensions, never trust the client's MIME or size declaration. */
-export function parsePrototypeGenerationImages(value: unknown): PrototypeGenerationImage[] {
+export function parsePrototypeGenerationImages(value: unknown, options: ParsePrototypeGenerationImagesOptions = {}): PrototypeGenerationImage[] {
+  const maxSingleBytes = options.maxSingleBytes ?? MAX_GENERATION_IMAGE_BYTES;
+  const maxAssetBytes = options.maxAssetBytes ?? 1_250_000;
+  const maxTotalBytes = options.maxTotalBytes ?? MAX_GENERATION_IMAGES_BYTES;
   let total = 0, assetBytes = 0;
   const result = list(value).map(item => {
     const parsed = reference(item), raw = item as Record<string, unknown>;
     if (Object.keys(raw).some(key => !["revisionId", "name", "role", "mediaType", "base64", "width", "height"].includes(key))) throw new TypeError("Generation image contains unsupported fields.");
-    if (typeof raw["base64"] !== "string" || raw["base64"].length > Math.ceil(MAX_GENERATION_IMAGE_BYTES / 3) * 4 || raw["base64"].length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(raw["base64"]) || !["image/png", "image/jpeg", "image/webp"].includes(String(raw["mediaType"]))) throw new TypeError("Attach a PNG, JPEG or WebP image no larger than 2 MiB.");
+    const allowedMediaTypes = ["image/png", "image/jpeg", "image/webp", "image/svg+xml"];
+    if (typeof raw["base64"] !== "string" || raw["base64"].length > Math.ceil(maxSingleBytes / 3) * 4 || raw["base64"].length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(raw["base64"]) || !allowedMediaTypes.includes(String(raw["mediaType"]))) {
+      throw new TypeError(`Attach a PNG, JPEG or WebP image no larger than ${Math.round(maxSingleBytes / (1024 * 1024))} MiB.`);
+    }
     const bytes = Buffer.from(raw["base64"], "base64");
-    if (bytes.toString("base64") !== raw["base64"] || bytes.length > MAX_GENERATION_IMAGE_BYTES) throw new TypeError("Image bytes are invalid or too large.");
-    const image = inspectImageBytes(bytes, String(raw["mediaType"]));
+    if (bytes.toString("base64") !== raw["base64"] || bytes.length > maxSingleBytes) throw new TypeError("Image bytes are invalid or too large.");
+    const image = inspectImageBytes(bytes, String(raw["mediaType"]), options.allowCanvasSvg === true || String(raw["mediaType"]) === "image/svg+xml");
     if (image.width !== raw["width"] || image.height !== raw["height"]) throw new TypeError("Image dimensions do not match its bytes.");
-    total += bytes.length;
-    if (parsed.role === "asset") assetBytes += bytes.length;
-    if (total > MAX_GENERATION_IMAGES_BYTES) throw new TypeError("Attached images exceed the 6 MiB total limit.");
-    if (assetBytes > 1_250_000) throw new TypeError("Page image assets are too large for a portable App. Resize or compress them to at most 1.25 MB combined, or attach them as design references.");
-    return { ...parsed, mediaType: image.mediaType as PrototypeGenerationImage["mediaType"], base64: raw["base64"], width: image.width, height: image.height };
+    const raster = image.mediaType === "image/svg+xml" ? ensureRasterWorkflowImage(image) : image;
+    const rasterBytes = Buffer.from(raster.bytes);
+    if (rasterBytes.length > maxSingleBytes) throw new TypeError("Image bytes are invalid or too large.");
+    total += rasterBytes.length;
+    if (parsed.role === "asset") assetBytes += rasterBytes.length;
+    if (total > maxTotalBytes) throw new TypeError("Attached images exceed the 6 MiB total limit.");
+    if (assetBytes > maxAssetBytes) throw new TypeError("Page image assets are too large for a portable App. Resize or compress them to at most 1.25 MB combined, or attach them as design references.");
+    return { ...parsed, mediaType: raster.mediaType as PrototypeGenerationImage["mediaType"], base64: rasterBytes.toString("base64"), width: raster.width, height: raster.height };
   });
   if (new Set(result.map(image => image.revisionId)).size !== result.length) throw new TypeError("An image revision may be attached only once.");
   return result;

@@ -24,9 +24,17 @@ async function render(input: NativeRenderRequest): Promise<NativeBrowserResult> 
       return resource.bytes.slice();
     };
     if (input.kind === 'poster' && saved.kind === 'poster' && input.format !== 'poster') {
-      const options: PosterExportOptions = input.format === 'pdf' ? { format: 'pdf', pageIds: input.options.pageIds, quality: input.options.quality }
-        : input.format === 'svg' ? { format: 'svg', pageId: input.options.pageId }
-          : { format: input.format, pageId: input.options.pageId, multiplier: input.options.scale as 1 | 2, ...(input.format === 'jpeg' ? { quality: input.options.quality } : {}) };
+      const options: PosterExportOptions = input.format === 'pdf'
+        ? { format: 'pdf', pageIds: input.options.pageIds, quality: input.options.quality, ...('confirmIssues' in input.options && input.options.confirmIssues ? { confirmIssues: true } : {}) } as PosterExportOptions
+        : input.format === 'svg'
+          ? { format: 'svg', pageId: input.options.pageId, ...('transparent' in input.options && input.options.transparent ? { transparent: true } : {}) }
+          : {
+              format: input.format,
+              pageId: input.options.pageId,
+              multiplier: input.options.scale as 1 | 2,
+              ...(input.format === 'jpeg' ? { quality: input.options.quality } : {}),
+              ...(input.format === 'png' && 'transparent' in input.options && input.options.transparent ? { transparent: true } : {}),
+            };
       const result = await exportPosterContent(saved.content, read, options);
       if (result.bytes.length > input.maxOutputBytes) throw new Error('Native export exceeded maxOutputBytes.');
       const { bytes, ...metadata } = result;

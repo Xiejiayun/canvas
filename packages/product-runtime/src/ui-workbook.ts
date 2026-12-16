@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import {
+  resolveUiPresentation,
   validatePrototypeArtifactDocument,
   type PrototypeArtifactRevisionRecord,
   type UiNode,
@@ -85,23 +86,48 @@ function componentId(node: UiNode, page: UiPage): string {
 function nodeContent(node: UiNode): string {
   if (node.type === "text") return node.text;
   if (node.type === "button") return node.label;
-  if (node.type === "input") return node.placeholder;
+  if (node.type === "input") {
+    const parts = [
+      node.label ? `${node.label}${node.required ? " *" : ""}: ${node.placeholder}` : node.placeholder,
+      node.options?.length ? `Options: ${node.options.map(opt => opt.label).join(" | ")}` : undefined,
+      node.helpText ? `Help: ${node.helpText}` : undefined,
+    ].filter((part): part is string => part !== undefined);
+    return parts.join(" — ");
+  }
   if (node.type === "image") return node.alt;
   return `${node.layout} container with ${node.childIds.length} child${node.childIds.length === 1 ? "" : "ren"}`;
 }
 
-function nodeBehavior(node: UiNode): string {
-  if (node.type === "button") return node.navigateToPageId === undefined ? "No page navigation" : "Open linked page";
+function nodeBehavior(document: UiPrototypeDocument, node: UiNode): string {
+  const resolved = resolveUiPresentation(node.presentation, document.experience);
+  if (node.type === "button") {
+    if (node.navigateToPageId !== undefined) return "Open linked page";
+    if (node.action !== undefined) {
+      if (node.action.type === "submit") return `Submit form ${node.action.formId}`;
+      if (node.action.type === "back") return "Navigate back";
+      if (node.action.type === "reset") return node.action.formId === undefined ? "Reset state" : `Reset form ${node.action.formId}`;
+      return `Set ${node.action.key}=${node.action.value}`;
+    }
+    return "No page navigation";
+  }
   if (node.type === "container") {
     return [
       node.layout,
       node.gap === undefined ? undefined : `gap ${node.gap}px`,
       node.padding === undefined ? undefined : `padding ${node.padding}px`,
+      resolved.background === undefined ? undefined : `bg ${resolved.background}`,
     ].filter((value): value is string => value !== undefined).join("; ");
   }
-  if (node.type === "text") return `${node.fontSize}px${node.color === undefined ? "" : `; ${node.color}`}`;
+  if (node.type === "text") {
+    const textColor = resolved.color ?? node.color;
+    return `${resolved.fontSize ?? node.fontSize}px${textColor === undefined ? "" : `; ${textColor}`}`;
+  }
   if (node.type === "image") return node.assetId === undefined ? "Editable image placeholder" : `Asset ${node.assetId}`;
-  return "Editable input placeholder";
+  return [
+    node.inputType ? `${node.inputType} input` : "Editable input placeholder",
+    node.fieldName ? `field ${node.fieldName}` : undefined,
+    node.required ? "required" : undefined,
+  ].filter((value): value is string => value !== undefined).join("; ");
 }
 
 function stringCell(reference: string, value: string, style = 0): string {
@@ -178,7 +204,7 @@ function pagesSheet(document: UiPrototypeDocument): Buffer {
   const data = document.pageOrder.map((pageId, index) => {
     const page = document.pages[pageId]!;
     const sheetRow = index + 5;
-    const linkCount = Object.values(page.nodes).filter((node) => node.type === "button" && node.navigateToPageId !== undefined).length;
+    const linkCount = Object.values(page.nodes).filter((node) => node.type === "button" && (node.navigateToPageId !== undefined || node.action?.type === "submit")).length;
     return row(sheetRow, [
       numberCell(`A${sheetRow}`, index + 1, 6),
       stringCell(`B${sheetRow}`, page.id, 5),
@@ -216,8 +242,9 @@ function componentsSheet(document: UiPrototypeDocument): Buffer {
     return orderedNodes(page).map((node) => {
       const current = dataRow;
       dataRow += 1;
-      const navigateTo = node.type === "button" && node.navigateToPageId !== undefined
-        ? pageNames.get(node.navigateToPageId) ?? node.navigateToPageId
+      const targetPageId = node.type === "button" ? (node.navigateToPageId ?? (node.action?.type === "submit" ? node.action.successPageId : undefined)) : undefined;
+      const navigateTo = targetPageId !== undefined
+        ? pageNames.get(targetPageId) ?? targetPageId
         : "";
       return row(current, [
         numberCell(`A${current}`, pageIndex + 1, 6),
@@ -234,7 +261,7 @@ function componentsSheet(document: UiPrototypeDocument): Buffer {
         formulaCell(`L${current}`, `I${current}*J${current}`, node.width * node.height),
         formulaCell(`M${current}`, `G${current}+I${current}`, node.x + node.width),
         formulaCell(`N${current}`, `H${current}+J${current}`, node.y + node.height),
-        stringCell(`O${current}`, nodeBehavior(node), 5),
+        stringCell(`O${current}`, nodeBehavior(document, node), 5),
       ]);
     });
   }).join("");
@@ -321,6 +348,7 @@ export function buildUiWorkbook(revision: PrototypeArtifactRevisionRecord): UiWo
   if (revision.document.kind !== "ui") throw new Error("Only UI Prototype revisions support XLSX export");
   const document = revision.document;
   if (document.pageOrder.length < 1 || document.pageOrder.length > 12) throw new Error("UI workbook supports 1 to 12 pages");
+  const maxPageHeight = document.experience?.layout === "responsive" ? 8_000 : 4_096;
   let totalNodes = 0;
   let totalTextCharacters = 0;
   let canvasWidthPx = 0;
@@ -334,7 +362,7 @@ export function buildUiWorkbook(revision: PrototypeArtifactRevisionRecord): UiWo
       || page.width < 240
       || page.width > 4_032
       || page.height < 240
-      || page.height > 4_096
+      || page.height > maxPageHeight
     ) throw new Error("UI workbook page dimensions are outside the supported bounds");
     totalNodes += Object.keys(page.nodes).length;
     for (const node of Object.values(page.nodes)) {
@@ -342,8 +370,11 @@ export function buildUiWorkbook(revision: PrototypeArtifactRevisionRecord): UiWo
       if (node.type === "text") totalTextCharacters += node.text.length;
       else if (node.type === "button") {
         totalTextCharacters += node.label.length;
-        if (node.navigateToPageId !== undefined) totalLinks += 1;
-      } else if (node.type === "input") totalTextCharacters += node.placeholder.length;
+        if (node.navigateToPageId !== undefined || node.action?.type === "submit") totalLinks += 1;
+      } else if (node.type === "input") {
+        totalTextCharacters += node.placeholder.length + (node.label?.length ?? 0) + (node.helpText?.length ?? 0)
+          + (node.options?.reduce((sum, opt) => sum + opt.label.length + opt.value.length, 0) ?? 0);
+      }
       else if (node.type === "image") totalTextCharacters += node.alt.length + (node.assetId?.length ?? 0);
     }
     canvasWidthPx = Math.max(canvasWidthPx, page.width);

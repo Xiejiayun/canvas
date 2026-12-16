@@ -4,7 +4,7 @@ import type { HtmlAppInspection, HtmlAppInspectionRequest, UiRenderRequest, UiRe
 import { PDFDocument } from "pdf-lib";
 import { chromium, type Browser } from "playwright";
 
-import { INSPECTION_FRAME_READY_SCRIPT, inspectHtmlApp, inspectionProbePreparation, inspectionSelectScript, inspectionSource } from "./html-app-inspection.js";
+import { INSPECTION_FRAME_READY_SCRIPT, inspectHtmlApp, inspectionFillScript, inspectionProbePreparation, inspectionSelectScript, inspectionSource } from "./html-app-inspection.js";
 
 export const UI_RENDERER_VERSION = "canvas-playwright-renderer@1";
 
@@ -169,36 +169,114 @@ export class PlaywrightUiRenderer implements UiRenderer {
       await page.evaluate(async () => document.fonts.ready);
       signal?.throwIfAborted();
       if (input.renderMode === "html-app") {
-        if (input.pageCount !== 1) throw new Error("HTML App rendering requires one entry surface.");
         const app = page.locator("#canvas-html-app");
         await app.waitFor({ state: "visible" });
-        await page.waitForFunction(() => document.querySelector("#canvas-html-app")?.getAttribute("data-canvas-html-ready") === "true");
+        await page.waitForFunction(() => {
+          const el = document.querySelector("#canvas-html-app");
+          return el?.getAttribute("data-canvas-html-ready") === "true" || Boolean(el?.getAttribute("data-canvas-html-error"));
+        });
         const runtimeError = await app.getAttribute("data-canvas-html-error");
         if (runtimeError) throw new Error(`HTML App runtime failed: ${runtimeError.slice(0, 500)}`);
-        const source = await app.evaluate(iframe => (iframe as HTMLIFrameElement).srcdoc);
-        if (!source) throw new Error("HTML App prepared source was not available.");
-        // Capture the same initial source in the empty, network-blocked renderer context.
+        const designPages = await page.evaluate<string[] | null>(() => {
+          const el = document.getElementById("canvas-html-design-pages");
+          if (!el?.textContent) return null;
+          try {
+            const parsed = JSON.parse(el.textContent) as unknown;
+            return Array.isArray(parsed) && parsed.every(item => typeof item === "string") ? parsed : null;
+          } catch {
+            return null;
+          }
+        });
+        const pagePaths = designPages ?? [null];
+        if (pagePaths.length !== input.pageCount) {
+          throw new Error("HTML App page count did not match the request.");
+        }
+        const sources: string[] = [];
+        for (let index = 0; index < pagePaths.length; index += 1) {
+          signal?.throwIfAborted();
+          const targetPath = pagePaths[index]!;
+          if (index > 0 && targetPath !== null) {
+            const frame = await (await app.elementHandle())?.contentFrame();
+            if (frame === null || frame === undefined) throw new Error("HTML App frame window is unavailable.");
+            const targetHref = `https://canvas-app.invalid/${targetPath.split("/").map(encodeURIComponent).join("/")}`;
+            await page.evaluate(() => {
+              const iframe = document.getElementById("canvas-html-app");
+              iframe?.setAttribute("data-canvas-html-ready", "false");
+              iframe?.removeAttribute("data-canvas-html-error");
+            });
+            await frame.evaluate(href => {
+              const a = document.createElement("a");
+              a.setAttribute("data-canvas-app-target", href);
+              document.body.append(a);
+              a.click();
+              a.remove();
+            }, targetHref);
+            await page.waitForFunction((expectedPath: string) => {
+              const el = document.querySelector("#canvas-html-app");
+              if (el?.getAttribute("data-canvas-html-error")) return true;
+              return el?.getAttribute("data-canvas-html-path") === expectedPath && el.getAttribute("data-canvas-html-ready") === "true";
+            }, targetPath);
+            const navError = await app.getAttribute("data-canvas-html-error");
+            if (navError) throw new Error(`HTML App runtime failed: ${navError.slice(0, 500)}`);
+          }
+          const source = await app.evaluate(iframe => (iframe as HTMLIFrameElement).srcdoc);
+          if (!source) throw new Error("HTML App prepared source was not available.");
+          sources.push(source);
+        }
+        // Capture each prepared page source in the empty, network-blocked renderer context.
         // An oversized cross-process iframe otherwise paints only its visible viewport.
         // Client previews and downloadable HTML retain their opaque-origin iframe.
-        await page.goto("about:blank");
+        const pagePngs: Buffer[] = [];
+        let totalPixels = 0;
+        let maxWidth = 0;
+        let stackedHeight = 0;
         const errors: string[] = [];
         page.on("pageerror", error => errors.push(error.message));
-        await page.setContent(source, { waitUntil: "load" });
-        const bounds = await page.evaluate(async () => {
-          await document.fonts.ready;
-          for (const image of Array.from(document.images)) image.loading = "eager";
-          await Promise.all(Array.from(document.images).map(image => image.decode()));
-          await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
-          return { width: Math.max(innerWidth, document.documentElement.scrollWidth), height: Math.max(innerHeight, document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0) };
-        });
-        if (errors.length > 0) throw new Error(`HTML App runtime failed: ${errors[0]!.slice(0, 500)}`);
-        if (!Number.isFinite(bounds.height) || bounds.height < 1 || bounds.height > 4_096 || bounds.width > 4_096 || bounds.height * bounds.width > 100_000_000) throw new Error("HTML App rendered content exceeds the supported image bounds.");
-        signal?.throwIfAborted();
-        const png = Buffer.from(await page.screenshot({ type: "png", fullPage: true, animations: "disabled", caret: "hide" }));
-        const dimensions = pngDimensions(png);
-        return input.format === "png"
-          ? { png, widthPx: dimensions.width, heightPx: dimensions.height }
-          : { pages: [png], widthPx: dimensions.width, heightPx: dimensions.height };
+        for (const source of sources) {
+          signal?.throwIfAborted();
+          errors.length = 0;
+          await page.goto("about:blank");
+          await page.setContent(source, { waitUntil: "load" });
+          const bounds = await page.evaluate(async () => {
+            await document.fonts.ready;
+            for (const image of Array.from(document.images)) image.loading = "eager";
+            await Promise.all(Array.from(document.images).map(image => image.decode()));
+            await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+            return { width: Math.max(innerWidth, document.documentElement.scrollWidth), height: Math.max(innerHeight, document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0) };
+          });
+          if (errors.length > 0) throw new Error(`HTML App runtime failed: ${errors[0]!.slice(0, 500)}`);
+          if (!Number.isFinite(bounds.height) || bounds.height < 1 || bounds.height > 65_535 || bounds.width > 4_096 || bounds.height * bounds.width > 100_000_000) {
+            throw new Error("HTML App rendered content exceeds the supported image bounds.");
+          }
+          totalPixels += Math.ceil(bounds.width) * Math.ceil(bounds.height);
+          if (totalPixels > 100_000_000) throw new Error("HTML App rendered content exceeds the supported image bounds.");
+          signal?.throwIfAborted();
+          const png = Buffer.from(await page.screenshot({ type: "png", fullPage: true, animations: "disabled", caret: "hide" }));
+          const dimensions = pngDimensions(png);
+          maxWidth = Math.max(maxWidth, dimensions.width);
+          stackedHeight += dimensions.height + (pagePngs.length > 0 ? 24 : 0);
+          pagePngs.push(png);
+        }
+        if (pagePngs.length === 1) {
+          const single = pagePngs[0]!;
+          const dimensions = pngDimensions(single);
+          return input.format === "png"
+            ? { png: single, widthPx: dimensions.width, heightPx: dimensions.height }
+            : { pages: [single], widthPx: dimensions.width, heightPx: dimensions.height };
+        }
+        if (input.format === "pdf") {
+          return { pages: pagePngs, widthPx: maxWidth, heightPx: Math.min(65_535, stackedHeight) };
+        }
+        if (stackedHeight > 65_535 || maxWidth * stackedHeight > 100_000_000) {
+          throw new Error("HTML App rendered content exceeds the supported image bounds.");
+        }
+        await page.goto("about:blank");
+        const sheetHtml = `<!doctype html><html><head><style>html,body{margin:0;padding:0;background:#eef1f7}.sheet{display:flex;flex-direction:column;gap:24px;width:${maxWidth}px}img{display:block}</style></head><body><main class="sheet">${pagePngs.map(buf => `<img src="data:image/png;base64,${buf.toString("base64")}">`).join("")}</main></body></html>`;
+        await page.setContent(sheetHtml, { waitUntil: "load" });
+        await page.evaluate(async () => Promise.all(Array.from(document.images).map(img => img.decode())));
+        const contactPng = Buffer.from(await page.locator(".sheet").screenshot({ type: "png", animations: "disabled", caret: "hide" }));
+        const contactDimensions = pngDimensions(contactPng);
+        return { png: contactPng, widthPx: contactDimensions.width, heightPx: contactDimensions.height };
       }
       const documentLocator = page.locator(".canvas-render-document");
       if (await documentLocator.count() !== 1) throw new Error("UI render document root was not found.");
@@ -216,7 +294,7 @@ export class PlaywrightUiRenderer implements UiRenderer {
           || bounds.width < 1
           || bounds.height < 1
           || bounds.width > 4_096
-          || bounds.height > 4_096
+          || bounds.height > 8_000
         ) throw new Error("UI render page dimensions exceeded the supported bounds.");
         totalPixels += Math.ceil(bounds.width) * Math.ceil(bounds.height);
       }
@@ -321,19 +399,59 @@ export class PlaywrightUiRenderer implements UiRenderer {
       await page.setContent(html, { waitUntil: "load", timeout: 30_000 });
       const app = page.locator("#canvas-html-app");
       if (await page.locator("iframe").count() !== 1 || (await app.getAttribute("sandbox"))?.split(/\s+/u).sort().join(" ") !== "allow-forms allow-scripts") throw new Error("HTML inspection requires the actual opaque App sandbox.");
-      await page.waitForFunction(() => document.querySelector("#canvas-html-app")?.getAttribute("data-canvas-html-ready") === "true", undefined, { timeout: 30_000 });
-      const frame = await (await app.elementHandle())?.contentFrame();
-      if (frame === null || frame === undefined) throw new Error("HTML App inspection frame is unavailable.");
+      await page.waitForFunction(() => {
+        const el = document.querySelector("#canvas-html-app");
+        return el?.getAttribute("data-canvas-html-ready") === "true" || Boolean(el?.getAttribute("data-canvas-html-error"));
+      }, undefined, { timeout: 30_000 });
+      const syncAppError = async () => {
+        const attrError = await app.getAttribute("data-canvas-html-error");
+        if (
+          attrError
+          && !/^An App (?:img|video|audio|source)\b[\s\S]*could not load/u.test(attrError)
+          && !errors.includes(attrError)
+          && errors.length < 20
+        ) {
+          errors.push(attrError);
+        }
+      };
+      await syncAppError();
+      const currentFrame = async () => {
+        const handle = await app.elementHandle();
+        const frame = await handle?.contentFrame();
+        if (frame === null || frame === undefined) throw new Error("HTML App inspection frame is unavailable.");
+        return frame;
+      };
+      await currentFrame();
       return await inspectHtmlApp(input, UI_RENDERER_VERSION, {
-        evaluate: async <T>(expression: string) => { await page.evaluate(INSPECTION_FRAME_READY_SCRIPT); return frame.evaluate(expression) as Promise<T>; },
-        probe: async probe => {
-          const target = frame.locator(probe.selector);
-          if (probe.type === "click") await target.click();
-          else if (probe.type === "fill") await target.fill(probe.value);
-          else if (probe.type === "select") { await frame.evaluate(inspectionProbePreparation(probe)); await frame.evaluate(inspectionSelectScript(probe)); }
-          else await target.press(probe.key === "Space" ? " " : probe.key);
+        evaluate: async <T>(expression: string) => {
+          await page.evaluate(INSPECTION_FRAME_READY_SCRIPT);
+          await syncAppError();
+          return (await currentFrame()).evaluate(expression) as Promise<T>;
         },
-        screenshot: async () => Buffer.from(await page.screenshot({ type: "png", animations: "disabled", caret: "hide" })),
+        probe: async probe => {
+          const frame = await currentFrame();
+          const point = await frame.evaluate<{ x: number; y: number }>(inspectionProbePreparation(probe));
+          if (probe.type === "click") {
+            const box = await app.boundingBox();
+            const ox = box?.x ?? 0;
+            const oy = box?.y ?? 0;
+            await page.mouse.move(ox + point.x, oy + point.y);
+            await page.mouse.down();
+            await new Promise(resolve => setTimeout(resolve, 50));
+            await page.mouse.up();
+          } else if (probe.type === "fill") {
+            await frame.evaluate(inspectionFillScript(probe));
+          } else if (probe.type === "select") {
+            await frame.evaluate(inspectionSelectScript(probe));
+          } else {
+            await page.keyboard.press(probe.key === "Space" ? " " : probe.key);
+          }
+          await syncAppError();
+        },
+        screenshot: async () => {
+          await syncAppError();
+          return Buffer.from(await page.screenshot({ type: "png", animations: "disabled", caret: "hide" }));
+        },
         runtimeErrors: () => errors,
       });
     } finally {

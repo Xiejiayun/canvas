@@ -1,6 +1,7 @@
 const FAILURE_MESSAGES = {
   generation_provider_failed: "The configured generation provider could not produce a valid draft.",
   generation_timeout: "The generation request timed out. Try again or increase the generation timeout.",
+  generation_provider_timeout: "The generation provider timed out before completing the request. Try again or increase the timeout.",
   generation_cancelled: "The generation request was cancelled.",
   generation_configuration_invalid: "Generation settings are invalid. Check the selected model and timeout.",
   generation_model_mismatch: "Use the model selected in the connection settings.",
@@ -122,7 +123,7 @@ export function generationErrorMetadata(error: unknown): Pick<GenerationFailureD
 }
 
 function categoryForCode(code: GenerationFailureCode): NonNullable<GenerationFailureDiagnostic["errorCategory"]> {
-  if (code === "generation_timeout") return "timeout";
+  if (code === "generation_timeout" || code === "generation_provider_timeout") return "timeout";
   if (code === "generation_cancelled" || code === "generation_user_input_cancelled") return "cancelled";
   if (code === "generation_provider_authentication_failed" || code === "generation_provider_not_connected") return "authentication";
   if (code === "generation_configuration_invalid" || code === "generation_model_mismatch") return "configuration";

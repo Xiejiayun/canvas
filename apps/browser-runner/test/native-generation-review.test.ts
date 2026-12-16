@@ -46,21 +46,24 @@ test('real HTTP native review rejects off-camera, off-page and overflowing resul
         assert.match(rejected.feedback, /headline/); assert.match(rejected.feedback, /requiredHeight/);
         assert.match(rejected.feedback, /"horizontal":false/); assert.match(rejected.feedback, /"vertical":true/);
         const tracked = structuredClone(document), headline = tracked.content.scene.elements['headline'];
-        assert.ok(headline?.type === 'text' && !('defaultStyle' in headline));
-        headline.align = 'right'; headline.letterSpacing = -2;
+        assert.ok(headline?.type === 'text' && 'defaultStyle' in headline);
+        const horizontalText = 'W';
+        headline.text = horizontalText;
+        headline.width = 20;
+        headline.runs = [{ start: 0, end: horizontalText.length, style: { ...headline.defaultStyle } }];
         const horizontal = await reviewer.review(tracked);
         assert.equal(horizontal.approved, false); assert.match(horizontal.feedback, /"horizontal":true/); assert.match(horizontal.feedback, /"vertical":false/);
-        assert.match(horizontal.feedback, /Remove negative tracking/);
+        assert.match(horizontal.feedback, /widen the text box/i);
         let horizontalRepairs = 0;
         const trackedRepair = await generateNativeArtifact({ id: 'tracked-repair', async generate() { throw new Error('unused'); }, async editNative(input) {
           horizontalRepairs++; assert.deepEqual(input.document, tracked);
           assert.match(input.intent, /"horizontal":true/); assert.match(input.intent, /focused repair/);
-          const fixed = applyNativeArtifactEditOperations(input.document, [{ type: 'updateStyle', elementId: 'headline', patch: { letterSpacing: 0 } }], input.editScope, input.now);
-          return { document: fixed, providerId: 'tracked-repair', summary: 'Repair only negative tracking' };
+          const fixed = applyNativeArtifactEditOperations(input.document, [{ type: 'updateStyle', elementId: 'headline', patch: { width: 920 } }], input.editScope, input.now);
+          return { document: fixed, providerId: 'tracked-repair', summary: 'Repair only text box width' };
         } }, { ...base, kind: 'poster', reviewer, resumeCheckpoint: { version: 1, prototypeId: base.prototypeId, providerId: 'tracked-repair', tasks: [], progress: { steps: [], sources: [] }, nativeDocument: tracked } });
         assert.equal(horizontalRepairs, 1); assert.equal(trackedRepair.progress.steps[2]!.status, 'complete');
         assert.ok(trackedRepair.document.kind === 'poster');
-        const expectedTracked = structuredClone(tracked.content); expectedTracked.scene.elements['headline'] = { ...headline, letterSpacing: 0 };
+        const expectedTracked = structuredClone(tracked.content); expectedTracked.scene.elements['headline'] = { ...headline, width: 920 };
         assert.deepEqual(trackedRepair.document.content, expectedTracked);
         evidence.push({ horizontalOverflow: horizontal, horizontalRepairs, retainedAllOtherContent: true });
         let calls = 0, checkpoint: PrototypeGenerationCheckpoint | undefined;
@@ -75,9 +78,12 @@ test('real HTTP native review rejects off-camera, off-page and overflowing resul
         assert.equal(calls, 2); assert.ok(checkpoint!.nativeRenderCheck); assert.deepEqual(result.document, document);
         evidence.push({ repairCalls: calls, renderCheck: checkpoint!.nativeRenderCheck, warnings: result.progress.warnings });
 
+        const multiSecondText = '另一页的标题';
+        const baseHeadline = overflowing.content.scene.elements['headline'];
+        assert.ok(baseHeadline?.type === 'text' && 'defaultStyle' in baseHeadline);
         const multiOverflow = applyNativeArtifactEditOperations(overflowing, [
           { type: 'addPage', pageId: 'page-2', name: 'Another overflowing page', background: '#ffffff' },
-          { type: 'addElement', pageId: 'page-2', elementId: 'second-headline', element: { ...overflowing.content.scene.elements['headline'], text: '另一页的标题' } },
+          { type: 'addElement', pageId: 'page-2', elementId: 'second-headline', element: { ...baseHeadline, text: multiSecondText, runs: [{ start: 0, end: multiSecondText.length, style: { ...baseHeadline.defaultStyle } }] } },
           { type: 'addPage', pageId: 'page-3', name: 'Valid page', background: '#ffffff' },
           { type: 'addElement', pageId: 'page-3', elementId: 'third-headline', element: document.content.scene.elements['headline'] },
         ], { scope: 'document', pageId: '', objectIds: [] }, base.now);
@@ -101,11 +107,11 @@ test('real HTTP native review rejects off-camera, off-page and overflowing resul
     }
     const tilePoster = emptyNativeGenerationDocument({ ...base, kind: 'poster' }); assert.equal(tilePoster.kind, 'poster');
     if (tilePoster.kind !== 'poster') throw new Error('Poster fixture required');
-    if (tilePoster.content.scene.schemaVersion !== 3) throw new Error('Generation uses Poster v3');
+    if (tilePoster.content.scene.schemaVersion !== 4) throw new Error('Generation uses Poster v4');
     tilePoster.content.scene.pages['page-1']!.size = { width: 64, height: 130 };
     tilePoster.content.scene.pages['page-1']!.childIds = ['tile-patch'];
     tilePoster.content.scene.elements['tile-patch'] = { type: 'shape', name: 'Across comparison rows', transform: [1, 0, 0, 1, 10, 60], width: 20, height: 20,
-      opacity: 1, locked: false, hidden: false, kind: 'rect', fill: '#000000', stroke: '#000000', strokeWidth: 0, cornerRadius: 0 };
+      opacity: 1, locked: false, hidden: false, blendMode: 'normal', kind: 'rect', fill: '#000000', stroke: '#000000', strokeWidth: 0, cornerRadius: 0 };
     const tileCheck = await nativeRenderer.render({ ...nativeRequest(tilePoster, { kind: 'poster', format: 'png', options: { pageId: 'page-1', scale: 1 } }), inspectContent: true });
     assert.deepEqual(tileCheck.contentInspection, { visiblePixels: 400, totalPixels: 64 * 130 });
     evidence.push({ tiledComparison: tileCheck.contentInspection });
@@ -139,9 +145,12 @@ test('real HTTP native review rejects off-camera, off-page and overflowing resul
       assert.notEqual(model.reviewCalls[0]!.image.base64, model.reviewCalls[1]!.image.base64, 'the repaired copy must change the actual rendered screenshot');
       assert.equal(generated.document.kind, 'poster');
       if (generated.document.kind !== 'poster') throw new Error('Poster required');
+      const secondPageText = 'Second page';
+      const generatedHeadline = generated.document.content.scene.elements['headline'];
+      assert.ok(generatedHeadline?.type === 'text' && 'defaultStyle' in generatedHeadline);
       const multiPage = applyNativeArtifactEditOperations(generated.document, [
         { type: 'addPage', pageId: 'page-2', name: 'Second page', background: '#102C29' },
-        { type: 'addElement', pageId: 'page-2', elementId: 'second-headline', element: { ...generated.document.content.scene.elements['headline'], text: 'Second page' } },
+        { type: 'addElement', pageId: 'page-2', elementId: 'second-headline', element: { ...generatedHeadline, text: secondPageText, runs: [{ start: 0, end: secondPageText.length, style: { ...generatedHeadline.defaultStyle } }] } },
       ], { scope: 'document', pageId: '', objectIds: [] }, base.now);
       const multi = await reviewer.review(multiPage, undefined, { intent: 'Review both pages', originalDocument: generated.document, review: provider.reviewNative.bind(provider) });
       assert.equal(multi.approved, false); assert.equal(multi.renderApproved, true); assert.equal(multi.qualityApproved, false); assert.match(multi.feedback, /page-2/);

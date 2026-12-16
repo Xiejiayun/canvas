@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 
 import {
+  createUiReferencePrototype,
   generateDemoPrototype,
   type PrototypeArtifactRevisionRecord,
 } from "@societas/prototype-artifacts";
@@ -105,4 +106,16 @@ test("UI presentation fails closed for unsupported documents and unsafe page bou
   const firstPage = oversized.document.pages[oversized.document.pageOrder[0]!]!;
   firstPage.width = 4_033;
   assert.throws(() => buildUiPresentation(oversized), /page dimensions/u);
+
+  const responsive = revision();
+  responsive.document = createUiReferencePrototype({ scenario: "booking", preset: "mobile", prototypeId: "responsive-booking", now: NOW });
+  responsive.document.pages[responsive.document.pageOrder[0]!]!.height = 5_200;
+  responsive.document.name = `Booking\u0000\u0007 Deck`;
+  responsive.contentHash = createHash("sha256").update(JSON.stringify(responsive.document)).digest("hex");
+  const exported = buildUiPresentation(responsive);
+  assert.equal(exported.slideHeightPx, 5_200);
+  const entries = archiveEntries(exported.bytes);
+  const coreXml = entries.get("docProps/core.xml")!.toString("utf8");
+  assert.equal(coreXml.includes("\u0000"), false);
+  assert.equal(coreXml.includes("\u0007"), false);
 });

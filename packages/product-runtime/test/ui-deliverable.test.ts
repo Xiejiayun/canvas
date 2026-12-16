@@ -64,6 +64,28 @@ test("HTML App screenshot requests preserve native viewport and source provenanc
   assert.equal(rendered.htmlContentHash, `sha256:${createHash("sha256").update(rendered.html).digest("hex")}`);
 });
 
+test("multi-page design HTML Apps embed ordered design pages for full-app rendering while prototypes stay single-entry", () => {
+  const designSource = htmlRevision();
+  assert.equal(designSource.document.kind, "html");
+  designSource.document.purpose = "design";
+  designSource.document.files.push(
+    { path: "pricing.html", content: "<!doctype html><html><body><h1>Pricing</h1></body></html>" },
+    { path: "about.html", content: "<!doctype html><html><body><h1>About</h1></body></html>" },
+  );
+  const renderedDesign = buildUiRenderDocument(designSource);
+  assert.equal(renderedDesign.renderMode, "html-app");
+  assert.equal(renderedDesign.pageCount, 3);
+  assert.match(renderedDesign.html, /id="canvas-html-design-pages"/u);
+  assert.match(renderedDesign.html, /\["index\.html","about\.html","pricing\.html"\]/u);
+
+  const protoSource = structuredClone(designSource);
+  assert.equal(protoSource.document.kind, "html");
+  protoSource.document.purpose = "prototype";
+  const renderedProto = buildUiRenderDocument(protoSource);
+  assert.equal(renderedProto.pageCount, 1);
+  assert.doesNotMatch(renderedProto.html, /id="canvas-html-design-pages"/u);
+});
+
 test("HTML App ZIP preserves portable Unicode and space-containing source paths", () => {
   const source = htmlRevision();
   assert.equal(source.document.kind, "html");
