@@ -6,7 +6,7 @@ import { acquirePageResources, pageResourceKey, reserveScratchPixels, throwIfAbo
 import { fontReadyVersion, visiblePageElements } from './font-resources.js';
 import { v4TextReadyVersion } from './v4-text-resources.js';
 import { materializePhotoTemplate } from './photo-library.js';
-import { cachePagePreview, getCachedPagePreview, invalidatePagePreview, retainPagePreviewCache } from './page-preview-cache.js';
+import { cachePagePreview, getCachedPagePreview, invalidatePagePreview, PREVIEW_CACHE_LIMITS, retainPagePreviewCache } from './page-preview-cache.js';
 
 const EMPTY_BYTES: LocalAssetBytes = {};
 type PreviewJob = { signal: AbortSignal; run(): Promise<void>; resolve(): void; reject(error: unknown): void; abort(): void };
@@ -34,6 +34,14 @@ function previewInputKey(scene: PosterDraftScene, pageId: string, width: number,
 /** Public scene/byte objects are mutable; derive the page's actual content on every render. */
 export function pagePreviewKey(scene: PosterDraftScene, bytes: LocalAssetBytes, pageId: string, width: number, templateId?: string): string {
   return previewInputKey(scene, pageId, width, templateId, pageResourceKey(scene, bytes, pageId));
+}
+
+export function previewPixelRatio(width: number, height: number, maxOutputPixels = PREVIEW_CACHE_LIMITS.outputPixels): number {
+  if (!(width > 0 && height > 0 && maxOutputPixels > 0)) return 1;
+  let ratio = Math.min(2, Math.sqrt(maxOutputPixels / (width * height)));
+  // Guard floating-point rounding so Konva's integer backing canvas never exceeds maxOutputPixels.
+  while (ratio > 0.05 && Math.ceil(width * ratio) * Math.ceil(height * ratio) > maxOutputPixels) ratio *= 0.99;
+  return Math.max(0.05, ratio);
 }
 
 /** A detached stage keeps previews identical to export without adding interactive canvases to the editor. */
@@ -87,10 +95,11 @@ export const PagePreview = React.memo(function PagePreview({ scene, pageId = sce
         if (resourceKey !== resources.key) throw new Error('页面内容已变化，请重试预览');
         const cached = forceRefresh ? undefined : getCachedPagePreview(actualKey, resources.key, resources.readyVersion);
         if (cached !== undefined) { setPreview(cached); return; }
-        releaseScratch = reserveScratchPixels(Math.ceil(width * 2) * Math.ceil(height * 2));
+        const pixelRatio = previewPixelRatio(width, height);
+        releaseScratch = reserveScratchPixels(Math.ceil(width * pixelRatio) * Math.ceil(height * pixelRatio));
         stage = new Konva.Stage({ container: document.createElement('div'), width, height, scale: { x: scale, y: scale }, listening: false });
         renderScene(stage, prepared.scene, resources, pageId);
-        canvas = stage.toCanvas({ pixelRatio: 2 });
+        canvas = stage.toCanvas({ pixelRatio });
         const data = canvas.toDataURL('image/webp', .82);
         throwIfAborted(signal);
         cachePagePreview(actualKey, resources.key, resources.readyVersion, data, canvas.width * canvas.height);

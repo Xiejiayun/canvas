@@ -4,9 +4,9 @@ import { Editor } from './editor.js';
 import { PosterSession } from './session.js';
 import { decodeDraft, MAX_DRAFT_BYTES } from './draft-codec.js';
 import { validateFontSources } from './v4-text-resources.js';
-import { validateAssets } from './page-resources.js';
+import { releaseUnusedPageResources, validateAssets } from './page-resources.js';
 import { bytesBase64 } from './builtin-assets.js';
-import { PagePreview } from './page-preview.js';
+import { PosterPreview, type PosterPreviewProps } from './preview-entry.js';
 import { projectDraftContent, readResourcesFromDraft, resourceKey } from './draft-projection.js';
 import type { PosterChangeContext, PosterDraftContext, PosterDownload, PosterEditorDraft, PosterEditorHost, StoredDraft } from './host.js';
 import './styles.css';
@@ -152,10 +152,23 @@ export const PosterEditor = forwardRef<PosterEditorHandle, PosterEditorProps>(fu
       // journal the final draft even while another placement is being opened.
       if (session && initialized) {
         const closingSession = session;
-        void closingSession.flushDraft().catch(fail).finally(() => closingSession.dispose());
-      } else session?.dispose();
+        void closingSession.flushDraft().catch(fail).finally(() => { closingSession.dispose(); releaseUnusedPageResources(); });
+      } else {
+        session?.dispose();
+        releaseUnusedPageResources();
+      }
     };
   }, [props.placementId]);
+
+  const visible = loaded?.placementId === props.placementId ? loaded : null;
+  useEffect(() => {
+    if (!visible || props.active === false) return;
+    const container = root.current;
+    if (!container || typeof document === 'undefined') return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && (container.contains(active) || active.matches('input,textarea,select,[contenteditable=true]') || (active.tagName === 'BUTTON' && !active.closest('.native-artifact-host__toolbar')))) return;
+    container.focus({preventScroll: true});
+  }, [visible, props.active]);
 
   useEffect(() => {
     if (!loaded || loaded.placementId !== props.placementId) return;
@@ -165,11 +178,10 @@ export const PosterEditor = forwardRef<PosterEditorHandle, PosterEditorProps>(fu
       const error = errorOf(reason); setError(error.message); props.onError?.(error);
     });
   }, [loaded, props.content, props.revisionId, props.readOnly, props.placementId]);
-  const visible = loaded?.placementId === props.placementId ? loaded : null;
   return <div ref={root} className="canvas-poster-editor nodrag nopan nowheel" data-poster-placement-id={props.placementId}
     data-keyboard-owner={props.active === false ? undefined : 'poster'} data-editor-active={props.active !== false} tabIndex={0}
     onPointerDown={event => { if (!(event.target instanceof HTMLElement && event.target.closest('input,textarea,select,button,[contenteditable=true]'))) root.current?.focus({preventScroll: true}); event.stopPropagation(); }}
-    onKeyDown={event => { if (props.active !== false) event.stopPropagation(); }} onWheel={event => event.stopPropagation()}>
+    onKeyDown={event => { if (props.active !== false && !(event.key === 'Escape' && !event.defaultPrevented)) event.stopPropagation(); }} onWheel={event => event.stopPropagation()}>
     {error && <div role="alert" className="poster-host-error">{error}</div>}
     {visible ? <Editor session={visible.session} host={visible.host} exportSignal={visible.signal} title={props.title ?? '海报'} active={props.active} showSaveAction={props.showSaveAction}
       onSelectionChange={props.onSelectionChange} onComment={props.onComment ? async (layerIds, requestedPage) => {
@@ -181,15 +193,4 @@ export const PosterEditor = forwardRef<PosterEditorHandle, PosterEditorProps>(fu
   </div>;
 });
 
-export interface PosterPreviewProps {content: PosterContent; revisionId: string; placementId: string; resolveResource: ReadPosterResource; pageId?: string; width?: number}
-export function PosterPreview(props: PosterPreviewProps) {
-  const [loaded, setLoaded] = useState<Awaited<ReturnType<typeof hydratePosterContent>> | null>(null), [error, setError] = useState('');
-  useEffect(() => {
-    let current = true; setLoaded(null); setError('');
-    void hydratePosterContent(props.content, props.resolveResource, {validateFontSources}).then(value => {if (current) setLoaded(value);}, reason => {if (current) setError(errorOf(reason).message);});
-    return () => {current = false;};
-  }, [props.content, props.revisionId, props.placementId, props.resolveResource]);
-  return <div className="canvas-poster-editor canvas-poster-preview" data-poster-placement-id={props.placementId} data-revision-id={props.revisionId}>
-    {error ? <span role="alert">{error}</span> : loaded ? <PagePreview scene={loaded.scene} bytes={loaded.assets} pageId={props.pageId} width={props.width ?? 280}/> : <span role="status">正在载入海报…</span>}
-  </div>;
-}
+export { PosterPreview, type PosterPreviewProps };

@@ -1,6 +1,9 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {applyOperations, initialPosterScene, elementBase, exportNativePoster, migratePosterElementToV4, sha256Hex, type PosterContent, type PosterResourceRef} from '@societas/poster-core';
-import {PosterSession} from '../src/session.js';
+import {PosterSession, formatPosterRevision} from '../src/session.js';
+import {previewPixelRatio} from '../src/page-preview.js';
+import {PREVIEW_CACHE_LIMITS} from '../src/page-preview-cache.js';
+import {pageResourceKey} from '../src/page-resources.js';
 import {decodeDraft} from '../src/draft-codec.js';
 import type {PosterEditorHost, StoredDraft} from '../src/host.js';
 import {projectDraftContent, readResourcesFromDraft, resourceKey} from '../src/draft-projection.js';
@@ -170,5 +173,54 @@ describe('Canvas placement session boundary', () => {
     expect(saved?.scene?.pages['page-1']?.name).toBe('Deferred Zip');
     expect(saved?.resources).toBeDefined();
     expect(decodeDraft(new Uint8Array(saved!.bytes)).state.scene.pages['page-1'].name).toBe('Deferred Zip');
+  });
+  it('formats 36-char UUID revision IDs compactly while preserving short version strings', async () => {
+    expect(formatPosterRevision('1')).toBe('v1');
+    expect(formatPosterRevision('v2')).toBe('v2');
+    expect(formatPosterRevision('revision-base')).toBe('vrevision-base');
+    expect(formatPosterRevision('550e8400-e29b-41d4-a716-446655440000')).toBe('#550e8400');
+
+    const f = fixture();
+    const uuid = '550e8400-e29b-41d4-a716-446655440000';
+    const nextUuid = '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d';
+    vi.mocked(f.host.saveContent).mockResolvedValueOnce({revisionId: nextUuid});
+    const session = f.create(uuid);
+    rename(session, 'Edited');
+    session.undo();
+    expect(session.status).toBe('已保存为 #550e8400');
+    session.redo();
+    await session.save();
+    expect(session.status).toBe('已保存为 #9b1deb4d');
+  });
+  it('tracks session revision and committed scene equality for lightweight local-edit staleness checks', () => {
+    const f = fixture(), session = f.create();
+    const initialRev = session.revision;
+    const snapshot = structuredClone(session.scene);
+    expect(session.sameCommittedScene(snapshot)).toBe(true);
+    rename(session, 'Changed');
+    expect(session.revision).toBeGreaterThan(initialRev);
+    expect(session.sameCommittedScene(snapshot)).toBe(false);
+    session.undo();
+    expect(session.sameCommittedScene(snapshot)).toBe(true);
+  });
+  it('caps previewPixelRatio so output pixels never exceed the 4M preview cache limit', () => {
+    expect(previewPixelRatio(280, 360)).toBe(2);
+    const modalWidth = 1200, modalHeight = 2134;
+    const ratio = previewPixelRatio(modalWidth, modalHeight);
+    expect(ratio).toBeLessThan(2);
+    expect(ratio).toBeGreaterThan(1);
+    expect(Math.ceil(modalWidth * ratio) * Math.ceil(modalHeight * ratio)).toBeLessThanOrEqual(PREVIEW_CACHE_LIMITS.outputPixels);
+  });
+  it('keeps v4 text pageResourceKey stable across pure transform/opacity/unrelated-font changes', () => {
+    const f = fixture();
+    const baseKey = pageResourceKey(f.scene, {}, 'page-1');
+    const moved = applyOperations(f.scene, [
+      {type: 'setTransform', elementId: 'title', transform: [1, 0, 0, 1, 180, 260]},
+      {type: 'updateStyle', elementId: 'title', patch: {opacity: 0.65}},
+    ]);
+    moved.fonts['extra-unused-font'] = {...moved.fonts['noto-regular'], family: 'DM Sans'};
+    expect(pageResourceKey(moved, {}, 'page-1')).toBe(baseKey);
+    const resized = applyOperations(f.scene, [{type: 'updateStyle', elementId: 'title', patch: {width: 480}}]);
+    expect(pageResourceKey(resized, {}, 'page-1')).not.toBe(baseKey);
   });
 });

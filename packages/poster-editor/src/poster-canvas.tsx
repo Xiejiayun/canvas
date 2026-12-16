@@ -49,6 +49,7 @@ class CanvasController {
   selectionStart: ViewportPoint | null = null; selectionMoved = false;
   stroke: Konva.Line | null = null; points: number[] = [];
   dragLeader: string | null = null; draggedIds: string[] = [];
+  readonly fontKeys = new WeakMap<PosterDraftScene['fonts'], string>();
   readonly accent: string;
   constructor(container: HTMLDivElement, p: CanvasProps, readonly report: (loading: boolean, error: string) => void) {
     this.p = p;
@@ -191,7 +192,9 @@ class CanvasController {
   reconcile(resources: PageResourceLease, forceDraw = false) {
     const { scene, pageId } = this.p, page = scene.pages[pageId], pageSize = effectivePageSize(scene, pageId);
     const index = this.pageIndex();
-    const contentKey = JSON.stringify([pageId, pageSize, page, [...index.keys()].map(id => [id, scene.elements[id]]), scene.fonts, resources.key, resources.readyVersion]);
+    let fontsKey = this.fontKeys.get(scene.fonts);
+    if (fontsKey === undefined) { fontsKey = JSON.stringify(scene.fonts); this.fontKeys.set(scene.fonts, fontsKey); }
+    const contentKey = JSON.stringify([pageId, pageSize, page, [...index.keys()].map(id => [id, scene.elements[id]]), fontsKey, resources.key, resources.readyVersion]);
     const changed = contentKey !== this.contentKey;
     if (changed) {
       this.entries = index;

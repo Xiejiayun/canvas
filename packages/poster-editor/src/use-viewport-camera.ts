@@ -17,6 +17,7 @@ export function useViewportCamera(page: ViewportSize, blocked: boolean, presenta
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [size, setSize] = useState<ViewportSize>({ width: 1, height: 1 });
   const [hand, setHand] = useState(false), [space, setSpace] = useState(false), [panning, setPanning] = useState(false);
+  const handRef = useRef(false); handRef.current = hand;
   const spaceRef = useRef(false);
   const activePointer = useRef<number | null>(null);
   const drag = useRef<{ pointerId: number; x: number; y: number } | null>(null);
@@ -97,10 +98,15 @@ export function useViewportCamera(page: ViewportSize, blocked: boolean, presenta
     const root = viewport.current?.closest<HTMLElement>('.canvas-poster-editor');
     if (!root) return;
     const keydown = (event: KeyboardEvent) => {
-      if (root.dataset.editorActive !== 'true' || !root.contains(event.target as Node) || blocked || event.isComposing || isInput(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (root.dataset.editorActive !== 'true' || !root.contains(event.target as Node) || blocked || event.isComposing || event.keyCode === 229 || isInput(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.code === 'Space') { event.preventDefault(); spaceRef.current = true; setSpace(true); }
-      if (event.key.toLowerCase() === 'h' && !event.repeat) { event.preventDefault(); setHand(value => !value); }
-      if (event.key === 'Escape') { setHand(false); release(); }
+      if (event.key.toLowerCase() === 'h' && !event.repeat) { event.preventDefault(); setHand(value => { handRef.current = !value; return !value; }); }
+      if (event.key === 'Escape') {
+        if (handRef.current || drag.current) event.preventDefault();
+        handRef.current = false;
+        setHand(false);
+        release();
+      }
     };
     const keyup = (event: KeyboardEvent) => { if (event.code === 'Space') { spaceRef.current = false; setSpace(false); } };
     const blur = () => { spaceRef.current = false; activePointer.current = null; setSpace(false); release(); };
