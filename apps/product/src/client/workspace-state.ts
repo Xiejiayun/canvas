@@ -1,4 +1,4 @@
-import { getDeviceFrame } from "@societas/prototype-artifacts/light";
+import { diagramSvgNodeShape, getDeviceFrame, isDiagramEdgeDashed } from "@societas/prototype-artifacts/light";
 import {
   canvasLightDiagramNodeStyle,
   countSelectableObjects,
@@ -115,6 +115,8 @@ export interface WorkspaceState {
   history: Array<{ id: string; label: string; createdAt: string }>;
 }
 
+export type UiNodeEditPayload = UiNodeEdit & { options?: UiNode["options"] };
+
 export type WorkspaceAction =
   | { type: "setIntent"; value: string }
   | { type: "setPreset"; preset: EntryPreset }
@@ -157,8 +159,8 @@ export type WorkspaceAction =
   | { type: "saveDraftStarted"; prototypeId: string; editSequence: number; target: PrototypeMutationTarget }
   | { type: "saveDraftResolved"; prototypeId: string; editSequence: number; target: PrototypeMutationTarget; prototype: Prototype; boardId?: string; boardRevision?: number; contextRevisionId?: string }
   | { type: "saveDraftFailed"; prototypeId: string; editSequence: number; target: PrototypeMutationTarget }
-  | { type: "updateSelectedNode"; fields: UiNodeEdit }
-  | { type: "updateNode"; prototypeId: string; pageId?: string; nodeId: string; fields: UiNodeEdit }
+  | { type: "updateSelectedNode"; fields: UiNodeEditPayload }
+  | { type: "updateNode"; prototypeId: string; pageId?: string; nodeId: string; fields: UiNodeEditPayload }
   | { type: "updateUiExperience"; prototypeId: string; experience: NonNullable<Extract<Prototype, { kind: "web" }>["experience"]> }
   | { type: "updateHtmlSource"; prototypeId: string; html: NonNullable<Extract<Prototype, { kind: "web" }>["html"]> }
   | { type: "resizeHtmlViewport"; prototypeId: string; viewport: Size }
@@ -174,6 +176,7 @@ export type WorkspaceAction =
   | { type: "togglePrototypeLock" }
   | { type: "renamePrototype"; value: string }
   | { type: "updateDiagramNode"; nodeId: string; label?: string; fill?: string }
+  | { type: "updateDiagramEdge"; edgeId: string; label?: string; kind?: "association" | "flow" | "message" | "dependency" }
   | { type: "openPreview"; prototypeId: string }
   | { type: "closePreview" }
   | { type: "undo" }
@@ -616,21 +619,52 @@ function updatePrototype(state: WorkspaceState, prototypeId: string, mutate: (pr
   return record(state, prototypes, label, [prototypeId], false, [prototypeId]);
 }
 
-function applyUiNodeEdit(node: UiNode, fields: UiNodeEdit): void {
+function applyUiNodeEdit(node: UiNode, fields: UiNodeEditPayload): void {
   const fillChanged = fields.fill !== undefined && (fields.fill !== node.fill || (node.presentation?.background !== undefined && node.presentation.background !== fields.fill));
   const colorChanged = fields.color !== undefined && (fields.color !== node.color || (node.presentation?.color !== undefined && node.presentation.color !== fields.color));
-  Object.assign(node, fields);
+  const incomingPresentation = fields.presentation === undefined ? undefined : structuredClone(fields.presentation);
+  const incomingOptions = fields.options === undefined ? undefined : structuredClone(fields.options);
+  const restFields = { ...fields };
+  delete restFields.presentation;
+  delete restFields.options;
+  Object.assign(node, restFields);
+  if (incomingPresentation !== undefined) {
+    node.presentation = incomingPresentation;
+  }
+  if (incomingOptions !== undefined) {
+    node.options = incomingOptions;
+  }
+  if (fields.inputType !== undefined && fields.inputType !== "select" && fields.options === undefined) {
+    delete node.options;
+  } else if (fields.inputType === "select" && (node.options === undefined || node.options.length === 0)) {
+    node.options = [{ value: "option-1", label: "Option 1" }];
+  }
   if (fields.action !== undefined) delete node.targetPageId;
   else if (fields.targetPageId !== undefined) delete node.action;
+  const fontSizeChanged = fields.fontSize !== undefined && (fields.fontSize !== node.fontSize || (node.presentation?.fontSize !== undefined && node.presentation.fontSize !== fields.fontSize));
   if (fillChanged) node.fillAuthored = true;
   if (colorChanged) node.colorAuthored = true;
+  const needsPresentationSync = (node.presentation !== undefined && (fillChanged || colorChanged || fontSizeChanged))
+    || (node.kind !== "text" && fontSizeChanged)
+    || ((node.kind === "component" || node.kind === "container" || node.controlType === "input") && (fillChanged || colorChanged));
   // A direct property edit detaches only that property from its design token.
-  if (node.presentation !== undefined || (node.kind !== "text" && fields.fontSize !== undefined)) {
+  if (needsPresentationSync) {
     node.presentation = { ...node.presentation,
-      ...(fields.fill === undefined ? {} : { background: fields.fill }),
-      ...(fields.color === undefined ? {} : { color: fields.color }),
-      ...(fields.fontSize === undefined ? {} : { fontSize: fields.fontSize }),
+      ...(!fillChanged || fields.fill === undefined ? {} : { background: fields.fill }),
+      ...(!colorChanged || fields.color === undefined ? {} : { color: fields.color }),
+      ...(!fontSizeChanged || fields.fontSize === undefined ? {} : { fontSize: fields.fontSize }),
     };
+  }
+  if (incomingPresentation?.background !== undefined && fields.fill === undefined) {
+    node.fill = incomingPresentation.background;
+    if (node.kind === "container") node.fillAuthored = true;
+  }
+  if (incomingPresentation?.color !== undefined && fields.color === undefined) {
+    node.color = incomingPresentation.color;
+    if (node.kind === "text") node.colorAuthored = true;
+  }
+  if (incomingPresentation?.fontSize !== undefined && fields.fontSize === undefined) {
+    node.fontSize = incomingPresentation.fontSize;
   }
 }
 
@@ -674,11 +708,18 @@ function subtreeIds(nodes: UiNode[], initialIds: Iterable<string>): Set<string> 
 }
 
 function attachToRoot(page: { rootNodeIds?: string[]; nodes: UiNode[] }, node: UiNode): UiNode {
-  const rootId = page.rootNodeIds?.[0] ?? page.nodes.find((item) => item.parentId === undefined && item.kind === "container")?.id;
-  if (rootId === undefined) return node;
-  const root = page.nodes.find((item) => item.id === rootId);
-  if (root !== undefined) root.childIds = [...new Set([...(root.childIds ?? []), node.id])];
-  return { ...node, parentId: rootId };
+  const explicitRoot = page.rootNodeIds
+    ?.map((id) => page.nodes.find((item) => item.id === id))
+    .find((item) => item?.kind === "container");
+  const root = explicitRoot ?? page.nodes.find((item) => item.parentId === undefined && item.kind === "container");
+  if (root === undefined || root.kind !== "container") {
+    if (page.rootNodeIds !== undefined && !page.rootNodeIds.includes(node.id)) {
+      page.rootNodeIds.push(node.id);
+    }
+    return node;
+  }
+  root.childIds = [...new Set([...(root.childIds ?? []), node.id])];
+  return { ...node, parentId: root.id };
 }
 
 function mutateSelectedUiNodes(
@@ -1035,7 +1076,17 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
     });
     case "setTool": return { ...state, tool: action.tool };
-    case "setPromptScope": return { ...state, promptScope: isHtmlPrototype(selectedPrototype(state)) && (action.scope === "page" || action.scope === "selection") ? "prototype" : action.scope };
+    case "setPromptScope": {
+      const selected = selectedPrototype(state);
+      const nextScope = isHtmlPrototype(selected) && (action.scope === "page" || action.scope === "selection")
+        ? "prototype"
+        : selected?.kind === "blank" && (action.scope === "page" || action.scope === "selection")
+          ? "canvas"
+          : selected?.kind === "diagram" && action.scope === "page"
+            ? "prototype"
+            : action.scope;
+      return { ...state, promptScope: nextScope };
+    }
     case "setViewport": return { ...state, viewport: action.viewport };
     case "selectPrototype": return {
       ...state,
@@ -1055,14 +1106,28 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
           : prototype),
     };
     case "selectNode": {
+      const targetPrototype = state.prototypes.find((item) => item.id === action.prototypeId);
       const current = state.selection.prototypeId === action.prototypeId && action.additive ? state.selection.nodeIds : [];
       const selected = current.includes(action.nodeId)
         ? current.filter((id) => id !== action.nodeId)
         : [...current, action.nodeId];
+      let nextPromptScope: PromptScope;
+      if (targetPrototype?.kind === "blank") {
+        nextPromptScope = state.promptScope === "canvas" || state.promptScope === "generate-here" ? state.promptScope : "canvas";
+      } else if (targetPrototype?.kind === "diagram") {
+        if (selected.length === 0) {
+          nextPromptScope = "prototype";
+        } else {
+          const diagramNodeIds = new Set(targetPrototype.nodes.map((node) => node.id));
+          nextPromptScope = selected.every((id) => diagramNodeIds.has(id)) ? "selection" : "prototype";
+        }
+      } else {
+        nextPromptScope = selected.length === 0 ? "page" : "selection";
+      }
       return {
         ...state,
         selection: { prototypeId: action.prototypeId, ...(action.pageId === undefined ? {} : { pageId: action.pageId }), nodeIds: selected },
-        promptScope: selected.length === 0 ? "page" : "selection",
+        promptScope: nextPromptScope,
       };
     }
     case "clearNodeSelection": return { ...state, selection: { ...state.selection, nodeIds: [] } };
@@ -1101,8 +1166,10 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         if (node === undefined || (node.x === action.x && node.y === action.y)) return state;
         const nextNodes = original.nodes.slice();
         nextNodes[nodeIndex] = { ...node, x: action.x, y: action.y };
+        const nextWidth = Math.max(original.width, Math.ceil(action.x + node.width + 48));
+        const nextHeight = Math.max(original.height, Math.ceil(action.y + node.height + 48));
         const prototypes = state.prototypes.slice();
-        prototypes[prototypeIndex] = { ...original, nodes: nextNodes };
+        prototypes[prototypeIndex] = { ...original, width: nextWidth, height: nextHeight, nodes: nextNodes };
         return record(state, prototypes, "Moved node", [action.prototypeId], false, [action.prototypeId]);
       }
       if (original.kind === "blank") {
@@ -1385,11 +1452,17 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         delete prototype.deviceFrame;
         return;
       }
+      if (prototype.kind !== "mobile") return;
       const frame = getDeviceFrame(action.deviceFrame);
       if (frame === undefined) return;
       prototype.deviceFrame = frame.id;
       prototype.defaultViewport = { width: frame.width, height: frame.height };
-      prototype.pages = prototype.pages.map((page) => ({ ...page, width: frame.width, height: frame.height }));
+      const responsive = prototype.html === undefined && prototype.experience?.layout === "responsive";
+      prototype.pages = prototype.pages.map((page) => ({
+        ...page,
+        width: frame.width,
+        height: responsive ? Math.min(8000, Math.max(page.height, frame.height)) : frame.height,
+      }));
     }, action.deviceFrame === undefined ? "Removed device frame" : "Changed device frame");
     case "addNode": {
       const prototypeId = state.selection.prototypeId;
@@ -1400,27 +1473,52 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       const updated = updatePrototype(state, prototypeId, (draft) => {
         if (draft.kind === "mobile" || draft.kind === "web") {
           const page = draft.pages.find((item) => item.id === pageId);
-          if (page !== undefined) page.nodes.push(attachToRoot(page, action.node));
+          if (page !== undefined) {
+            const uiNode: UiNode = action.node.kind === "shape"
+              ? {
+                  ...action.node,
+                  kind: "container",
+                  layout: draft.experience?.layout === "responsive" ? "vertical" : "free",
+                  childIds: [],
+                  fillAuthored: true,
+                  presentation: {
+                    background: action.node.fill,
+                    color: action.node.color,
+                    ...(action.node.borderRadius === undefined ? {} : { radius: action.node.borderRadius }),
+                    ...action.node.presentation,
+                  },
+                }
+              : action.node;
+            page.nodes.push(attachToRoot(page, uiNode));
+          }
         } else if (draft.kind === "blank") draft.nodes.push(action.node);
         else if (draft.kind === "diagram") {
-          const style = canvasLightDiagramNodeStyle("box");
-          draft.nodes.push({
+          const isSequence = draft.diagramType === "sequence";
+          const semanticType = isSequence ? "lifeline" : "box";
+          const style = canvasLightDiagramNodeStyle(semanticType);
+          const nextNode = {
             id: action.node.id,
-            semanticType: "box",
-            label: action.node.text ?? action.node.label,
+            semanticType,
+            label: (action.node.text ?? action.node.label).trim() || (isSequence ? "Participant" : "Node"),
             x: action.node.x,
             y: action.node.y,
-            width: action.node.width,
-            height: action.node.height,
-            shape: action.node.kind === "shape" ? "rounded" : "rectangle",
+            width: isSequence ? Math.max(120, action.node.width) : action.node.width,
+            height: isSequence ? Math.max(260, action.node.height) : action.node.height,
+            shape: isSequence ? diagramSvgNodeShape("lifeline") : action.node.kind === "shape" ? "rounded" : "rectangle",
             ...style,
-          });
+          } as const;
+          draft.nodes.push(nextNode);
+          draft.width = Math.max(draft.width, Math.ceil(nextNode.x + nextNode.width + 48));
+          draft.height = Math.max(draft.height, Math.ceil(nextNode.y + nextNode.height + 48));
         }
       }, `Added ${action.node.kind}`);
+      const nextPromptScope: PromptScope = prototype.kind === "blank"
+        ? (state.promptScope === "canvas" || state.promptScope === "generate-here" ? state.promptScope : "canvas")
+        : "selection";
       return updated === state ? state : {
         ...updated,
         selection: { prototypeId, ...(pageId === undefined ? {} : { pageId }), nodeIds: [action.node.id] },
-        promptScope: "selection",
+        promptScope: nextPromptScope,
       };
     }
     case "duplicateSelection": {
@@ -1516,7 +1614,12 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return updatePrototype(state, prototypeId, (prototype) => {
         const [sourceId, targetId] = state.selection.nodeIds;
         if (sourceId === undefined || targetId === undefined) return;
-        if (prototype.kind === "diagram") prototype.edges.push({ id: action.edgeId, sourceId, targetId, kind: "association" });
+        if (prototype.kind === "diagram") {
+          const nodeIds = new Set(prototype.nodes.map((node) => node.id));
+          if (!nodeIds.has(sourceId) || !nodeIds.has(targetId)) return;
+          const kind = prototype.diagramType === "sequence" ? "message" : "association";
+          prototype.edges.push({ id: action.edgeId, sourceId, targetId, kind, dashed: isDiagramEdgeDashed({ kind }) });
+        }
         if (prototype.kind === "mobile" || prototype.kind === "web") {
           for (const page of prototype.pages) {
             const source = page.nodes.find((node) => node.id === sourceId);
@@ -1543,9 +1646,30 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         if (prototype.kind !== "diagram") return;
         const node = prototype.nodes.find((item) => item.id === action.nodeId);
         if (node === undefined) return;
-        if (action.label !== undefined) node.label = action.label;
+        if (action.label !== undefined) {
+          const normalized = action.label.replaceAll("\r\n", "\n");
+          if (normalized.trim().length > 0) node.label = normalized;
+        }
         if (action.fill !== undefined) node.fill = action.fill;
       }, "Edited diagram node");
+    }
+    case "updateDiagramEdge": {
+      const prototypeId = state.selection.prototypeId;
+      if (prototypeId === undefined) return state;
+      return updatePrototype(state, prototypeId, (prototype) => {
+        if (prototype.kind !== "diagram") return;
+        const edge = prototype.edges.find((item) => item.id === action.edgeId);
+        if (edge === undefined) return;
+        if (action.kind !== undefined && (prototype.diagramType !== "sequence" || action.kind === "message")) {
+          edge.kind = action.kind;
+          edge.dashed = isDiagramEdgeDashed({ kind: action.kind });
+        }
+        if (action.label !== undefined) {
+          const normalized = action.label.replaceAll("\r\n", "\n").trim();
+          if (normalized.length > 0) edge.label = normalized;
+          else delete edge.label;
+        }
+      }, "Edited diagram edge");
     }
     case "openPreview": return { ...state, previewPrototypeId: action.prototypeId };
     case "closePreview": return { ...state, previewPrototypeId: undefined };
@@ -1605,6 +1729,15 @@ export function scopedPromptTargetError(state: WorkspaceState): string | undefin
   if (isHistoricalPrototype(selected)) return "Fork this historical revision from Project resources before editing it.";
   if (selected.kind === "poster" || selected.kind === "scene") return "Open this document's native editor to choose its page or objects for AI editing.";
   if (selected.kind === "unsupported") return "This document requires a compatible editor before it can be changed.";
+  if (selected.kind === "blank") {
+    if (state.promptScope === "selection") {
+      return "Select existing objects on an App or Diagram, or choose Canvas to generate a new artifact.";
+    }
+    if (state.promptScope === "page") {
+      return "Select an existing page on an App, or choose Canvas to generate a new artifact.";
+    }
+    return "Blank surfaces are freeform scratchpads; choose Canvas scope or Here in Target options to generate a new artifact.";
+  }
   if (state.promptScope === "prototype") return undefined;
   if (isHtmlPrototype(selected)) return "Choose Prototype (whole App scope) to edit HTML source.";
   const page = selected.kind === "mobile" || selected.kind === "web"
@@ -1614,13 +1747,19 @@ export function scopedPromptTargetError(state: WorkspaceState): string | undefin
     if (page === undefined) return "Select an existing page before asking Canvas to edit it.";
   }
   if (state.promptScope === "selection") {
-    const nodes = page?.nodes ?? (selected.kind === "diagram" || selected.kind === "blank" ? selected.nodes : []);
+    const nodes = page?.nodes ?? (selected.kind === "diagram" ? selected.nodes : []);
     if (state.selection.nodeIds.length === 0) {
       return "Select existing objects before asking Canvas to edit the selection.";
     }
     const nodeIds = new Set<string>();
     for (let i = 0; i < nodes.length; i += 1) nodeIds.add(nodes[i]!.id);
     if (state.selection.nodeIds.some((id) => !nodeIds.has(id))) {
+      if (selected.kind === "diagram") {
+        const edgeIds = new Set(selected.edges.map((edge) => edge.id));
+        if (state.selection.nodeIds.every((id) => nodeIds.has(id) || edgeIds.has(id))) {
+          return "Diagram connectors cannot be targeted with Selection scope; select diagram nodes or choose Prototype.";
+        }
+      }
       return "Select existing objects before asking Canvas to edit the selection.";
     }
   }

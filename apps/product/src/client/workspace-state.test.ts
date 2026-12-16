@@ -1,8 +1,11 @@
+import { createUiReferencePrototype, evaluateUiPrototype, validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
 import { describe, expect, it } from "vitest";
 
-import { createBlankPrototype, createMobilePrototype, type WorkspaceSnapshot } from "./model";
+import { createBlankPrototype, createDiagramPrototype, createMobilePrototype, createWebPrototype, type WorkspaceSnapshot } from "./model";
 import { desktopSessionSnapshot } from "./desktop-session-snapshot";
-import { AUTOMATIC_LAYOUT_MAX_ROW_WIDTH, canReloadFailedInitialGeneration, createInitialWorkspaceState, nextAutomaticPrototypeAnchor, prototypeMutationTarget, workspaceReducer, type WorkspaceState } from "./workspace-state";
+import { generationOutputSelection } from "./generation-output";
+import { prototypeDocumentForContext, prototypeFromRevisionResponse } from "./product-adapter";
+import { AUTOMATIC_LAYOUT_MAX_ROW_WIDTH, canReloadFailedInitialGeneration, createInitialWorkspaceState, nextAutomaticPrototypeAnchor, prototypeMutationTarget, scopedPromptTargetError, workspaceReducer, type WorkspaceState } from "./workspace-state";
 
 function mutationTargetFor(state: WorkspaceState, prototypeId = state.selection.prototypeId) {
   const prototype = state.prototypes.find((candidate) => candidate.id === prototypeId);
@@ -1036,5 +1039,132 @@ describe("workspace reducer", () => {
     expect(added.selection).toEqual({ prototypeId: prototype.id, pageId: page.id, nodeIds: ["new-text"] });
     expect(added.promptScope).toBe("selection");
     expect(added.prototypes[0]?.kind === "mobile" && added.prototypes[0].pages[0]?.nodes.some((node) => node.id === "new-text")).toBe(true);
+  });
+
+  it("converts added UI shape nodes into valid containers, initializes presentation on color edits, and guards non-container roots", () => {
+    const web = createWebPrototype("web-1", "Dashboard", { x: 0, y: 0 });
+    const page = web.pages[0]!;
+    page.rootNodeIds = ["leaf-root"];
+    page.nodes = [
+      { id: "leaf-root", kind: "text", label: "Heading", text: "Heading", x: 24, y: 24, width: 200, height: 40, fill: "transparent", color: "#111111" },
+    ];
+    let state = createInitialWorkspaceState({ ...snapshot(), prototypes: [web] });
+    state = workspaceReducer(state, {
+      type: "addNode",
+      node: { id: "card-shape", kind: "shape", label: "Card", x: 40, y: 90, width: 320, height: 180, fill: "#eaf1ec", color: "#161c18", borderRadius: 16 },
+    });
+
+    const updatedWeb = state.prototypes[0]!;
+    if (updatedWeb.kind !== "web") throw new Error("Expected web prototype");
+    const addedShape = updatedWeb.pages[0]!.nodes.find((node) => node.id === "card-shape")!;
+    expect(addedShape.kind).toBe("container");
+    expect(addedShape.layout).toBe("free");
+    expect(addedShape.parentId).toBeUndefined();
+    expect(updatedWeb.pages[0]!.rootNodeIds).toContain("card-shape");
+    expect(addedShape.presentation).toMatchObject({ background: "#eaf1ec", color: "#161c18", radius: 16 });
+
+    state = workspaceReducer(state, {
+      type: "updateSelectedNode",
+      fields: { fill: "#dce8df", color: "#1f3a2e" },
+    });
+    const recoloredWeb = state.prototypes[0]!;
+    if (recoloredWeb.kind !== "web") throw new Error("Expected web prototype");
+    const recoloredShape = recoloredWeb.pages[0]!.nodes.find((node) => node.id === "card-shape")!;
+    expect(recoloredShape.presentation).toMatchObject({ background: "#dce8df", color: "#1f3a2e", radius: 16 });
+
+    const serialized = prototypeDocumentForContext(recoloredWeb);
+    expect(() => validatePrototypeArtifactDocument(serialized)).not.toThrow();
+    if (serialized.kind !== "ui") throw new Error("Expected UI document");
+    const report = evaluateUiPrototype(serialized);
+    expect(report.findings.some((finding) => finding.pageId === page.id && finding.code === "action-target")).toBe(false);
+    expect(serialized.pages[page.id]?.nodes["card-shape"]?.type).toBe("container");
+  });
+
+  it("ignores mobile device frames on web prototypes and preserves tall page height on responsive mobile prototypes", () => {
+    const web = createWebPrototype("web-1", "Web app", { x: 0, y: 0 });
+    const webState = createInitialWorkspaceState({ ...snapshot(), prototypes: [web] });
+    expect(workspaceReducer(webState, { type: "setDeviceFrame", prototypeId: web.id, deviceFrame: "iphone-16" })).toBe(webState);
+
+    const responsiveDoc = createUiReferencePrototype({ scenario: "booking", preset: "mobile", prototypeId: "resp-mobile", now: "2026-09-13T10:00:00.000Z" });
+    const firstPageId = responsiveDoc.pageOrder[0]!;
+    responsiveDoc.pages[firstPageId]!.height = 1320;
+    const responsiveMobile = prototypeFromRevisionResponse({ revisionId: "r-1", revisionNumber: 1, status: "draft", document: responsiveDoc });
+    const mobileState = createInitialWorkspaceState({ ...snapshot(), prototypes: [responsiveMobile] });
+    const framed = workspaceReducer(mobileState, { type: "setDeviceFrame", prototypeId: responsiveMobile.id, deviceFrame: "iphone-16" });
+    const updatedMobile = framed.prototypes[0]!;
+    if (updatedMobile.kind !== "mobile") throw new Error("Expected mobile prototype");
+    expect(updatedMobile.deviceFrame).toBe("iphone-16");
+    expect(updatedMobile.pages[0]!.height).toBe(1320);
+  });
+
+  it("authors valid lifeline nodes and message connectors on sequence diagrams, expands bounds on drag, and preserves multiline labels", () => {
+    const diagram = createDiagramPrototype("seq-1", "Checkout sequence", { x: 0, y: 0 });
+    diagram.diagramType = "sequence";
+    diagram.nodes = [];
+    diagram.edges = [];
+
+    let state = createInitialWorkspaceState({ ...snapshot(), prototypes: [diagram] });
+    state = workspaceReducer(state, {
+      type: "addNode",
+      node: { id: "buyer", kind: "text", label: "Buyer", text: "Buyer", x: 80, y: 60, width: 140, height: 60, fill: "#fff", color: "#111" },
+    });
+    state = workspaceReducer(state, {
+      type: "addNode",
+      node: { id: "gateway", kind: "shape", label: "Gateway", text: "Gateway", x: 340, y: 60, width: 140, height: 60, fill: "#fff", color: "#111" },
+    });
+    state = workspaceReducer(state, { type: "selectNode", prototypeId: "seq-1", nodeId: "buyer", additive: false });
+    state = workspaceReducer(state, { type: "selectNode", prototypeId: "seq-1", nodeId: "gateway", additive: true });
+    state = workspaceReducer(state, { type: "connectSelection", edgeId: "msg-1" });
+
+    const authored = state.prototypes[0]!;
+    if (authored.kind !== "diagram") throw new Error("Expected diagram");
+    expect(authored.nodes.map((node) => node.semanticType)).toEqual(["lifeline", "lifeline"]);
+    expect(authored.nodes.every((node) => node.shape === "lifeline" && node.height >= 260)).toBe(true);
+    expect(authored.edges).toMatchObject([{ id: "msg-1", sourceId: "buyer", targetId: "gateway", kind: "message", dashed: false }]);
+    expect(() => validatePrototypeArtifactDocument(prototypeDocumentForContext(authored))).not.toThrow();
+
+    // Selecting an edge keeps promptScope at prototype without false target errors
+    const edgeSelected = workspaceReducer(state, { type: "selectNode", prototypeId: "seq-1", nodeId: "msg-1", additive: false });
+    expect(edgeSelected.promptScope).toBe("prototype");
+    expect(scopedPromptTargetError(edgeSelected)).toBeUndefined();
+
+    // Updating diagram node preserves newlines and ignores whitespace-only labels
+    const nodeSelected = workspaceReducer(edgeSelected, { type: "selectNode", prototypeId: "seq-1", nodeId: "buyer", additive: false });
+    const multiline = workspaceReducer(nodeSelected, { type: "updateDiagramNode", nodeId: "buyer", label: "OrderService\n+submit()" });
+    const ignoredEmpty = workspaceReducer(multiline, { type: "updateDiagramNode", nodeId: "buyer", label: "   " });
+    expect(ignoredEmpty).toBe(multiline);
+    expect(multiline.prototypes[0]?.kind === "diagram" && multiline.prototypes[0].nodes[0]?.label).toBe("OrderService\n+submit()");
+
+    // Moving node past right/bottom edges expands diagram width and height
+    const moved = workspaceReducer(multiline, { type: "moveNode", prototypeId: "seq-1", nodeId: "gateway", x: 1200, y: 780 });
+    const expanded = moved.prototypes[0]!;
+    if (expanded.kind !== "diagram") throw new Error("Expected diagram");
+    expect(expanded.width).toBeGreaterThanOrEqual(1200 + 140 + 48);
+    expect(expanded.height).toBeGreaterThanOrEqual(780 + 260 + 48);
+  });
+
+  it("updates diagram connector kind and label and blocks scoped prompts on Blank surfaces", () => {
+    const diagram = createDiagramPrototype("arch-1", "Architecture", { x: 0, y: 0 });
+    const firstEdge = diagram.edges[0]!;
+    let state = createInitialWorkspaceState({ ...snapshot(), prototypes: [diagram] });
+    state = workspaceReducer(state, { type: "selectNode", prototypeId: diagram.id, nodeId: firstEdge.id, additive: false });
+    state = workspaceReducer(state, { type: "updateDiagramEdge", edgeId: firstEdge.id, kind: "dependency", label: "async HTTP" });
+    const updatedDiagram = state.prototypes[0]!;
+    if (updatedDiagram.kind !== "diagram") throw new Error("Expected diagram");
+    expect(updatedDiagram.edges[0]).toMatchObject({ id: firstEdge.id, kind: "dependency", dashed: true, label: "async HTTP" });
+
+    const blank = createBlankPrototype("blank-1", "Notes", { x: 0, y: 0 });
+    let blankState = createInitialWorkspaceState({ ...snapshot(), prototypes: [blank] });
+    blankState = workspaceReducer(blankState, {
+      type: "addNode",
+      node: { id: "note-1", kind: "text", label: "Note", text: "Note", x: 20, y: 20, width: 160, height: 40, fill: "transparent", color: "#111" },
+    });
+    expect(blankState.promptScope).toBe("canvas");
+    expect(scopedPromptTargetError({ ...blankState, promptScope: "prototype" })).toContain("Canvas scope");
+    expect(scopedPromptTargetError({ ...blankState, promptScope: "page" })).toContain("Select an existing page");
+    expect(scopedPromptTargetError({ ...blankState, promptScope: "selection" })).toContain("Select existing objects");
+
+    expect(generationOutputSelection("diagram", "web")).toEqual({ kind: "diagram" });
+    expect(generationOutputSelection("diagram", "sequence")).toEqual({ kind: "sequence" });
   });
 });

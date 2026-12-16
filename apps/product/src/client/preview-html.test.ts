@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { createWebPrototype } from "./model";
+import { createBlankPrototype, createWebPrototype } from "./model";
 import { prototypePreviewHtml } from "./preview-html";
 
 describe("prototype preview HTML", () => {
@@ -38,6 +38,61 @@ describe("prototype preview HTML", () => {
     expect(value).toContain("Operations team reviewing the incident map");
     expect(value.includes("Image placeholder")).toBe(true);
     expect(value).not.toContain(">Image</span>");
+  });
+
+  it("escapes blank node style colors and omits dead showPage navigation scripts", () => {
+    const blank = createBlankPrototype("blank-1", "Scratchpad", { x: 0, y: 0 }, { width: 800, height: 520 });
+    blank.nodes = [
+      {
+        id: "xss-shape",
+        kind: "shape",
+        label: "Badge",
+        text: "Badge",
+        x: 24,
+        y: 32,
+        width: 180,
+        height: 64,
+        fill: '#fff" onmouseover="alert(1)',
+        color: '#111" onclick="alert(2)',
+        borderRadius: 12,
+      },
+      {
+        id: "cta",
+        kind: "component",
+        controlType: "button",
+        label: "Action",
+        text: "Action",
+        targetPageId: "missing-page",
+        x: 24,
+        y: 120,
+        width: 160,
+        height: 48,
+        fill: "#1f3a2e",
+        color: "#ffffff",
+      },
+    ];
+
+    const value = prototypePreviewHtml(blank);
+
+    expect(value).not.toContain('onmouseover="alert(1)"');
+    expect(value).not.toContain('onclick="alert(2)"');
+    expect(value).toContain("&quot; onmouseover=&quot;alert(1)");
+    expect(value).toContain("&quot; onclick=&quot;alert(2)");
+    expect(value).not.toContain("showPage(");
+    expect(value).not.toContain("<button");
+    expect(value).toContain("Badge");
+    expect(value).toContain("Action");
+  });
+
+  it("passes activePageId as initialPageId when previewing multi-page UI prototypes", () => {
+    const prototype = createWebPrototype("artifact-1", "Incident dashboard", { x: 0, y: 0 });
+    const secondPage = prototype.pages[1];
+    expect(secondPage).toBeDefined();
+    prototype.activePageId = secondPage!.id;
+
+    const value = prototypePreviewHtml(prototype);
+
+    expect(value).toContain(`"initialPageId":${JSON.stringify(secondPage!.id)}`);
   });
 });
 

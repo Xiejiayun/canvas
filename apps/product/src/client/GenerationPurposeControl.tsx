@@ -2,7 +2,7 @@ import { Shapes } from "lucide-react";
 import "./generation-purpose.css";
 
 export type GenerationPurposeChoice = "auto" | "design" | "prototype";
-export type GenerationOutputChoice = GenerationPurposeChoice | "poster" | "scene";
+export type GenerationOutputChoice = GenerationPurposeChoice | "diagram" | "poster" | "scene";
 
 export function GenerationOutputControl({ value, onChange, disabled = false, compact = false, locale = "en" }: {
   value: GenerationOutputChoice;
@@ -18,6 +18,7 @@ export function GenerationOutputControl({ value, onChange, disabled = false, com
       <option value="auto">{locale === "zh" ? "自动选择" : "Auto"}</option>
       <option value="design">{locale === "zh" ? "网页 / App 设计稿" : "App design"}</option>
       <option value="prototype">{locale === "zh" ? "网页 / App 交互原型" : "App prototype"}</option>
+      <option value="diagram">{locale === "zh" ? "图表" : "Diagram"}</option>
       <option value="poster">{locale === "zh" ? "海报（Poster）" : "Poster"}</option>
       <option value="scene">{locale === "zh" ? "3D 场景（Scene）" : "3D Scene"}</option>
     </select>

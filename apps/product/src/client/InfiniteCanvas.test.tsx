@@ -2,9 +2,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Node } from "@xyflow/react";
 
+import { initialPosterScene } from "@societas/poster-core";
+import { createDeskDocument } from "@societas/scene-core";
 import { clampZoom, fitViewport } from "./canvas-viewport";
-import { BlankView, canvasMiniMapNodeColor, shouldShowPresenceTray, uiNodeViewPropsEqual } from "./InfiniteCanvas";
-import { createBlankPrototype, createMobilePrototype, createPlaceholder, generationStatusForPhase } from "./model";
+import { GenerationOutputControl } from "./GenerationPurposeControl";
+import { BlankView, canvasMiniMapNodeColor, DiagramNodeLabel, DiagramNodeShape, DiagramView, PrototypeNodeComponent, shouldShowPresenceTray, uiNodeViewPropsEqual } from "./InfiniteCanvas";
+import { createBlankPrototype, createDiagramPrototype, createMobilePrototype, createPlaceholder, createWebPrototype, generationStatusForPhase } from "./model";
+import { prototypeFromRevisionResponse } from "./product-adapter";
 import { canonicalNodeChanges, consumeCanvasNavigationTarget, consumeCompletedPrototypeFit, createLatestFrameScheduler, createTransformDragPreview, exceedsNodeDragThreshold, preserveNodeMeasurements, projectNodePreview, shouldDispatchNodeSelection, shouldFitFocusedPrototype } from "./react-flow-adapter";
 import { initialOperatorState, operatorReducer } from "./operator-state";
 
@@ -287,10 +291,216 @@ describe("infinite canvas viewport", () => {
     });
     expect(emptyAppend).toBe(base);
 
-    const emptyRuns = operatorReducer(base, {
+    expect(operatorReducer(base, {
       type: "orchestrationRunsLoaded",
       runs: [],
+    })).toBe(base);
+  });
+
+  it("hides the Blank canvas watermark once authored objects exist on the Blank surface", () => {
+    const emptyBlank = createBlankPrototype("blank-empty", "Blank", { x: 0, y: 0 });
+    expect(renderToStaticMarkup(<BlankView prototype={emptyBlank} />)).toContain("<span>Blank canvas</span>");
+
+    const populatedBlank = createBlankPrototype("blank-filled", "Blank", { x: 0, y: 0 });
+    populatedBlank.nodes.push({
+      id: "note-1",
+      kind: "text",
+      label: "Hello",
+      text: "Hello world",
+      x: 24,
+      y: 24,
+      width: 180,
+      height: 44,
+      fill: "transparent",
+      color: "#161c18",
     });
-    expect(emptyRuns).toBe(base);
+    const filledMarkup = renderToStaticMarkup(<BlankView prototype={populatedBlank} />);
+    expect(filledMarkup).not.toContain("<span>Blank canvas</span>");
+    expect(filledMarkup).toContain("Hello world");
+  });
+
+  it("renders closed UML package tabs, scaled actors, extended sequence lifelines, self-loops, dashed dependencies, and split classifier compartments", () => {
+    const diagram = createDiagramPrototype("diag-1", "UML & Sequence", { x: 0, y: 0 });
+    diagram.diagramType = "sequence";
+    diagram.width = 640;
+    diagram.height = 360;
+    diagram.nodes = [
+      {
+        id: "pkg",
+        semanticType: "package",
+        label: "billing",
+        x: -20,
+        y: 12,
+        width: 140,
+        height: 80,
+        shape: "package",
+        fill: "#fffbeb",
+        stroke: "#fcd34d",
+        color: "#172033",
+      },
+      {
+        id: "actor",
+        semanticType: "actor",
+        label: "User",
+        x: 160,
+        y: 20,
+        width: 56,
+        height: 76,
+        shape: "actor",
+        fill: "#eff6ff",
+        stroke: "#93c5fd",
+        color: "#172033",
+      },
+      {
+        id: "life",
+        semanticType: "lifeline",
+        label: "AuthService",
+        x: 280,
+        y: 20,
+        width: 140,
+        height: 200,
+        shape: "lifeline",
+        fill: "#f0fdfa",
+        stroke: "#5eead4",
+        color: "#172033",
+      },
+      {
+        id: "cls",
+        semanticType: "class",
+        label: "Session\n+token: string\n+verify(): bool",
+        x: 450,
+        y: 20,
+        width: 180,
+        height: 120,
+        shape: "class",
+        fill: "#ffffff",
+        stroke: "#cbd5e1",
+        color: "#1e293b",
+      },
+    ];
+    diagram.edges = [
+      { id: "self-msg", sourceId: "life", targetId: "life", kind: "dependency", dashed: true, label: "validate()" },
+      { id: "msg-2", sourceId: "actor", targetId: "life", kind: "message", label: "step 2" },
+      { id: "msg-3", sourceId: "actor", targetId: "life", kind: "message", label: "step 3" },
+      { id: "msg-4", sourceId: "actor", targetId: "life", kind: "message", label: "step 4" },
+    ];
+
+    const pkgMarkup = renderToStaticMarkup(<svg><DiagramNodeShape node={diagram.nodes[0]!} /></svg>);
+    expect(pkgMarkup).toContain("Z M");
+
+    const actorMarkup = renderToStaticMarkup(<svg><DiagramNodeShape node={diagram.nodes[1]!} /></svg>);
+    const headRadius = Number(actorMarkup.match(/r="([\d.]+)"/)?.[1] ?? "99");
+    expect(headRadius).toBeLessThan(13);
+
+    const classifierLabelMarkup = renderToStaticMarkup(<svg><DiagramNodeLabel node={diagram.nodes[3]!} editing={false} onBlur={() => undefined} /></svg>);
+    expect(classifierLabelMarkup).toContain("classifier-header");
+    expect(classifierLabelMarkup).toContain("classifier-body");
+    expect(classifierLabelMarkup).toContain("+token: string");
+
+    const viewMarkup = renderToStaticMarkup(
+      <DiagramView
+        prototype={diagram}
+        focused
+        selectedNodeIds={["self-msg"]}
+        nodePreview={{}}
+        readOnly={false}
+        startNodeDrag={() => undefined}
+        dispatch={() => undefined}
+      />,
+    );
+    expect(viewMarkup).toContain('viewBox="-44 -12 ');
+    expect(viewMarkup).toContain('rx="8"');
+    expect(viewMarkup).toContain("diagram-edge dashed");
+    expect(viewMarkup).toContain("--diagram-node-color:#1e293b");
+    expect(viewMarkup).toContain('aria-label="Connector kind"');
+    // Extended lifeline reaches past the 4th sequence message (y2 > 220)
+    const lifelineY2 = Number(viewMarkup.match(/class="lifeline"[^>]*y2="([\d.]+)"/)?.[1] ?? "0");
+    expect(lifelineY2).toBeGreaterThan(300);
+  });
+
+  it("isolates UI input wrapper styling, selects initial option, hides DeviceFramePicker on web, and distinguishes native minimap colors", () => {
+    const web = createWebPrototype("web-1", "Checkout", { x: 0, y: 0 });
+    web.deviceFrame = "iphone-16";
+    web.experience = {
+      version: 1,
+      platform: "web",
+      layout: "responsive",
+      brief: { originalPrompt: "Checkout", audience: "Shoppers", primaryTask: "Pay", artDirection: "Minimal", assumptions: [] },
+      tokens: {},
+      flows: [{ name: "Pay", entryPageId: web.pages[0]!.id, completionPageId: web.pages[0]!.id }],
+      initialState: { tier: "pro" },
+    };
+    web.pages[0]!.nodes.push({
+      id: "tier-select",
+      kind: "component",
+      controlType: "input",
+      inputType: "select",
+      fieldName: "tier",
+      label: "Select tier",
+      inputLabel: "Tier",
+      options: [{ value: "free", label: "Free" }, { value: "pro", label: "Pro" }],
+      x: 24,
+      y: 260,
+      width: 280,
+      height: 76,
+      fill: "#fef2f2",
+      color: "#b42318",
+      borderRadius: 24,
+    });
+
+    const nodeProps = {
+      id: web.id,
+      type: "prototype" as const,
+      selected: false,
+      dragging: false,
+      zIndex: 1,
+      selectable: true,
+      deletable: true,
+      draggable: true,
+      isConnectable: false,
+      positionAbsoluteX: 0,
+      positionAbsoluteY: 0,
+      data: {
+        prototype: web,
+        focused: true,
+        selectedNodeIds: [],
+        nodePreview: {},
+        readOnly: false,
+        dispatch: () => undefined,
+        presenceSelections: [],
+        startNodeDrag: () => undefined,
+      },
+    };
+    const webMarkup = renderToStaticMarkup(<PrototypeNodeComponent {...nodeProps} />);
+    expect(webMarkup).not.toContain('aria-label="Device frame"');
+    const wrapperStyle = webMarkup.match(/class="ui-node[^"]*input-control[^"]*" style="([^"]*)"/)?.[1] ?? "";
+    expect(wrapperStyle).not.toContain("background:");
+    expect(wrapperStyle).not.toContain("border-radius:");
+    expect(webMarkup).toContain('<option value="pro" selected="">Pro</option>');
+
+    const now = "2026-11-05T00:00:00.000Z";
+    const poster = prototypeFromRevisionResponse({
+      revisionId: "p-r1",
+      revisionNumber: 1,
+      status: "draft",
+      document: { schemaVersion: 1, kind: "poster", prototypeId: "poster-1", name: "Poster", createdAt: now, updatedAt: now, content: { format: "canvas-poster/1", scene: initialPosterScene(), resources: {} } },
+    });
+    const scene = prototypeFromRevisionResponse({
+      revisionId: "s-r1",
+      revisionNumber: 1,
+      status: "draft",
+      document: { schemaVersion: 1, kind: "scene", prototypeId: "scene-1", name: "Scene", createdAt: now, updatedAt: now, content: createDeskDocument() },
+    });
+    const posterColor = canvasMiniMapNodeColor({ type: "prototype", data: { prototype: poster } });
+    const sceneColor = canvasMiniMapNodeColor({ type: "prototype", data: { prototype: scene } });
+    const webColor = canvasMiniMapNodeColor({ type: "prototype", data: { prototype: web } });
+    expect(posterColor).not.toBe(sceneColor);
+    expect(posterColor).not.toBe(webColor);
+    expect(sceneColor).not.toBe(webColor);
+
+    const outputEn = renderToStaticMarkup(<GenerationOutputControl value="diagram" locale="en" onChange={() => undefined} />);
+    const outputZh = renderToStaticMarkup(<GenerationOutputControl value="diagram" locale="zh" onChange={() => undefined} />);
+    expect(outputEn).toContain('<option value="diagram" selected="">Diagram</option>');
+    expect(outputZh).toContain('<option value="diagram" selected="">图表</option>');
   });
 });
