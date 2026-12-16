@@ -16,6 +16,14 @@ ordinary API operations retain their own deadlines.
 
 Generation dialogs omit `expiresAt` and remain answerable while their scope is
 active. Callers that explicitly supply an expiry still receive an expiring dialog.
-Client disconnect, task cancellation and server shutdown abort active providers
-and reject pending dialogs. NDJSON responses send a blank line every 15 seconds
-to keep an otherwise quiet stream active; clients ignore blank lines.
+After a signed-in project generation or resume acquires its database lease,
+closing the HTTP connection detaches the observer rather than cancelling the
+provider. The server continues saving progress and still counts the run during
+deployment drain. Reopen the original canvas to read the saved state.
+
+Pending dialogs cannot move to a new connection. A disconnect with an unanswered
+dialog, or a new question or permission request after disconnect, interrupts the
+run for explicit recovery without granting permission. Disconnect still cancels
+unclaimed, anonymous and account-only requests. Explicit cancellation and server
+shutdown still abort the provider and reject pending dialogs. NDJSON responses
+send a blank line every 15 seconds; clients ignore blank lines.

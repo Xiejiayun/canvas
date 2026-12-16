@@ -87,14 +87,14 @@ import { ProjectWorkerSupervisor } from "./project-worker-supervisor.js";
 import {
   AerialPrototypeGenerationProvider,
   deterministicPrototypeGenerationProvider,
-  type GenerationInteractionHandler, type PrototypeGenerationProgress, type PrototypeGenerationProvider,
+  type PrototypeGenerationProvider,
 } from "./prototype-generation-provider.js";
 import {
   AerialPrototypeSemanticEditProvider,
   deterministicPrototypeSemanticEditProvider,
   type PrototypeSemanticEditProvider,
 } from "./prototype-semantic-edit-provider.js";
-import { buildWorkspaceProjection, createWorkspaceReadHandler, type WorkspaceProductPort } from "./workspace-handler.js";
+import { buildWorkspaceProjection, createWorkspaceReadHandler, type GenerationRequestCallbacks, type WorkspaceProductPort } from "./workspace-handler.js";
 import { RenderedNativeGenerationReviewer } from "./native-generation-review.js";
 import type { SceneGeneratedResource, SceneModelOperationInput } from "./scene-quality-generation.js";
 import { nativeGenerationResources } from "./native-artifact-generation.js";
@@ -271,8 +271,7 @@ export type ProductRuntimeApiHandler = (
   raw: unknown,
   identity?: ProductRequestIdentity,
   signal?: AbortSignal,
-  onProgress?: (progress: PrototypeGenerationProgress) => void,
-  onInteraction?: GenerationInteractionHandler,
+  ...callbacks: GenerationRequestCallbacks
 ) => Promise<{ statusCode: number; body: unknown; headers?: Record<string, string> }>;
 
 type ProductRuntimeApiResponse = Awaited<ReturnType<ProductRuntimeApiHandler>>;
@@ -1900,6 +1899,8 @@ export function createPostgresRuntimeComposition(
           admitDocument: options.nativeArtifactAdmission ?? ((document, read) => admitNativeArtifactResources(document, read, { validateFontSources: validatePosterFontSources })),
         };
         const workspaceLifecycleHandler = createWorkspaceReadHandler({ ...workspacePort,
+          generationRuns: new PostgresGenerationRunStore(resource.sql, undefined, tx =>
+            authorizeProjectWrite(tx, { tenantId: config.tenantId, projectId: config.projectId, actorId }, identity, config.agentActorId)),
           async readNativeGeneration(generationId, generationActorId) {
             const receipt = await adapter.getIdempotencyRecord({ tenantId: config.tenantId, actorId: generationActorId, operation: "artifact-mutation-v1", boardId }, generationId);
             return receipt?.result as unknown as Awaited<ReturnType<NonNullable<WorkspaceProductPort["readNativeGeneration"]>>>;
@@ -1972,7 +1973,7 @@ export function createPostgresRuntimeComposition(
           actorId,
           authorizeProject,
         });
-        return (raw: unknown, signal?: AbortSignal, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: GenerationInteractionHandler) => {
+        return (raw: unknown, signal?: AbortSignal, ...callbacks: GenerationRequestCallbacks) => {
           const path = typeof raw === "object" && raw !== null && !Array.isArray(raw)
             ? (raw as Record<string, unknown>)["path"]
             : undefined;
@@ -1990,10 +1991,10 @@ export function createPostgresRuntimeComposition(
           }
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders(?:\/|\?|$)/u.test(path)) return researchFolderHandler(raw);
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/image-assets(?:\/|\?|$)/u.test(path)) return imageAssetHandler(raw);
-          return workspaceLifecycleHandler(raw, undefined, signal, onProgress, onInteraction);
+          return workspaceLifecycleHandler(raw, undefined, signal, ...callbacks);
         };
       };
-      const workspaceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity, signal, onProgress, onInteraction) => {
+      const workspaceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity, signal, onProgress, onInteraction, onClaimed) => {
         if (isUserModelConnectionRequest(raw)) {
           return userModelConnectionHandler(raw, requestIdentity(config, suppliedIdentity), signal, onProgress, onInteraction);
         }
@@ -2240,7 +2241,7 @@ export function createPostgresRuntimeComposition(
             throw error;
           }
         }
-        const result = requiredRuntimeResponse(await workspaceHandlerFor(authorized.identity.actorId, scope.boardId, authorized.identity)(raw, signal, onProgress, onInteraction));
+        const result = requiredRuntimeResponse(await workspaceHandlerFor(authorized.identity.actorId, scope.boardId, authorized.identity)(raw, signal, onProgress, onInteraction, onClaimed));
         if (result.statusCode === 200 && typeof result.body === "object" && result.body !== null && "board" in result.body) {
           const canvas = await canvasSummaryFromBody(scope.boardId, result.body as Record<string, unknown>);
           if (canvas !== undefined) return { ...result, body: { ...result.body, canvas: canvasView(canvas) } };
@@ -2684,7 +2685,7 @@ export function createPostgresRuntimeComposition(
         return typeof projectId === "string" ? directory.findByProject(projectId) : undefined;
       };
       type ProjectHandlerKey = Exclude<keyof ReturnType<typeof createProjectRuntime>, "worker">;
-      const dispatch = (key: ProjectHandlerKey): ProductRuntimeApiHandler => async (raw, suppliedIdentity, signal, onProgress, onInteraction) => {
+      const dispatch = (key: ProjectHandlerKey): ProductRuntimeApiHandler => async (raw, suppliedIdentity, signal, onProgress, onInteraction, onClaimed) => {
         const identity = requestIdentity(config, suppliedIdentity);
         if (identity === undefined) return unauthenticatedRuntimeResponse();
         if (key === "workspaceHandler" && isUserModelConnectionRequest(raw)) {
@@ -2697,7 +2698,7 @@ export function createPostgresRuntimeComposition(
           && await directory.ownerOfProject(scope.projectId) === undefined) {
           await directory.home(identity);
         }
-        return projectRuntimeFor(scope)[key](raw, suppliedIdentity, signal, onProgress, onInteraction);
+        return projectRuntimeFor(scope)[key](raw, suppliedIdentity, signal, onProgress, onInteraction, onClaimed);
       };
       return {
         generationInteractions,

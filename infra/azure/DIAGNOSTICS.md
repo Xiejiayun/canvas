@@ -119,6 +119,9 @@ union isfuzzy=true ContainerAppConsoleLogs, ContainerAppConsoleLogs_CL
 `ProviderElapsedMs` measures the provider's reported execution interval. A
 streaming HTTP 200 alone does not establish generation success: inspect the
 `generation.finished` event's `Outcome` and `FailureCode`.
+`generation.detached` means a durable generation lost its HTTP observer but
+continues under its lease. Correlate the later `generation.finished` by
+`DiagnosticId`; a prematurely closed stream alone is not a cancellation.
 
 Copilot failures retain a fixed `errorCategory` (for example `authentication`,
 `authorization`, `quota`, `rate_limit`, `context_limit`, `transport`, `validation`,

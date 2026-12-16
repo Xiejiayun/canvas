@@ -41,13 +41,17 @@ test("native chat generation commits, reloads, resumes without re-inference, and
   } }));
   let runtime = createRuntime();
   const path = (suffix: string) => `/api/projects/${config.projectId}${suffix}?boardId=${config.boardId}`;
-  const call = (method: string, suffix: string, body?: unknown, capabilities: unknown = ARTIFACT_CLIENT_CAPABILITIES) => handler({ method, path: path(suffix), ...(body === undefined ? {} : { body }), ...(capabilities === null ? {} : { artifactCapabilities: capabilities }) }, owner);
+  let claims = 0;
+  const call = (method: string, suffix: string, body?: unknown, capabilities: unknown = ARTIFACT_CLIENT_CAPABILITIES) => handler(
+    { method, path: path(suffix), ...(body === undefined ? {} : { body }), ...(capabilities === null ? {} : { artifactCapabilities: capabilities }) },
+    owner, undefined, undefined, undefined, () => { claims++; });
   const value = <T>(response: { statusCode: number; body: unknown }, status = 200): T => { assert.equal(response.statusCode, status, JSON.stringify(response.body)); return response.body as T; };
   type Created = { generation: { generationId: string; status: string }; drafts: { revision: { revisionId: string; document: NativeArtifactDocument }; placement: { elementId: string; kind: string } }[] };
   try {
     await runtime.start(); value(await call("GET", "/workspace"));
     value(await call("GET", "/context"));
     for (const kind of ["scene", "poster"] as const) {
+      const previousClaims = claims;
       const request = { idempotencyKey: `native-${kind}`, intent: kind === "scene" ? "创建一张3D的户型图，200平" : "设计秋日艺术展海报", kind, scope: "project", anchor: { x: 20, y: 30 }, artifactReferences: [] };
       value(await call("POST", "/generations", request, null), 409);
       const created = value<Created>(await call("POST", "/generations", request), 201);
@@ -59,6 +63,7 @@ test("native chat generation commits, reloads, resumes without re-inference, and
       assert.deepEqual(replay.drafts, created.drafts); assert.equal(calls, before);
       const resumed = value<Created>(await call("POST", `/generations/${created.generation.generationId}/resume`, {}), 201);
       assert.deepEqual(resumed.drafts, created.drafts); assert.equal(calls, before);
+      assert.equal(claims, previousClaims + 1, "Only the accepted native run owns a lease");
       assert.deepEqual(value<Created>(await call("GET", `/generations/${created.generation.generationId}/drafts`)).drafts, created.drafts);
       const generated = created.drafts[0]!;
       const placement = generated.placement as typeof generated.placement & { elementRevision: number };

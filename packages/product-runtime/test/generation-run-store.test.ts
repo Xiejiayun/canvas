@@ -27,6 +27,22 @@ function baseRun(): GenerationRunRecord {
   };
 }
 
+test("a disconnect during claim releases the lease without starting or detaching a provider", async () => {
+  const controller = new AbortController();
+  const events: string[] = [];
+  const store: GenerationRunStore = {
+    async claim() { controller.abort(); return { run: baseRun(), token: "late-lease" }; },
+    async finish(_scope, _id, token, status) { events.push(`${token}:${status}`); },
+    async list() { return []; }, async get() { return undefined; },
+    async renew() { events.push("renew"); }, async save() { events.push("save"); },
+    async commitDraft() { events.push("commit"); return undefined; },
+  };
+  await executeDurableGeneration(store, baseRun(), controller.signal, undefined, async () => undefined,
+    async () => { events.push("provider"); return { statusCode: 201, body: {} }; },
+    () => { events.push("claimed"); });
+  assert.deepEqual(events, ["late-lease:interrupted"]);
+});
+
 test("executeDurableGeneration recovers pending write queue after a failed save so finish still runs", async () => {
   const events: string[] = [];
   let saveCalls = 0;

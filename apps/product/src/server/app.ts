@@ -18,10 +18,12 @@ import {
   assertPublicModelEndpoint,
   normalizeModelConnectionDraft,
   probeModelConnection,
+  type GenerationRequestCallbacks,
   type GitHubCopilotIntegration,
   type HtmlAppInspector,
+  type ProductRuntimeApiHandler,
 } from "@societas/product-runtime";
-import { OpenAiPrototypeGenerationProvider, type GenerationInteractionHandler, type PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
+import { OpenAiPrototypeGenerationProvider } from "@societas/product-runtime/prototype-generation-provider";
 import { GenerationInteractionBroker } from "./generation-interactions.js";
 import { registerGitHubCopilotRoutes } from "./github-copilot.js";
 import { GenerationFailure, generationFailureDetails } from "@societas/product-runtime/generation-failure";
@@ -40,13 +42,7 @@ export interface ApiHandlerResponse {
   headers?: Record<string, string>;
 }
 
-export type ApiHandler = (
-  raw: unknown,
-  identity?: ProductRequestIdentity,
-  signal?: AbortSignal,
-  onProgress?: (progress: PrototypeGenerationProgress) => void,
-  onInteraction?: GenerationInteractionHandler,
-) => Promise<ApiHandlerResponse>;
+export type ApiHandler = ProductRuntimeApiHandler;
 
 export interface ProductApiHandlers {
   workspace: ApiHandler;
@@ -453,8 +449,7 @@ async function executeApiHandler(
   identity: ProductRequestIdentity | undefined,
   timeoutMs: number | undefined,
   signal?: AbortSignal,
-  onProgress?: (progress: PrototypeGenerationProgress) => void,
-  onInteraction?: GenerationInteractionHandler,
+  ...callbacks: GenerationRequestCallbacks
 ): Promise<ApiHandlerResponse> {
   const controller = new AbortController();
   const abort = () => controller.abort(signal?.reason);
@@ -479,8 +474,7 @@ async function executeApiHandler(
     return await Promise.race([
       controller.signal.aborted
         ? Promise.reject(controller.signal.reason)
-        : onInteraction !== undefined ? handler(raw, identity, controller.signal, onProgress, onInteraction)
-          : onProgress === undefined ? handler(raw, identity, controller.signal) : handler(raw, identity, controller.signal, onProgress),
+        : handler(raw, identity, controller.signal, ...callbacks),
       deadline,
       aborted,
     ]);
@@ -505,11 +499,11 @@ function handlerExecutionTimeoutResponse(): ApiHandlerResponse {
 }
 
 function withApiHandlerExecutionDeadline(handler: ApiHandler, timeoutMs: number): ApiHandler {
-  return async (raw, identity, signal, onProgress, onInteraction) => {
+  return async (raw, identity, signal, ...callbacks) => {
     try {
       const request = typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : {};
       const generation = isGenerationRoute(request["method"], request["path"]);
-      return await executeApiHandler(handler, raw, identity, generation ? undefined : timeoutMs, signal, onProgress, onInteraction);
+      return await executeApiHandler(handler, raw, identity, generation ? undefined : timeoutMs, signal, ...callbacks);
     } catch (error) {
       if (error instanceof ApiHandlerExecutionTimeoutError) return handlerExecutionTimeoutResponse();
       throw error;
@@ -808,7 +802,8 @@ async function callApiHandler(
   try { raw = withArtifactCapabilities(raw, request); }
   catch (error) { return artifactCapabilitiesFailure(error, reply); }
   const acceptsProgress = request.headers.accept?.split(",").some((value) => value.trim().split(";", 1)[0] === "application/x-ndjson") === true;
-  const generationRoute = isGenerationRoute(request.method, requestPath(request));
+  const path = requestPath(request);
+  const generationRoute = isGenerationRoute(request.method, path);
   if (generationRoute) reply.header("vary", "Accept");
   const generationController = generationRoute ? new AbortController() : undefined;
   const interactions = GENERATION_INTERACTIONS.get(request.server)!;
@@ -816,6 +811,14 @@ async function callApiHandler(
   const finishGeneration = generationController === undefined ? undefined : finishGenerationAfterResponse(interactions.gate, generationController, reply);
   const generationLog = generationRoute ? createGenerationLog(request) : undefined;
   if (generationLog !== undefined) reply.header("x-generation-id", generationLog.diagnosticId);
+  let claimed = false;
+  const onClaimed = generationRoute && identity !== undefined && path.startsWith("/api/projects/")
+    ? () => { claimed = true; } : undefined;
+  const clientDisconnected = (awaitingInput = false) => {
+    if (generationController === undefined || generationController.signal.aborted || reply.raw.writableEnded) return;
+    if (claimed && !awaitingInput) generationLog?.detached();
+    else generationController.abort(new Error("Generation client disconnected."));
+  };
   const failedGeneration = (error: unknown, cancelled: boolean): ApiHandlerResponse => {
     const failure = generationFailureDetails(error);
     return {
@@ -834,21 +837,23 @@ async function callApiHandler(
       if (!stream.destroyed && !stream.writableEnded) stream.write("\n");
     }, 15_000);
     heartbeat.unref();
-    const disconnect = () => {
-      if (!reply.raw.writableEnded) controller.abort(new Error("Generation client disconnected."));
-      clearInterval(heartbeat);
-      stream.destroy();
-    };
-    reply.raw.once("close", disconnect);
     const write = (value: unknown) => {
       if (!stream.destroyed && !stream.writableEnded) stream.write(`${JSON.stringify(value)}\n`);
     };
     reply.header("content-type", "application/x-ndjson; charset=utf-8").header("cache-control", "no-store").header("x-accel-buffering", "no");
     const scope = identity?.authMethod !== "google" ? undefined : interactions.broker.open(
       identity.actorId, controller.signal, undefined,
-      (interaction) => write({ type: "interaction", interaction }),
+      (interaction) => {
+        if (reply.raw.destroyed || stream.destroyed || stream.writableEnded) controller.abort(new Error("Generation needs user input after disconnect."));
+        else write({ type: "interaction", interaction });
+      },
       () => controller.abort(new Error("Generation was cancelled while awaiting user input.")),
     );
+    reply.raw.once("close", () => {
+      clientDisconnected(scope?.hasPending);
+      clearInterval(heartbeat);
+      stream.destroy();
+    });
     void (async () => {
       try {
         const response = generationLog!.finish(await handler(raw, identity, controller.signal, (progress) => {
@@ -856,7 +861,7 @@ async function callApiHandler(
             generationLog!.progress(progress);
             write({ type: "progress", progress });
           }
-        }, scope?.onInteraction));
+        }, scope?.onInteraction, onClaimed));
         write({ type: "result", statusCode: response.statusCode, body: response.body });
       } catch (error) {
         const response = generationLog!.finish(failedGeneration(error, controller.signal.aborted));
@@ -872,16 +877,20 @@ async function callApiHandler(
   }
   let response: ApiHandlerResponse;
   const controller = generationController;
-  const disconnect = () => { if (!reply.raw.writableEnded) controller?.abort(new Error("Generation client disconnected.")); };
+  const disconnect = () => clientDisconnected();
   if (controller !== undefined) reply.raw.once("close", disconnect);
-  try { response = await handler(raw, identity, controller?.signal); }
-  catch (error) {
+  try {
+    response = onClaimed === undefined
+      ? await handler(raw, identity, controller?.signal)
+      : await handler(raw, identity, controller?.signal, undefined, undefined, onClaimed);
+  } catch (error) {
     if (generationLog === undefined) throw error;
     response = failedGeneration(error, controller?.signal.aborted ?? false);
   } finally {
     if (controller !== undefined) { finishGeneration!(); reply.raw.removeListener("close", disconnect); }
   }
   response = generationLog?.finish(response) ?? response;
+  if (controller !== undefined && reply.raw.destroyed) return;
   for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, value);
   return reply.code(response.statusCode).send(response.body);
 }

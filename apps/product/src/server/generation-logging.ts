@@ -35,6 +35,9 @@ export function createGenerationLog(request: Pick<FastifyRequest, "id" | "log">)
 
   return {
     diagnosticId,
+    detached() {
+      if (!finished) request.log.info({ ...common, event: "generation.detached", stage: "request", elapsedMs: elapsedMs() }, "Generation client disconnected; saved task continues");
+    },
     progress(progress: PrototypeGenerationProgress) {
       if (finished) return;
       stepState = generationStepState(progress);

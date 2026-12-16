@@ -745,6 +745,12 @@ async function writeEditedDraft(
   return { status: "saved", artifact: nextArtifact, revision: nextRevision };
 }
 
+export type GenerationRequestCallbacks = [
+  onProgress?: (progress: PrototypeGenerationProgress) => void,
+  onInteraction?: GenerationInteractionHandler,
+  onClaimed?: () => void,
+];
+
 export function createWorkspaceReadHandler(
   port: WorkspaceReadPort | WorkspaceProductPort,
   config: WorkspaceReadConfig,
@@ -753,7 +759,8 @@ export function createWorkspaceReadHandler(
   uiRenderer?: UiDeliverableRenderer,
   nativeGenerationReviewer?: NativeGenerationReviewer,
 ) {
-  return async (raw: unknown, _requestIdentity?: unknown, signal?: AbortSignal, onProgress?: (progress: PrototypeGenerationProgress) => void, onInteraction?: GenerationInteractionHandler): Promise<HandlerResponse> => {
+  return async (raw: unknown, _requestIdentity?: unknown, signal?: AbortSignal, ...callbacks: GenerationRequestCallbacks): Promise<HandlerResponse> => {
+    const [onProgress, onInteraction, onClaimed] = callbacks;
     const request = requestEnvelope(raw);
     if (request === undefined) {
       return rejection(400, "invalid_workspace_request", "Workspace request is malformed.");
@@ -1004,7 +1011,7 @@ export function createWorkspaceReadHandler(
           return { statusCode: 201, body: { schemaVersion: 1, boardId: config.boardId, boardRevision: saved.boardRevision, contextRevisionId: snapshot!.document.contextRevisionId,
             generation: { generationId: ids.generationId, status: "completed", provider: providerId, progress, intent: input.intent, kind, scope: input.scope, createdAt: nativeInput.now },
             drafts: [{ generationId: ids.generationId, artifact: saved.artifact, revision: saved.revision, placement: prototypePlacement(saved.placement) }] } };
-        });
+        }, onClaimed);
       }
       if (nativeKindForIntent(input.intent) !== undefined && input.kind !== "web" && input.kind !== "mobile") return rejection(422, "generation_kind_mismatch", "This request needs a native Scene or Poster. Reload Canvas and submit it again.");
       const legacyKind = input.kind;
@@ -1264,7 +1271,7 @@ export function createWorkspaceReadHandler(
           drafts: [draftBody(ids.generationId, artifact, revision, placement)],
         },
       };
-      });
+      }, onClaimed);
     }
 
     const generationMatch = /^\/generations\/([^/]+)(\/drafts)?$/.exec(suffix);
