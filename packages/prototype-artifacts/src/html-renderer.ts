@@ -143,8 +143,7 @@ export function renderHtmlPrototypeHtml(document: HtmlPrototypeDocument, options
   const runtimeChannel = options.runtimeChannel;
   if (runtimeChannel !== undefined && (!runtimeChannel || runtimeChannel.length > 200)) throw new Error("Runtime channel must contain 1–200 characters.");
   const editorSetup = editorChannel === undefined ? "" : `const contentEditorChannel=${scriptJson(editorChannel)};`;
-  const serializedResources = scriptJson(bundle.resources);
-  const source = `const pages=${scriptJson(pages)},serializedResources=${scriptJson(serializedResources)},hostChannel=${scriptJson(runtimeChannel ?? null)},bridge=${scriptJson(`const forwardEscape=${options.forwardEscape === true && runtimeChannel !== undefined};` + editorSetup + (editorChannel === undefined ? "" : CONTENT_EDITOR_BRIDGE) + (liveContentEditor ? HTML_LIVE_CONTENT_BRIDGE : "") + APP_BRIDGE)};` + String.raw`
+  const source = `const pages=${scriptJson(pages)},resources=${scriptJson(bundle.resources)},serializedResources=JSON.stringify(resources).replaceAll("<","\\\\u003c").replaceAll(">","\\\\u003e").replaceAll("&","\\\\u0026").replaceAll("\\u2028","\\\\u2028").replaceAll("\\u2029","\\\\u2029"),hostChannel=${scriptJson(runtimeChannel ?? null)},bridge=${scriptJson(`const forwardEscape=${options.forwardEscape === true && runtimeChannel !== undefined};` + editorSetup + (editorChannel === undefined ? "" : CONTENT_EDITOR_BRIDGE) + (liveContentEditor ? HTML_LIVE_CONTENT_BRIDGE : "") + APP_BRIDGE)};` + String.raw`
 const frame=document.getElementById("canvas-html-app");
 const channelSeed=Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
 let navigation=0,pageChannel,state={status:"loading"};

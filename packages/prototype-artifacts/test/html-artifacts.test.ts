@@ -148,7 +148,9 @@ test("prepareHtmlSources caches safely by document file signature and avoids ser
   assert.equal(Object.hasOwn(JSON.parse(JSON.stringify(second.resources["assets/mark.svg"])), "url"), false, "JSON-serialized resources omit redundant data URLs");
   assert.ok(second.resources["assets/mark.svg"]?.url?.startsWith("data:image/svg+xml"), "Lazy url getter remains available for direct callers");
   const rendered = renderHtmlPrototypeHtml(document);
-  assert.equal(rendered.includes("JSON.stringify(resources)"), false, "Navigation setup reuses pre-serialized resources");
+  const showBody = rendered.slice(rendered.indexOf("function show(target)"), rendered.indexOf("window.addEventListener(\"message\""));
+  assert.equal(showBody.includes("JSON.stringify(resources)"), false, "Navigation setup reuses hoisted serializedResources");
+  assert.ok(rendered.includes(JSON.stringify(document.files[2]!.content).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026")), "Rendered HTML embeds single-encoded resource JSON without double escaping");
   // Mutating document.files in place invalidates the cached signature.
   document.files[0]!.content = document.files[0]!.content.replace("Good design", "Updated design");
   const third = prepareHtmlSources(document);
