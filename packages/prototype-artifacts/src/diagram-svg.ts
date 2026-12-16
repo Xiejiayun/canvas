@@ -7,21 +7,124 @@ export interface DiagramSvgNode {
   fill: string; stroke: string; color: string;
 }
 
+export interface DiagramSvgEdge {
+  id: string;
+  sourceId: string;
+  targetId: string;
+  kind: "association" | "flow" | "message" | "dependency";
+  label?: string;
+  dashed?: boolean;
+}
+
 export interface DiagramSvgInput {
   title: string; diagramType: DiagramType; width: number; height: number;
   nodes: DiagramSvgNode[];
-  edges: Array<{ id: string; sourceId: string; targetId: string; kind: "association" | "flow" | "message" | "dependency"; label?: string; dashed?: boolean }>;
+  edges: DiagramSvgEdge[];
+}
+
+export interface DiagramEdgeRoute {
+  path: string;
+  label: { x: number; y: number };
+}
+
+export interface DiagramActorParts {
+  head: { cx: number; cy: number; r: number };
+  body: { x1: number; y1: number; x2: number; y2: number };
+  arms: { x1: number; y1: number; x2: number; y2: number };
+  leftLeg: { x1: number; y1: number; x2: number; y2: number };
+  rightLeg: { x1: number; y1: number; x2: number; y2: number };
+  strokeWidth: number;
+  labelBox: { x: number; y: number; width: number; height: number; baselineY: number; fontSize: number };
 }
 
 function xml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-function nodeCenter(node: DiagramSvgNode): { x: number; y: number } {
+function nodeCenter(node: Pick<DiagramSvgNode, "x" | "y" | "width" | "height">): { x: number; y: number } {
   return { x: node.x + node.width / 2, y: node.y + node.height / 2 };
 }
 
-function nodeShape(node: DiagramSvgNode): string {
+export function diagramPackagePath(node: Pick<DiagramSvgNode, "x" | "y" | "width" | "height">): string {
+  const width = Math.max(0, node.width);
+  const height = Math.max(0, node.height);
+  const tabHeight = Math.min(18, height * 0.35);
+  const maxTabSpan = Math.min(84, width * 0.85);
+  const slope = maxTabSpan / 6;
+  const tabWidth = maxTabSpan - slope;
+  const tabY = node.y + tabHeight;
+  const tabEndX = node.x + tabWidth + slope;
+  return `M ${node.x} ${tabY} V ${node.y} H ${node.x + tabWidth} L ${tabEndX} ${tabY} H ${node.x + width} V ${node.y + height} H ${node.x} Z M ${node.x} ${tabY} H ${tabEndX}`;
+}
+
+export function diagramActorParts(node: Pick<DiagramSvgNode, "x" | "y" | "width" | "height">): DiagramActorParts {
+  const width = Math.max(0, node.width);
+  const height = Math.max(0, node.height);
+  const centerX = node.x + width / 2;
+  const labelHeight = Math.min(28, height * 0.24);
+  const figureSlot = Math.max(0, height - labelHeight);
+  const scale = Math.min(1, figureSlot / 132, (width * 0.88) / 60);
+  const topPad = Math.min(14, Math.max(0, (figureSlot - 110 * scale) * (14 / 22)));
+  const r = 13 * scale;
+  const headCy = node.y + topPad + r;
+  const neckY = headCy + r;
+  const hipY = neckY + 52 * scale;
+  const armY = neckY + 19 * scale;
+  const armSpan = 30 * scale;
+  const legSpan = 27 * scale;
+  const footY = hipY + 32 * scale;
+  const strokeWidth = Math.min(2, Math.max(1, 2 * scale));
+  const fontSize = Math.min(12.5, Math.max(4, labelHeight * (12.5 / 28)));
+  const labelY = node.y + height - labelHeight;
+  const baselineY = labelY + labelHeight * 0.5;
+  return {
+    head: { cx: centerX, cy: headCy, r },
+    body: { x1: centerX, y1: neckY, x2: centerX, y2: hipY },
+    arms: { x1: centerX - armSpan, y1: armY, x2: centerX + armSpan, y2: armY },
+    leftLeg: { x1: centerX, y1: hipY, x2: centerX - legSpan, y2: footY },
+    rightLeg: { x1: centerX, y1: hipY, x2: centerX + legSpan, y2: footY },
+    strokeWidth,
+    labelBox: { x: node.x, y: labelY, width, height: labelHeight, baselineY, fontSize },
+  };
+}
+
+export function isDiagramEdgeDashed(edge: { kind?: string; dashed?: boolean }): boolean {
+  return edge.dashed === true || edge.kind === "dependency";
+}
+
+export function diagramSequenceMessageY(
+  source: Pick<DiagramSvgNode, "y">,
+  target: Pick<DiagramSvgNode, "y">,
+  index: number,
+): number {
+  return Math.max(source.y, target.y) + 116 + index * 68;
+}
+
+export function diagramSequenceLifelineEndY(
+  node: Pick<DiagramSvgNode, "y" | "height">,
+  maxMessageY = 0,
+): number {
+  return Math.max(node.y + node.height, maxMessageY > 0 ? maxMessageY + 36 : 0);
+}
+
+function sequenceMaxMessageY(
+  prototype: Pick<DiagramSvgInput, "diagramType" | "edges">,
+  nodeMap: ReadonlyMap<string, Pick<DiagramSvgNode, "y">>,
+): number {
+  if (prototype.diagramType !== "sequence") return 0;
+  let maxMessageY = 0;
+  for (let index = 0; index < prototype.edges.length; index += 1) {
+    const edge = prototype.edges[index]!;
+    const source = nodeMap.get(edge.sourceId);
+    const target = nodeMap.get(edge.targetId);
+    if (source === undefined || target === undefined) continue;
+    const y = diagramSequenceMessageY(source, target, index);
+    if (y > maxMessageY) maxMessageY = y;
+  }
+  return maxMessageY;
+}
+
+function nodeShape(node: DiagramSvgNode, maxSequenceMessageY: number): string {
   const fill = xml(node.fill);
   const stroke = xml(node.stroke);
   const rect = (radius: number) => `<rect x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" rx="${radius}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`;
@@ -37,45 +140,47 @@ function nodeShape(node: DiagramSvgNode): string {
   }
   if (node.shape === "lifeline") {
     const center = nodeCenter(node);
-    return `<rect x="${node.x}" y="${node.y}" width="${node.width}" height="42" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><line x1="${center.x}" y1="${node.y + 42}" x2="${center.x}" y2="${node.y + node.height}" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="7 7"/>`;
+    const headerHeight = Math.min(42, node.height);
+    const endY = diagramSequenceLifelineEndY(node, maxSequenceMessageY);
+    return `<rect x="${node.x}" y="${node.y}" width="${node.width}" height="${headerHeight}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><line x1="${center.x}" y1="${node.y + headerHeight}" x2="${center.x}" y2="${endY}" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="7 7"/>`;
   }
   if (node.shape === "database") {
-    return `<rect x="${node.x}" y="${node.y + 8}" width="${node.width}" height="${node.height - 16}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><ellipse cx="${node.x + node.width / 2}" cy="${node.y + 8}" rx="${node.width / 2}" ry="8" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><ellipse cx="${node.x + node.width / 2}" cy="${node.y + node.height - 8}" rx="${node.width / 2}" ry="8" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`;
+    return `<rect x="${node.x}" y="${node.y + 8}" width="${node.width}" height="${Math.max(0, node.height - 16)}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><ellipse cx="${node.x + node.width / 2}" cy="${node.y + 8}" rx="${node.width / 2}" ry="8" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><ellipse cx="${node.x + node.width / 2}" cy="${node.y + node.height - 8}" rx="${node.width / 2}" ry="8" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`;
   }
   const center = nodeCenter(node);
   if (node.shape === "actor") {
-    return `<g fill="none" stroke="${stroke}" stroke-width="2"><circle cx="${center.x}" cy="${node.y + 27}" r="13"/><line x1="${center.x}" y1="${node.y + 40}" x2="${center.x}" y2="${node.y + 92}"/><line x1="${center.x - 30}" y1="${node.y + 59}" x2="${center.x + 30}" y2="${node.y + 59}"/><line x1="${center.x}" y1="${node.y + 92}" x2="${center.x - 27}" y2="${node.y + 124}"/><line x1="${center.x}" y1="${node.y + 92}" x2="${center.x + 27}" y2="${node.y + 124}"/></g>`;
+    const actor = diagramActorParts(node);
+    return `<g fill="none" stroke="${stroke}" stroke-width="${actor.strokeWidth}"><circle cx="${actor.head.cx}" cy="${actor.head.cy}" r="${actor.head.r}"/><line x1="${actor.body.x1}" y1="${actor.body.y1}" x2="${actor.body.x2}" y2="${actor.body.y2}"/><line x1="${actor.arms.x1}" y1="${actor.arms.y1}" x2="${actor.arms.x2}" y2="${actor.arms.y2}"/><line x1="${actor.leftLeg.x1}" y1="${actor.leftLeg.y1}" x2="${actor.leftLeg.x2}" y2="${actor.leftLeg.y2}"/><line x1="${actor.rightLeg.x1}" y1="${actor.rightLeg.y1}" x2="${actor.rightLeg.x2}" y2="${actor.rightLeg.y2}"/></g>`;
   }
   if (node.shape === "initial") return `<circle cx="${center.x}" cy="${center.y}" r="${Math.min(node.width, node.height) * .22}" fill="${stroke}"/>`;
   if (node.shape === "final") {
     const radius = Math.min(node.width, node.height);
     return `<circle cx="${center.x}" cy="${center.y}" r="${radius * .25}" fill="none" stroke="${stroke}" stroke-width="2"/><circle cx="${center.x}" cy="${center.y}" r="${radius * .13}" fill="${stroke}"/>`;
   }
-  if (node.shape === "class" || node.shape === "object") return `${rect(7)}<line x1="${node.x}" y1="${node.y + 42}" x2="${node.x + node.width}" y2="${node.y + 42}" stroke="${stroke}" stroke-width="1.5"/>`;
+  if (node.shape === "class" || node.shape === "object") return `${rect(7)}<line x1="${node.x}" y1="${node.y + Math.min(42, node.height / 2)}" x2="${node.x + node.width}" y2="${node.y + Math.min(42, node.height / 2)}" stroke="${stroke}" stroke-width="1.5"/>`;
   if (node.shape === "component") {
     return `${rect(8)}<g fill="${fill}" stroke="${stroke}" stroke-width="1.5"><rect x="${node.x + node.width - 34}" y="${node.y + 15}" width="18" height="12" rx="2"/><rect x="${node.x + node.width - 39}" y="${node.y + 18}" width="9" height="5" rx="1"/><rect x="${node.x + node.width - 39}" y="${node.y + 26}" width="9" height="5" rx="1"/></g>`;
   }
   if (node.shape === "artifact" || node.shape === "document") {
-    const fold = 18;
+    const fold = Math.min(18, node.width / 3, node.height / 3);
     return `<path d="M ${node.x} ${node.y} H ${node.x + node.width - fold} L ${node.x + node.width} ${node.y + fold} V ${node.y + node.height} H ${node.x} Z" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><path d="M ${node.x + node.width - fold} ${node.y} V ${node.y + fold} H ${node.x + node.width}" fill="none" stroke="${stroke}" stroke-width="1.5"/>`;
   }
   if (node.shape === "device") {
-    return `<path d="M ${node.x + 12} ${node.y} H ${node.x + node.width} V ${node.y + node.height - 12} L ${node.x + node.width - 12} ${node.y + node.height} H ${node.x} V ${node.y + 12} Z" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><path d="M ${node.x} ${node.y + 12} L ${node.x + 12} ${node.y} M ${node.x + node.width - 12} ${node.y + node.height} L ${node.x + node.width} ${node.y + node.height - 12}" fill="none" stroke="${stroke}" stroke-width="1.5"/>`;
+    const depth = Math.min(12, node.width / 4, node.height / 4);
+    return `<path d="M ${node.x + depth} ${node.y} H ${node.x + node.width} V ${node.y + node.height - depth} L ${node.x + node.width - depth} ${node.y + node.height} H ${node.x} V ${node.y + depth} Z" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><path d="M ${node.x} ${node.y + depth} L ${node.x + depth} ${node.y} M ${node.x + node.width - depth} ${node.y + node.height} L ${node.x + node.width} ${node.y + node.height - depth}" fill="none" stroke="${stroke}" stroke-width="1.5"/>`;
   }
-  if (node.shape === "package") return `<path d="M ${node.x} ${node.y + 18} H ${node.x + 70} L ${node.x + 84} ${node.y + 34} H ${node.x + node.width} V ${node.y + node.height} H ${node.x} Z M ${node.x} ${node.y + 18} V ${node.y}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`;
+  if (node.shape === "package") return `<path d="${diagramPackagePath(node)}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`;
   if (node.shape === "port") return rect(3);
   if (node.shape === "topic") return rect(Math.min(28, node.height / 2));
   if (node.shape === "start") return rect(node.height / 2);
   return rect(node.shape === "rounded" ? 8 : 3);
 }
 
-interface EdgeRoute {
-  path: string;
-  label: { x: number; y: number };
-}
-
-export function diagramEdgeAnchors(source: DiagramSvgNode, target: DiagramSvgNode): { start: { x: number; y: number }; end: { x: number; y: number } } {
-  const contains = (outer: DiagramSvgNode, inner: DiagramSvgNode) => outer.shape === "boundary" && inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
+export function diagramEdgeAnchors(
+  source: Pick<DiagramSvgNode, "x" | "y" | "width" | "height" | "shape">,
+  target: Pick<DiagramSvgNode, "x" | "y" | "width" | "height" | "shape">,
+): { start: { x: number; y: number }; end: { x: number; y: number } } {
+  const contains = (outer: Pick<DiagramSvgNode, "x" | "y" | "width" | "height" | "shape">, inner: Pick<DiagramSvgNode, "x" | "y" | "width" | "height" | "shape">) => outer.shape === "boundary" && inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
   if (contains(source, target)) {
     const center = nodeCenter(target);
     const choices = [
@@ -106,25 +211,51 @@ export function diagramEdgeAnchors(source: DiagramSvgNode, target: DiagramSvgNod
   };
 }
 
-function edgeRoute(prototype: DiagramSvgInput, source: DiagramSvgNode, target: DiagramSvgNode, index: number): EdgeRoute {
-  if (source.id === target.id) {
-    const x = source.x + source.width;
-    const y = source.y + source.height / 2;
-    return { path: `M ${x} ${y - 12} C ${x + 56} ${y - 56}, ${x + 56} ${y + 56}, ${x} ${y + 12}`, label: { x: x + 44, y: y - 36 } };
+export function diagramSelfLoopRoute(
+  node: Pick<DiagramSvgNode, "x" | "y" | "width" | "height" | "shape">,
+  options?: { diagramType?: DiagramType; index?: number },
+): DiagramEdgeRoute {
+  if (options?.diagramType === "sequence") {
+    const y = diagramSequenceMessageY(node, node, options.index ?? 0);
+    const x = node.x + node.width / 2;
+    const loopWidth = 42;
+    const loopHeight = 26;
+    return {
+      path: `M ${x} ${y} H ${x + loopWidth} V ${y + loopHeight} H ${x}`,
+      label: { x: x + loopWidth + 8, y: y - 6 },
+    };
   }
-  if (prototype.diagramType === "sequence") {
-    const y = Math.max(source.y, target.y) + 116 + index * 68;
+  const x = node.x + node.width;
+  const y = node.y + node.height / 2;
+  const dy = Math.min(12, Math.max(4, node.height * 0.25));
+  return {
+    path: `M ${x} ${y - dy} C ${x + 56} ${y - 56}, ${x + 56} ${y + 56}, ${x} ${y + dy}`,
+    label: { x: x + 44, y: y - 36 },
+  };
+}
+
+export function diagramEdgeRoute(
+  diagramType: DiagramType,
+  source: Pick<DiagramSvgNode, "id" | "x" | "y" | "width" | "height" | "shape">,
+  target: Pick<DiagramSvgNode, "id" | "x" | "y" | "width" | "height" | "shape">,
+  index: number,
+): DiagramEdgeRoute {
+  if (source.id === target.id) {
+    return diagramSelfLoopRoute(source, { diagramType, index });
+  }
+  if (diagramType === "sequence") {
+    const y = diagramSequenceMessageY(source, target, index);
     const startX = source.x + source.width / 2;
     const endX = target.x + target.width / 2;
     return { path: `M ${startX} ${y} L ${endX} ${y}`, label: { x: (startX + endX) / 2, y: y - 10 } };
   }
   const { start, end } = diagramEdgeAnchors(source, target);
-  if (prototype.diagramType === "brainstorm" || prototype.diagramType === "mindmap") {
+  if (diagramType === "brainstorm" || diagramType === "mindmap") {
     const offset = Math.max(70, Math.abs(end.x - start.x) * .45);
     const direction = end.x >= start.x ? 1 : -1;
     return { path: `M ${start.x} ${start.y} C ${start.x + offset * direction} ${start.y}, ${end.x - offset * direction} ${end.y}, ${end.x} ${end.y}`, label: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 - 10 } };
   }
-  if (prototype.diagramType === "communication" || Math.abs(start.x - end.x) < 2 || Math.abs(start.y - end.y) < 2) {
+  if (diagramType === "communication" || Math.abs(start.x - end.x) < 2 || Math.abs(start.y - end.y) < 2) {
     return { path: `M ${start.x} ${start.y} L ${end.x} ${end.y}`, label: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 - 10 } };
   }
   const middleX = (start.x + end.x) / 2;
@@ -160,11 +291,24 @@ function nodeLabel(node: DiagramSvgNode): string {
   const lines = wrapLabel(node.label, node.width - 24);
   const center = nodeCenter(node);
   if (node.shape === "boundary") return textElement(lines, node.x + 16, node.y + 25, node.color, { anchor: "start", size: 11, weight: 700 });
-  if (node.shape === "actor") return textElement(lines, center.x, node.y + node.height - 14, node.color, { size: 12.5 });
-  if (node.shape === "lifeline") return textElement(lines, center.x, node.y + 26, node.color, { size: 12.5 });
+  if (node.shape === "actor") {
+    const actor = diagramActorParts(node);
+    const lineHeight = actor.labelBox.fontSize * 1.15;
+    return textElement(lines, center.x, actor.labelBox.baselineY, node.color, { size: actor.labelBox.fontSize, lineHeight });
+  }
+  if (node.shape === "lifeline") return textElement(lines, center.x, node.y + Math.min(26, node.height * 0.65), node.color, { size: 12.5 });
   if (node.shape === "class" || node.shape === "object") {
     const [title = "", ...details] = lines;
     return `${textElement([title], center.x, node.y + 27, node.color, { weight: 700, size: 12.5 })}${textElement(details, node.x + 12, node.y + 63, node.color, { anchor: "start", weight: 500, size: 11.5, lineHeight: 15 })}`;
+  }
+  if (node.shape === "package") {
+    const tabHeight = Math.min(18, Math.max(0, node.height) * 0.35);
+    const bodyHeight = Math.max(12, node.height - tabHeight);
+    const bodyCenterY = node.y + tabHeight + bodyHeight / 2;
+    const size = Math.min(13.5, Math.max(6, Math.max(8, bodyHeight - 12) / Math.max(1, lines.length) / 1.2));
+    const lineHeight = size * 1.2;
+    const firstY = bodyCenterY - ((lines.length - 1) * lineHeight) / 2 + size * .35;
+    return textElement(lines, center.x, firstY, node.color, { size, lineHeight });
   }
   const size = Math.min(13.5, Math.max(6, (node.height - 16) / Math.max(1, lines.length) / 1.2));
   const lineHeight = size * 1.2;
@@ -172,40 +316,107 @@ function nodeLabel(node: DiagramSvgNode): string {
   return textElement(lines, center.x, firstY, node.color, { size, lineHeight });
 }
 
-export function diagramSvgBounds(prototype: DiagramSvgInput) {
-  const labels = prototype.edges.flatMap((edge, index) => {
-    const source = prototype.nodes.find((node) => node.id === edge.sourceId);
-    const target = prototype.nodes.find((node) => node.id === edge.targetId);
-    if (source === undefined || target === undefined) return [];
-    const route = edgeRoute(prototype, source, target, index);
+function computeDiagramSvgBounds(
+  prototype: DiagramSvgInput,
+  nodeMap: ReadonlyMap<string, DiagramSvgNode>,
+  maxSequenceMessageY: number,
+) {
+  let minX = 0;
+  let minY = 0;
+  let maxX = prototype.width;
+  let maxY = prototype.height;
+
+  for (let i = 0; i < prototype.nodes.length; i += 1) {
+    const node = prototype.nodes[i]!;
+    if (node.x - 24 < minX) minX = node.x - 24;
+    if (node.y - 24 < minY) minY = node.y - 24;
+    if (node.x + node.width + 72 > maxX) maxX = node.x + node.width + 72;
+    const nodeBottom = node.shape === "lifeline"
+      ? diagramSequenceLifelineEndY(node, maxSequenceMessageY)
+      : node.y + node.height;
+    if (nodeBottom + 24 > maxY) maxY = nodeBottom + 24;
+  }
+
+  if (maxSequenceMessageY > 0 && maxSequenceMessageY + 60 > maxY) {
+    maxY = maxSequenceMessageY + 60;
+  }
+
+  for (let index = 0; index < prototype.edges.length; index += 1) {
+    const edge = prototype.edges[index]!;
+    const source = nodeMap.get(edge.sourceId);
+    const target = nodeMap.get(edge.targetId);
+    if (source === undefined || target === undefined) continue;
+    const route = diagramEdgeRoute(prototype.diagramType, source, target, index);
+    if (source.id === target.id) {
+      if (prototype.diagramType === "sequence") {
+        const loopRight = source.x + source.width / 2 + 66;
+        const loopBottom = diagramSequenceMessageY(source, target, index) + 50;
+        if (loopRight > maxX) maxX = loopRight;
+        if (loopBottom > maxY) maxY = loopBottom;
+      } else {
+        const loopRight = source.x + source.width + 80;
+        const centerY = source.y + source.height / 2;
+        if (loopRight > maxX) maxX = loopRight;
+        if (centerY - 68 < minY) minY = centerY - 68;
+        if (centerY + 68 > maxY) maxY = centerY + 68;
+      }
+    }
     const lines = (edge.label ?? "").split("\n");
-    const halfWidth = Math.max(...lines.map((line) => [...line].reduce((width, character) => width + (/[\u2e80-\uffff]/u.test(character) ? 12 : 7), 0))) / 2 + 8;
-    return [{ x: route.label.x - halfWidth, y: route.label.y - 20, right: route.label.x + halfWidth, bottom: route.label.y + lines.length * 16 + 24 }];
-  });
-  const minX = Math.min(0, ...prototype.nodes.map((node) => node.x - 24), ...labels.map((label) => label.x));
-  const minY = Math.min(0, ...prototype.nodes.map((node) => node.y - 24), ...labels.map((label) => label.y));
-  const maxX = Math.max(prototype.width, ...prototype.nodes.map((node) => node.x + node.width + 72), ...labels.map((label) => label.right));
-  const maxY = Math.max(prototype.height, ...prototype.nodes.map((node) => node.y + node.height + 24), ...labels.map((label) => label.bottom));
-  return { x: minX, y: minY, width: Math.ceil(maxX - minX), height: Math.ceil(maxY - minY) };
+    let maxLineWidth = 0;
+    for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+      const line = lines[lineIdx]!;
+      let width = 0;
+      for (const character of line) {
+        width += /[\u2e80-\uffff]/u.test(character) ? 12 : 7;
+      }
+      if (width > maxLineWidth) maxLineWidth = width;
+    }
+    const halfWidth = maxLineWidth / 2 + 8;
+    const labelAnchorStart = source.id === target.id && prototype.diagramType === "sequence";
+    const labelLeft = labelAnchorStart ? route.label.x - 8 : route.label.x - halfWidth;
+    const labelRight = labelAnchorStart ? route.label.x + maxLineWidth + 16 : route.label.x + halfWidth;
+    const labelTop = route.label.y - 20;
+    const labelBottom = route.label.y + lines.length * 16 + 24;
+    if (labelLeft < minX) minX = labelLeft;
+    if (labelTop < minY) minY = labelTop;
+    if (labelRight > maxX) maxX = labelRight;
+    if (labelBottom > maxY) maxY = labelBottom;
+  }
+
+  return {
+    x: minX,
+    y: minY,
+    width: Math.max(1, Math.ceil(maxX - minX)),
+    height: Math.max(1, Math.ceil(maxY - minY)),
+  };
+}
+
+export function diagramSvgBounds(prototype: DiagramSvgInput) {
+  const nodeMap = new Map(prototype.nodes.map((node) => [node.id, node]));
+  const maxSequenceMessageY = sequenceMaxMessageY(prototype, nodeMap);
+  return computeDiagramSvgBounds(prototype, nodeMap, maxSequenceMessageY);
 }
 
 export function renderDiagramSvg(prototype: DiagramSvgInput): string {
-  const bounds = diagramSvgBounds(prototype);
+  const nodeMap = new Map(prototype.nodes.map((node) => [node.id, node]));
+  const maxSequenceMessageY = sequenceMaxMessageY(prototype, nodeMap);
+  const bounds = computeDiagramSvgBounds(prototype, nodeMap, maxSequenceMessageY);
   const edges = prototype.edges.map((edge, index) => {
-    const source = prototype.nodes.find((node) => node.id === edge.sourceId);
-    const target = prototype.nodes.find((node) => node.id === edge.targetId);
+    const source = nodeMap.get(edge.sourceId);
+    const target = nodeMap.get(edge.targetId);
     if (source === undefined || target === undefined) return "";
-    const route = edgeRoute(prototype, source, target, index);
-    const label = edge.label === undefined ? "" : textElement(edge.label.split("\n"), route.label.x, route.label.y, "#374151", { size: 12, weight: 500, halo: true });
-    const marker = edge.kind === "association" ? "" : 'marker-end="url(#arrow)"';
-    return `<g><path d="${route.path}" fill="none" stroke="#475569" stroke-width="1.6" ${edge.dashed === true ? 'stroke-dasharray="7 6"' : ""} ${marker}/>${label}</g>`;
+    const route = diagramEdgeRoute(prototype.diagramType, source, target, index);
+    const labelAnchor = source.id === target.id && prototype.diagramType === "sequence" ? "start" : "middle";
+    const label = edge.label === undefined ? "" : textElement(edge.label.split("\n"), route.label.x, route.label.y, "#374151", { anchor: labelAnchor, size: 12, weight: 500, halo: true });
+    const marker = edge.kind === "association" ? "" : ' marker-end="url(#arrow)"';
+    const dashed = isDiagramEdgeDashed(edge as { kind?: string; dashed?: boolean }) ? ' stroke-dasharray="7 5"' : "";
+    return `<g><path d="${route.path}" fill="none" stroke="#475569" stroke-width="1.6"${dashed}${marker}/>${label}</g>`;
   }).join("");
-  const renderNode = (node: DiagramSvgNode) => `<g data-node-id="${xml(node.id)}"><title>${xml(node.label)}</title>${nodeShape(node)}${nodeLabel(node)}</g>`;
+  const renderNode = (node: DiagramSvgNode) => `<g data-node-id="${xml(node.id)}"><title>${xml(node.label)}</title>${nodeShape(node, maxSequenceMessageY)}${nodeLabel(node)}</g>`;
   const boundaries = prototype.nodes.filter((node) => node.shape === "boundary").map(renderNode).join("");
   const nodes = prototype.nodes.filter((node) => node.shape !== "boundary").map(renderNode).join("");
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${bounds.width}" height="${bounds.height}" viewBox="${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}" role="img" aria-label="${xml(prototype.title)}"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/></marker></defs><rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="#ffffff"/>${boundaries}${edges}${nodes}</svg>`;
 }
-
 
 export function diagramSvgNodeStyle(type: ArtifactDiagramNode["type"]): { fill: string; stroke: string; color: string } {
   if (type === "boundary") return { fill: "#f8fafc", stroke: "#cbd5e1", color: "#64748b" };
@@ -247,4 +458,3 @@ export function diagramSvgNodeShape(type: ArtifactDiagramNode["type"]): DiagramS
   if (type === "box") return "rectangle";
   return "rounded";
 }
-
