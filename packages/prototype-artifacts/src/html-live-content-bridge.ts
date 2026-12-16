@@ -1,3 +1,35 @@
+/** Computed style metadata for an editable live content element. */
+export interface HtmlLiveComputedStyle {
+  fontWeight?: string;
+  textAlign?: string;
+  color?: string;
+  fontSize?: string;
+  backgroundColor?: string;
+}
+
+/** Editable element metadata reported by the live content runtime bridge. */
+export interface HtmlLiveEditableElement {
+  id: string;
+  tagName?: string;
+  text?: string;
+  style?: Partial<Record<"color" | "backgroundColor" | "fontSize" | "textAlign" | "fontWeight", string>>;
+  computedStyle?: HtmlLiveComputedStyle;
+  fontWeight?: string;
+  textAlign?: string;
+  color?: string;
+  fontSize?: string;
+}
+
+/** Live content state payload posted from the sandboxed HTML App runtime. */
+export interface HtmlLiveContentState {
+  pagePath: string;
+  ids: string[];
+  selectedId?: string;
+  selectedElement?: HtmlLiveEditableElement;
+  computedStyles?: Record<string, HtmlLiveComputedStyle>;
+  elements?: HtmlLiveEditableElement[];
+}
+
 /** Runs inside the existing opaque App frame, without replacing its DOM or JavaScript state. */
 export const HTML_LIVE_CONTENT_BRIDGE = String.raw`
 (() => {
@@ -23,22 +55,85 @@ export const HTML_LIVE_CONTENT_BRIDGE = String.raw`
     const range=document.createRange();range.selectNodeContents(target.node);
     return Array.from(range.getClientRects()).some(rect=>rect.width>0 && rect.height>0);
   }
+  function renderable(target) {
+    if(!valid(target) || target.element.closest("[hidden],[inert]")) return false;
+    const style=getComputedStyle(target.element);
+    if(style.visibility==="hidden" || style.visibility==="collapse") return false;
+    for(let element=target.element;element;element=element.parentElement) {
+      const current=element===target.element ? style : getComputedStyle(element);
+      if(current.display==="none" || current.opacity==="0") return false;
+    }
+    return true;
+  }
+  function editable(target, id) {
+    if(id && id===selectedId) return renderable(target);
+    return Boolean((target.node.data || "").trim()) && visible(target);
+  }
+  function inlineStylesFor(element) {
+    const out={};
+    for(const [name,prop] of Object.entries(properties)) {
+      const value=element.style.getPropertyValue(prop).trim();
+      if(value) out[name]=value;
+    }
+    return out;
+  }
+  function computedStylesFor(element) {
+    const style=getComputedStyle(element);
+    return {fontWeight:style.fontWeight,textAlign:style.textAlign,color:style.color,fontSize:style.fontSize,backgroundColor:style.backgroundColor};
+  }
+  function describeTarget(id,target,computedStyle) {
+    const computed=computedStyle ?? computedStylesFor(target.element);
+    return {
+      id,
+      tagName:target.element.localName,
+      text:target.text,
+      style:inlineStylesFor(target.element),
+      computedStyle:computed,
+      fontWeight:computed.fontWeight,
+      textAlign:computed.textAlign,
+      color:computed.color,
+      fontSize:computed.fontSize,
+    };
+  }
   function notify() {
     scheduled=false;
     if(!initialized)return;
-    const ids=Array.from(targets).filter(([,target])=>visible(target)).map(([id])=>id);
+    const active=Array.from(targets).filter(([id,target])=>editable(target,id));
+    const ids=active.map(([id])=>id);
     if(selectedId && !ids.includes(selectedId)) selectedId=undefined;
-    for(const element of document.querySelectorAll("[data-canvas-live-selected]")) {
-      if(!enabled || targets.get(selectedId)?.element!==element) element.removeAttribute("data-canvas-live-selected");
+    for(const element of document.querySelectorAll("[data-canvas-live-selected],[data-canvas-selected]")) {
+      if(!enabled || targets.get(selectedId)?.element!==element) {
+        element.removeAttribute("data-canvas-live-selected");
+        element.removeAttribute("data-canvas-selected");
+      }
     }
-    if(enabled && selectedId) {const element=targets.get(selectedId)?.element;if(element && element.getAttribute("data-canvas-live-selected")!=="true")element.setAttribute("data-canvas-live-selected","true");}
-    const state={ids,...(selectedId?{selectedId}:{})},serialized=JSON.stringify(state);
+    for(const element of document.querySelectorAll("[data-canvas-live-empty]")) {
+      const selectedTarget=selectedId ? targets.get(selectedId) : undefined;
+      if(!enabled || !selectedTarget || selectedTarget.element!==element || (selectedTarget.element.textContent || "").trim()) element.removeAttribute("data-canvas-live-empty");
+    }
+    let selectedElement;
+    if(enabled && selectedId) {
+      const selectedTarget=targets.get(selectedId);
+      const element=selectedTarget?.element;
+      if(element) {
+        if(element.getAttribute("data-canvas-live-selected")!=="true")element.setAttribute("data-canvas-live-selected","true");
+        if(element.getAttribute("data-canvas-selected")!=="true")element.setAttribute("data-canvas-selected","true");
+        const isEmpty=!(element.textContent || "").trim();
+        if(isEmpty) { if(element.getAttribute("data-canvas-live-empty")!=="true")element.setAttribute("data-canvas-live-empty","true"); }
+        else element.removeAttribute("data-canvas-live-empty");
+        const computedStyle=computedStylesFor(element);
+        selectedElement=describeTarget(selectedId,selectedTarget,computedStyle);
+      }
+    }
+    const computedStyles=Object.fromEntries(active.map(([id,target])=>[id,computedStylesFor(target.element)]));
+    const elements=active.map(([id,target])=>describeTarget(id,target,computedStyles[id]));
+    const state={ids,...(selectedId?{selectedId}:{}),...(selectedElement?{selectedElement}:{}),computedStyles,elements},serialized=JSON.stringify(state);
     if(serialized!==lastState){lastState=serialized;send(state);}
   }
   const schedule=()=>{if(!scheduled){scheduled=true;requestAnimationFrame(notify);}};
   function select(id) {
     const target=targets.get(id);
-    if(!target || !visible(target))return;
+    if(!target || !(editable(target,id) || (draftOriginals.has(id) && renderable(target))))return;
     selectedId=id;notify();
   }
   function initialize() {
@@ -46,6 +141,7 @@ export const HTML_LIVE_CONTENT_BRIDGE = String.raw`
     for(const element of document.querySelectorAll("[data-canvas-live-content]")) {
       let slots;try{slots=JSON.parse(element.getAttribute("data-canvas-live-content"))}catch{continue;}
       if(!Array.isArray(slots))continue;
+      if(slots[0]?.id && !element.hasAttribute("data-canvas-content-id"))element.setAttribute("data-canvas-content-id",slots[0].id);
       for(const slot of slots) {
         if(typeof slot.id!=="string" || typeof slot.text!=="string" || !Number.isInteger(slot.boundary))continue;
         if(seen.has(slot.id)){targets.delete(slot.id);continue;}seen.add(slot.id);
@@ -58,7 +154,7 @@ export const HTML_LIVE_CONTENT_BRIDGE = String.raw`
       }
     }
     const style=document.createElement("style");
-    style.textContent="html[data-canvas-live-editing] [data-canvas-live-content]:hover{outline:2px dashed #6366f1!important;outline-offset:3px!important}html[data-canvas-live-editing] [data-canvas-live-selected]{outline:2px solid #4f46e5!important;outline-offset:3px!important}";
+    style.textContent="html[data-canvas-live-editing] [data-canvas-live-content]:hover{outline:2px dashed #6366f1!important;outline-offset:3px!important}html[data-canvas-live-editing] [data-canvas-live-selected]{outline:2px solid #4f46e5!important;outline-offset:3px!important}[data-canvas-content-id][data-canvas-selected=\"true\"]:empty,[data-canvas-live-content][data-canvas-live-selected=\"true\"]:empty,html[data-canvas-live-editing] [data-canvas-live-selected][data-canvas-live-empty=\"true\"]{display:inline-block!important;min-width:1ch!important;min-height:1em!important}";
     document.head.append(style);
     initialized=true;
     new MutationObserver(schedule).observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true});
@@ -76,7 +172,7 @@ export const HTML_LIVE_CONTENT_BRIDGE = String.raw`
     let node;
     if(document.caretPositionFromPoint)node=document.caretPositionFromPoint(event.clientX,event.clientY)?.offsetNode;
     else if(document.caretRangeFromPoint)node=document.caretRangeFromPoint(event.clientX,event.clientY)?.startContainer;
-    const candidates=Array.from(targets).filter(([,target])=>target.element===element && visible(target));
+    const candidates=Array.from(targets).filter(([id,target])=>target.element===element && editable(target,id));
     const chosen=candidates.find(([,target])=>target.node===node) ?? candidates[0];
     if(!chosen)return;
     event.preventDefault();event.stopImmediatePropagation();select(chosen[0]);
@@ -181,6 +277,15 @@ window.addEventListener("message",event=>{
     if(draft)sendContent({type:"canvas-html-content-patch",pagePath:path,changes:Array.from(draft.values())});
   }
   if(message.type==="canvas-html-content-state" && message.pagePath===frame.dataset.canvasHtmlPath && Array.isArray(message.ids) && message.ids.every(id=>typeof id==="string")) {
-    parent.postMessage({type:message.type,channel:hostChannel,pagePath:message.pagePath,ids:message.ids,...(typeof message.selectedId==="string"?{selectedId:message.selectedId}:{})},"*");
+    parent.postMessage({
+      type:message.type,
+      channel:hostChannel,
+      pagePath:message.pagePath,
+      ids:message.ids,
+      ...(typeof message.selectedId==="string"?{selectedId:message.selectedId}:{}),
+      ...(message.selectedElement && typeof message.selectedElement==="object"?{selectedElement:message.selectedElement}:{}),
+      ...(message.computedStyles && typeof message.computedStyles==="object"?{computedStyles:message.computedStyles}:{}),
+      ...(Array.isArray(message.elements)?{elements:message.elements}:{}),
+    },"*");
   }
 });`;

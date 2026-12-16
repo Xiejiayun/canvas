@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { generateDemoHtmlPrototype, renderHtmlPrototypeHtml, validatePrototypeArtifactDocument, validatePrototypeArtifactRecord, type HtmlPrototypeDocument } from "../src/index.js";
-import { prepareHtmlSources } from "../src/html-sources.js";
+import { prepareHtmlSources, prependHtmlHead } from "../src/html-sources.js";
 
 function fixture(): HtmlPrototypeDocument {
   return {
@@ -130,4 +130,56 @@ test("deterministic web and mobile development generation creates native browser
     assert.ok(document.files.find(file => file.path === "index.html")!.content.includes("&lt;with details&gt;"));
     assert.doesNotThrow(() => renderHtmlPrototypeHtml(document));
   }
+});
+
+test("prependHtmlHead injects after the real head tag rather than inside top-level HTML comments", () => {
+  const commented = "<!DOCTYPE html><!-- <head> section notes --><html><head data-app=\"1\"><title>App</title></head><body></body></html>";
+  const injected = prependHtmlHead(commented, "<meta name=\"injected\" content=\"1\">");
+  assert.ok(injected.startsWith("<!DOCTYPE html><!-- <head> section notes --><html><head data-app=\"1\"><meta name=\"injected\" content=\"1\"><title>App</title>"));
+  assert.ok(!injected.includes("<!-- <head><meta"));
+});
+
+test("prepareHtmlSources caches safely by document file signature and avoids serialized data URL bloat", () => {
+  const document = fixture();
+  const first = prepareHtmlSources(document);
+  first.pages["pages/index.html"] = "mutated-copy";
+  const second = prepareHtmlSources(document);
+  assert.notEqual(second.pages["pages/index.html"], "mutated-copy", "Returned bundle clones protect the cache from caller mutation");
+  assert.equal(Object.hasOwn(JSON.parse(JSON.stringify(second.resources["assets/mark.svg"])), "url"), false, "JSON-serialized resources omit redundant data URLs");
+  assert.ok(second.resources["assets/mark.svg"]?.url?.startsWith("data:image/svg+xml"), "Lazy url getter remains available for direct callers");
+  const rendered = renderHtmlPrototypeHtml(document);
+  const showBody = rendered.slice(rendered.indexOf("function show(target)"), rendered.indexOf("window.addEventListener(\"message\""));
+  assert.equal(showBody.includes("JSON.stringify(resources)"), false, "Navigation setup reuses hoisted serializedResources");
+  assert.ok(rendered.includes(JSON.stringify(document.files[2]!.content).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026")), "Rendered HTML embeds single-encoded resource JSON without double escaping");
+  // Mutating document.files in place invalidates the cached signature.
+  document.files[0]!.content = document.files[0]!.content.replace("Good design", "Updated design");
+  const third = prepareHtmlSources(document);
+  assert.ok(third.pages["pages/index.html"]?.includes("Updated design"));
+});
+
+test("JS/HTML parser preserves new.target.url, respects local vs global fetch, and parses tight-comma srcset", () => {
+  const document = fixture();
+  document.entrypoint = "index.html";
+  document.files = [
+    { path: "index.html", content: '<!doctype html><!-- <head> --><html><head><script type="module" src="app.js"></script></head><body><img srcset="assets/a.svg 1x,assets/b.svg 2x"><img srcset="data:image/svg+xml;utf8,<svg></svg> 1x,assets/a.svg 2x"></body></html>' },
+    { path: "assets/a.svg", content: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>' },
+    { path: "assets/b.svg", content: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>' },
+    { path: "data.json", content: '{"ok":true}' },
+    { path: "app.js", content: 'class Widget { static url = "class-url"; constructor() { this.targetUrl = new.target.url; this.metaUrl = import.meta.url; } } function helper() { function fetch(path) { return path; } return fetch("not-a-declared-file.json"); } window.fetch("./data.json"); globalThis.fetch("./data.json"); new Widget(); helper();' },
+  ];
+  assert.doesNotThrow(() => validatePrototypeArtifactDocument(document));
+  const prepared = prepareHtmlSources(document);
+  const moduleData = decodeURIComponent(prepared.imports["https://canvas-app.invalid/app.js"]!.replace(/^data:text\/javascript;charset=utf-8,/u, ""));
+  assert.ok(moduleData.includes("new.target.url"), "new.target.url must not be rewritten as import.meta.url");
+  assert.ok(moduleData.includes('"https://canvas-app.invalid/app.js"'), "import.meta.url is still rewritten to virtual module URL");
+  assert.ok(prepared.pages["index.html"]?.includes("1x, data:image/svg+xml"), "tight-comma srcset candidates are rewritten individually");
+
+  for (const call of ['window.fetch("missing.json")', 'globalThis.fetch("missing.json")', 'window.fetch("https://example.com/api")']) {
+    const broken = structuredClone(document);
+    broken.files.find(file => file.path === "app.js")!.content = call;
+    assert.throws(() => validatePrototypeArtifactDocument(broken), /missing local file|external resource/u, call);
+  }
+  const missingTightSrcset = structuredClone(document);
+  missingTightSrcset.files[0]!.content = '<!doctype html><html><body><img srcset="assets/a.svg 1x,assets/missing.svg 2x"></body></html>';
+  assert.throws(() => validatePrototypeArtifactDocument(missingTightSrcset), /missing local file "assets\/missing\.svg"/u);
 });

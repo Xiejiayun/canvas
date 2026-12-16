@@ -6,8 +6,40 @@ import type { HtmlPrototypeDocument } from "./contracts.js";
 
 type HtmlNode = DefaultTreeAdapterMap["node"];
 type HtmlElement = DefaultTreeAdapterMap["element"];
-export interface PreparedHtmlSources { pages: Record<string, string>; resources: Record<string, { content: string; type: string; url?: string }>; imports: Record<string, string> }
+export interface PreparedHtmlSources { pages: Record<string, string>; resources: Record<string, { content: string; type: string; url?: string; prepared?: string }>; imports: Record<string, string> }
 const SOURCE_ORIGIN = "https://canvas-app.invalid/";
+const PREPARED_SOURCES_CACHE = new WeakMap<HtmlPrototypeDocument, { signature: string; value: PreparedHtmlSources }>();
+
+function filesSignature(files: readonly { path: string; content: string }[]): string {
+  return files.map(file => `${file.path.length}:${file.path}=${file.content.length}:${file.content}`).join("\0");
+}
+
+function attachLazyUrl(item: { content: string; type: string; prepared?: string }): { content: string; type: string; url?: string; prepared?: string } {
+  const clone: { content: string; type: string; url?: string; prepared?: string } = { ...item };
+  if (clone.type === "text/css" || clone.type === "image/svg+xml" || clone.type === "text/javascript") {
+    let cachedUrl: string | undefined;
+    Object.defineProperty(clone, "url", {
+      enumerable: false,
+      configurable: true,
+      get() {
+        cachedUrl ??= data(clone.prepared ?? clone.content, clone.type);
+        return cachedUrl;
+      },
+      set(next: string | undefined) {
+        cachedUrl = next;
+      },
+    });
+  }
+  return clone;
+}
+
+function clonePreparedSources(value: PreparedHtmlSources): PreparedHtmlSources {
+  return {
+    pages: { ...value.pages },
+    resources: Object.fromEntries(Object.entries(value.resources).map(([path, item]) => [path, attachLazyUrl(item)])),
+    imports: { ...value.imports },
+  };
+}
 
 function error(path: string, message: string): never { throw new Error(`HTML App ${path}: ${message}`); }
 function mime(path: string): string {
@@ -39,6 +71,9 @@ function setText(node: HtmlElement, text: string): void { node.childNodes = [{ n
 
 /** Resolve only declared portable files; no workstation paths or network fetches are used. */
 export function prepareHtmlSources(document: HtmlPrototypeDocument): PreparedHtmlSources {
+  const signature = filesSignature(document.files);
+  const cached = PREPARED_SOURCES_CACHE.get(document);
+  if (cached?.signature === signature) return clonePreparedSources(cached.value);
   const files = new Map(document.files.map(file => [file.path, file.content]));
   const resources: PreparedHtmlSources["resources"] = Object.fromEntries(document.files.map(file => [file.path, { content: file.content, type: mime(file.path) }]));
   function local(reference: string, from: string): { path: string; suffix: string } | undefined {
@@ -118,7 +153,97 @@ export function prepareHtmlSources(document: HtmlPrototypeDocument): PreparedHtm
     }
     catch (cause) { return error(from, `invalid browser JavaScript: ${cause instanceof Error ? cause.message : String(cause)}. TypeScript, JSX, npm packages and build steps must be compiled before submission.`); }
     const edits: { start: number; end: number; text: string }[] = [];
-    const visit = (node: AstNode): void => {
+    const collectPatternNames = (pattern: AstNode | undefined, names: Set<string>): void => {
+      if (!pattern) return;
+      if (pattern.type === "Identifier" && typeof pattern.name === "string") names.add(pattern.name);
+      else if (pattern.type === "AssignmentPattern") collectPatternNames(pattern.left as AstNode | undefined, names);
+      else if (pattern.type === "RestElement") collectPatternNames(pattern.argument as AstNode | undefined, names);
+      else if (pattern.type === "ArrayPattern" && Array.isArray(pattern.elements)) for (const item of pattern.elements) collectPatternNames(item as AstNode | undefined, names);
+      else if (pattern.type === "ObjectPattern" && Array.isArray(pattern.properties)) {
+        for (const prop of pattern.properties as AstNode[]) collectPatternNames((prop.type === "RestElement" ? prop.argument : prop.value) as AstNode | undefined, names);
+      }
+    };
+    const scopeDeclarations = (root: AstNode, isFunctionRoot: boolean): Set<string> => {
+      const names = new Set<string>();
+      if (isFunctionRoot) {
+        if ((root.type === "FunctionExpression" || root.type === "FunctionDeclaration") && typeof (root.id as { name?: string } | undefined)?.name === "string") names.add((root.id as { name: string }).name);
+        if (Array.isArray(root.params)) for (const param of root.params) collectPatternNames(param as AstNode, names);
+      } else if (root.type === "CatchClause") collectPatternNames(root.param as AstNode | undefined, names);
+      const walkHoisted = (current: AstNode): void => {
+        if (current !== root && ["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression", "StaticBlock"].includes(current.type)) return;
+        if (current.type === "VariableDeclaration" && current.kind === "var" && Array.isArray(current.declarations)) {
+          for (const decl of current.declarations as AstNode[]) collectPatternNames(decl.id as AstNode | undefined, names);
+        }
+        if (current === root || !["BlockStatement", "ForStatement", "ForInStatement", "ForOfStatement", "SwitchStatement"].includes(current.type)) {
+          const statements = current === root && Array.isArray(root.body) ? root.body as AstNode[]
+            : current === root && (root.body as AstNode | undefined)?.type === "BlockStatement" ? ((root.body as AstNode).body as AstNode[])
+            : undefined;
+          if (statements) {
+            for (const stmt of statements) {
+              if ((stmt.type === "FunctionDeclaration" || stmt.type === "ClassDeclaration") && typeof (stmt.id as { name?: string } | undefined)?.name === "string") names.add((stmt.id as { name: string }).name);
+              else if (stmt.type === "VariableDeclaration" && stmt.kind !== "var" && Array.isArray(stmt.declarations)) {
+                for (const decl of stmt.declarations as AstNode[]) collectPatternNames(decl.id as AstNode | undefined, names);
+              } else if (stmt.type === "ImportDeclaration" && Array.isArray(stmt.specifiers)) {
+                for (const spec of stmt.specifiers as AstNode[]) collectPatternNames(spec.local as AstNode | undefined, names);
+              } else if (stmt.type === "ExportNamedDeclaration" || stmt.type === "ExportDefaultDeclaration") {
+                const decl = stmt.declaration as AstNode | undefined;
+                if (decl && (decl.type === "FunctionDeclaration" || decl.type === "ClassDeclaration") && typeof (decl.id as { name?: string } | undefined)?.name === "string") names.add((decl.id as { name: string }).name);
+                else if (decl?.type === "VariableDeclaration" && Array.isArray(decl.declarations)) {
+                  for (const item of decl.declarations as AstNode[]) collectPatternNames(item.id as AstNode | undefined, names);
+                }
+              }
+            }
+          }
+        }
+        for (const child of Object.values(current)) {
+          if (Array.isArray(child)) { for (const item of child) if (item && typeof item === "object" && typeof item.type === "string") walkHoisted(item as AstNode); }
+          else if (child && typeof child === "object" && "type" in child && typeof child.type === "string") walkHoisted(child as AstNode);
+        }
+      };
+      if (isFunctionRoot || root.type === "Program" || root.type === "StaticBlock") walkHoisted(root);
+      else if (["BlockStatement", "ForStatement", "ForInStatement", "ForOfStatement", "SwitchStatement"].includes(root.type)) {
+        const statements = root.type === "BlockStatement" ? root.body as AstNode[] : root.type === "SwitchStatement" ? (root.cases as AstNode[]).flatMap(item => item.consequent as AstNode[]) : [root.init, root.left].filter(Boolean) as AstNode[];
+        for (const stmt of statements) {
+          if ((stmt.type === "FunctionDeclaration" || stmt.type === "ClassDeclaration") && typeof (stmt.id as { name?: string } | undefined)?.name === "string") names.add((stmt.id as { name: string }).name);
+          else if (stmt.type === "VariableDeclaration" && stmt.kind !== "var" && Array.isArray(stmt.declarations)) {
+            for (const decl of stmt.declarations as AstNode[]) collectPatternNames(decl.id as AstNode | undefined, names);
+          }
+        }
+      }
+      return names;
+    };
+    const propertyName = (member: AstNode): string | undefined => {
+      if (!member.computed && (member.property as AstNode | undefined)?.type === "Identifier") return (member.property as { name?: string }).name;
+      if (member.computed && (member.property as AstNode | undefined)?.type === "Literal" && typeof (member.property as { value?: unknown }).value === "string") return (member.property as { value: string }).value;
+      return undefined;
+    };
+    const isGlobalFetchCallee = (callee: AstNode | undefined, shadowed: ReadonlySet<string>): boolean => {
+      if (!callee) return false;
+      const target = callee.type === "ChainExpression" ? callee.expression as AstNode | undefined : callee;
+      if (!target) return false;
+      if (target.type === "Identifier" && target.name === "fetch") return !shadowed.has("fetch");
+      if (target.type === "MemberExpression" && propertyName(target) === "fetch") {
+        const obj = target.object as AstNode | undefined;
+        if (obj?.type === "Identifier" && (obj.name === "window" || obj.name === "globalThis" || obj.name === "self")) return !shadowed.has(obj.name);
+      }
+      return false;
+    };
+    const literalString = (expr: AstNode | undefined): string | undefined => {
+      if (!expr) return undefined;
+      if (expr.type === "Literal" && typeof expr.value === "string") return expr.value;
+      if (expr.type === "TemplateLiteral" && Array.isArray(expr.expressions) && expr.expressions.length === 0) {
+        const quasis = expr.quasis as Array<{ value?: { cooked?: string | null } }> | undefined;
+        return quasis?.[0]?.value?.cooked ?? undefined;
+      }
+      return undefined;
+    };
+    const visit = (node: AstNode, shadowed: ReadonlySet<string>): void => {
+      let nextShadowed = shadowed;
+      const isFn = ["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"].includes(node.type);
+      if (isFn || ["Program", "BlockStatement", "ForStatement", "ForInStatement", "ForOfStatement", "SwitchStatement", "CatchClause", "StaticBlock"].includes(node.type)) {
+        const declared = scopeDeclarations(node, isFn);
+        if (declared.size > 0) nextShadowed = new Set([...shadowed, ...declared]);
+      }
       if (["ImportDeclaration", "ExportNamedDeclaration", "ExportAllDeclaration", "ImportExpression"].includes(node.type) && node.source) {
         const specifier = node.source;
         if (typeof specifier.value !== "string") error(from, "dynamic import requires a literal local file specifier in this portable runtime");
@@ -129,18 +254,25 @@ export function prepareHtmlSources(document: HtmlPrototypeDocument): PreparedHtm
         if (target?.suffix) error(from, "query/fragment module variants require separate declared JavaScript files");
         if (target) { moduleFile(target.path, documentPath); edits.push({ start: specifier.start, end: specifier.end, text: JSON.stringify(virtual(target.path)) }); }
       }
-      if (node.type === "MemberExpression" && (node.object as AstNode | undefined)?.type === "MetaProperty" && (node.property as { name?: string } | undefined)?.name === "url") edits.push({ start: node.start, end: node.end, text: JSON.stringify(virtual(from)) });
-      if (node.type === "CallExpression" && (node.callee as { name?: string } | undefined)?.name === "fetch") {
-        const argument = (node.arguments as AstNode[] | undefined)?.[0];
-        // Window.fetch resolves against the consuming document, including inside external modules.
-        if (typeof argument?.value === "string" && documentPath !== undefined) local(argument.value, documentPath);
+      const metaMember = node.type === "ChainExpression" && (node.expression as AstNode | undefined)?.type === "MemberExpression" ? node.expression as AstNode : node.type === "MemberExpression" ? node : undefined;
+      const metaObj = metaMember ? metaMember.object as AstNode | undefined : undefined;
+      if (metaMember && metaObj?.type === "MetaProperty" && (metaObj.meta as { name?: string } | undefined)?.name === "import" && (metaObj.property as { name?: string } | undefined)?.name === "meta" && propertyName(metaMember) === "url") {
+        edits.push({ start: node.start, end: node.end, text: JSON.stringify(virtual(from)) });
+        return;
       }
-      for (const child of Object.values(node)) {
-        if (Array.isArray(child)) { for (const item of child) if (item && typeof item === "object" && typeof item.type === "string") visit(item as AstNode); }
-        else if (child && typeof child === "object" && "type" in child && typeof child.type === "string") visit(child as AstNode);
+      if (node.type === "CallExpression" && isGlobalFetchCallee(node.callee as AstNode | undefined, nextShadowed)) {
+        const argument = (node.arguments as AstNode[] | undefined)?.[0];
+        const fetched = literalString(argument);
+        // Window.fetch resolves against the consuming document, including inside external modules.
+        if (fetched !== undefined && documentPath !== undefined) local(fetched, documentPath);
+      }
+      for (const [key, child] of Object.entries(node)) {
+        if (isFn && key === "id") continue;
+        if (Array.isArray(child)) { for (const item of child) if (item && typeof item === "object" && typeof item.type === "string") visit(item as AstNode, nextShadowed); }
+        else if (child && typeof child === "object" && "type" in child && typeof child.type === "string") visit(child as AstNode, nextShadowed);
       }
     };
-    visit(tree);
+    visit(tree, new Set());
     for (const edit of edits.sort((a, b) => b.start - a.start)) source = source.slice(0, edit.start) + edit.text + source.slice(edit.end);
     return source;
   }
@@ -161,11 +293,28 @@ export function prepareHtmlSources(document: HtmlPrototypeDocument): PreparedHtm
     while (position < value.length) {
       while (/[\s,]/u.test(value[position] ?? "") && position < value.length) position++;
       if (position >= value.length) break;
-      const start = position; while (position < value.length && !/\s/u.test(value[position]!)) position++;
-      const url = value.slice(start, position); const trimmed = url.replace(/,+$/u, "");
+      const start = position;
+      if (/^data:/iu.test(value.slice(position, position + 5))) {
+        while (position < value.length && !/\s/u.test(value[position]!)) position++;
+      } else {
+        while (position < value.length && !/[\s,]/u.test(value[position]!)) position++;
+      }
+      const url = value.slice(start, position);
+      let trimmed = url;
+      while (trimmed.endsWith(",")) { trimmed = trimmed.slice(0, -1); position--; }
       let descriptor = "";
-      if (trimmed === url) { const descriptorStart = position; while (position < value.length && value[position] !== ",") position++; descriptor = value.slice(descriptorStart, position); }
-      candidates.push(resource(trimmed, from) + descriptor); position++;
+      if (position < value.length && /\s/u.test(value[position]!)) {
+        const descriptorStart = position;
+        let parens = 0;
+        while (position < value.length && (parens > 0 || value[position] !== ",")) {
+          if (value[position] === "(") parens++;
+          else if (value[position] === ")" && parens > 0) parens--;
+          position++;
+        }
+        descriptor = value.slice(descriptorStart, position);
+      }
+      if (trimmed) candidates.push(resource(trimmed, from) + descriptor);
+      if (value[position] === ",") position++;
     }
     return candidates.join(", ");
   }
@@ -213,16 +362,39 @@ export function prepareHtmlSources(document: HtmlPrototypeDocument): PreparedHtm
     pages[file.path] = serialize(tree);
   }
   for (const [path, item] of Object.entries(resources)) {
-    if (item.type === "text/css") item.url = data(cssFile(path), item.type);
-    else if (item.type === "image/svg+xml") item.url = data(item.content, item.type);
-    // Dynamic script elements use the same portable import and import.meta.url
-    // preparation as static scripts. Keep content canonical for fetch and ZIPs.
-    else if (item.type === "text/javascript") item.url = data(javascript(item.content, path, "auto"), item.type);
+    if (item.type === "text/css") {
+      const prepared = cssFile(path);
+      if (prepared !== item.content) item.prepared = prepared;
+    } else if (item.type === "text/javascript") {
+      // Dynamic script elements use the same portable import and import.meta.url
+      // preparation as static scripts. Keep content canonical for fetch and ZIPs.
+      const prepared = javascript(item.content, path, "auto");
+      if (prepared !== item.content) item.prepared = prepared;
+    }
   }
-  return { pages, resources, imports };
+  const output: PreparedHtmlSources = { pages, resources, imports };
+  PREPARED_SOURCES_CACHE.set(document, { signature, value: output });
+  return clonePreparedSources(output);
 }
 
-/** Inserts trusted bootstrap after the head start, before any authored script can run. */
+/** Inserts trusted bootstrap after the real `<head>` start tag, ignoring HTML comments. */
 export function prependHtmlHead(html: string, content: string): string {
-  return html.replace(/<head(?:\s[^>]*)?>/iu, match => match + content);
+  const tree = parse(html, { sourceCodeLocationInfo: true });
+  let headElement: HtmlElement | undefined;
+  walk(tree, node => {
+    if (!headElement && node.tagName === "head" && node.namespaceURI === "http://www.w3.org/1999/xhtml") headElement = node;
+  });
+  const startTagEnd = headElement?.sourceCodeLocation?.startTag?.endOffset;
+  if (startTagEnd !== undefined) return html.slice(0, startTagEnd) + content + html.slice(startTagEnd);
+  let inserted = false;
+  const fallback = html.replace(/<!--[\s\S]*?-->|(<head(?:\s[^>]*)?>)/giu, (match, head: string | undefined) => {
+    if (head && !inserted) { inserted = true; return head + content; }
+    return match;
+  });
+  if (inserted) return fallback;
+  const htmlTagEnd = (tree.childNodes.find(node => isElement(node) && node.tagName === "html") as HtmlElement | undefined)?.sourceCodeLocation?.startTag?.endOffset;
+  if (htmlTagEnd !== undefined) return html.slice(0, htmlTagEnd) + `<head>${content}</head>` + html.slice(htmlTagEnd);
+  const doctypeEnd = tree.childNodes.find(node => node.nodeName === "#documentType")?.sourceCodeLocation?.endOffset;
+  if (doctypeEnd !== undefined) return html.slice(0, doctypeEnd) + `<head>${content}</head>` + html.slice(doctypeEnd);
+  return `<head>${content}</head>` + html;
 }
