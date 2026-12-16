@@ -83,6 +83,8 @@ import {
 
 import "./workflow.css";
 import { CanvasFocusMark } from "./CanvasBrandIcon";
+import { DiagramRevisionDownload } from "./DiagramRevisionDownload";
+import { loadDiagramRevisionDownload } from "./diagram-revision-download";
 import { WorkflowNativeEditFields } from "./WorkflowNativeEditFields";
 import type { WorkflowNativeTarget } from "./workflow-native-targets";
 import { nextClientId } from "./client-id";
@@ -293,6 +295,7 @@ function ImageUploadControl({
   busy,
   onUpload,
   onClear,
+  onDimensions,
 }: {
   label: string;
   projectId: string;
@@ -301,16 +304,41 @@ function ImageUploadControl({
   busy: boolean;
   onUpload(file: File): void;
   onClear(): void;
+  onDimensions?(dimensions: { width: number; height: number }): void;
 }) {
   return <div className="workflow-image-upload">
     <header><div><strong>{label}</strong><small>{revisionId.length === 0 ? "PNG, JPEG, or WebP · up to 20 MB" : `Revision ${revisionId.slice(-12)}`}</small></div>{revisionId.length === 0 ? null : <button type="button" disabled={disabled} onClick={onClear}>Clear</button>}</header>
-    {revisionId.length === 0 ? <div className="workflow-image-upload-empty"><ImageIcon size={18} /><span>No uploaded revision</span></div> : <img src={imageContentUrl(projectId, revisionId)} alt={`${label} preview`} width={320} height={180} loading="lazy" decoding="async" />}
+    {revisionId.length === 0 ? <div className="workflow-image-upload-empty"><ImageIcon size={18} /><span>No uploaded revision</span></div> : <img src={imageContentUrl(projectId, revisionId)} alt={`${label} preview`} width={320} height={180} loading="lazy" decoding="async" onLoad={(event) => {
+      if (event.currentTarget.naturalWidth > 0 && event.currentTarget.naturalHeight > 0) {
+        onDimensions?.({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight });
+      }
+    }} />}
     <label className="workflow-image-file"><Upload size={13} /><span>{busy ? "Uploading…" : revisionId.length === 0 ? "Choose image" : "Replace image"}</span><input disabled={disabled} type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => {
       const file = event.target.files?.[0];
       event.target.value = "";
       if (file !== undefined) onUpload(file);
     }} /></label>
   </div>;
+}
+
+function DiagramDeliverablePreview({ url, format, alt }: { url: string; format: "svg" | "png"; alt: string }) {
+  const [src, setSrc] = useState<string>();
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | undefined;
+    void loadDiagramRevisionDownload(url, format).then((file) => {
+      if (!active) return;
+      objectUrl = URL.createObjectURL(file.blob);
+      setSrc(objectUrl);
+    }, () => {
+      if (active) setSrc(undefined);
+    });
+    return () => {
+      active = false;
+      if (objectUrl !== undefined) window.setTimeout(() => URL.revokeObjectURL(objectUrl!), 1_000);
+    };
+  }, [format, url]);
+  return src === undefined ? null : <div className="workflow-deliverable-preview"><img src={src} alt={alt} loading="lazy" decoding="async" /></div>;
 }
 
 export function BufferedDelimitedTextarea({
@@ -443,6 +471,7 @@ const WORKFLOW_DELETE_KEY_CODES = ["Backspace", "Delete"];
 
 export const WorkflowBlockInspector = memo(function WorkflowBlockInspector({
   block,
+  graph,
   disabled,
   run,
   models,
@@ -460,6 +489,7 @@ export const WorkflowBlockInspector = memo(function WorkflowBlockInspector({
   onBufferedDirtyChange,
 }: {
   block: WorkflowBlock;
+  graph?: WorkflowGraphDocument;
   disabled: boolean;
   run?: WorkflowRunSnapshot;
   models: WorkflowModelRoute[];
@@ -477,9 +507,23 @@ export const WorkflowBlockInspector = memo(function WorkflowBlockInspector({
   onBufferedDirtyChange?(key: string, dirty: boolean): void;
 }) {
   const field = configField(block);
+  const [loadedSourceSize, setLoadedSourceSize] = useState<{ revisionId: string; width: number; height: number }>();
   const blockRun = useMemo(() => run?.blocks.find((candidate) => candidate.blockId === block.blockId), [run, block.blockId]);
   const attempt = blockRun?.attempts.at(-1);
   const visibleOutputs = blockRun?.reusedFrom?.outputs ?? attempt?.outputs;
+  const knownSourceDimensions = useMemo(() => {
+    if (block.kind !== "image") return undefined;
+    if (block.config.sourceRevisionId.length > 0 && loadedSourceSize?.revisionId === block.config.sourceRevisionId) {
+      return { width: loadedSourceSize.width, height: loadedSourceSize.height };
+    }
+    if (graph === undefined || run === undefined) return undefined;
+    const incomingEdge = graph.edges.find((edge) => edge.targetBlockId === block.blockId && edge.targetPortId === "image");
+    if (incomingEdge === undefined) return undefined;
+    const upstreamRun = run.blocks.find((candidate) => candidate.blockId === incomingEdge.sourceBlockId);
+    const upstreamOutputs = upstreamRun?.reusedFrom?.outputs ?? upstreamRun?.attempts.at(-1)?.outputs;
+    const upstreamImage = readWorkflowImages(upstreamOutputs?.find((output) => output.portId === incomingEdge.sourcePortId)?.context.value)[0];
+    return upstreamImage === undefined ? undefined : { width: upstreamImage.width, height: upstreamImage.height };
+  }, [block, graph, loadedSourceSize, run]);
   const listItems = useMemo(() => block.kind === "list"
     ? readWorkflowListItems(visibleOutputs?.find((output) => output.portId === "items")?.context.value)
     : undefined, [block.kind, visibleOutputs]);
@@ -510,19 +554,31 @@ export const WorkflowBlockInspector = memo(function WorkflowBlockInspector({
     ? visibleOutputs?.find((output) => output.portId === "export")?.context.value
     : undefined, [block.kind, visibleOutputs]);
   const deliverable = useMemo(() => readWorkflowDeliverable(deliverableOutput, projectId), [deliverableOutput, projectId]);
-  const deliverableTitle = deliverable?.nativeExportId !== undefined ? `${deliverable.format.toUpperCase()} saved-version export ready` : deliverable?.format === "zip"
-    ? "React project ready"
-    : deliverable?.format === "html"
-      ? "HTML deliverable ready"
-      : deliverable?.format === "png"
-        ? "PNG contact sheet ready"
-        : deliverable?.format === "pptx"
-          ? "Editable PowerPoint ready"
-          : deliverable?.format === "docx"
-            ? "Editable Word specification ready"
-            : deliverable?.format === "xlsx"
-              ? "Editable Excel workbook ready"
-              : "PDF document ready";
+  const isHtmlSourceZip = deliverable?.format === "zip" && (deliverable.builderVersion.startsWith("canvas-html-app") || deliverable.filename.endsWith("-source.zip"));
+  const isImageDeliverable = deliverable !== undefined && deliverable.builderVersion.startsWith("canvas-image-export");
+  const deliverableTitle = deliverable?.nativeExportId !== undefined
+    ? `${deliverable.format.toUpperCase()} saved-version export ready`
+    : isImageDeliverable
+      ? `${deliverable.format.toUpperCase()} image deliverable ready`
+      : deliverable?.diagramDownload === "svg"
+        ? "Diagram SVG ready"
+        : deliverable?.diagramDownload === "png"
+          ? "Diagram PNG ready"
+          : deliverable?.diagramDownload === "json"
+            ? "Diagram JSON ready"
+            : deliverable?.format === "zip"
+              ? (isHtmlSourceZip ? "Source files ready" : "React project ready")
+              : deliverable?.format === "html"
+                ? "HTML deliverable ready"
+                : deliverable?.format === "png"
+                  ? "PNG contact sheet ready"
+                  : deliverable?.format === "pptx"
+                    ? "Editable PowerPoint ready"
+                    : deliverable?.format === "docx"
+                      ? "Editable Word specification ready"
+                      : deliverable?.format === "xlsx"
+                        ? "Editable Excel workbook ready"
+                        : "PDF document ready";
   const deliverableCountLabel = deliverable?.format === "xlsx"
     ? `${deliverable.sourcePageCount} source pages · ${deliverable.worksheetCount} worksheets`
     : deliverable?.format === "docx"
@@ -629,14 +685,23 @@ export const WorkflowBlockInspector = memo(function WorkflowBlockInspector({
       <div className="workflow-image-mode" role="group" aria-label="Image operation mode"><button type="button" className={block.config.mode === "generate" ? "active" : ""} disabled={disabled || !imageCapability.enabled} onClick={() => onChange({ ...block, config: { ...block.config, mode: "generate", sourceRevisionId: "", maskRevisionId: "" } })}><Sparkles size={13} />Generate</button><button type="button" className={block.config.mode === "edit" ? "active" : ""} disabled={disabled} onClick={() => onChange({ ...block, config: { ...block.config, mode: "edit", prompt: block.config.prompt === DEFAULT_WORKFLOW_IMAGE_PROMPT ? "" : block.config.prompt } })}><SlidersHorizontal size={13} />Edit</button></div>
       <label>{block.config.mode === "generate" ? "Generation prompt" : "Edit prompt (optional)"}<textarea disabled={disabled} rows={5} placeholder={block.config.mode === "generate" ? "Describe the image, composition, lighting, and visual style…" : "Leave blank for deterministic local edits, or describe a model-powered replacement/inpaint…"} value={block.config.prompt} onChange={(event) => onChange({ ...block, config: { ...block.config, prompt: event.target.value.slice(0, 8_000) } })} /></label>
       {block.config.mode === "edit" ? <>
-        <ImageUploadControl label="Source image" projectId={projectId} revisionId={block.config.sourceRevisionId} disabled={disabled} busy={uploadingImage} onUpload={(file) => onUploadImage("source", file)} onClear={() => onChange({ ...block, config: { ...block.config, sourceRevisionId: "", maskRevisionId: "" } })} />
+        <ImageUploadControl label="Source image" projectId={projectId} revisionId={block.config.sourceRevisionId} disabled={disabled} busy={uploadingImage} onUpload={(file) => onUploadImage("source", file)} onClear={() => onChange({ ...block, config: { ...block.config, sourceRevisionId: "", maskRevisionId: "" } })} onDimensions={({ width, height }) => setLoadedSourceSize({ revisionId: block.config.sourceRevisionId, width, height })} />
         {block.config.sourceRevisionId.length === 0 ? <p className="workflow-image-hint">Upload a source revision or connect another Image block to the image input.</p> : null}
         <ImageUploadControl label="Inpaint mask" projectId={projectId} revisionId={block.config.maskRevisionId} disabled={disabled} busy={uploadingImage} onUpload={(file) => onUploadImage("mask", file)} onClear={() => onChange({ ...block, config: { ...block.config, maskRevisionId: "" } })} />
       </> : null}
       <fieldset className="workflow-image-section"><legend>Provider output</legend><div className="workflow-image-options"><label>Canvas size<select disabled={disabled || (block.config.mode === "edit" && block.config.prompt.trim().length === 0)} value={block.config.size} onChange={(event) => onChange({ ...block, config: { ...block.config, size: event.target.value as typeof block.config.size } })}><option value="1024x1024">Square · 1024</option><option value="1536x1024">Landscape · 1536 × 1024</option><option value="1024x1536">Portrait · 1024 × 1536</option></select></label><label>Quality<select disabled={disabled || (block.config.mode === "edit" && block.config.prompt.trim().length === 0)} value={block.config.quality} onChange={(event) => onChange({ ...block, config: { ...block.config, quality: event.target.value as typeof block.config.quality } })}><option value="low">Low · fastest</option><option value="medium">Medium</option><option value="high">High · detailed</option></select></label><label>Format<select disabled={disabled || (block.config.mode === "edit" && block.config.prompt.trim().length === 0)} value={block.config.format} onChange={(event) => onChange({ ...block, config: { ...block.config, format: event.target.value as typeof block.config.format } })}><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select></label></div></fieldset>
       <fieldset className="workflow-image-section"><legend><Crop size={12} />Crop</legend><label className="workflow-table-toggle"><span><strong>Crop source</strong><small>Pixel coordinates are checked against the materialized source.</small></span><input disabled={disabled} type="checkbox" checked={block.config.crop.enabled} onChange={(event) => {
-        const dimensions = imageSize(block.config.size);
-        onChange({ ...block, config: { ...block.config, crop: { ...block.config.crop, enabled: event.target.checked, width: block.config.crop.width || dimensions.width, height: block.config.crop.height || dimensions.height } } });
+        const fallback = imageSize(block.config.size);
+        const bounds = knownSourceDimensions ?? fallback;
+        const maxX = Math.max(0, bounds.width - 1);
+        const maxY = Math.max(0, bounds.height - 1);
+        const nextX = knownSourceDimensions === undefined ? block.config.crop.x : Math.min(block.config.crop.x, maxX);
+        const nextY = knownSourceDimensions === undefined ? block.config.crop.y : Math.min(block.config.crop.y, maxY);
+        const rawWidth = block.config.crop.width || bounds.width;
+        const rawHeight = block.config.crop.height || bounds.height;
+        const nextWidth = knownSourceDimensions === undefined ? rawWidth : Math.max(1, Math.min(rawWidth, bounds.width - nextX));
+        const nextHeight = knownSourceDimensions === undefined ? rawHeight : Math.max(1, Math.min(rawHeight, bounds.height - nextY));
+        onChange({ ...block, config: { ...block.config, crop: { ...block.config.crop, enabled: event.target.checked, x: nextX, y: nextY, width: nextWidth, height: nextHeight } } });
       }} /></label>{block.config.crop.enabled ? <div className="workflow-image-grid">{(["x", "y", "width", "height"] as const).map((fieldName) => <label key={fieldName}>{fieldName}<input disabled={disabled} type="number" min={fieldName === "width" || fieldName === "height" ? 1 : 0} max={3840} value={block.config.crop[fieldName]} onChange={(event) => onChange({ ...block, config: { ...block.config, crop: { ...block.config.crop, [fieldName]: boundedInput(event.target.value, fieldName === "width" || fieldName === "height" ? 1 : 0, 3840) } } })} /></label>)}</div> : null}</fieldset>
       <fieldset className="workflow-image-section"><legend><SlidersHorizontal size={12} />Adjustments</legend><div className="workflow-image-sliders">{(["brightness", "contrast", "saturation", "blur"] as const).map((name) => {
         const maximum = name === "blur" ? 50 : 1;
@@ -647,11 +712,11 @@ export const WorkflowBlockInspector = memo(function WorkflowBlockInspector({
       <fieldset className="workflow-image-section"><legend><Expand size={12} />Expand</legend><label className="workflow-table-toggle"><span><strong>Expand canvas</strong><small>Add space around the source without changing the board element.</small></span><input disabled={disabled} type="checkbox" checked={block.config.expand.enabled} onChange={(event) => onChange({ ...block, config: { ...block.config, expand: { ...block.config.expand, enabled: event.target.checked, right: event.target.checked && block.config.expand.top + block.config.expand.right + block.config.expand.bottom + block.config.expand.left === 0 ? 256 : block.config.expand.right } } })} /></label>{block.config.expand.enabled ? <><div className="workflow-image-grid">{(["top", "right", "bottom", "left"] as const).map((edge) => <label key={edge}>{edge}<input disabled={disabled} type="number" min={0} max={2048} value={block.config.expand[edge]} onChange={(event) => onChange({ ...block, config: { ...block.config, expand: { ...block.config.expand, [edge]: boundedInput(event.target.value, 0, 2048) } } })} /></label>)}</div><label>Fill mode<select disabled={disabled} value={block.config.expand.fillMode} onChange={(event) => onChange({ ...block, config: { ...block.config, expand: { ...block.config.expand, fillMode: event.target.value as typeof block.config.expand.fillMode } } })}><option value="edge">Extend edge</option><option value="transparent">Transparent</option><option value="generate" disabled={!imageCapability.enabled}>Generative fill{imageCapability.enabled ? "" : " · unavailable"}</option></select></label>{block.config.expand.fillMode === "generate" ? <label>Generative fill prompt<textarea disabled={disabled} rows={3} value={block.config.expand.prompt} onChange={(event) => onChange({ ...block, config: { ...block.config, expand: { ...block.config.expand, prompt: event.target.value.slice(0, 4_000) } } })} /></label> : null}</> : null}</fieldset>
     </> : block.kind === "native-edit" ? null : field === undefined ? <label>Export format<select disabled={disabled} value={block.kind === "export" ? block.config.format : "html"} onChange={(event) => {
       if (block.kind === "export") onChange({ ...block, config: { format: event.target.value as typeof block.config.format } });
-    }}><option value="html">HTML · self-contained</option><option value="zip">React/Vite ZIP</option><option value="pptx">PowerPoint · editable</option><option value="docx">Word · editable specification</option><option value="xlsx">Excel · formula-bearing workbook</option><option value="pdf">PDF · all pages</option><option value="png">PNG · page / view / contact sheet</option><option value="jpeg">JPEG · Poster page</option><option value="poster">Poster source package</option><option value="glb">GLB · Scene model</option><option value="stl">STL · Scene mesh in mm, Z-up</option><option value="scene">Scene source package</option><option value="json">JSON</option><option value="svg">SVG</option></select></label> : block.kind === "source" ? <label>{field.label}<BufferedDelimitedTextarea key={`${block.blockId}:source-refs`} resetKey={`${block.blockId}:source-refs`} externalValue={field.value} disabled={disabled} rows={5} registry={draftRegistry} onDirtyChange={onBufferedDirtyChange} onCommit={(raw) => onChange(withConfigValue(block, raw))} /></label> : <label>{field.label}<textarea disabled={disabled} rows={5} value={field.value} onChange={(event) => onChange(withConfigValue(block, event.target.value))} /></label>}
+    }}><option value="html">HTML · self-contained</option><option value="zip">Source ZIP</option><option value="pptx">PowerPoint · editable</option><option value="docx">Word · editable specification</option><option value="xlsx">Excel · formula-bearing workbook</option><option value="pdf">PDF · all pages</option><option value="png">PNG · page / view / contact sheet</option><option value="jpeg">JPEG · Poster page</option><option value="poster">Poster source package</option><option value="glb">GLB · Scene model</option><option value="stl">STL · Scene mesh in mm, Z-up</option><option value="scene">Scene source package</option><option value="json">JSON</option><option value="svg">SVG</option></select></label> : block.kind === "source" ? <label>{field.label}<BufferedDelimitedTextarea key={`${block.blockId}:source-refs`} resetKey={`${block.blockId}:source-refs`} externalValue={field.value} disabled={disabled} rows={5} registry={draftRegistry} onDirtyChange={onBufferedDirtyChange} onCommit={(raw) => onChange(withConfigValue(block, raw))} /></label> : <label>{field.label}<textarea disabled={disabled} rows={5} value={field.value} onChange={(event) => onChange(withConfigValue(block, event.target.value))} /></label>}
     {block.kind === "export" && <><p className="workflow-image-hint">Poster / Scene exports use the input’s fixed saved revision. Defaults: first Poster page, all pages for PDF (up to 20), or the saved default Scene view. Unsaved editor changes are excluded.</p>{block.config.nativeOptions !== undefined && <LazyJsonDetails summary="Saved native export options" value={block.config.nativeOptions}><button type="button" disabled={disabled} onClick={() => onChange({ ...block, config: { format: block.config.format } })}>Use saved-version defaults</button></LazyJsonDetails>}</>}
     {block.kind === "prototype" ? <label>App output<select aria-label="Workflow App output" disabled={disabled} value={block.config.purpose ?? "prototype"} onChange={(event) => onChange({ ...block, config: { ...block.config, purpose: event.target.value as "design" | "prototype" } })}><option value="prototype">Prototype</option><option value="design">Design</option></select></label> : null}
     {blockRun === undefined ? null : <div className={`workflow-block-result status-${blockRun.status}`}><strong>{blockRun.status}</strong><span>{blockRun.reusedFrom === undefined ? attempt === undefined ? "Not attempted" : `Attempt ${attempt.attemptNumber}` : `Reused from #${blockRun.reusedFrom.sourceRunId.slice(-6)}`}</span>{attempt?.error === undefined ? null : <p>{attempt.error.message}</p>}{visibleOutputs?.map((output) => <LazyJsonDetails key={output.portId} summary={`${output.portId} · ${output.context.kind}`} value={output.context.value} />)}</div>}
-    {deliverable === undefined ? null : <div className="workflow-deliverable"><header><div><span><PanelTop size={14} /></span><div><strong>{deliverableTitle}</strong><small>{deliverable.filename} · {(deliverable.sizeBytes / 1_000).toFixed(1)} KB{deliverableCountLabel === undefined ? "" : ` · ${deliverableCountLabel}`}</small></div></div><div>{deliverable.previewUrl === undefined ? null : <a href={deliverable.previewUrl} target="_blank" rel="noopener noreferrer"><Expand size={12} />Preview</a>}<a href={deliverable.downloadUrl} download={deliverable.filename}><Download size={12} />Download</a></div></header>{deliverable.previewUrl === undefined ? <p>Generated from the fixed revision below. Visual review has not been performed.</p> : <div className="workflow-deliverable-preview"><iframe src={deliverable.previewUrl} title={`${block.label} preview`} sandbox="allow-scripts" referrerPolicy="no-referrer" /></div>}<footer><span>{deliverable.builderVersion}</span><code title={deliverable.contentHash}>{deliverable.contentHash.slice(0, 21)}…</code></footer><details><summary>Provenance</summary><dl><div><dt>Artifact</dt><dd>{deliverable.artifactId}</dd></div><div><dt>Revision</dt><dd>{deliverable.revisionId}</dd></div>{deliverable.widthPx === undefined || deliverable.heightPx === undefined ? null : <div><dt>{deliverable.format === "png" || deliverable.format === "pdf" ? "Rendered" : "Source canvas"}</dt><dd>{deliverable.widthPx} × {deliverable.heightPx} px</dd></div>}<div><dt>Source hash</dt><dd>{deliverable.sourceContentHash}</dd></div><div><dt>Output hash</dt><dd>{deliverable.contentHash}</dd></div>{deliverable.nativeExportId === undefined ? null : <><div><dt>Export job</dt><dd>{deliverable.nativeExportId}</dd></div><div><dt>Resource manifest</dt><dd>{deliverable.resourceManifestHash}</dd></div><div><dt>Options hash</dt><dd>{deliverable.optionsHash}</dd></div></>}</dl></details></div>}
+    {deliverable === undefined ? null : <div className="workflow-deliverable"><header><div><span><PanelTop size={14} /></span><div><strong>{deliverableTitle}</strong><small>{deliverable.filename} · {(deliverable.sizeBytes / 1_000).toFixed(1)} KB{deliverableCountLabel === undefined ? "" : ` · ${deliverableCountLabel}`}</small></div></div><div>{deliverable.previewUrl === undefined ? null : <a href={deliverable.previewUrl} target="_blank" rel="noopener noreferrer"><Expand size={12} />Preview</a>}{deliverable.diagramDownload === "svg" || deliverable.diagramDownload === "png" ? <DiagramRevisionDownload url={deliverable.downloadUrl} format={deliverable.diagramDownload}><Download size={12} />Download</DiagramRevisionDownload> : <a href={deliverable.downloadUrl} download={deliverable.filename}><Download size={12} />Download</a>}</div></header>{deliverable.previewUrl !== undefined ? <div className="workflow-deliverable-preview">{isImageDeliverable ? <img src={deliverable.previewUrl} alt={`${block.label} preview`} width={deliverable.widthPx} height={deliverable.heightPx} loading="lazy" decoding="async" /> : <iframe src={deliverable.previewUrl} title={`${block.label} preview`} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" />}</div> : deliverable.diagramDownload === "svg" || deliverable.diagramDownload === "png" ? <DiagramDeliverablePreview url={deliverable.downloadUrl} format={deliverable.diagramDownload} alt={`${block.label} preview`} /> : <p>Generated from the fixed revision below. Visual review has not been performed.</p>}<footer><span>{deliverable.builderVersion}</span><code title={deliverable.contentHash}>{deliverable.contentHash.slice(0, 21)}…</code></footer><details><summary>Provenance</summary><dl><div><dt>Artifact</dt><dd>{deliverable.artifactId}</dd></div><div><dt>Revision</dt><dd>{deliverable.revisionId}</dd></div>{deliverable.widthPx === undefined || deliverable.heightPx === undefined ? null : <div><dt>{deliverable.format === "png" || deliverable.format === "pdf" || deliverable.format === "svg" || isImageDeliverable ? "Rendered" : "Source canvas"}</dt><dd>{deliverable.widthPx} × {deliverable.heightPx} px</dd></div>}<div><dt>Source hash</dt><dd>{deliverable.sourceContentHash}</dd></div><div><dt>Output hash</dt><dd>{deliverable.contentHash}</dd></div>{deliverable.nativeExportId === undefined ? null : <><div><dt>Export job</dt><dd>{deliverable.nativeExportId}</dd></div><div><dt>Resource manifest</dt><dd>{deliverable.resourceManifestHash}</dd></div><div><dt>Options hash</dt><dd>{deliverable.optionsHash}</dd></div></>}</dl></details></div>}
     {listItems === undefined ? null : <div className="workflow-list-expand"><p>{listItems.length} durable item{listItems.length === 1 ? " is" : "s are"} ready to materialize as editable flows.</p><div><button type="button" disabled={disabled} onClick={() => onExpandList("prompt")}><MessageSquareText size={13} />Expand to prompts</button><button type="button" disabled={disabled} onClick={() => onExpandList("research")}><Search size={13} />Expand to research</button></div></div>}
     {table === undefined ? null : <div className="workflow-table-output"><header><div><strong>{table.rows.length} row{table.rows.length === 1 ? "" : "s"}</strong><span>{table.columns.length} column{table.columns.length === 1 ? "" : "s"}{table.webSearchUsed ? " · Web enriched" : ""}</span></div><button type="button" onClick={() => downloadTable(block, tableOutput)}><Download size={13} />CSV</button></header><div className="workflow-table-scroll"><table><thead><tr>{table.columns.map((column) => <th key={column.columnId}>{column.label}</th>)}</tr></thead><tbody>{table.rows.map((row) => <tr key={row.rowId}>{row.values.map((value, index) => <td key={table.columns[index]!.columnId}>{value}</td>)}</tr>)}</tbody></table></div>{table.sources.length === 0 ? null : <ul>{table.sources.map((source) => <li key={source.url}><a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a></li>)}</ul>}</div>}
     {deepResearch === undefined ? null : <div className="workflow-deep-output"><header><div><strong>{deepResearch.report.title}</strong><span>{deepResearch.plan.steps.length} step{deepResearch.plan.steps.length === 1 ? "" : "s"} · {deepResearch.mode}{deepResearch.webSearchUsed ? " · Web" : ""}{deepResearch.documentSearchUsed ? " · docs" : ""}</span></div><button type="button" onClick={() => downloadDeepResearch(block, deepResearchOutput)}><Download size={13} />Markdown</button></header><p>{deepResearch.report.executiveSummary}</p><details><summary>Research plan</summary><ol>{deepResearch.plan.steps.map((step, index) => <li key={step.stepId}><strong>{step.question}</strong><span>{deepResearch.steps[index]?.summary}</span></li>)}</ol></details>{deepResearch.report.sections.map((section, index) => <details key={`${index}:${section.heading}`} open={index === 0}><summary>{section.heading}</summary><p>{section.body}</p>{section.sourceUrls.length === 0 && section.sourceRefs.length === 0 ? null : <ul>{section.sourceUrls.map((url) => { const source = deepResearchSources?.webByUrl.get(url); return <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{source?.title ?? url}</a></li>; })}{section.sourceRefs.map((sourceId) => { const source = deepResearchSources?.docById.get(sourceId); return <li key={sourceId}><span>{source?.title ?? sourceId}</span></li>; })}</ul>}</details>)}{deepResearch.report.limitations.length === 0 ? null : <details><summary>Limitations</summary><ul>{deepResearch.report.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul></details>}<footer>{deepResearch.sources.web.length} Web source{deepResearch.sources.web.length === 1 ? "" : "s"} · {deepResearch.sources.documents.length} document{deepResearch.sources.documents.length === 1 ? "" : "s"}<span>Planner {deepResearch.plannerModelId} · Writer {deepResearch.writerModelId}</span></footer></div>}
@@ -1397,14 +1462,14 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
         if (current === undefined) return current;
         const block = current.blocks.find((candidate) => candidate.blockId === blockId);
         if (block?.kind !== "image") return current;
-        const config = role === "source"
+          const config = role === "source"
           ? {
             ...block.config,
             mode: "edit" as const,
             prompt: block.config.prompt === DEFAULT_WORKFLOW_IMAGE_PROMPT ? "" : block.config.prompt,
             sourceRevisionId: uploaded.revisionId,
             maskRevisionId: "",
-            crop: { ...block.config.crop, width: uploaded.width, height: uploaded.height },
+            crop: { ...block.config.crop, x: 0, y: 0, width: uploaded.width, height: uploaded.height },
           }
           : { ...block.config, maskRevisionId: uploaded.revisionId };
         return replaceBlock(current, { ...block, config });
@@ -1674,7 +1739,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     <aside className={`workflow-inspector${selectedBlock === undefined ? " empty" : ""}`} aria-label="Workflow inspector">
       {restoringRun ? <section className="workflow-inspector-section" role="status"><LoaderCircle className="spin" size={14} /><p>Loading previous run…</p></section> : recoveryError === undefined ? null : <section className="workflow-inspector-section workflow-run-recovery" role="alert"><strong>Previous run could not be loaded</strong><p>{recoveryError}</p><p>The saved run is still remembered. Retry to restore its status and controls.</p><button type="button" disabled={busy !== undefined} onClick={() => setRecoveryAttempt(value => value + 1)}><RefreshCcw size={14} />Retry loading run</button></section>}
       {visibleRunUpdateError === undefined ? null : <section className="workflow-inspector-section" role="alert"><strong>Run updates delayed</strong><p>{visibleRunUpdateError}</p><p>Showing the last received status and events. Retrying automatically.</p></section>}
-      {selectedBlock === undefined ? <section className="workflow-inspector-section inspector-empty"><GitBranch size={20} /><strong>Select a block</strong><p>Edit its inputs and view the latest output here.</p></section> : <WorkflowBlockInspector block={selectedBlock} disabled={editingDisabled} run={run} models={models} projectId={projectId} imageCapability={imageCapability} uploadingImage={busy === "upload"} researchSources={researchSources} nativeTargets={nativeTargets} draftRegistry={draftRegistry} onBufferedDirtyChange={onBufferedFieldDirty} onClose={() => setSelectedBlockId(undefined)} onChange={updateGraphBlock} onDelete={() => {
+      {selectedBlock === undefined ? <section className="workflow-inspector-section inspector-empty"><GitBranch size={20} /><strong>Select a block</strong><p>Edit its inputs and view the latest output here.</p></section> : <WorkflowBlockInspector block={selectedBlock} graph={graph} disabled={editingDisabled} run={run} models={models} projectId={projectId} imageCapability={imageCapability} uploadingImage={busy === "upload"} researchSources={researchSources} nativeTargets={nativeTargets} draftRegistry={draftRegistry} onBufferedDirtyChange={onBufferedFieldDirty} onClose={() => setSelectedBlockId(undefined)} onChange={updateGraphBlock} onDelete={() => {
         if (graph === undefined) return;
         changeGraph(removeWorkflowBlocks(graph, [selectedBlock.blockId]));
         setSelectedBlockId(undefined);

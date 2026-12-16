@@ -46,4 +46,12 @@ describe("HTML App frame state", () => {
     expect(markup).toContain("missing local file");
     expect(markup).not.toContain("<iframe");
   });
+
+  it("registers editable frames with HtmlAppEditingProvider", () => {
+    const markup = renderToStaticMarkup(
+      <HtmlAppFrame document={document} title="Editable App" editPrototypeId="status-app" />,
+    );
+    expect(markup).toContain("canvas-html-content-state");
+    expect(markup).toContain('data-app-state="loading"');
+  });
 });

@@ -23,6 +23,19 @@ export function GenerationImageAttachments(props: GenerationImageAttachmentsProp
   return <ScopedImageAttachments key={scope.key} {...props} upload={scope.upload} />;
 }
 
+const SOURCE_FILES = new Map<string, { file: File; byRole: Partial<Record<GenerationImageAttachment["role"], GenerationImageAttachment>> }>();
+
+function trackAttachmentSource(file: File, attachment: GenerationImageAttachment, existingByRole?: Partial<Record<GenerationImageAttachment["role"], GenerationImageAttachment>>): void {
+  const byRole: Partial<Record<GenerationImageAttachment["role"], GenerationImageAttachment>> = {
+    ...existingByRole,
+    [attachment.role]: attachment,
+  };
+  const entry = { file, byRole };
+  for (const cached of Object.values(byRole)) {
+    if (cached !== undefined) SOURCE_FILES.set(cached.revisionId, entry);
+  }
+}
+
 function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabled = false, pasteTargetRef, compact = false, locale = "en" }: GenerationImageAttachmentsProps) {
   const zh = locale === "zh";
   const input = useRef<HTMLInputElement>(null), mounted = useRef(true), sequence = useRef(0);
@@ -36,14 +49,23 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
       active?.release?.(false);
     };
   }, []);
-  const prepare = useCallback(async (file: File, purpose: GenerationImageAttachment["role"], current: () => boolean, retained: readonly GenerationImageAttachment[]) => {
+  useEffect(() => {
+    const activeIds = new Set(images.map((item) => item.revisionId));
+    for (const [revisionId, entry] of SOURCE_FILES) {
+      const anyRetained = Object.values(entry.byRole).some((item) => item !== undefined && activeIds.has(item.revisionId));
+      if (!anyRetained && SOURCE_FILES.size > 32) SOURCE_FILES.delete(revisionId);
+    }
+  }, [images]);
+  const prepare = useCallback(async (file: File, purpose: GenerationImageAttachment["role"], current: () => boolean, retained: readonly GenerationImageAttachment[], existingByRole?: Partial<Record<GenerationImageAttachment["role"], GenerationImageAttachment>>) => {
     const image = await prepareGenerationImage(file, purpose);
     if (!current()) return undefined;
     if (retained.reduce((total, item) => total + generationImageBytes(item), generationImageBytes(image)) > 6 * 1024 * 1024) throw new Error(zh
       ? "图片总大小不能超过 6 MiB。请移除一些已添加的图片，或缩小这张图片后再添加。"
       : "Attached images must total at most 6 MiB. Remove an existing image or reduce this image's size before adding it again.");
     if (upload !== undefined) image.revisionId = (await upload(generationImageFile(image))).revisionId;
-    return current() ? image : undefined;
+    if (!current()) return undefined;
+    trackAttachmentSource(file, image, existingByRole);
+    return image;
   }, [upload, zh]);
   const add = useCallback(async (files: File[]) => {
     if (disabled || pending.current || files.length === 0) return;
@@ -83,19 +105,46 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
     return () => target.removeEventListener("paste", paste);
   }, [add, pasteTargetRef]);
   const changeRole = async (image: GenerationImageAttachment, purpose: GenerationImageAttachment["role"]) => {
-    if (pending.current) return;
-    if (purpose !== "asset" || generationImageBytes(image) <= 250 * 1024) { onChange(images.map(item => item === image ? { ...item, role: purpose } : item)); return; }
+    if (pending.current || image.role === purpose) return;
+    const retainedOthers = images.filter(item => item !== image);
+    const tracked = SOURCE_FILES.get(image.revisionId);
+    const cachedVariant = tracked?.byRole[purpose];
+    if (cachedVariant !== undefined) {
+      if (retainedOthers.reduce((total, item) => total + generationImageBytes(item), generationImageBytes(cachedVariant)) > 6 * 1024 * 1024) {
+        setError(zh
+          ? "图片总大小不能超过 6 MiB。请移除一些已添加的图片，或缩小这张图片后再添加。"
+          : "Attached images must total at most 6 MiB. Remove an existing image or reduce this image's size before adding it again.");
+        return;
+      }
+      setError(undefined);
+      onChange(images.map(item => item === image ? { ...cachedVariant, role: purpose } : item));
+      return;
+    }
+    const sourceFile = tracked?.file;
+    const canReusePrepared = sourceFile === undefined
+      ? (purpose !== "asset" || generationImageBytes(image) <= 250 * 1024)
+      : (sourceFile.type !== "image/png" && generationImageBytes(image) <= 250 * 1024)
+        || (sourceFile.type === "image/png" && sourceFile.size <= 250 * 1024 && image.mediaType === "image/png");
+    if (canReusePrepared) {
+      const updated = { ...image, role: purpose };
+      if (sourceFile !== undefined) trackAttachmentSource(sourceFile, updated, tracked?.byRole);
+      onChange(images.map(item => item === image ? updated : item));
+      return;
+    }
     const id = ++sequence.current;
     pending.current = { id, release: onBusyChange }; setBusy(true); onBusyChange?.(true); setError(undefined);
     const current = () => mounted.current && pending.current?.id === id;
-    try { const prepared = await prepare(generationImageFile(image), purpose, current, images.filter(item => item !== image)); if (prepared !== undefined && current()) onChange(images.map(item => item === image ? prepared : item)); }
+    try {
+      const prepared = await prepare(sourceFile ?? generationImageFile(image), purpose, current, retainedOthers, tracked?.byRole);
+      if (prepared !== undefined && current()) onChange(images.map(item => item === image ? prepared : item));
+    }
     catch (failure) { if (current()) setError(imageFailureMessage(failure, zh)); }
     finally { if (current()) { const active = pending.current; pending.current = undefined; setBusy(false); active?.release?.(false); } }
   };
   return <div className={`generation-image-attachments${compact ? " generation-image-attachments-compact" : ""}`}>
     <div className="generation-image-actions"><input ref={input} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden disabled={disabled || busy} onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ""; void add(files); }} />
       <button type="button" aria-label={busy ? "Preparing image" : "Attach image"} title={zh ? "添加参考图或截图，也支持粘贴图片" : "Upload a design reference or screenshot"} disabled={disabled || busy || images.length >= 4} onClick={() => input.current?.click()}>{busy ? <LoaderCircle size={15} className="animate-spin" /> : compact ? <Plus size={19} /> : <ImagePlus size={15} />}<span>{busy ? zh ? "准备图片…" : "Preparing image…" : zh ? "添加图片" : "Attach image"}</span></button>
-      {compact ? null : <select aria-label="Purpose of attached images" value={role} disabled={disabled || busy} onChange={event => setRole(event.target.value as GenerationImageAttachment["role"])}><option value="reference">Design reference</option><option value="asset">Use in App</option></select>}
+      <select className={compact ? "generation-image-compact-role" : undefined} aria-label="Purpose of attached images" title={zh ? "选择新添加图片的用途" : "Purpose for newly attached images"} value={role} disabled={disabled || busy} onChange={event => setRole(event.target.value as GenerationImageAttachment["role"])}><option value="reference">{compact ? (zh ? "参考" : "Ref") : (zh ? "设计参考" : "Design reference")}</option><option value="asset">{compact ? (zh ? "素材" : "Asset") : (zh ? "用作素材" : "Use in App")}</option></select>
       {compact ? images.length === 0 ? null : <small>{images.length}/4</small> : <small>{images.length}/4 · paste images into the prompt</small>}</div>
     {images.length === 0 ? null : <ul className="generation-image-list">{images.map(image => <li key={image.revisionId}><img src={`data:${image.mediaType};base64,${image.base64}`} alt={image.name} width={64} height={64} /><div><strong>{image.name}</strong><select aria-label={`Image purpose: ${image.name}`} disabled={disabled || busy} value={image.role} onChange={event => void changeRole(image, event.target.value as GenerationImageAttachment["role"])}><option value="reference">{zh ? "设计参考" : "Design reference"}</option><option value="asset">{zh ? "用作素材" : "Use in App"}</option></select></div><button type="button" aria-label={`Remove image ${image.name}`} disabled={disabled || busy} onClick={() => onChange(images.filter(item => item !== image))}><X size={14} /></button></li>)}</ul>}
     {error === undefined ? null : <p className="generation-image-error" role="alert">{error}</p>}
