@@ -82,6 +82,7 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
   const [reviewing, setReviewing] = useState(false);
   const [converting, setConverting] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [posterViewId, setPosterViewId] = useState<string>();
   const [editorSelection, setEditorSelection] = useState<{ pageId?: string; objectIds: string[] }>({ objectIds: [] });
   const editorSelectionRef = useRef(editorSelection);
   useLayoutEffect(() => { editorSelectionRef.current = editorSelection; }, [editorSelection]);
@@ -169,6 +170,13 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
     if (session === null) return Promise.reject(new Error("编辑会话尚未准备好。"));
     return session.save(content, context, savePrevious.current);
   }, [session]);
+  const document = props.document;
+  const sceneViews = useMemo(() => document.kind === "scene" ? Object.entries(document.content.scene.views) : [], [document]);
+  const effectivePosterViewId = useMemo(() => {
+    if (sceneViews.length === 0) return undefined;
+    if (posterViewId !== undefined && sceneViews.some(([id]) => id === posterViewId)) return posterViewId;
+    return sceneViews.find(([id]) => id === "default")?.[0] ?? sceneViews[0]?.[0];
+  }, [posterViewId, sceneViews]);
   const createPosterFromScene = async () => {
     const handle = editorHandle();
     if (busy || session === null || props.onCreatePosterFromScene === undefined) return;
@@ -176,11 +184,14 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
     setBusy(true); setConverting(true); setError("");
     try {
       await handle?.flushDraft();
-      await props.onCreatePosterFromScene({ artifactId: props.scope.artifactId, revisionId: session.currentRevisionId });
+      await props.onCreatePosterFromScene({
+        artifactId: props.scope.artifactId,
+        revisionId: session.currentRevisionId,
+        ...(effectivePosterViewId === undefined ? {} : { viewId: effectivePosterViewId }),
+      });
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); setConverting(false); }
   };
-  const document = props.document;
   const exportSource = useMemo(() => ({ projectId: props.scope.projectId, artifactId: props.target.artifactId, revisionId: props.target.revisionId, kind: props.document.kind }), [props.scope.projectId, props.target.artifactId, props.target.revisionId, props.document.kind]);
   const readOnly = props.readOnly === true || session?.historical === true;
   const withSavedVersion = async (operation: () => Promise<void>) => {
@@ -240,13 +251,16 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
       <div><strong>{document.name}</strong><span>{session?.historical ? "历史版本 · 只读" : dirty ? "有未保存的修改" : "已保存版本"}{checkpointAt === undefined ? "" : " · 本机恢复点已更新"}</span></div>
       {!readOnly && <button type="button" className="native-artifact-host__primary" disabled={busy || !session || session.recoveryConflict} onClick={() => void save(false)}>保存版本</button>}
       {!readOnly && props.previousPlacement && <button type="button" disabled={busy || !session || session.recoveryConflict} onClick={() => void save(true)}>保存并保留旧版</button>}
-      {document.kind === "scene" && props.readOnly !== true && props.onCreatePosterFromScene && <button type="button" disabled={busy || !session || session.recoveryConflict} title="使用此实例已保存版本的默认视角；未提交编辑会保留为本机草稿。" onClick={() => void createPosterFromScene()}>{converting ? "正在创建海报…" : "从已保存版本创建海报"}</button>}
-      {window.canvasDesktop === undefined && props.readOnly !== true && <button type="button" disabled={busy} aria-expanded={exportOpen} onClick={() => setExportOpen(value => !value)}>导出已保存版本</button>}
+      {document.kind === "scene" && props.readOnly !== true && props.onCreatePosterFromScene && <>
+        {sceneViews.length > 1 && <select aria-label="海报场景视角" value={effectivePosterViewId ?? ""} disabled={busy || !session || session.recoveryConflict} onChange={event => setPosterViewId(event.target.value)}>{sceneViews.map(([id, view]) => <option key={id} value={id}>{view.name || id}</option>)}</select>}
+        <button type="button" disabled={busy || !session || session.recoveryConflict} title="使用此实例已保存版本的所选视角创建海报；未提交编辑会保留为本机草稿。" onClick={() => void createPosterFromScene()}>{converting ? "正在创建海报…" : "从已保存版本创建海报"}</button>
+      </>}
+      {window.canvasDesktop === undefined && <button type="button" disabled={busy} aria-expanded={exportOpen} onClick={() => setExportOpen(value => !value)}>导出已保存版本</button>}
       <button ref={closeButtonRef} type="button" disabled={busy} onClick={() => void close()}>关闭</button>
     </header>
     {props.port.reviews && <NativeUserReviewPanel key={props.target.revisionId} artifactId={props.target.artifactId} revisionId={props.target.revisionId} port={props.port.reviews}
       local={window.canvasDesktop !== undefined} disabled={busy || !session || session.recoveryConflict} dirty={dirty} readOnly={props.readOnly === true} withSavedVersion={withSavedVersion} />}
-    {window.canvasDesktop === undefined && props.readOnly !== true && exportOpen && <div className="native-artifact-host__export"><NativeArtifactExportPanel actorId={props.scope.actorId} source={exportSource} document={document} dirty={dirty} disabled={busy} /></div>}
+    {window.canvasDesktop === undefined && exportOpen && <div className="native-artifact-host__export"><NativeArtifactExportPanel actorId={props.scope.actorId} source={exportSource} document={document} dirty={dirty} disabled={busy} /></div>}
     {props.onNativeEdit !== undefined && props.readOnly !== true && <NativeAiEditForm documentKind={document.kind} selectionCount={editorSelection.objectIds.length} busy={busy} readOnly={readOnly} sessionReady={session !== null} historical={session?.historical === true} recoveryConflict={session?.recoveryConflict === true} onSubmit={submitNativeEdit} />}
     {document.kind === "poster" && document.resourceOrigins !== undefined && Object.keys(document.resourceOrigins).length > 0 && <details className="native-artifact-host__origins"><summary>场景来源 · 固定版本</summary>{Object.entries(document.resourceOrigins).map(([assetId, origin]) => <p key={assetId} data-source-revision={origin.source.revisionId}>资源 {origin.source.artifactId} · 版本 {origin.source.revisionId} · 视角 {origin.camera.name} ({origin.viewId}) · {origin.recipe.width} × {origin.recipe.height}</p>)}<small>图片保留创建时的场景版本和视角；后续场景修改不会自动替换这张图片。</small></details>}
     {error && <div className="native-artifact-host__error" role="alert">{error}</div>}

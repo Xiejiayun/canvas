@@ -18,7 +18,9 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const actionRoot = resolve(root, "../../output/native-editor-actions/browser"); mkdirSync(actionRoot, { recursive: true });
   const actionOutput = mkdtempSync(resolve(actionRoot, "run-"));
-  const document: NativeArtifactDocument = { schemaVersion: 1, kind: "scene", prototypeId: "scene", name: "Native scene", createdAt, updatedAt: createdAt, content: createDeskDocument() };
+  const sceneContent = createDeskDocument();
+  sceneContent.scene.views["aerial"] = { ...sceneContent.scene.views["default"]!, name: "俯视全景" };
+  const document: NativeArtifactDocument = { schemaVersion: 1, kind: "scene", prototypeId: "scene", name: "Native scene", createdAt, updatedAt: createdAt, content: sceneContent };
   const poster: NativeArtifactDocument = { schemaVersion: 1, kind: "poster", prototypeId: "poster", name: "Native poster", createdAt, updatedAt: createdAt, content: { format: "canvas-poster/1", scene: initialPosterScene(), resources: {} } };
   const documents = new Map<string, NativeArtifactDocument>([["scene:r1", document], ["poster:r1", poster]]);
   const heads = new Map([["scene", "r1"], ["poster", "r1"]]);
@@ -32,9 +34,9 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
   const code = `import React,{useReducer,useState}from'react';import{createRoot}from'react-dom/client';import{WorkspaceShell}from'/src/client/WorkspaceShell.tsx';import{initialOperatorState}from'/src/client/operator-state.ts';import{createInitialWorkspaceState,workspaceReducer}from'/src/client/workspace-state.ts';import{createHttpProductAdapter,workspaceSnapshotFromBody}from'/src/client/product-adapter.ts';import{createNativeArtifactHttpPort}from'/src/client/native-artifact-api.ts';import{createBrowserNativeDraftStore}from'/src/client/native-artifact-drafts.ts';import'/src/client/styles.css';import'/src/client/home.css';
     const adapter=createHttpProductAdapter({projectId:'project',boardId:'board'}),port=createNativeArtifactHttpPort('project','board'),store=createBrowserNativeDraftStore();window.nativeStore=store;
     const initial=createInitialWorkspaceState(workspaceSnapshotFromBody(${JSON.stringify(workspace())},'project'));initial.selection={nodeIds:[]};initial.viewport={x:90,y:100,zoom:.9};const noop=()=>{};
-    function Test(){const[state,dispatch]=useReducer(workspaceReducer,initial),[view,setView]=useState('canvas'),[mount,setMount]=useState(0);window.currentState=state;window.dispatch=dispatch;window.remount=()=>setMount(value=>value+1);
-    const nativeArtifacts={scope:{actorId:'owner',projectId:'project',boardId:'board'},port,store,create:noop,edit:async request=>{if(window.failNativeEdit){window.failNativeEdit=false;throw new Error("Task retention failed");}window.nativeEditRequest=request;if(window.missingNativeAcknowledgement){window.missingNativeAcknowledgement=false;return;}return {retained:true};},saved:async receipt=>{const snapshot=await adapter.loadWorkspace();dispatch({type:'workspaceReconciled',snapshot,basePrototypes:state.prototypes,expectedSessionId:state.sessionId});}};
-    return React.createElement(WorkspaceShell,{key:state.sessionId+':'+mount,state,operator:initialOperatorState,nativeArtifacts,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{read:true,edit:true,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(document.getElementById('root')).render(React.createElement(Test));`;
+    function Test(){const[state,dispatch]=useReducer(workspaceReducer,initial),[view,setView]=useState('canvas'),[mount,setMount]=useState(0),[readOnlyAccess,setReadOnlyAccess]=useState(false);window.currentState=state;window.dispatch=dispatch;window.remount=()=>setMount(value=>value+1);window.setReadOnlyAccess=setReadOnlyAccess;
+    const nativeArtifacts={scope:{actorId:'owner',projectId:'project',boardId:'board'},port,store,create:noop,fromScene:async source=>{window.lastSceneToPosterSource=source;return 'P';},edit:async request=>{if(window.failNativeEdit){window.failNativeEdit=false;throw new Error("Task retention failed");}window.nativeEditRequest=request;if(window.missingNativeAcknowledgement){window.missingNativeAcknowledgement=false;return;}return {retained:true};},saved:async receipt=>{const snapshot=await adapter.loadWorkspace();dispatch({type:'workspaceReconciled',snapshot,basePrototypes:state.prototypes,expectedSessionId:state.sessionId});}};
+    return React.createElement(WorkspaceShell,{key:state.sessionId+':'+mount,state,operator:initialOperatorState,nativeArtifacts,workspaceAccess:{projectId:'project',role:readOnlyAccess?'viewer':'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{read:true,edit:!readOnlyAccess,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(document.getElementById('root')).render(React.createElement(Test));`;
   const cacheRoot = resolve(root, "node_modules/.cache/native-host-tests"); mkdirSync(cacheRoot, { recursive: true }); const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
   onTestFinished(() => { if (dirname(cacheDir) !== cacheRoot) throw new Error("Test cache escaped cleanup directory."); rmSync(cacheDir, { recursive: true, force: true }); });
   // Observe the real host's callback so a delayed notification can be replayed
@@ -305,6 +307,30 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     expect(placements[1]?.artifactRevisionId).toBe("r1");
     await page.locator(".native-artifact-host").waitFor({ state: "detached" });
     expect(await page.evaluate("window.nativeStore.open({actorId:'owner',projectId:'project',boardId:'board',placementId:'A',artifactId:'scene'}).then(lease=>lease.draft===undefined)")).toBe(true);
+
+    // Pressing Enter on a selected native card opens NativeArtifactHost, and Scene -> Poster threads saved viewId.
+    await page.evaluate("window.dispatch({type:'selectPrototype',prototypeId:'A'})");
+    await page.locator(".infinite-canvas").focus();
+    await page.keyboard.press("Enter");
+    await page.getByTestId("scene-editor").waitFor();
+    await page.getByLabel("海报场景视角", { exact: true }).selectOption("aerial");
+    await page.getByRole("button", { name: "从已保存版本创建海报", exact: true }).click();
+    await page.getByTestId("poster-editor").waitFor();
+    expect(await page.evaluate("window.lastSceneToPosterSource")).toEqual({ artifactId: "scene", revisionId: "r3", viewId: "aerial" });
+    await page.getByRole("button", { name: "关闭", exact: true }).click();
+    await page.locator(".native-artifact-host").waitFor({ state: "detached" });
+
+    // Read-only Web viewers can open 导出已保存版本 inside NativeArtifactHost.
+    await page.evaluate("window.setReadOnlyAccess(true)");
+    await page.evaluate("window.dispatch({type:'focusPrototype',prototypeId:'P'})");
+    await page.locator('[data-prototype="P"]').getByRole("button", { name: "Open Poster" }).click();
+    await page.getByTestId("poster-editor").waitFor();
+    expect(await page.getByRole("button", { name: "保存版本", exact: true }).count()).toBe(0);
+    await page.getByRole("button", { name: "导出已保存版本", exact: true }).click();
+    await page.locator('[data-export-revision="r3"]').waitFor();
+    await page.getByRole("button", { name: "关闭", exact: true }).click();
+    await page.locator(".native-artifact-host").waitFor({ state: "detached" });
+
     expect(writes).toHaveLength(4); expect(errors).toEqual([]);
   } finally { await browser.close(); await vite.close(); }
 }, 180000);

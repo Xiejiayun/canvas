@@ -1,18 +1,20 @@
-import { useEffect, useRef, useState, type DragEvent } from "react";
-import { ArrowDownToLine, ExternalLink, GitBranch, Layers3, LoaderCircle, Pin, Play, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { ArrowDownToLine, ExternalLink, GitBranch, Layers3, LoaderCircle, Pin, Play, RefreshCw, RotateCcw, Search, Trash2, X } from "lucide-react";
 import type { Prototype } from "./model";
 import { RESOURCE_DRAG_TYPE, type LibraryPage, type LibraryResource, type LibraryRevision, type ResourceAction, type ResourceLibraryApi, type ResourceSource } from "./resource-library";
 import "./resource-library.css";
 
-export function ResourceLibraryDrawer({ api, boardRevision, selected, readOnly, busy, onAction, onPreview, onSceneToPoster, onClose }: {
-  api: ResourceLibraryApi; boardRevision?: number; selected?: Prototype; readOnly: boolean; busy: boolean;
+export function ResourceLibraryDrawer({ api, boardRevision, selected, focusRequest, readOnly, busy, onAction, onPreview, onSceneToPoster, onClose }: {
+  api: ResourceLibraryApi; boardRevision?: number; selected?: Prototype; focusRequest?: { artifactId: string; key: number }; readOnly: boolean; busy: boolean;
   onAction(action: ResourceAction): Promise<void>; onPreview(prototype: Prototype): void; onClose(): void;
   onSceneToPoster?(source: ResourceSource): Promise<void>;
 }) {
   const [resources, setResources] = useState<LibraryPage<LibraryResource>>();
-  const [resourceId, setResourceId] = useState<string>();
+  const [resourceId, setResourceId] = useState<string | undefined>(focusRequest?.artifactId);
   const [revisionId, setRevisionId] = useState<string>();
   const [versions, setVersions] = useState<{ artifactId: string; page: LibraryPage<LibraryRevision> }>();
+  const [sceneViews, setSceneViews] = useState<{ key: string; views: Array<{ id: string; name: string }> }>();
+  const [selectedViewId, setSelectedViewId] = useState<string>();
   const [query, setQuery] = useState("");
   const [message, setMessage] = useState<string>();
   const [loadingMore, setLoadingMore] = useState(false);
@@ -22,7 +24,15 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, readOnly, 
   const resource = resources?.items.find((item) => item.artifactId === resourceId) ?? resources?.items.find((item) => item.artifactId === selected?.artifactId) ?? resources?.items[0];
   const visibleVersions = versions !== undefined && versions.artifactId === resource?.artifactId ? versions.page : undefined;
   const revision = visibleVersions?.items.find((item) => item.revisionId === revisionId) ?? visibleVersions?.items.find((item) => item.revisionId === resource?.headRevisionId) ?? visibleVersions?.items[0];
-  const source: ResourceSource | undefined = resource === undefined || revision === undefined ? undefined : { artifactId: resource.artifactId, revisionId: revision.revisionId };
+  const source = useMemo<ResourceSource | undefined>(
+    () => (resource === undefined || revision === undefined ? undefined : { artifactId: resource.artifactId, revisionId: revision.revisionId }),
+    [resource, revision],
+  );
+  const sceneSourceKey = source === undefined ? undefined : `${source.artifactId}:${source.revisionId}`;
+  const availableSceneViews = resource?.kind === "scene" && sceneViews !== undefined && sceneViews.key === sceneSourceKey ? sceneViews.views : [];
+  const effectiveViewId = availableSceneViews.some((view) => view.id === selectedViewId)
+    ? selectedViewId
+    : availableSceneViews.find((view) => view.id === "default")?.id ?? availableSceneViews[0]?.id;
   const pending = busy || previewPending;
 
   useEffect(() => {
@@ -36,16 +46,31 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, readOnly, 
     void api.revisions(resource.artifactId).then((page) => { if (active) setVersions({ artifactId: resource.artifactId, page }); }, (error: unknown) => { if (active) setMessage(error instanceof Error ? error.message : "Versions could not be loaded."); });
     return () => { active = false; };
   }, [api, resource?.artifactId, resource?.headRevisionId, resource, reload]);
+  useEffect(() => {
+    if (resource?.kind !== "scene" || onSceneToPoster === undefined || source === undefined || revision?.documentSupport !== "editable" || !revision.capabilities.read) {
+      return;
+    }
+    const key = `${source.artifactId}:${source.revisionId}`;
+    let active = true;
+    void api.readRevision(source).then((record) => {
+      if (!active || record.document.kind !== "scene") return;
+      const views = Object.entries(record.document.content.scene.views).map(([id, view]) => ({ id, name: view.name || id }));
+      setSceneViews({ key, views });
+    }, () => {
+      if (active) setSceneViews({ key, views: [] });
+    });
+    return () => { active = false; };
+  }, [api, onSceneToPoster, resource?.kind, revision?.capabilities.read, revision?.documentSupport, source?.artifactId, source?.revisionId, source]);
   const choose = (artifactId: string) => { request.current++; setResourceId(artifactId); setRevisionId(undefined); setMessage(undefined); };
   const drag = (event: DragEvent, source: ResourceSource, allowed: boolean) => {
     if (readOnly || pending || !allowed) { event.preventDefault(); return; }
     event.dataTransfer.effectAllowed = "copy";
-    event.dataTransfer.setData(RESOURCE_DRAG_TYPE, JSON.stringify(source));
+    event.dataTransfer.setData(RESOURCE_DRAG_TYPE, JSON.stringify({ artifactId: source.artifactId, revisionId: source.revisionId }));
   };
   const run = (action: ResourceAction) => {
     const current = ++request.current;
     setMessage(undefined);
-    void onAction(action).then(() => { if (request.current === current) { setReload((value) => value + 1); setMessage(action.operation === "remove" ? "Placement removed. The resource remains in this library." : action.operation === "pin" ? "This placement now uses the selected revision." : action.operation === "fork" ? "Created an independent resource and placed it on this canvas." : "Added another placement to this canvas."); } }, (error: unknown) => { if (request.current === current) setMessage(error instanceof Error ? error.message : "The placement could not be changed."); });
+    void onAction(action).then(() => { if (request.current === current) { setReload((value) => value + 1); setMessage(action.operation === "remove" ? "Placement removed. The resource remains in this library." : action.operation === "pin" ? "This placement now uses the selected revision." : action.operation === "restore" ? "已恢复此版本为最新，并更新当前放置。" : action.operation === "fork" ? "Created an independent resource and placed it on this canvas." : "Added another placement to this canvas."); } }, (error: unknown) => { if (request.current === current) setMessage(error instanceof Error ? error.message : "The placement could not be changed."); });
   };
   const preview = () => {
     if (source === undefined) return;
@@ -56,8 +81,9 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, readOnly, 
   const createPoster = () => {
     if (source === undefined || onSceneToPoster === undefined || pending) return;
     const current = ++request.current;
+    const posterSource: ResourceSource = effectiveViewId === undefined ? source : { ...source, viewId: effectiveViewId };
     setPreviewPending(true); setMessage(undefined);
-    void onSceneToPoster(source).then(() => { if (request.current === current) setReload(value => value + 1); }, (error: unknown) => { if (request.current === current) setMessage(error instanceof Error ? error.message : "A poster could not be created from this saved scene."); }).finally(() => setPreviewPending(false));
+    void onSceneToPoster(posterSource).then(() => { if (request.current === current) setReload(value => value + 1); }, (error: unknown) => { if (request.current === current) setMessage(error instanceof Error ? error.message : "A poster could not be created from this saved scene."); }).finally(() => setPreviewPending(false));
   };
   const moreResources = () => {
     if (resources?.nextCursor === undefined || loadingMore) return;
@@ -79,14 +105,26 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, readOnly, 
       {resources?.nextCursor === undefined ? null : <button type="button" disabled={loadingMore} onClick={moreResources}>Load more resources</button>}
     </section>
     {resource === undefined ? null : <section className="resource-library-detail"><header><strong>{resource.name}</strong><small>Resource versions</small></header>
-      <div className="resource-version-list" aria-label="Resource versions">{visibleVersions === undefined ? <p>Loading versions…</p> : visibleVersions.items.map((item) => <button type="button" key={item.revisionId} aria-pressed={revision?.revisionId === item.revisionId} onClick={() => { request.current++; setRevisionId(item.revisionId); setMessage(undefined); }} draggable={!readOnly && !pending && item.capabilities.place} onDragStart={(event) => drag(event, { artifactId: resource.artifactId, revisionId: item.revisionId }, item.capabilities.place)}><strong>v{item.revisionNumber}</strong><span>{item.revisionId === resource.headRevisionId ? "Current head" : item.status}</span><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString()}</time></button>)}{visibleVersions?.nextCursor === undefined ? null : <button type="button" disabled={loadingMore} onClick={moreVersions}>Load more versions</button>}</div>
+      <div className="resource-version-list" aria-label="Resource versions">{visibleVersions === undefined ? <p>Loading versions…</p> : visibleVersions.items.map((item) => <div key={item.revisionId} className="resource-version-row" style={{ display: "grid", gap: 4 }}>
+        <button type="button" aria-pressed={revision?.revisionId === item.revisionId} onClick={() => { request.current++; setRevisionId(item.revisionId); setMessage(undefined); }} draggable={!readOnly && !pending && item.capabilities.place} onDragStart={(event) => drag(event, { artifactId: resource.artifactId, revisionId: item.revisionId }, item.capabilities.place)}><strong>v{item.revisionNumber}</strong><span>{item.revisionId === resource.headRevisionId ? "Current head" : item.status}</span><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString()}</time></button>
+        {selected?.artifactId === resource.artifactId && selected.boardElementId !== undefined && !readOnly && <div className="resource-version-row-actions" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          <button type="button" disabled={pending || !item.capabilities.pin || selected.artifactRevisionId === item.revisionId} onClick={() => run({ operation: "pin", target: structuredClone(selected), revisionId: item.revisionId })}><Pin size={12} />固定当前放置到此版</button>
+          <button type="button" disabled={pending || !item.capabilities.pin || item.documentSupport !== "editable" || item.revisionId === resource.headRevisionId} onClick={() => run({ operation: "restore", target: structuredClone(selected), sourceRevisionId: item.revisionId, expectedHeadRevisionId: resource.headRevisionId })}><RotateCcw size={12} />恢复此版本为最新</button>
+        </div>}
+      </div>)}{visibleVersions?.nextCursor === undefined ? null : <button type="button" disabled={loadingMore} onClick={moreVersions}>Load more versions</button>}</div>
       {source === undefined || revision === undefined ? null : <><p className="resource-library-hint">{revision.documentSupport === "editable" ? "Place another instance, or fork an independent resource. Drag a version onto the canvas to choose its position." : "This version needs a compatible editor. Its original content remains available as JSON."}</p><div className="resource-library-actions">
         <button type="button" disabled={pending || readOnly || !revision.capabilities.place} onClick={() => run({ operation: "place", source })}><ArrowDownToLine size={14} />Place v{revision.revisionNumber}</button>
         <button type="button" disabled={pending || readOnly || !revision.capabilities.fork} onClick={() => run({ operation: "fork", source })}><GitBranch size={14} />Fork v{revision.revisionNumber}</button>
-        {resource.kind === "scene" && onSceneToPoster !== undefined && <button type="button" disabled={pending || readOnly || !revision.capabilities.fork || revision.documentSupport !== "editable"} title="Create a new poster from this saved scene version and its saved default view." onClick={createPoster}>Create Poster from v{revision.revisionNumber}</button>}
+        {resource.kind === "scene" && onSceneToPoster !== undefined && <>
+          {availableSceneViews.length > 1 && <select aria-label="场景视角" value={effectiveViewId ?? ""} disabled={pending || readOnly || !revision.capabilities.fork || revision.documentSupport !== "editable"} onChange={(event) => setSelectedViewId(event.target.value)}>{availableSceneViews.map((view) => <option key={view.id} value={view.id}>{view.name}</option>)}</select>}
+          <button type="button" disabled={pending || readOnly || !revision.capabilities.fork || revision.documentSupport !== "editable"} title="Create a new poster from this saved scene version and the selected saved camera view." onClick={createPoster}>Create Poster from v{revision.revisionNumber}</button>
+        </>}
         <button type="button" disabled={pending || revision.documentSupport !== "editable"} onClick={preview}><Play size={14} />Preview</button>
         {api.revisionUrl(source) === undefined ? null : <a href={api.revisionUrl(source)} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} />JSON</a>}
-      </div>{selected?.artifactId !== resource.artifactId ? null : <button className="resource-pin-action" type="button" disabled={pending || readOnly || !revision.capabilities.pin || selected.artifactRevisionId === revision.revisionId || selected.boardElementId === undefined} onClick={() => run({ operation: "pin", target: structuredClone(selected), revisionId: revision.revisionId })}><Pin size={14} />{selected.artifactRevisionId === revision.revisionId ? "Selected placement uses this revision" : `Pin selected placement to v${revision.revisionNumber}`}</button>}</>}
+      </div>{selected?.artifactId !== resource.artifactId ? null : <>
+        <button className="resource-pin-action" type="button" disabled={pending || readOnly || !revision.capabilities.pin || selected.artifactRevisionId === revision.revisionId || selected.boardElementId === undefined} onClick={() => run({ operation: "pin", target: structuredClone(selected), revisionId: revision.revisionId })}><Pin size={14} />{selected.artifactRevisionId === revision.revisionId ? "Selected placement uses this revision" : `Pin selected placement to v${revision.revisionNumber}`}</button>
+        <button className="resource-pin-action" type="button" disabled={pending || readOnly || !revision.capabilities.pin || revision.documentSupport !== "editable" || revision.revisionId === resource.headRevisionId || selected.boardElementId === undefined} onClick={() => run({ operation: "restore", target: structuredClone(selected), sourceRevisionId: revision.revisionId, expectedHeadRevisionId: resource.headRevisionId })}><RotateCcw size={14} />{revision.revisionId === resource.headRevisionId ? "Current latest version" : `Restore v${revision.revisionNumber} as latest`}</button>
+      </>}</>}
     </section>}
     {selected?.boardElementId === undefined ? null : <section className="resource-selected-placement"><small>Selected placement</small><strong>{selected.title}</strong><small>Version {selected.version} on this canvas</small><button type="button" disabled={pending || readOnly} onClick={() => run({ operation: "remove", target: structuredClone(selected) })}><Trash2 size={14} />Remove from canvas</button><p>The resource and its versions stay in the project.</p></section>}
     <footer>{pending ? <span><LoaderCircle size={14} /> Saving placement…</span> : <span>Each placement pins its own revision.</span>}{message === undefined ? null : <p role="status">{message}</p>}</footer>

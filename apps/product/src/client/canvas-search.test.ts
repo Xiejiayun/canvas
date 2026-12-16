@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { createDeskDocument, createEmptySpaceDocument } from "@societas/scene-core";
+import { builtinFontsForVersion, createPosterPage, elementBaseV4, initialPosterScene } from "@societas/poster-core";
 
 import { createDiagramPrototype, createWebPrototype, type CanvasFrame } from "./model";
+import { prototypeFromRevisionResponse } from "./product-adapter";
 import { buildCanvasSearchIndex, searchCanvas } from "./canvas-search";
 
 describe("Canvas content search", () => {
@@ -64,5 +67,97 @@ describe("Canvas content search", () => {
     expect(bodyMatch[0]).toMatchObject({ kind: "object", prototypeId: "web-42" });
 
     expect(searchCanvas(index, "nonexistent-zzz-token", 5)).toEqual([]);
+  });
+
+  it("indexes HTML design pages and visible headings, Poster pages and text layers, and 3D Scene views, rooms, and nodes", () => {
+    const now = "2026-11-05T00:00:00.000Z";
+    const html = prototypeFromRevisionResponse({
+      revisionId: "html-r1",
+      revisionNumber: 1,
+      status: "kept",
+      document: {
+        schemaVersion: 1,
+        kind: "html",
+        prototypeId: "html-app",
+        name: "Roastery Site",
+        preset: "web",
+        purpose: "design",
+        entrypoint: "index.html",
+        defaultViewport: { width: 1280, height: 800 },
+        createdAt: now,
+        updatedAt: now,
+        files: [
+          { path: "index.html", content: "<!doctype html><html><head><title>Origin Roastery</title></head><body><h1>Seasonal Single Origin</h1><button>Order Beans</button></body></html>" },
+          { path: "pricing.html", content: "<!doctype html><html><head><title>Subscription Plans</title></head><body><h2>Roaster Club Membership</h2><a href=\"#join\">Start Trial</a></body></html>" },
+        ],
+      },
+    });
+    html.id = "html-placement";
+
+    const posterScene = initialPosterScene(4);
+    posterScene.fonts = structuredClone(builtinFontsForVersion(4));
+    posterScene.pageOrder = ["page-1", "page-2"];
+    posterScene.pages["page-1"] = createPosterPage(4, { name: "Festival Cover", background: "#f5f1e8", size: { width: 1080, height: 1350 }, childIds: ["headline-group"] });
+    posterScene.pages["page-2"] = createPosterPage(4, { name: "Schedule Back", background: "#ffffff", size: { width: 1080, height: 1350 }, childIds: ["hidden-note"] });
+    posterScene.elements["headline-group"] = { ...elementBaseV4("Hero Group", 800, 300), blendMode: "normal", shadow: null, type: "group", childIds: ["headline-text"] };
+    posterScene.elements["headline-text"] = {
+      ...elementBaseV4("Main Title", 800, 140),
+      type: "text",
+      text: "Botanical Market Weekend",
+      defaultStyle: { fontId: "noto-bold", fontSize: 64, letterSpacing: 0, fill: "#1d3b2a", italic: false, underline: false, strikethrough: false },
+      runs: [],
+      paragraph: { align: "left", verticalAlign: "top", lineHeight: 1.15 },
+      flow: { kind: "box" },
+    };
+    posterScene.elements["hidden-note"] = {
+      ...elementBaseV4("Secret Draft", 400, 80),
+      hidden: true,
+      type: "text",
+      text: "Hidden internal note",
+      defaultStyle: { fontId: "noto-regular", fontSize: 24, letterSpacing: 0, fill: "#333333", italic: false, underline: false, strikethrough: false },
+      runs: [],
+      paragraph: { align: "left", verticalAlign: "top", lineHeight: 1.3 },
+      flow: { kind: "box" },
+    };
+    const poster = prototypeFromRevisionResponse({
+      revisionId: "poster-r1",
+      revisionNumber: 1,
+      status: "kept",
+      document: { schemaVersion: 1, kind: "poster", prototypeId: "poster-art", name: "Market Poster", createdAt: now, updatedAt: now, content: { format: "canvas-poster/1", scene: posterScene, resources: {} } },
+    });
+    poster.id = "poster-placement";
+
+    const deskDoc = createDeskDocument();
+    const spaceDoc = createEmptySpaceDocument();
+    spaceDoc.scene.views["aerial"] = {
+      ...spaceDoc.scene.views["default"]!,
+      name: "Balcony Sunset Camera",
+    };
+    const templateNode = Object.values(deskDoc.scene.nodes).find((node) => node.kind === "primitive")!;
+    const templateMaterialId = templateNode.materialId;
+    spaceDoc.scene.materials[templateMaterialId] = structuredClone(deskDoc.scene.materials[templateMaterialId]!);
+    spaceDoc.scene.nodes["sofa-node"] = {
+      ...structuredClone(templateNode),
+      name: "Modular Linen Sofa",
+      parentId: null,
+      visible: true,
+    };
+    const scene = prototypeFromRevisionResponse({
+      revisionId: "scene-r1",
+      revisionNumber: 1,
+      status: "kept",
+      document: { schemaVersion: 1, kind: "scene", prototypeId: "scene-art", name: "Living Room 3D", createdAt: now, updatedAt: now, content: spaceDoc },
+    });
+    scene.id = "scene-placement";
+
+    const index = buildCanvasSearchIndex([html, poster, scene], []);
+
+    expect(searchCanvas(index, "Subscription Plans")[0]).toMatchObject({ kind: "page", prototypeId: "html-placement", pageId: "pricing.html" });
+    expect(searchCanvas(index, "Roaster Club Membership")[0]).toMatchObject({ kind: "object", prototypeId: "html-placement", pageId: "pricing.html" });
+    expect(searchCanvas(index, "Festival Cover")[0]).toMatchObject({ kind: "page", prototypeId: "poster-placement" });
+    expect(searchCanvas(index, "Botanical Market Weekend")[0]).toMatchObject({ kind: "object", prototypeId: "poster-placement" });
+    expect(searchCanvas(index, "Hidden internal note")).toEqual([]);
+    expect(searchCanvas(index, "Balcony Sunset Camera")[0]).toMatchObject({ kind: "page", prototypeId: "scene-placement" });
+    expect(searchCanvas(index, "Modular Linen Sofa")[0]).toMatchObject({ kind: "object", prototypeId: "scene-placement" });
   });
 });

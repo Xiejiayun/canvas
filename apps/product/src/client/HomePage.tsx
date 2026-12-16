@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode } from "react";
-import { ArrowRight, ArrowUp, ArrowUpRight, ChevronRight, House, ImagePlus, LayoutGrid, ListFilter, LoaderCircle, LogOut, Menu, PanelsTopLeft, Plus, RefreshCw, Search, Settings2, Smartphone, Star, Trash2, Workflow, X } from "lucide-react";
+import { ArrowRight, ArrowUp, ArrowUpRight, Box, ChevronRight, House, ImagePlus, LayoutGrid, ListFilter, LoaderCircle, LogOut, Menu, PanelsTopLeft, Plus, RefreshCw, Search, Settings2, Smartphone, Star, Trash2, Workflow, X } from "lucide-react";
 import { version as canvasVersion } from "../../../../package.json";
 import type { AuthUser } from "./auth-client";
 import { CanvasBrandIcon, CanvasFocusMark } from "./CanvasBrandIcon";
@@ -59,6 +59,7 @@ const examples = [
   { label: "制作品牌网站", icon: PanelsTopLeft, prompt: "为独立咖啡品牌设计一个网站，呈现品牌故事、产品系列和门店信息。" },
   { label: "设计移动 App", icon: Smartphone, prompt: "设计一款 iOS 跑步 App，包含运动数据、路线记录和训练计划，风格清爽自然。" },
   { label: "设计活动海报", icon: ImagePlus, prompt: "设计一张周末植物市集的活动海报，用醒目的标题、植物插画和简洁的时间地点信息吸引访客。" },
+  { label: "搭建 3D 场景", icon: Box, prompt: "搭建一个现代极简客厅的 3D 场景，包含沙发、茶几、落地灯与自然光影。" },
   { label: "绘制架构图", icon: Workflow, prompt: "绘制一个清晰的应用架构图，展示前端、API、服务与数据库的关系。" },
 ];
 const EMPTY_CATEGORY_COUNTS = canvasCategoryCounts([]);

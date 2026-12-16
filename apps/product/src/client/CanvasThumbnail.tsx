@@ -76,10 +76,13 @@ function previewPages(prototype: Prototype | undefined, channel: string, rendere
 }
 
 type VisibilityListener = () => void;
+type ActiveListener = (active: boolean) => void;
 type SizeListener = (size: Size) => void;
 
 const visibilityCallbacks = new WeakMap<Element, VisibilityListener>();
 let sharedVisibilityObserver: IntersectionObserver | undefined;
+const activeCallbacks = new WeakMap<Element, ActiveListener>();
+let sharedActiveObserver: IntersectionObserver | undefined;
 
 function observeThumbnailVisibility(element: Element, onVisible: VisibilityListener): () => void {
   if (typeof IntersectionObserver === "undefined") {
@@ -102,6 +105,26 @@ function observeThumbnailVisibility(element: Element, onVisible: VisibilityListe
   return () => {
     visibilityCallbacks.delete(element);
     sharedVisibilityObserver?.unobserve(element);
+  };
+}
+
+function observeThumbnailActive(element: Element, onChange: ActiveListener): () => void {
+  if (typeof IntersectionObserver === "undefined") {
+    onChange(true);
+    return () => {};
+  }
+  if (sharedActiveObserver === undefined) {
+    sharedActiveObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        activeCallbacks.get(entry.target)?.(entry.isIntersecting);
+      }
+    }, { rootMargin: "600px" });
+  }
+  activeCallbacks.set(element, onChange);
+  sharedActiveObserver.observe(element);
+  return () => {
+    activeCallbacks.delete(element);
+    sharedActiveObserver?.unobserve(element);
   };
 }
 
@@ -144,6 +167,7 @@ export const CanvasThumbnail = memo(function CanvasThumbnail({ sessionId, title,
   const [channel] = useState(() => globalThis.crypto.randomUUID());
   const [failedPages, setFailedPages] = useState<ThumbnailPage[]>();
   const [visible, setVisible] = useState(false);
+  const [active, setActive] = useState(true);
   const [available, setAvailable] = useState<Size>({ width: 300, height: 212 });
   const [loaded, setLoaded] = useState<{ snapshot?: WorkspaceSnapshot; failed?: boolean }>();
   const [renderers, setRenderers] = useState<ThumbnailRenderers | undefined>(() => cachedRenderers);
@@ -155,9 +179,11 @@ export const CanvasThumbnail = memo(function CanvasThumbnail({ sessionId, title,
       setAvailable((previous) => (previous.width === next.width && previous.height === next.height ? previous : next));
     });
     const stopVisibility = observeThumbnailVisibility(element, () => setVisible(true));
+    const stopActive = observeThumbnailActive(element, (next) => setActive(next));
     return () => {
       stopResize();
       stopVisibility();
+      stopActive();
     };
   }, []);
   useEffect(() => {
@@ -188,11 +214,11 @@ export const CanvasThumbnail = memo(function CanvasThumbnail({ sessionId, title,
   const nativeSource = useMemo(() => !visible || !isNativePrototype(selected) || selected.artifactRevisionId === undefined || identityProjectId === undefined
     ? undefined : nativeThumbnailSource?.(sessionId, { projectId: identityProjectId, boardId: identityBoardId }), [visible, selected, identityProjectId, identityBoardId, nativeThumbnailSource, sessionId]);
   const preview = useMemo(() => {
-    if (!visible || content === undefined) return { pages: [] };
+    if (!visible || !active || content === undefined) return { pages: [] };
     if (needsLazyRenderer(selected) && renderers === undefined) return { pages: [] };
     try { return { pages: previewPages(selected, channel, renderers) }; }
     catch { return { pages: [], failed: true }; }
-  }, [visible, content, channel, selected, renderers]);
+  }, [visible, active, content, channel, selected, renderers]);
   const { pages } = preview;
   const nativeKind = isNativePrototype(selected) ? selected.kind : undefined;
   useEffect(() => {
@@ -230,7 +256,7 @@ export const CanvasThumbnail = memo(function CanvasThumbnail({ sessionId, title,
     : activityLabel !== undefined ? "activity"
       : prototypeCount === 0 ? "empty"
       : nativeKind !== undefined ? "native"
-      : content === undefined || !visible || (requiresRenderer && renderers === undefined) ? "loading" : "pending";
+      : content === undefined || !visible || !active || (requiresRenderer && renderers === undefined) ? "loading" : "pending";
   const messages = locale === "zh"
     ? { unavailable: "预览暂不可用", empty: "尚未生成 · 继续创作", loading: "正在加载预览…", pending: "预览准备中", activity: `${activityLabel} · 打开查看`, native: `${nativeKind === "poster" ? "海报" : "3D 场景"} · 打开查看` }
     : { unavailable: "Preview unavailable", empty: "Empty canvas", loading: "Loading preview…", pending: "No preview yet", activity: `${activityLabel} · Open to review`, native: `${nativeKind === "poster" ? "Poster" : "3D scene"} · Open to view` };
@@ -242,7 +268,7 @@ export const CanvasThumbnail = memo(function CanvasThumbnail({ sessionId, title,
         <span className="recent-card-preview-pages" style={{ width, height, transform: `scale(${scale})` }}>
           {pages.map((page, index) => <span className="recent-card-preview-page" key={page.id} style={{ width: page.width, height: page.height, left: index * stackOffset, top: index * stackOffset / 2, zIndex: pages.length - index }}>
             {page.image === undefined
-              ? <iframe ref={(frame) => { if (frame === null) frames.current.delete(page.id); else frames.current.set(page.id, frame); }} title={`${title} thumbnail · ${page.id}`} srcDoc={page.html} sandbox="allow-scripts" referrerPolicy="no-referrer" tabIndex={-1} inert onError={() => setFailedPages(pages)} onLoad={() => { if (page.channel !== undefined) frames.current.get(page.id)?.contentWindow?.postMessage({ type: "canvas-html-request-state", channel: page.channel }, "*"); }} />
+              ? <iframe ref={(frame) => { if (frame === null) frames.current.delete(page.id); else frames.current.set(page.id, frame); }} title={`${title} thumbnail · ${page.id}`} srcDoc={page.html} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" tabIndex={-1} inert onError={() => setFailedPages(pages)} onLoad={() => { if (page.channel !== undefined) frames.current.get(page.id)?.contentWindow?.postMessage({ type: "canvas-html-request-state", channel: page.channel }, "*"); }} />
               : <img src={page.image} alt="" draggable={false} onError={() => setFailedPages(pages)} />}
           </span>)}
         </span>

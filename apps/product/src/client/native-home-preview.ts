@@ -10,15 +10,15 @@ export type HomeNativeThumbnailResolver = (sessionId: string, workspace: HomePre
 
 /** Home may preview many sessions while a different Canvas is open. */
 export function createHomeNativeThumbnailResolver(options:
-  | { mode: "web"; actorId: string; projectId: string; fetcher?: typeof fetch }
+  | { mode: "web"; actorId: string; projectId?: string; fetcher?: typeof fetch }
   | { mode: "desktop"; actorId: string; api: LocalArtifactStorageApi }): HomeNativeThumbnailResolver {
   return (sessionId, workspace) => {
-    if (!sessionId || !workspace.projectId) return undefined;
+    if (!sessionId || !workspace.projectId || !options.actorId) return undefined;
     if (options.mode === "desktop") return {
       scope: { actorId: options.actorId, projectId: workspace.projectId, desktopSessionId: sessionId },
       port: createDesktopNativeArtifactPort(options.api, sessionId),
     };
-    if (workspace.projectId !== options.projectId || workspace.boardId !== sessionId) return undefined;
-    return { scope: { actorId: options.actorId, projectId: options.projectId }, port: createNativeArtifactHttpPort(options.projectId, sessionId, options.fetcher) };
+    const boardId = workspace.boardId ?? sessionId;
+    return { scope: { actorId: options.actorId, projectId: workspace.projectId }, port: createNativeArtifactHttpPort(workspace.projectId, boardId, options.fetcher) };
   };
 }

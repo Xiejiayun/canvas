@@ -303,8 +303,11 @@ describe("home canvas library in the browser", () => {
       expect(await page.locator(".home-category-tabs").isVisible()).toBe(false);
       await page.getByRole("button", { name: "设计活动海报" }).click();
       expect(await prompt.evaluate((element: Element) => document.activeElement === element)).toBe(true);
+      expect(await prompt.inputValue()).toContain("海报");
+      await page.getByRole("button", { name: "搭建 3D 场景" }).click();
+      expect(await prompt.evaluate((element: Element) => document.activeElement === element)).toBe(true);
       const draft = await prompt.inputValue();
-      expect(draft).toContain("海报");
+      expect(draft).toContain("3D");
       await page.keyboard.press("Control+k");
       expect(await search.evaluate((element: Element) => document.activeElement === element)).toBe(true);
       await page.keyboard.type("Cloud");

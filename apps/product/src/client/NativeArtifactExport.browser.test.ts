@@ -119,5 +119,28 @@ it("exports the saved pin with retry deduplication, cancellation, protected down
   expect(writes).toHaveLength(beforeDeniedStorage + 1);
   await page.getByRole("button", { name: "重新提交此固定版本" }).click();
   await page.getByRole("status").filter({ hasText: "排队中" }).waitFor(); expect(writes.at(-1)?.body).toEqual(lostRequest);
+
+  await page.evaluate("window.setSource({projectId:'options-project',artifactId:'poster',revisionId:'options-r1',kind:'poster'})");
+  await page.locator('[data-export-revision="options-r1"]').waitFor();
+  await page.getByLabel("服务端导出格式").selectOption("png");
+  await page.getByLabel("透明背景").check();
+  await submit.click();
+  await page.getByRole("status").filter({ hasText: "排队中 · PNG" }).waitFor();
+  expect(writes.at(-1)?.body).toMatchObject({ format: "png", options: { transparent: true } });
+
+  await page.evaluate("window.setSource({projectId:'options-project',artifactId:'poster',revisionId:'options-r2',kind:'poster'})");
+  await page.locator('[data-export-revision="options-r2"]').waitFor();
+  await page.getByLabel("服务端导出格式").selectOption("pdf");
+  await submit.click();
+  await page.getByRole("status").filter({ hasText: "排队中 · PDF" }).waitFor();
+  const pdfJobId = keys.get(String(writes.at(-1)!.body["idempotencyKey"]))!;
+  const pdfJob = jobs.get(pdfJobId)!;
+  pdfJob.status = "failed";
+  pdfJob.failure = { code: "needs_confirmation", message: "Poster PDF contains rasterized shadow effects" };
+  await page.getByRole("alert").filter({ hasText: "needs_confirmation" }).waitFor();
+  await page.getByRole("button", { name: "确认栅格化效果并重新导出", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "排队中 · PDF" }).waitFor();
+  expect(writes.at(-1)?.body).toMatchObject({ format: "pdf", options: { confirmIssues: true } });
+
   expect(errors).toEqual([]);
 }, 90_000);

@@ -1,4 +1,5 @@
-import type { CanvasFrame, Prototype } from "./model";
+import { htmlDesignPages } from "./html-design-pages";
+import { isHtmlPrototype, type CanvasFrame, type Prototype } from "./model";
 
 export type CanvasSearchResultKind = "frame" | "surface" | "page" | "object";
 
@@ -179,6 +180,62 @@ function result(input: Omit<CanvasSearchResult, "searchText" | "normalizedTitle"
   return { ...input, searchText: normalized(parts), normalizedTitle };
 }
 
+const HTML_STRIP_BLOCK_RE = /<!--[\s\S]*?-->|<(?:script|style|svg|noscript)\b[^>]*>[\s\S]*?<\/(?:script|style|svg|noscript)>/giu;
+const HTML_TITLE_RE = /<title\b[^>]*>([\s\S]*?)<\/title>/iu;
+const HTML_LANDMARK_RE = /<(h[1-6]|button|a|label|th|caption|summary)\b([^>]*)>([\s\S]*?)<\/\1>/giu;
+const HTML_ARIA_LABEL_RE = /\baria-label\s*=\s*(?:"([^"]+)"|'([^']+)')/giu;
+const HTML_TAG_RE = /<[^>]+>/gu;
+
+function decodeHtmlText(raw: string): string {
+  return raw
+    .replace(HTML_TAG_RE, " ")
+    .replaceAll("&nbsp;", " ")
+    .replaceAll("&amp;", "&")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", "\"")
+    .replaceAll("&#39;", "'")
+    .replaceAll("&apos;", "'")
+    .replace(WHITESPACE_RE, " ")
+    .trim();
+}
+
+function extractHtmlPageSearchData(path: string, content: string): { pageTitle: string; items: Array<{ title: string; kind: string }> } {
+  const cleaned = content.replace(HTML_STRIP_BLOCK_RE, " ");
+  const titleMatch = HTML_TITLE_RE.exec(cleaned);
+  const docTitle = titleMatch?.[1] !== undefined ? decodeHtmlText(titleMatch[1]) : "";
+  const items: Array<{ title: string; kind: string }> = [];
+  const seen = new Set<string>();
+  const pushItem = (rawText: string, kind: string) => {
+    if (items.length >= 64) return;
+    const text = decodeHtmlText(rawText);
+    if (!text) return;
+    const key = normalized(text);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    items.push({ title: text, kind });
+  };
+  let firstHeading = "";
+  for (const match of cleaned.matchAll(HTML_LANDMARK_RE)) {
+    const tag = (match[1] ?? "element").toLowerCase();
+    const inner = match[3] ?? "";
+    const decoded = decodeHtmlText(inner);
+    if (!firstHeading && tag === "h1" && decoded) firstHeading = decoded;
+    pushItem(inner, tag);
+    if (items.length >= 64) break;
+  }
+  if (items.length < 64) {
+    for (const match of cleaned.matchAll(HTML_ARIA_LABEL_RE)) {
+      const label = match[1] ?? match[2] ?? "";
+      pushItem(label, "control");
+      if (items.length >= 64) break;
+    }
+  }
+  const baseName = path.replace(/\.html?$/iu, "").split("/").at(-1) ?? path;
+  const pageTitle = docTitle || firstHeading || baseName || path;
+  return { pageTitle, items };
+}
+
 export function buildCanvasSearchIndex(prototypes: Prototype[], frames: CanvasFrame[]): CanvasSearchResult[] {
   const frameById = new Map(frames.map((frame) => [frame.id, frame]));
   const index: CanvasSearchResult[] = frames.map((frame) => result({
@@ -200,7 +257,38 @@ export function buildCanvasSearchIndex(prototypes: Prototype[], frames: CanvasFr
       ...(prototype.frameId === undefined ? {} : { frameId: prototype.frameId }),
       bookmarked: prototype.bookmarked === true,
     }, [prototype.variantModelRoute?.displayName ?? "", "artifact prototype surface"]));
-    if (prototype.kind === "mobile" || prototype.kind === "web") {
+    if (isHtmlPrototype(prototype)) {
+      const filesByPath = new Map(prototype.html.files.map((file) => [file.path, file.content]));
+      const pagePaths = htmlDesignPages(prototype.html);
+      const canSwitchPage = prototype.html.purpose === "design";
+      for (const pagePath of pagePaths) {
+        const htmlContent = filesByPath.get(pagePath) ?? "";
+        const extracted = extractHtmlPageSearchData(pagePath, htmlContent);
+        index.push(result({
+          id: `page:${prototype.id}:${pagePath}`,
+          kind: "page",
+          title: extracted.pageTitle,
+          detail: `${prototype.title} · ${pagePath}`,
+          prototypeId: prototype.id,
+          ...(prototype.frameId === undefined ? {} : { frameId: prototype.frameId }),
+          ...(canSwitchPage ? { pageId: pagePath } : {}),
+          bookmarked: false,
+        }, [pagePath, prototype.title, prototype.kind, "html page"]));
+        for (let itemIndex = 0; itemIndex < extracted.items.length; itemIndex += 1) {
+          const item = extracted.items[itemIndex]!;
+          index.push(result({
+            id: `object:${prototype.id}:${pagePath}:${itemIndex}`,
+            kind: "object",
+            title: item.title,
+            detail: `${prototype.title} · ${pagePath} · ${item.kind}`,
+            prototypeId: prototype.id,
+            ...(prototype.frameId === undefined ? {} : { frameId: prototype.frameId }),
+            ...(canSwitchPage ? { pageId: pagePath } : {}),
+            bookmarked: false,
+          }, [pagePath, item.kind, prototype.title]));
+        }
+      }
+    } else if (prototype.kind === "mobile" || prototype.kind === "web") {
       for (const page of prototype.pages) {
         index.push(result({
           id: `page:${prototype.id}:${page.id}`,
@@ -264,6 +352,93 @@ export function buildCanvasSearchIndex(prototypes: Prototype[], frames: CanvasFr
           objectId: node.id,
           bookmarked: false,
         }, [node.label, node.alt ?? "", node.kind]));
+      }
+    } else if (prototype.kind === "poster") {
+      const posterScene = prototype.document.content.scene;
+      const visitedElements = new Set<string>();
+      for (const pageId of posterScene.pageOrder) {
+        const page = posterScene.pages[pageId];
+        if (page === undefined) continue;
+        const pageName = page.name || pageId;
+        index.push(result({
+          id: `page:${prototype.id}:${pageId}`,
+          kind: "page",
+          title: pageName,
+          detail: `${prototype.title} · poster page`,
+          prototypeId: prototype.id,
+          ...(prototype.frameId === undefined ? {} : { frameId: prototype.frameId }),
+          bookmarked: false,
+        }, [pageId, prototype.title, "poster page"]));
+        const walkPosterLayers = (childIds: readonly string[]) => {
+          for (const elementId of childIds) {
+            if (visitedElements.has(elementId)) continue;
+            visitedElements.add(elementId);
+            const element = posterScene.elements[elementId] as Record<string, unknown> | undefined;
+            if (element === undefined || element["hidden"] === true) continue;
+            const elementType = typeof element["type"] === "string" ? element["type"] : "layer";
+            const elementName = typeof element["name"] === "string" ? element["name"].trim() : "";
+            const textValue = elementType === "text" && typeof element["text"] === "string" ? element["text"].replace(WHITESPACE_RE, " ").trim() : "";
+            const layerTitle = textValue || elementName || elementId;
+            index.push(result({
+              id: `object:${prototype.id}:${pageId}:${elementId}`,
+              kind: "object",
+              title: layerTitle,
+              detail: `${prototype.title} · ${pageName} · ${elementType}`,
+              prototypeId: prototype.id,
+              ...(prototype.frameId === undefined ? {} : { frameId: prototype.frameId }),
+              bookmarked: false,
+            }, [elementName, elementType, pageName, prototype.title]));
+            if (elementType === "group" && Array.isArray(element["childIds"])) {
+              walkPosterLayers(element["childIds"].filter((id): id is string => typeof id === "string"));
+            }
+          }
+        };
+        walkPosterLayers(page.childIds);
+      }
+    } else if (prototype.kind === "scene") {
+      const sceneContent = prototype.document.content;
+      for (const [viewId, view] of Object.entries(sceneContent.scene.views)) {
+        const viewName = view.name || viewId;
+        index.push(result({
+          id: `page:${prototype.id}:view:${viewId}`,
+          kind: "page",
+          title: viewName,
+          detail: `${prototype.title} · camera view`,
+          prototypeId: prototype.id,
+          ...(prototype.frameId === undefined ? {} : { frameId: prototype.frameId }),
+          bookmarked: false,
+        }, [viewId, prototype.title, "camera view scene"]));
+      }
+      if ("space" in sceneContent && sceneContent.space !== undefined && typeof sceneContent.space === "object" && sceneContent.space !== null) {
+        const rooms = (sceneContent.space as { rooms?: Record<string, { name?: string }> }).rooms;
+        if (rooms !== undefined && typeof rooms === "object") {
+          for (const [roomId, room] of Object.entries(rooms)) {
+            if (!room || typeof room !== "object") continue;
+            const roomName = typeof room.name === "string" && room.name.trim() !== "" ? room.name.trim() : roomId;
+            index.push(result({
+              id: `object:${prototype.id}:room:${roomId}`,
+              kind: "object",
+              title: roomName,
+              detail: `${prototype.title} · room`,
+              prototypeId: prototype.id,
+              ...(prototype.frameId === undefined ? {} : { frameId: prototype.frameId }),
+              bookmarked: false,
+            }, [roomId, "room space", prototype.title]));
+          }
+        }
+      }
+      for (const [nodeId, node] of Object.entries(sceneContent.scene.nodes)) {
+        if (node.visible === false) continue;
+        const nodeName = node.name || nodeId;
+        index.push(result({
+          id: `object:${prototype.id}:${nodeId}`,
+          kind: "object",
+          title: nodeName,
+          detail: `${prototype.title} · ${node.kind}`,
+          prototypeId: prototype.id,
+          ...(prototype.frameId === undefined ? {} : { frameId: prototype.frameId }),
+          bookmarked: false,
+        }, [nodeId, node.kind, prototype.title, "scene object"]));
       }
     }
   }

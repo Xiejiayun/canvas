@@ -273,7 +273,7 @@ export const renderNativeSnapshot: NativeSnapshotRenderer = async (prototype, po
 };
 // Even when Canvas sessions switch during a render, only one background renderer owns a turn.
 let renderTurn: Promise<void> = Promise.resolve();
-function serialRender<T>(run: () => Promise<T>): Promise<T> {
+export function withNativeRenderTurn<T>(run: () => Promise<T>): Promise<T> {
   const turn = renderTurn.then(run, run);
   // Drop the resolved payload on the shared chain so PNG buffers are eligible for GC immediately.
   renderTurn = turn.then(() => undefined, () => undefined);
@@ -379,7 +379,7 @@ export class NativeThumbnailQueue {
     const [key, prototype] = next; this.queued.delete(key);
     const controller = new AbortController(); this.active = controller;
     const previous = this.get(key); this.set(key, { ...previous, status: "rendering" });
-    void serialRender(async () => {
+    void withNativeRenderTurn(async () => {
       controller.signal.throwIfAborted();
       const bytes = await this.renderer(prototype, this.port, controller.signal); controller.signal.throwIfAborted();
       if (bytes.length > MAX_THUMBNAIL_BYTES || !PNG_SIGNATURE.every((byte, index) => bytes[index] === byte)) throw new Error("渲染器未返回有效的缩略图 PNG。");

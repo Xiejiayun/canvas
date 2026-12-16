@@ -1041,3 +1041,35 @@ it("forwards desktop questions and sends their answers through the bridge", asyn
   expect(responses).toHaveBeenCalledWith(interaction.id, answer);
   expect((await pending).prototype.kind).toBe("diagram");
 });
+
+it("preserves expanded width and height when an LLM edit grows a diagram", async () => {
+  const current = prototypeFromRevisionResponse(diagramRevision);
+  if (current.kind !== "diagram") throw new Error("expected diagram");
+  current.width = 960;
+  current.height = 620;
+  const expandedDoc = {
+    ...diagramRevision.document,
+    nodes: {
+      ...diagramRevision.document.nodes,
+      edgeWorker: { id: "edgeWorker", type: "service" as const, label: "Edge Worker", x: 1180, y: 780, width: 220, height: 100 },
+    },
+    nodeOrder: [...diagramRevision.document.nodeOrder, "edgeWorker"],
+  };
+  const adapter = createLlmProductAdapter({
+    fetch: async () => response({ document: expandedDoc, providerId: "aerial-local" }),
+    now: () => "2026-07-22T09:00:00.000Z",
+  });
+  const edited = await adapter.generate({
+    prompt: "Add an Edge Worker service node",
+    scope: "prototype",
+    placeholderId: "edit-diagram",
+    anchor: { x: 0, y: 0 },
+    currentPrototype: current,
+    selectedNodeIds: [],
+  });
+  expect(edited.prototype.kind).toBe("diagram");
+  if (edited.prototype.kind === "diagram") {
+    expect(edited.prototype.width).toBeGreaterThan(current.width);
+    expect(edited.prototype.height).toBeGreaterThan(current.height);
+  }
+});

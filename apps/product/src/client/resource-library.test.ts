@@ -51,6 +51,53 @@ describe("project resource library", () => {
     expect(storage.getRevision).toHaveBeenCalledWith({ sessionId: "local-session", artifactId: "X", revisionId: "r1" });
     expect(api.revisionUrl({ artifactId: "X", revisionId: "r1" })).toBeUndefined();
   });
+
+  it("supports non-native Desktop resources and restore mutations without throwing", async () => {
+    const typedDoc = { ...document, schemaVersion: 1 as const, kind: "html" as const, preset: "web" as const };
+    const editableCapabilities = { ...capabilities, read: true as const };
+    const htmlRead: ArtifactLibraryRevisionRead = {
+      schemaVersion: 1,
+      artifact: { ...artifact, kind: "html", headRevisionId: "r2", revisionNumber: 2, documentSupport: "editable", capabilities: editableCapabilities },
+      revision: { ...revision, documentSupport: "editable", capabilities: editableCapabilities, document: typedDoc },
+    };
+    const storage: Pick<LocalArtifactStorageApi, "list" | "listRevisions" | "getRevision" | "mutate"> = {
+      list: vi.fn<LocalArtifactStorageApi["list"]>(async () => ({ schemaVersion: 1, items: [htmlRead.artifact] })),
+      listRevisions: vi.fn<LocalArtifactStorageApi["listRevisions"]>(async () => ({ schemaVersion: 1, artifactId: "X", items: [htmlRead.revision] })),
+      getRevision: vi.fn(async () => htmlRead),
+      mutate: vi.fn<LocalArtifactStorageApi["mutate"]>(async ({ mutation }) => ({
+        schemaVersion: 1,
+        operation: mutation.operation,
+        mutationId: mutation.mutationId,
+        changed: true,
+        replayed: false,
+        boardRevision: 12,
+        transactionId: "tx-restore",
+        placement: mutation.operation === "remove" ? null : { id: "A", type: "ui", schemaVersion: 1, elementRevision: 8, transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, opacity: 1, visible: true, locked: false, createdBy: "actor", updatedBy: "actor", artifactId: "X", artifactRevisionId: "r3", width: 500, height: 400 },
+        revision: { artifactId: "X", projectId: "project", revisionId: "r3", revisionNumber: 3, restoredFromRevisionId: "r1", status: "kept", contentHash: "b".repeat(64), createdBy: "actor", createdAt, document: typedDoc },
+      })),
+    };
+    const api = createDesktopResourceLibraryApi("project", "local-session", storage);
+    const restoreAction: ResourceAction = { operation: "restore", target, sourceRevisionId: "r1", expectedHeadRevisionId: "r2" };
+    const receipt = await api.mutate(restoreAction, anchor);
+    expect(receipt).toMatchObject({ boardRevision: 12, placementId: "A" });
+    expect(storage.mutate).toHaveBeenCalledWith({
+      sessionId: "local-session",
+      mutation: expect.objectContaining({
+        operation: "restore",
+        target: { placementId: "A", artifactId: "X", revisionId: "r1", elementRevision: 7 },
+        sourceRevisionId: "r1",
+        expectedHeadRevisionId: "r2",
+      }),
+    });
+  });
+
+  it("strips optional viewId before sending place or fork mutations", async () => {
+    const fetcher = fixture();
+    const api = createResourceLibraryApi("project", "board", fetcher);
+    await api.mutate({ operation: "place", source: { artifactId: "X", revisionId: "r1", viewId: "aerial" } }, anchor);
+    const write = fetcher.mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(write?.[1]?.body)).source).toEqual({ artifactId: "X", revisionId: "r1" });
+  });
   it("keeps unplaced resources and paginated versions independent of the current Board", async () => {
     const fetcher = vi.fn<typeof fetch>(async (url) => ok(String(url).includes("/revisions?") ? { schemaVersion: 1, artifactId: "X", items: [revision], nextCursor: "older" } : { schemaVersion: 1, items: [artifact], nextCursor: "next" }));
     const api = createResourceLibraryApi("project", "board", fetcher);

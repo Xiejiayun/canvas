@@ -5,6 +5,7 @@ import type { ArtifactPlacementMutation, ArtifactPlacementMutationResult, Editab
 import type { NativeArtifactPort } from "./native-artifact-api";
 import { createSceneToPosterAttempt } from "./scene-to-poster";
 import { NativeArtifactSession } from "./native-artifact-session";
+import { withNativeRenderTurn } from "./native-thumbnail-cache";
 
 const render = vi.hoisted(() => vi.fn());
 vi.mock("@societas/scene-editor/snapshot", () => ({ renderSceneSnapshot: render }));
@@ -61,5 +62,35 @@ describe("Scene to Poster immutable derivation", () => {
     const cleared = { format: "canvas-poster/1" as const, scene: initialPosterScene(), resources: {} };
     await session.save(cleared, { placementId: "placed", baseRevisionId: "poster-r1", editSequence: 2 });
     expect((vi.mocked(f.port.mutate).mock.lastCall![0] as Extract<ArtifactPlacementMutation, { operation: "save" }>).document).not.toHaveProperty("resourceOrigins");
+  });
+
+  it("serializes renderSceneSnapshot through withNativeRenderTurn and seeds v4 builtin fonts and custom viewId", async () => {
+    const f = fixture();
+    if (f.source.document.kind !== "scene") throw new Error("expected scene");
+    f.source.document.content.scene.views["aerial"] = {
+      ...f.source.document.content.scene.views["default"]!,
+      name: "俯视视角",
+    };
+    const events: string[] = [];
+    let releaseThumbnail!: () => void;
+    const thumbnailTurn = withNativeRenderTurn(async () => {
+      events.push("thumbnail-start");
+      await new Promise<void>(resolve => { releaseThumbnail = resolve; });
+      events.push("thumbnail-end");
+    });
+    render.mockImplementationOnce(async (_doc: unknown, _read: unknown, opts: { viewId?: string }) => {
+      events.push(`scene-to-poster:${opts.viewId}`);
+      return new Uint8Array(png);
+    });
+    const conversion = createSceneToPosterAttempt({ ...f, viewId: "aerial" }).run();
+    await Promise.resolve();
+    expect(events).toEqual(["thumbnail-start"]);
+    releaseThumbnail();
+    await thumbnailTurn;
+    const result = await conversion;
+    expect(events).toEqual(["thumbnail-start", "thumbnail-end", "scene-to-poster:aerial"]);
+    const posterDoc = result.revision?.document as PosterArtifactDocument;
+    expect(Object.keys(posterDoc.content.scene.fonts).length).toBeGreaterThan(0);
+    expect(posterDoc.resourceOrigins?.["scene-render"]?.viewId).toBe("aerial");
   });
 });
