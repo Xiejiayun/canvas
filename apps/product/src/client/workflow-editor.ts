@@ -110,7 +110,7 @@ export interface WorkflowImageView {
 export interface WorkflowDeliverableView {
   artifactId: string;
   revisionId: string;
-  format: "html" | "zip" | "png" | "pdf" | "pptx" | "docx" | "xlsx" | "jpeg" | "svg" | "poster" | "glb" | "stl" | "scene";
+  format: "html" | "zip" | "png" | "pdf" | "pptx" | "docx" | "xlsx" | "jpeg" | "jpg" | "webp" | "svg" | "json" | "poster" | "glb" | "stl" | "scene";
   previewUrl?: string;
   downloadUrl: string;
   filename: string;
@@ -128,6 +128,7 @@ export interface WorkflowDeliverableView {
   resourceManifestHash?: string;
   optionsHash?: string;
   fontSetHash?: string;
+  diagramDownload?: "svg" | "png" | "json";
 }
 
 export function workflowBlockLabel(kind: WorkflowBlockKind): string {
@@ -476,9 +477,166 @@ function readNativeWorkflowDeliverable(item: Record<string, unknown>, projectId?
     ...(item["widthPx"] === undefined ? {} : { widthPx: item["widthPx"] as number }),
     ...(item["heightPx"] === undefined ? {} : { heightPx: item["heightPx"] as number }) };
 }
+function validDeliverableFilename(value: unknown, extension: string): value is string {
+  return typeof value === "string"
+    && value.length > 0
+    && value.length <= 180
+    && !value.includes("/")
+    && !value.includes("\\")
+    && value.endsWith(`.${extension}`);
+}
+
+function readImageWorkflowDeliverable(item: Record<string, unknown>, projectId?: string): WorkflowDeliverableView | undefined {
+  const allowed = new Set([
+    "schemaVersion", "artifactId", "revisionId", "format", "url", "downloadUrl",
+    "filename", "mediaType", "sizeBytes", "contentHash", "sourceContentHash", "builderVersion",
+    "widthPx", "heightPx",
+  ]);
+  const formats: Record<string, string> = {
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    webp: "image/webp",
+    svg: "image/svg+xml",
+  };
+  const format = item["format"];
+  const downloadUrl = item["downloadUrl"];
+  const extension = format === "jpeg" ? "jpg" : String(format);
+  if (
+    Object.keys(item).some((key) => !allowed.has(key))
+    || item["schemaVersion"] !== 1
+    || typeof format !== "string"
+    || !Object.hasOwn(formats, format)
+    || item["mediaType"] !== formats[format]
+    || typeof item["artifactId"] !== "string"
+    || item["artifactId"].length === 0
+    || item["artifactId"].length > 512
+    || typeof item["revisionId"] !== "string"
+    || item["revisionId"].length === 0
+    || item["revisionId"].length > 512
+    || typeof downloadUrl !== "string"
+    || downloadUrl.length > 2_048
+    || item["url"] !== downloadUrl
+    || (!validDeliverableFilename(item["filename"], extension) && !(format === "jpeg" && validDeliverableFilename(item["filename"], "jpeg")))
+    || !Number.isSafeInteger(item["sizeBytes"])
+    || (item["sizeBytes"] as number) < 1
+    || (item["sizeBytes"] as number) > 30_000_000
+    || !/^sha256:[a-f0-9]{64}$/u.test(String(item["contentHash"] ?? ""))
+    || !/^sha256:[a-f0-9]{64}$/u.test(String(item["sourceContentHash"] ?? ""))
+    || typeof item["builderVersion"] !== "string"
+    || item["builderVersion"].length === 0
+    || item["builderVersion"].length > 120
+    || !Number.isSafeInteger(item["widthPx"])
+    || (item["widthPx"] as number) < 1
+    || (item["widthPx"] as number) > 6_144
+    || !Number.isSafeInteger(item["heightPx"])
+    || (item["heightPx"] as number) < 1
+    || (item["heightPx"] as number) > 6_144
+  ) return undefined;
+  const match = /^\/api\/projects\/([^/?#]+)\/image-assets\/([^/?#]+)\/content$/u.exec(downloadUrl);
+  if (
+    !match
+    || match[2] !== encodeURIComponent(item["revisionId"])
+    || (projectId !== undefined && match[1] !== encodeURIComponent(projectId))
+  ) return undefined;
+  return {
+    artifactId: item["artifactId"],
+    revisionId: item["revisionId"],
+    format: format as WorkflowDeliverableView["format"],
+    previewUrl: downloadUrl,
+    downloadUrl,
+    filename: item["filename"] as string,
+    mediaType: item["mediaType"] as string,
+    sizeBytes: item["sizeBytes"] as number,
+    contentHash: item["contentHash"] as string,
+    sourceContentHash: item["sourceContentHash"] as string,
+    builderVersion: item["builderVersion"],
+    widthPx: item["widthPx"] as number,
+    heightPx: item["heightPx"] as number,
+  };
+}
+
+function readDiagramWorkflowDeliverable(item: Record<string, unknown>, projectId?: string): WorkflowDeliverableView | undefined {
+  const allowed = new Set([
+    "schemaVersion", "artifactId", "revisionId", "format", "url", "downloadUrl",
+    "filename", "mediaType", "sizeBytes", "contentHash", "sourceContentHash", "builderVersion",
+    "pageCount", "widthPx", "heightPx",
+  ]);
+  const formats: Record<string, string> = {
+    svg: "image/svg+xml",
+    png: "image/png",
+    json: "application/json",
+  };
+  const format = item["format"];
+  const downloadUrl = item["downloadUrl"];
+  if (
+    Object.keys(item).some((key) => !allowed.has(key))
+    || item["schemaVersion"] !== 1
+    || typeof format !== "string"
+    || !Object.hasOwn(formats, format)
+    || item["mediaType"] !== formats[format]
+    || typeof item["artifactId"] !== "string"
+    || item["artifactId"].length === 0
+    || item["artifactId"].length > 512
+    || typeof item["revisionId"] !== "string"
+    || item["revisionId"].length === 0
+    || item["revisionId"].length > 512
+    || typeof downloadUrl !== "string"
+    || downloadUrl.length > 2_048
+    || downloadUrl.includes("\\")
+    || downloadUrl.includes("?")
+    || downloadUrl.includes("#")
+    || item["url"] !== downloadUrl
+    || !validDeliverableFilename(item["filename"], format)
+    || !Number.isSafeInteger(item["sizeBytes"])
+    || (item["sizeBytes"] as number) < 1
+    || !/^sha256:[a-f0-9]{64}$/u.test(String(item["contentHash"] ?? ""))
+    || !/^sha256:[a-f0-9]{64}$/u.test(String(item["sourceContentHash"] ?? ""))
+    || typeof item["builderVersion"] !== "string"
+    || item["builderVersion"].length === 0
+    || item["builderVersion"].length > 120
+    || (format === "json" && (item["pageCount"] !== undefined || item["widthPx"] !== undefined || item["heightPx"] !== undefined))
+    || (format === "svg" && item["pageCount"] !== undefined)
+    || (item["pageCount"] !== undefined && (!Number.isSafeInteger(item["pageCount"]) || (item["pageCount"] as number) < 1 || (item["pageCount"] as number) > 12))
+    || ((item["widthPx"] !== undefined) !== (item["heightPx"] !== undefined))
+    || (item["widthPx"] !== undefined && (!Number.isSafeInteger(item["widthPx"]) || (item["widthPx"] as number) < 1 || (item["widthPx"] as number) > 16_384))
+    || (item["heightPx"] !== undefined && (!Number.isSafeInteger(item["heightPx"]) || (item["heightPx"] as number) < 1 || (item["heightPx"] as number) > 65_535))
+  ) return undefined;
+  const suffix = format === "json" ? "" : `/export.${format}`;
+  const match = /^\/api\/projects\/([^/?#]+)\/artifacts\/([^/?#]+)\/revisions\/([^/?#]+)(\/export\.(?:svg|png))?$/u.exec(downloadUrl);
+  if (
+    !match
+    || match[2] !== encodeURIComponent(item["artifactId"])
+    || match[3] !== encodeURIComponent(item["revisionId"])
+    || (match[4] ?? "") !== suffix
+    || (projectId !== undefined && match[1] !== encodeURIComponent(projectId))
+  ) return undefined;
+  return {
+    artifactId: item["artifactId"],
+    revisionId: item["revisionId"],
+    format: format as WorkflowDeliverableView["format"],
+    downloadUrl,
+    filename: item["filename"] as string,
+    mediaType: item["mediaType"] as string,
+    sizeBytes: item["sizeBytes"] as number,
+    contentHash: item["contentHash"] as string,
+    sourceContentHash: item["sourceContentHash"] as string,
+    builderVersion: item["builderVersion"],
+    diagramDownload: format as "svg" | "png" | "json",
+    ...(item["pageCount"] === undefined ? {} : { pageCount: item["pageCount"] as number }),
+    ...(item["widthPx"] === undefined || item["heightPx"] === undefined ? {} : { widthPx: item["widthPx"] as number, heightPx: item["heightPx"] as number }),
+  };
+}
+
 export function readWorkflowDeliverable(value: unknown, projectId?: string): WorkflowDeliverableView | undefined {
   const item = record(value);
   if (item?.["exportId"] !== undefined) return readNativeWorkflowDeliverable(item, projectId);
+  if (typeof item?.["downloadUrl"] === "string" && item["downloadUrl"].includes("/image-assets/")) {
+    return readImageWorkflowDeliverable(item, projectId);
+  }
+  if (item !== undefined && item["previewUrl"] === undefined && (item["format"] === "svg" || item["format"] === "png" || item["format"] === "json")) {
+    return readDiagramWorkflowDeliverable(item, projectId);
+  }
   const format = item?.["format"];
   const mediaType = item?.["mediaType"];
   const sizeBytes = item?.["sizeBytes"];

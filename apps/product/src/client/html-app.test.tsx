@@ -7,6 +7,9 @@ import { prototypePreviewHtml } from "./preview-html";
 import { createInitialWorkspaceState, workspaceReducer } from "./workspace-state";
 import { HtmlAppCanvas } from "./HtmlAppCanvas";
 import { HtmlAppEditor } from "./HtmlAppEditor";
+import { HtmlAppEditingProvider } from "./HtmlAppEditingProvider";
+import { HtmlContentEditor } from "./HtmlContentEditor";
+import { HtmlAppEditingContext, type HtmlAppEditFrame } from "./html-app-editing";
 import { ArtifactHistoryDrawer, CanvasToolDock, PreviewModal } from "./WorkspaceShell";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import { deterministicZip } from "../../../../packages/product-runtime/src/deterministic-zip";
@@ -181,5 +184,99 @@ describe("native HTML App client lifecycle", () => {
     expect(editor).toMatch(/aria-label="Text alignment"[^>]*disabled=""/u);
     expect(editor).toMatch(/disabled=""[^>]*>[^]*?Save changes/u);
     expect(editor).not.toContain("allow-same-origin");
+  });
+
+  it("exposes embedded Preview toggle in inline mode and reflects computed bold on headings", () => {
+    const input = prototype();
+    const inlineEditor = renderToStaticMarkup(
+      <HtmlAppEditingProvider prototypeId={input.id}>
+        <HtmlAppEditor prototype={input} readOnly={false} saveStatus="saved" projectId="project-1" onAskCanvas={vi.fn()} onClose={vi.fn()} onPreview={vi.fn()} onSave={vi.fn()} onResize={vi.fn()} />
+      </HtmlAppEditingProvider>,
+    );
+    expect(inlineEditor).toContain('aria-label="Show embedded preview"');
+    expect(inlineEditor).toContain('aria-label="Hide editing controls"');
+    expect(inlineEditor).toContain('class="html-app-header-actions"');
+
+    const entry = input.html.files[0]!;
+    const heading = getHtmlContentTargets(entry.content).find((target) => target.tagName === "h1")!;
+    const liveEditor = renderToStaticMarkup(
+      <HtmlAppEditingContext.Provider value={{
+        prototypeId: input.id,
+        register: () => () => undefined,
+        receive: () => undefined,
+        send: () => undefined,
+        preserveSource: () => undefined,
+        content: {
+          pagePath: "index.html",
+          ids: [heading.id],
+          selectedId: heading.id,
+          selectedElement: {
+            id: heading.id,
+            tagName: "h1",
+            text: heading.text,
+            style: {},
+            computedStyle: { fontWeight: "700", fontSize: "32px", color: "rgb(23, 32, 51)", textAlign: "left" },
+          },
+          computedStyles: {
+            [heading.id]: { fontWeight: "700", fontSize: "32px", color: "rgb(23, 32, 51)", textAlign: "left" },
+          },
+        },
+      }}>
+        <HtmlContentEditor prototype={input} html={input.html} inline readOnly={false} onChange={vi.fn()} />
+      </HtmlAppEditingContext.Provider>,
+    );
+    expect(liveEditor).toMatch(/aria-label="Bold text"[^>]*checked=""/u);
+    expect(liveEditor).toContain('placeholder="32"');
+    expect(liveEditor).toContain("From page style (left)");
+  });
+
+  it("replays pending live content patches when an HtmlAppEditFrame remounts and registers", async () => {
+    const { useContext } = await import("react");
+    let captured: import("./html-app-editing").HtmlAppEditingActions | undefined;
+    function Capture() {
+      captured = useContext(HtmlAppEditingContext);
+      return null;
+    }
+    renderToStaticMarkup(
+      <HtmlAppEditingProvider prototypeId="app-1"><Capture /></HtmlAppEditingProvider>,
+    );
+    expect(captured).toBeDefined();
+    const firstMessages: Record<string, unknown>[] = [];
+    const firstFrame: HtmlAppEditFrame = {
+      send: (msg) => firstMessages.push(msg),
+      preserveSource: vi.fn(),
+    };
+    const unregisterFirst = captured!.register("app-1", firstFrame);
+    captured!.send({ type: "canvas-html-content-select", id: "content-2-0" });
+    captured!.send({
+      type: "canvas-html-content-patch",
+      pagePath: "index.html",
+      changes: [{ id: "content-2-0", text: "Updated while mounted", styles: { color: "#123456" } }],
+    });
+    // Simulate React Flow unmounting the frame while panning, followed by another live edit while unmounted
+    unregisterFirst();
+    captured!.send({
+      type: "canvas-html-content-patch",
+      pagePath: "index.html",
+      changes: [{ id: "content-2-0", text: "Updated while offscreen" }],
+    });
+
+    const remountMessages: Record<string, unknown>[] = [];
+    const secondFramePreserve = vi.fn();
+    captured!.register("app-1", {
+      send: (msg) => remountMessages.push(msg),
+      preserveSource: secondFramePreserve,
+    });
+    expect(remountMessages).toContainEqual({ type: "canvas-html-edit-mode", enabled: true });
+    expect(remountMessages).toContainEqual({
+      type: "canvas-html-content-patch",
+      pagePath: "index.html",
+      changes: [{ id: "content-2-0", text: "Updated while offscreen", styles: { color: "#123456" } }],
+    });
+    expect(remountMessages).toContainEqual({ type: "canvas-html-content-select", id: "content-2-0" });
+
+    // Because patches were replayed onto the remounted frame, preserveSource marks it synchronized!
+    captured!.preserveSource(prototype().html);
+    expect(secondFramePreserve).toHaveBeenCalledTimes(1);
   });
 });

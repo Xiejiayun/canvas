@@ -1,14 +1,27 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 
+function createIsolatedViteCache(root: string): string {
+  const cacheRoot = resolve(root, "node_modules/.cache/image-attachments-tests");
+  mkdirSync(cacheRoot, { recursive: true });
+  const cacheDir = mkdtempSync(resolve(cacheRoot, "vite-"));
+  onTestFinished(() => {
+    if (dirname(cacheDir) !== cacheRoot) throw new Error("Image attachment test cache escaped its cleanup directory.");
+    rmSync(cacheDir, { recursive: true, force: true });
+  });
+  return cacheDir;
+}
+
 it("releases parent busy on unmount and prevents old uploads from changing a new instance or Project", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
+  const cacheDir = createIsolatedViteCache(root);
   const code = `import React,{useState,useCallback} from 'react';import{createRoot}from'react-dom/client';import{GenerationImageAttachments}from'/src/client/GenerationImageAttachments.tsx';
     import{WorkflowApiError}from'/src/client/workflow-api.ts';
     window.uploads=[];window.busyEvents=[];window.commits=[];
@@ -20,13 +33,13 @@ it("releases parent busy on unmount and prevents old uploads from changing a new
         React.createElement('button',{id:'toggle',onClick:()=>show(value=>!value)},'Toggle attachments'),React.createElement('button',{id:'scope',onClick:()=>{setScope(value=>value==='A'?'B':'A');setImages([])}},'Change Project'),
         React.createElement('button',{id:'generate',disabled:busy},'Generate'),shown?React.createElement(GenerationImageAttachments,{images,onChange,onBusyChange:onBusy,upload}):null);}
     createRoot(document.getElementById('root')).render(React.createElement(Test));`;
-  const vite = await createServer({ root: resolve(root), configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+  const vite = await createServer({ root: resolve(root), cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "attachment-lifecycle-test", resolveId(id) { if (id === "virtual:attachment-test") return "\0attachment-test"; }, load(id) { if (id === "\0attachment-test") return code; },
       configureServer(server) { server.middlewares.use(async (request, response, next) => {
         if (request.url !== "/test") return next();
         response.setHeader("content-type", "text/html");
         response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Attachment lifecycle</title></head><body><div id="root"></div><script type="module" src="/@id/virtual:attachment-test"></script></body></html>'));
-      }); } }], server: { host: "127.0.0.1", port: 0 } });
+      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
   await vite.listen();
   const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Test server has no port");
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
@@ -81,5 +94,116 @@ it("releases parent busy on unmount and prevents old uploads from changing a new
     expect(await page.locator("#busy").textContent()).toBe("false");
     expect(await page.locator("#images").textContent()).toBe("");
     expect(await page.getByRole("button", { name: "Attach image", exact: true }).isEnabled()).toBe(true);
+  } finally { await browser.close(); await vite.close(); }
+}, 60_000);
+
+it("preserves WebP alpha transparency, exposes compact role picker, and re-prepares from the original File on role switches", async () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const cacheDir = createIsolatedViteCache(root);
+  const code = `import React,{useState,useCallback} from 'react';import{createRoot}from'react-dom/client';
+    import{GenerationImageAttachments}from'/src/client/GenerationImageAttachments.tsx';
+    import{prepareGenerationImage}from'/src/client/generation-image-attachments.ts';
+    window.prepareGenerationImage=prepareGenerationImage;
+    window.uploads=[];window.currentImages=[];
+    function Test(){const[images,setImages]=useState([]);
+      const upload=useCallback(async file=>{window.uploads.push({name:file.name,type:file.type,size:file.size});return{revisionId:'rev-'+window.uploads.length}},[]);
+      const onChange=useCallback(next=>{window.currentImages=next;setImages(next)},[]);
+      return React.createElement(GenerationImageAttachments,{compact:true,images,onChange,upload});}
+    createRoot(document.getElementById('root')).render(React.createElement(Test));`;
+  const vite = await createServer({ root: resolve(root), cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
+    plugins: [{ name: "attachment-alpha-role-test", resolveId(id) { if (id === "virtual:alpha-role-test") return "\0alpha-role-test"; }, load(id) { if (id === "\0alpha-role-test") return code; },
+      configureServer(server) { server.middlewares.use(async (request, response, next) => {
+        if (request.url !== "/test") return next();
+        response.setHeader("content-type", "text/html");
+        response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><title>Attachment alpha & role</title></head><body><div id="root"></div><script type="module" src="/@id/virtual:alpha-role-test"></script></body></html>'));
+      }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
+  await vite.listen();
+  const address = vite.httpServer!.address(); if (!address || typeof address === "string") throw new Error("Test server has no port");
+  const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }).catch(async (error: unknown) => { await vite.close(); throw error; });
+  try {
+    const page = await browser.newPage();
+    await page.goto(`http://127.0.0.1:${address.port}/test`);
+
+    // 1. Compact mode exposes pre-upload role picker
+    const rolePicker = page.getByRole("combobox", { name: "Purpose of attached images", exact: true });
+    await rolePicker.waitFor();
+    expect(await rolePicker.isVisible()).toBe(true);
+    expect(await rolePicker.inputValue()).toBe("reference");
+
+    // 2. Transparent WebP > 250 KB preserves alpha channel and stays image/webp (never #fff + image/jpeg!)
+    const alphaResult = await page.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1800;
+      canvas.height = 1200;
+      const ctx = canvas.getContext("2d")!;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      // Draw colorful gradient only in bottom half; top-left remains alpha = 0!
+      for (let y = 600; y < 1200; y += 4) {
+        ctx.fillStyle = `rgba(${(y * 17) % 255}, ${(y * 53) % 255}, 180, 0.9)`;
+        ctx.fillRect(0, y, 1800, 4);
+      }
+      const webpBlob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error("no webp")), "image/webp", 1));
+      const file = new File([webpBlob], "transparent-hero.webp", { type: "image/webp" });
+      const prepared = await (window as unknown as { prepareGenerationImage: typeof import("./generation-image-attachments").prepareGenerationImage }).prepareGenerationImage(file, "reference");
+      const decoded = await createImageBitmap(new Blob([Uint8Array.from(atob(prepared.base64), c => c.charCodeAt(0))], { type: prepared.mediaType }));
+      const checkCanvas = document.createElement("canvas");
+      checkCanvas.width = 10;
+      checkCanvas.height = 10;
+      const checkCtx = checkCanvas.getContext("2d")!;
+      checkCtx.drawImage(decoded, 0, 0);
+      const pixel = checkCtx.getImageData(2, 2, 1, 1).data;
+      decoded.close();
+      return { mediaType: prepared.mediaType, topLeftAlpha: pixel[3], width: prepared.width };
+    });
+    expect(alphaResult.mediaType).toBe("image/webp");
+    expect(alphaResult.topLeftAlpha).toBe(0);
+    expect(alphaResult.width).toBe(1600);
+
+    // 3. Switching role reference -> asset -> reference reuses lossless original File / cached variant
+    const largePngBytes = await page.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 800;
+      canvas.height = 800;
+      const ctx = canvas.getContext("2d")!;
+      const imgData = ctx.createImageData(800, 800);
+      // Deterministic pseudo-random noisy pixels so PNG exceeds 250 KB (< 2 MiB)
+      let seed = 1234567;
+      for (let i = 0; i < imgData.data.length; i += 4) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        imgData.data[i] = seed & 0xff;
+        imgData.data[i + 1] = (seed >>> 8) & 0xff;
+        imgData.data[i + 2] = (seed >>> 16) & 0xff;
+        imgData.data[i + 3] = 255;
+      }
+      ctx.putImageData(imgData, 0, 0);
+      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error("no png")), "image/png"));
+      return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    });
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "lossless.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(largePngBytes),
+    });
+    await page.waitForFunction("window.currentImages.length === 1");
+    const initialAttachment = await page.evaluate("({ mediaType: window.currentImages[0].mediaType, revisionId: window.currentImages[0].revisionId, len: window.currentImages[0].base64.length })") as { mediaType: string; revisionId: string; len: number };
+    expect(initialAttachment.mediaType).toBe("image/png");
+    expect(initialAttachment.revisionId).toBe("rev-1");
+
+    const itemRoleSelect = page.getByRole("combobox", { name: "Image purpose: lossless.png", exact: true });
+    await itemRoleSelect.selectOption("asset");
+    await page.waitForFunction("window.currentImages[0]?.role === 'asset'");
+    const assetAttachment = await page.evaluate("({ mediaType: window.currentImages[0].mediaType, revisionId: window.currentImages[0].revisionId })") as { mediaType: string; revisionId: string };
+    expect(assetAttachment.mediaType).toBe("image/webp");
+    expect(assetAttachment.revisionId).toBe("rev-2");
+
+    // Switching back to reference restores the exact lossless PNG revision without uploading a degraded copy!
+    await itemRoleSelect.selectOption("reference");
+    await page.waitForFunction("window.currentImages[0]?.role === 'reference'");
+    const restoredAttachment = await page.evaluate("({ mediaType: window.currentImages[0].mediaType, revisionId: window.currentImages[0].revisionId, len: window.currentImages[0].base64.length, uploads: window.uploads.length })") as { mediaType: string; revisionId: string; len: number; uploads: number };
+    expect(restoredAttachment.mediaType).toBe("image/png");
+    expect(restoredAttachment.revisionId).toBe("rev-1");
+    expect(restoredAttachment.len).toBe(initialAttachment.len);
+    expect(restoredAttachment.uploads).toBe(2);
   } finally { await browser.close(); await vite.close(); }
 }, 60_000);

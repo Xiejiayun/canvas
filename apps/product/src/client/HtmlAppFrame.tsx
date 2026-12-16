@@ -22,9 +22,13 @@ export const HtmlAppFrame = memo(function HtmlAppFrame({ document, title, classN
   const [channel, setChannel] = useState(() => globalThis.crypto.randomUUID());
   const [received, setReceived] = useState<{ source: string; generation: number; state: HtmlAppFrameState }>();
   const onEscapeRef = useRef(onEscape);
-  onEscapeRef.current = onEscape;
   const receiveRef = useRef(editing?.receive);
-  receiveRef.current = editing?.receive;
+  const reconcileRef = useRef(editing?.reconcile);
+  useEffect(() => {
+    onEscapeRef.current = onEscape;
+    receiveRef.current = editing?.receive;
+    reconcileRef.current = editing?.reconcile;
+  }, [editing?.receive, editing?.reconcile, onEscape]);
   const forwardEscape = onEscape !== undefined;
   const prepared = useMemo(() => {
     try { return { html: renderHtmlPrototypeHtml(document, { runtimeChannel: channel, forwardEscape, ...(editPrototypeId === undefined ? {} : { liveContentEditor: true }) }) }; }
@@ -53,12 +57,26 @@ export const HtmlAppFrame = memo(function HtmlAppFrame({ document, title, classN
       if (editPrototypeId !== undefined) {
         const message = event.data;
         if (message?.type === "canvas-html-content-state" && typeof message.pagePath === "string" && Array.isArray(message.ids) && message.ids.every((id: unknown) => typeof id === "string")) {
-          receiveRef.current?.(editPrototypeId, { pagePath: message.pagePath, ids: message.ids, ...(typeof message.selectedId === "string" ? { selectedId: message.selectedId } : {}) });
+          receiveRef.current?.(editPrototypeId, {
+            pagePath: message.pagePath,
+            ids: message.ids,
+            ...(typeof message.selectedId === "string" ? { selectedId: message.selectedId } : {}),
+            ...(message.selectedElement && typeof message.selectedElement === "object" ? { selectedElement: message.selectedElement } : {}),
+            ...(message.computedStyles && typeof message.computedStyles === "object" ? { computedStyles: message.computedStyles } : {}),
+            ...(Array.isArray(message.elements) ? { elements: message.elements } : {}),
+          });
           return;
         }
       }
       const next = htmlAppFrameState(event, contentWindow, channel);
-      if (next !== undefined) setReceived({ source, generation, state: next });
+      if (next !== undefined) {
+        setReceived(current => {
+          if (next.status === "ready" && editPrototypeId !== undefined && (current === undefined || current.source !== source || current.generation !== generation || current.state.status !== "ready")) {
+            reconcileRef.current?.(editPrototypeId);
+          }
+          return { source, generation, state: next };
+        });
+      }
     });
     frame.current?.contentWindow?.postMessage({ type: "canvas-html-request-state", channel }, "*");
     return unsubscribe;

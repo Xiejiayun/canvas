@@ -324,6 +324,94 @@ describe("workflow editor semantics", () => {
     expect(readWorkflowDeliverable(xlsx)).toMatchObject({ format: "xlsx", sourcePageCount: 3, worksheetCount: 3 });
     expect(readWorkflowDeliverable({ ...xlsx, worksheetCount: undefined })).toBeUndefined();
     expect(readWorkflowDeliverable({ ...xlsx, pageCount: 3 })).toBeUndefined();
+
+    const diagramSvg = {
+      schemaVersion: 1,
+      artifactId: "diag-1",
+      revisionId: "diag-rev-1",
+      format: "svg",
+      url: "/api/projects/project-1/artifacts/diag-1/revisions/diag-rev-1/export.svg",
+      downloadUrl: "/api/projects/project-1/artifacts/diag-1/revisions/diag-rev-1/export.svg",
+      filename: "system-architecture.svg",
+      mediaType: "image/svg+xml",
+      sizeBytes: 1_840,
+      contentHash: `sha256:${"c".repeat(64)}`,
+      sourceContentHash: `sha256:${"d".repeat(64)}`,
+      builderVersion: "canvas-diagram-svg@1",
+      widthPx: 960,
+      heightPx: 620,
+    };
+    expect(readWorkflowDeliverable(diagramSvg, "project-1")).toMatchObject({
+      format: "svg",
+      diagramDownload: "svg",
+      filename: "system-architecture.svg",
+      widthPx: 960,
+      heightPx: 620,
+    });
+    expect(readWorkflowDeliverable(diagramSvg, "other-project")).toBeUndefined();
+
+    const diagramPng = {
+      ...diagramSvg,
+      format: "png",
+      url: "/api/projects/project-1/artifacts/diag-1/revisions/diag-rev-1/export.png",
+      downloadUrl: "/api/projects/project-1/artifacts/diag-1/revisions/diag-rev-1/export.png",
+      filename: "system-architecture.png",
+      mediaType: "image/png",
+      builderVersion: "canvas-librsvg-renderer@1",
+      pageCount: 1,
+    };
+    expect(readWorkflowDeliverable(diagramPng, "project-1")).toMatchObject({
+      format: "png",
+      diagramDownload: "png",
+      pageCount: 1,
+      widthPx: 960,
+      heightPx: 620,
+    });
+
+    const diagramJson = {
+      schemaVersion: 1,
+      artifactId: "diag-1",
+      revisionId: "diag-rev-1",
+      format: "json",
+      url: "/api/projects/project-1/artifacts/diag-1/revisions/diag-rev-1",
+      downloadUrl: "/api/projects/project-1/artifacts/diag-1/revisions/diag-rev-1",
+      filename: "system-architecture.json",
+      mediaType: "application/json",
+      sizeBytes: 912,
+      contentHash: `sha256:${"e".repeat(64)}`,
+      sourceContentHash: `sha256:${"f".repeat(64)}`,
+      builderVersion: "canvas-diagram-json@1",
+    };
+    expect(readWorkflowDeliverable(diagramJson, "project-1")).toMatchObject({
+      format: "json",
+      diagramDownload: "json",
+      filename: "system-architecture.json",
+    });
+    expect(readWorkflowDeliverable({ ...diagramJson, url: "https://attacker.example/diag.json", downloadUrl: "https://attacker.example/diag.json" })).toBeUndefined();
+
+    const imageExport = {
+      schemaVersion: 1,
+      artifactId: "image-1",
+      revisionId: "image-rev-1",
+      format: "webp",
+      url: "/api/projects/project-1/image-assets/image-rev-1/content",
+      downloadUrl: "/api/projects/project-1/image-assets/image-rev-1/content",
+      filename: "image-image-rev-1.webp",
+      mediaType: "image/webp",
+      sizeBytes: 24_000,
+      contentHash: `sha256:${"1".repeat(64)}`,
+      sourceContentHash: `sha256:${"2".repeat(64)}`,
+      builderVersion: "canvas-image-export@1",
+      widthPx: 1024,
+      heightPx: 768,
+    };
+    expect(readWorkflowDeliverable(imageExport, "project-1")).toMatchObject({
+      format: "webp",
+      previewUrl: "/api/projects/project-1/image-assets/image-rev-1/content",
+      widthPx: 1024,
+      heightPx: 768,
+    });
+    expect(readWorkflowDeliverable(imageExport, "other-project")).toBeUndefined();
   });
 
   it("reads native server exports with fixed provenance and project-scoped download URLs", () => {

@@ -105,6 +105,15 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     const text = editor.getByRole("textbox", { name: "Text content", exact: true });
     await text.waitFor();
     await expect.poll(() => text.inputValue()).toBe("Make this space yours");
+    const boldCheckbox = editor.getByRole("checkbox", { name: "Bold text", exact: true });
+    expect(await boldCheckbox.isChecked(), "Computed bold on <h1> must check Bold text initially").toBe(true);
+    await boldCheckbox.uncheck();
+    await expect.poll(() => app.locator("#third h1").evaluate((element: HTMLElement) => getComputedStyle(element).fontWeight)).toBe("400");
+    await boldCheckbox.check();
+    await expect.poll(() => app.locator("#third h1").evaluate((element: HTMLElement) => element.style.getPropertyValue("font-weight"))).toBe("");
+    await editor.getByRole("button", { name: "Reset edits", exact: true }).click();
+    await clickApp("#third h1");
+    await text.waitFor();
     const saveBadge = page.locator(".sync-badge");
     expect(await saveBadge.innerText()).not.toContain("Editor unsaved");
     await text.fill("Your own quiet corner");
@@ -159,6 +168,13 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     expect(await editor.getByRole("textbox", { name: "Source for index.html", exact: true }).inputValue()).toContain("Discard this draft");
     await expectRuntime();
     await editor.getByRole("button", { name: "Settings", exact: true }).click();
+    const heightInput = editor.getByRole("spinbutton", { name: "App viewport height", exact: true });
+    await heightInput.fill("");
+    await heightInput.press("Enter");
+    expect(await heightInput.inputValue(), "Empty viewport height must reset cleanly").toBe("680");
+    await editor.getByRole("button", { name: "Show embedded preview", exact: true }).click();
+    await editor.getByRole("complementary", { name: "Embedded App preview", exact: true }).waitFor();
+    await editor.getByRole("button", { name: "Hide embedded preview", exact: true }).click();
     await expectRuntime();
     await editor.getByRole("button", { name: "Reset edits", exact: true }).click();
     await expect.poll(() => saveBadge.innerText()).not.toContain("Editor unsaved");
@@ -197,6 +213,18 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     expect(await page.evaluate("window.canonical.files[0].content")).toBe(saved);
     await page.getByRole("button", { name: "Edit App", exact: true }).click();
     await editor.waitFor();
+    await editor.getByRole("button", { name: "Settings", exact: true }).click();
+    const widthInput = editor.getByRole("spinbutton", { name: "App viewport width", exact: true });
+    await widthInput.fill("100");
+    await widthInput.press("Enter");
+    expect(await widthInput.inputValue(), "Out-of-range viewport width < 240 must clamp to 240 on Enter").toBe("240");
+    await widthInput.fill("5000");
+    await widthInput.press("Enter");
+    expect(await widthInput.inputValue(), "Out-of-range viewport width > 4096 must clamp to 4096 on Enter").toBe("4096");
+    await widthInput.fill("390");
+    await widthInput.press("Enter");
+    expect(await widthInput.inputValue()).toBe("390");
+    await editor.getByRole("button", { name: "Content", exact: true }).click();
     await clickApp("#third h1");
     await text.waitFor();
     const layouts = [];
@@ -232,6 +260,22 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
       expect(geometry.saveVisibleAtCenter).toBe(true);
       if (viewport.width > 1080) expect(geometry.editor!.right).toBeLessThanOrEqual(geometry.app!.left + 1);
       else {
+        const headerButtons = await editor.evaluate((element: HTMLElement) => {
+          const ask = element.querySelector(".html-app-assistant-action")?.getBoundingClientRect();
+          const preview = element.querySelector(".html-app-preview-action")?.getBoundingClientRect();
+          const collapse = element.querySelector(".html-app-collapse-action")?.getBoundingClientRect();
+          return {
+            ask: ask ? { left: ask.left, right: ask.right } : null,
+            preview: preview ? { left: preview.left, right: preview.right } : null,
+            collapse: collapse ? { left: collapse.left, right: collapse.right } : null,
+          };
+        });
+        if (headerButtons.ask && headerButtons.preview) {
+          expect(headerButtons.ask.right).toBeLessThanOrEqual(headerButtons.preview.left + 1);
+        }
+        if (headerButtons.preview && headerButtons.collapse) {
+          expect(headerButtons.preview.right).toBeLessThanOrEqual(headerButtons.collapse.left + 1);
+        }
         const session = await app.locator("body").evaluate(() => (window as unknown as { runtimeSession: string }).runtimeSession);
         await canvasHost.evaluate((frame: HTMLIFrameElement) => { (window as unknown as { layoutAppFrame: HTMLIFrameElement }).layoutAppFrame = frame; });
         await editor.getByRole("button", { name: "Hide editing controls", exact: true }).click();
