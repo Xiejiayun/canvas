@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { createMobilePrototype } from "./model";
+import { createBlankPrototype, createDiagramPrototype, createMobilePrototype } from "./model";
 import { createInitialWorkspaceState, prototypeMutationTarget, type WorkspaceState } from "./workspace-state";
 import { variantGenerationUnavailableReason, variantSourceStillCurrent } from "./variant-generation";
 
 function savedWorkspace(): WorkspaceState {
-  const prototype = { ...createMobilePrototype("source", "Museum visit", { x: 0, y: 0 }), artifactRevisionId: "revision-1" };
+  const prototype = {
+    ...createMobilePrototype("source", "Museum visit", { x: 0, y: 0 }),
+    html: { entrypoint: "index.html", files: [{ path: "index.html", content: "<!doctype html><h1>Museum visit</h1>" }] },
+    artifactRevisionId: "revision-1",
+  };
   return createInitialWorkspaceState({ projectId: "project", boardId: "board", boardRevision: 1, contextRevisionId: "context", projectName: "Museum", intent: "Design a museum visit", prototypes: [prototype], conversations: [] });
 }
 
@@ -28,9 +32,31 @@ describe("variant source admission", () => {
     [state => { state.syncStatus = "saving"; }],
     [state => { state.syncStatus = "error"; }],
     [state => { state.syncStatus = "offline"; }],
+    [state => {
+      const legacyUi = { ...createMobilePrototype("source", "Legacy UI", { x: 0, y: 0 }), artifactRevisionId: "revision-1" };
+      state.prototypes = [legacyUi];
+    }],
+    [state => {
+      const blank = { ...createBlankPrototype("source", "Blank", { x: 0, y: 0 }), artifactRevisionId: "revision-1" };
+      state.prototypes = [blank];
+    }],
   ])("rejects sources that cannot represent the saved result (%#)", mutate => {
     const state = savedWorkspace(); mutate(state);
     expect(variantGenerationUnavailableReason(state)).toBeTypeOf("string");
+  });
+
+  it("allows saved diagram artifacts while explaining why blank and legacy UI surfaces cannot generate variants", () => {
+    const diagramState = savedWorkspace();
+    diagramState.prototypes = [{ ...createDiagramPrototype("source", "Architecture", { x: 0, y: 0 }), artifactRevisionId: "revision-1" }];
+    expect(variantGenerationUnavailableReason(diagramState)).toBeUndefined();
+
+    const blankState = savedWorkspace();
+    blankState.prototypes = [{ ...createBlankPrototype("source", "Scratchpad", { x: 0, y: 0 }), artifactRevisionId: "revision-1" }];
+    expect(variantGenerationUnavailableReason(blankState)).toContain("Blank surfaces");
+
+    const legacyState = savedWorkspace();
+    legacyState.prototypes = [{ ...createMobilePrototype("source", "Legacy mobile", { x: 0, y: 0 }), artifactRevisionId: "revision-1" }];
+    expect(variantGenerationUnavailableReason(legacyState)).toContain("Legacy structured UI");
   });
   it.each<[(state: WorkspaceState) => void]>([
     [state => { state.sessionId = "another-session"; }],

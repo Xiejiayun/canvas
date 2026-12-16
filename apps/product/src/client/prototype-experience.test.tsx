@@ -1,9 +1,11 @@
-import { createUiReferencePrototype } from "@societas/prototype-artifacts";
+import { createUiReferencePrototype, validatePrototypeArtifactDocument } from "@societas/prototype-artifacts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { IntentEntry } from "./App";
+import { createBlankPrototype, createMobilePrototype } from "./model";
 import { PrototypeDesignReview } from "./PrototypeDesignReview";
+import { artifactDocument } from "../shared/artifact-projection";
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, prototypeDocumentForContext, prototypeFromRevisionResponse } from "./product-adapter";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
 import { createInitialWorkspaceState, workspaceReducer } from "./workspace-state";
@@ -140,10 +142,183 @@ describe("Web and Mobile prototype experience", () => {
     const document = createUiReferencePrototype({ scenario: "booking", preset: "web", prototypeId: "review", now: NOW });
     const prototype = prototypeFromRevisionResponse({ revisionId: "revision-1", revisionNumber: 1, status: "draft", document });
     if (prototype.kind !== "web") throw new Error("Expected Web");
-    const review = renderToStaticMarkup(<PrototypeDesignReview prototype={prototype} readOnly={false} onClose={() => undefined} onPreview={() => undefined} onSelect={() => undefined} onUpdateNode={() => undefined} onUpdateExperience={() => undefined} />);
+    const review = renderToStaticMarkup(<PrototypeDesignReview prototype={prototype} readOnly={false} onClose={() => undefined} onPreview={() => undefined} onSelect={() => undefined} onUpdateNode={() => undefined} onUpdateExperience={() => undefined} onDeviceFrame={() => undefined} />);
     expect(review).toContain("No errors in the checked rules");
     expect(review).toContain("do not certify WCAG AA compliance");
     expect(review).toContain("Browser simulation");
     expect(review).toContain(document.experience!.brief.primaryTask);
+    expect(review).not.toContain("iPhone frames");
+    expect(review).toContain('maxLength="2000"');
+  });
+
+  it("losslessly persists and restores authored Blank surface nodes and custom dimensions", () => {
+    const blank = createBlankPrototype("blank-surface", "Workshop notes", { x: 40, y: 80 }, { width: 920, height: 640 });
+    blank.nodes = [
+      {
+        id: "card-shape",
+        kind: "shape",
+        label: "Background card",
+        x: 24,
+        y: 24,
+        width: 420,
+        height: 260,
+        fill: "#eaf1ec",
+        color: "#161c18",
+        borderRadius: 16,
+      },
+      {
+        id: "heading-text",
+        kind: "text",
+        label: "Heading",
+        text: "Sprint Goals",
+        parentId: "card-shape",
+        x: 48,
+        y: 48,
+        width: 320,
+        height: 40,
+        fill: "transparent",
+        color: "#161c18",
+        fontSize: 24,
+      },
+      {
+        id: "cta-button",
+        kind: "component",
+        controlType: "button",
+        label: "Action",
+        text: "Reset notes",
+        targetPageId: "nonexistent-page",
+        x: 48,
+        y: 120,
+        width: 160,
+        height: 44,
+        fill: "#1f3a2e",
+        color: "#ffffff",
+      },
+    ];
+
+    const serialized = artifactDocument(blank, NOW);
+    expect(() => validatePrototypeArtifactDocument(serialized)).not.toThrow();
+    expect(serialized.kind).toBe("blank");
+    if (serialized.kind !== "blank") throw new Error("Expected blank document");
+    expect(serialized.width).toBe(920);
+    expect(serialized.height).toBe(640);
+    expect(serialized.nodeOrder).toEqual(["card-shape", "heading-text", "cta-button"]);
+
+    const restored = prototypeFromRevisionResponse({ revisionId: "blank-r1", revisionNumber: 1, status: "draft", document: serialized }, { elementId: "blank-el", transform: { x: 40, y: 80 } });
+    expect(restored.kind).toBe("blank");
+    if (restored.kind !== "blank") throw new Error("Expected restored blank prototype");
+    expect(restored.width).toBe(920);
+    expect(restored.height).toBe(640);
+    expect(restored.nodes.map((node) => node.id)).toEqual(["card-shape", "heading-text", "cta-button"]);
+    expect(restored.nodes.find((node) => node.id === "heading-text")?.text).toBe("Sprint Goals");
+    expect(restored.nodes.find((node) => node.id === "cta-button")?.targetPageId).toBeUndefined();
+  });
+
+  it("sorts UI containers topologically by ancestor depth so outer containers never occlude nested child cards", () => {
+    const document = createUiReferencePrototype({ scenario: "booking", preset: "mobile", prototypeId: "z-order", now: NOW });
+    const firstPageId = document.pageOrder[0]!;
+    const rawPage = document.pages[firstPageId]!;
+    const reorderedNodes: typeof rawPage.nodes = {};
+    // Insert child containers and leaf nodes BEFORE root container in page.nodes
+    const entries = Object.entries(rawPage.nodes).reverse();
+    for (const [id, node] of entries) {
+      reorderedNodes[id] = node;
+    }
+    rawPage.nodes = reorderedNodes;
+
+    const prototype = prototypeFromRevisionResponse({ revisionId: "r-zorder", revisionNumber: 1, status: "draft", document });
+    if (prototype.kind !== "mobile") throw new Error("Expected mobile prototype");
+    const page = prototype.pages[0]!;
+    const indexById = new Map(page.nodes.map((node, index) => [node.id, index]));
+
+    for (const node of page.nodes) {
+      if (node.kind === "container" && node.parentId !== undefined) {
+        const parentIndex = indexById.get(node.parentId);
+        const childIndex = indexById.get(node.id);
+        expect(parentIndex).toBeDefined();
+        expect(childIndex).toBeDefined();
+        expect(parentIndex!).toBeLessThan(childIndex!);
+      }
+      if (node.kind !== "container") {
+        for (const container of page.nodes.filter((item) => item.kind === "container")) {
+          expect(indexById.get(container.id)!).toBeLessThan(indexById.get(node.id)!);
+        }
+      }
+    }
+  });
+
+  it("sanitizes empty and whitespace-only strings during serialization so cleared fields still validate", () => {
+    const document = createUiReferencePrototype({ scenario: "booking", preset: "web", prototypeId: "sanitize", now: NOW });
+    const prototype = prototypeFromRevisionResponse({ revisionId: "r-sanitize", revisionNumber: 1, status: "draft", document });
+    if (prototype.kind !== "web") throw new Error("Expected web prototype");
+    const contactPage = prototype.pages.find((page) => page.id.endsWith(":contact"))!;
+    const textNode = contactPage.nodes.find((node) => node.kind === "text")!;
+    const inputNode = contactPage.nodes.find((node) => node.controlType === "input")!;
+    textNode.text = "   ";
+    textNode.label = "";
+    inputNode.text = "";
+    inputNode.inputLabel = "   ";
+    inputNode.helpText = "   ";
+    prototype.experience!.brief.audience = "   ";
+    prototype.experience!.brief.primaryTask = "";
+    prototype.experience!.brief.artDirection = "  ";
+
+    const serialized = prototypeDocumentForContext(prototype);
+    expect(() => validatePrototypeArtifactDocument(serialized)).not.toThrow();
+    if (serialized.kind !== "ui") throw new Error("Expected UI document");
+    const serializedPage = serialized.pages[contactPage.id]!;
+    expect(serializedPage.nodes[textNode.id]).toMatchObject({ type: "text", text: "Text" });
+    expect(serializedPage.nodes[inputNode.id]).not.toHaveProperty("label");
+    expect(serializedPage.nodes[inputNode.id]).not.toHaveProperty("helpText");
+    expect(serialized.experience?.brief.audience.length).toBeGreaterThan(0);
+    expect(serialized.experience?.brief.primaryTask.length).toBeGreaterThan(0);
+    expect(serialized.experience?.brief.artDirection.length).toBeGreaterThan(0);
+  });
+
+  it("renders presentation controls, helpText, select options, and mobile-only device frames in PrototypeDesignReview", () => {
+    const mobile = createMobilePrototype("mobile-review", "Mobile review", { x: 0, y: 0 });
+    const page = mobile.pages[0]!;
+    const selectInput = {
+      id: "plan-select",
+      kind: "component" as const,
+      controlType: "input" as const,
+      inputType: "select" as const,
+      label: "Choose plan",
+      inputLabel: "Plan",
+      helpText: "Select billing tier",
+      options: [{ value: "starter", label: "Starter" }, { value: "pro", label: "Pro" }],
+      x: 24,
+      y: 220,
+      width: 320,
+      height: 76,
+      fill: "#ffffff",
+      color: "#161c18",
+    };
+    page.nodes.push(selectInput);
+
+    const markup = renderToStaticMarkup(
+      <PrototypeDesignReview
+        prototype={mobile}
+        node={selectInput}
+        readOnly={false}
+        onClose={() => undefined}
+        onPreview={() => undefined}
+        onSelect={() => undefined}
+        onUpdateNode={() => undefined}
+        onUpdateExperience={() => undefined}
+        onDeviceFrame={() => undefined}
+      />,
+    );
+
+    expect(markup).toContain("iPhone frames");
+    expect(markup).toContain("Help text");
+    expect(markup).toContain("Select billing tier");
+    expect(markup).toContain("Select options");
+    expect(markup).toContain("starter: Starter");
+    expect(markup).toContain("Text color");
+    expect(markup).toContain("Background");
+    expect(markup).toContain("Font size");
+    expect(markup).toContain("Font weight");
+    expect(markup).toContain("Alignment");
   });
 });

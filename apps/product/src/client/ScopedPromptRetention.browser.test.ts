@@ -31,6 +31,7 @@ import{createInitialWorkspaceState,workspaceReducer}from'/src/client/workspace-s
 import{createWebPrototype,createMobilePrototype,createDiagramPrototype,createBlankPrototype}from'/src/client/model.ts';
 import{prototypeFromRevisionResponse}from'/src/client/product-adapter.ts';import'/src/client/styles.css';
 const web=createWebPrototype('web','Dashboard',{x:0,y:0}),mobile=createMobilePrototype('mobile','Mobile',{x:0,y:0}),diagram=createDiagramPrototype('diagram','Architecture',{x:0,y:0}),blank=createBlankPrototype('blank','Blank',{x:0,y:0});
+blank.nodes=[{id:'blank-note',kind:'text',label:'Note',text:'Note',x:20,y:20,width:160,height:40,fill:'transparent',color:'#111'}];
 const html={...web,id:'html',html:{entrypoint:'index.html',files:[{path:'index.html',content:'<!doctype html><h1>App</h1>'}]}},
 poster=prototypeFromRevisionResponse({revisionId:'poster-r1',revisionNumber:1,status:'draft',document:${JSON.stringify(poster)}}),
 scene=prototypeFromRevisionResponse({revisionId:'scene-r1',revisionNumber:1,status:'draft',document:${JSON.stringify(scene)}}),
@@ -38,7 +39,7 @@ unsupported={...blank,id:'unsupported',kind:'unsupported',document:{status:'unsu
 const reference={...diagram,id:'reference',title:'Reference',boardElementId:'reference-element',artifactRevisionId:'reference-r1'};
 const initial=createInitialWorkspaceState({projectName:'Target recovery',intent:'Target recovery',prototypes:[],conversations:[]});
 function stateFor(name){const state=structuredClone(initial);
-let selected=name.startsWith('mobile-')?mobile:name.startsWith('diagram-')?diagram:name.startsWith('blank-')?blank:(name==='html'||name.startsWith('html-'))?html:name==='poster'?poster:name==='scene'?scene:name==='unsupported'?unsupported:web;
+let selected=name.startsWith('mobile-')?mobile:name.startsWith('diagram-')?diagram:(name==='blank'||name.startsWith('blank-'))?blank:(name==='html'||name.startsWith('html-'))?html:name==='poster'?poster:name==='scene'?scene:name==='unsupported'?unsupported:web;
 selected=structuredClone(selected);state.prototypes=[selected,reference];state.selection={prototypeId:selected.id,nodeIds:[]};state.promptScope='prototype';
 if(name.startsWith('missing-')){state.selection={nodeIds:[]};state.promptScope=name.slice(8);}
 if(name==='unselected-page'){state.selection={nodeIds:[]};state.promptScope='page';}
@@ -81,8 +82,9 @@ createRoot(document.getElementById('root')).render(React.createElement(Fixture))
     await image.waitFor(); await page.getByRole("button", { name: "Attach image", exact: true }).waitFor();
     const invalid: Array<[string, string]> = [
       ["missing-prototype", "Select an artifact"], ["unselected-page", "Select an artifact"], ["missing-selection", "Select an artifact"], ["stale-artifact", "Select an artifact"],
-      ["missing-page", "Select an existing page"], ["stale-page", "Select an existing page"], ["diagram-page", "Select an existing page"],
+      ["missing-page", "Select an existing page"], ["stale-page", "Select an existing page"], ["diagram-page", "Select an existing page"], ["blank-page", "Select an existing page"],
       ["empty-selection", "Select existing objects"], ["stale-selection", "Select existing objects"], ["blank-selection", "Select existing objects"],
+      ["blank", "Canvas scope"],
       ["generating", "finish generating"], ["historical", "Fork this historical revision"],
       ["poster", "native editor"], ["scene", "native editor"], ["unsupported", "compatible editor"],
       ["html-page", "whole App scope"], ["html-selection", "whole App scope"],

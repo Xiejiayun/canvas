@@ -7,19 +7,11 @@ function html(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-function scriptString(value: string): string {
-  return JSON.stringify(value)
-    .replaceAll("<", "\\u003c")
-    .replaceAll("\u2028", "\\u2028")
-    .replaceAll("\u2029", "\\u2029");
-}
-
 const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:";
 
 function nodeHtml(node: UiNode): string {
-  const style = `left:${node.x}px;top:${node.y}px;width:${node.width}px;height:${node.height}px;background:${node.fill};color:${node.color};border-radius:${node.borderRadius ?? 10}px;font-size:${node.fontSize ?? 14}px`;
+  const style = `left:${node.x}px;top:${node.y}px;width:${node.width}px;height:${node.height}px;background:${html(node.fill)};color:${html(node.color)};border-radius:${node.borderRadius ?? 10}px;font-size:${node.fontSize ?? 14}px`;
   const content = node.kind === "image" ? `<span class="image-mark" aria-hidden="true">◇</span><span class="image-alt">${html(node.alt ?? node.label)}</span>` : node.kind === "container" ? "" : html(node.text ?? node.label);
-  if (node.targetPageId !== undefined) return `<button class="node ${node.kind}${node.kind === "container" && node.parentId === undefined ? " root" : ""}" style="${style}" onclick="showPage(${html(scriptString(node.targetPageId))})">${content}</button>`;
   return `<div class="node ${node.kind}${node.kind === "container" && node.parentId === undefined ? " root" : ""}" style="${style}">${content}</div>`;
 }
 
@@ -33,5 +25,11 @@ export function prototypePreviewHtml(prototype: Prototype): string {
   const document = prototypeDocumentForContext(prototype);
   if (document.kind === "html") return renderHtmlPrototypeHtml(document);
   if (document.kind !== "ui") throw new Error("Expected a UI prototype.");
-  return renderUiPrototypeHtml(document, { sourceRevisionId: prototype.artifactRevisionId });
+  const initialPageId = (prototype.kind === "mobile" || prototype.kind === "web") && document.pages[prototype.activePageId] !== undefined
+    ? prototype.activePageId
+    : undefined;
+  return renderUiPrototypeHtml(document, {
+    sourceRevisionId: prototype.artifactRevisionId,
+    ...(initialPageId === undefined ? {} : { initialPageId }),
+  });
 }
