@@ -17,8 +17,8 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
   const writes: Array<Record<string, unknown>> = [];
   const transactions: Array<{ id: string; expected: string; before: Placement[]; after: Placement[]; nextAction: "undo" | "redo"; sequence: number; operation: string }> = [];
   const capabilities = { read: true, place: true, fork: true, pin: true };
-  const resource = (id: string) => ({ artifactId: id, kind: "blank", name: artifacts.get(id)!.name, headRevisionId: artifacts.get(id)!.head, revisionNumber: artifacts.get(id)!.head === "r2" ? 2 : 1, createdAt, updatedAt: createdAt, documentSupport: "editable", capabilities, placements: placements.filter((item) => item.artifactId === id).map((item) => ({ boardId: "board", placementId: item.id, revisionId: item.artifactRevisionId })) });
-  const revision = (id: string, pin: string) => ({ artifactId: id, projectId: "project", revisionId: pin, revisionNumber: pin === "r2" ? 2 : 1, status: "kept", contentHash: "a".repeat(64), createdBy: "human", createdAt, documentSupport: "editable", capabilities, document: { schemaVersion: 1, kind: "blank", prototypeId: id, name: artifacts.get(id)!.name, createdAt, updatedAt: createdAt } });
+  const resource = (id: string) => ({ artifactId: id, kind: "blank", name: artifacts.get(id)!.name, headRevisionId: artifacts.get(id)!.head, revisionNumber: Number(artifacts.get(id)!.head.slice(1)), createdAt, updatedAt: createdAt, documentSupport: "editable", capabilities, placements: placements.filter((item) => item.artifactId === id).map((item) => ({ boardId: "board", placementId: item.id, revisionId: item.artifactRevisionId })) });
+  const revision = (id: string, pin: string) => ({ artifactId: id, projectId: "project", revisionId: pin, revisionNumber: Number(pin.slice(1)), status: "kept", contentHash: "a".repeat(64), createdBy: "human", createdAt, documentSupport: "editable", capabilities, document: { schemaVersion: 1, kind: "blank", prototypeId: id, name: artifacts.get(id)!.name, createdAt, updatedAt: createdAt } });
   const workspace = () => ({ boardId: "board", board: { boardRevision, contextRevisionId: "context" }, frames: [], prototypes: placements.map((item) => ({ elementId: item.id, elementRevision: item.elementRevision, artifactHeadRevisionId: artifacts.get(item.artifactId)!.head, transform: item.transform, width: item.width, height: item.height, revision: revision(item.artifactId, item.artifactRevisionId) })) });
   const code = `import React,{useReducer,useState}from'react';import{createRoot}from'react-dom/client';import{WorkspaceShell}from'/src/client/WorkspaceShell.tsx';import{initialOperatorState}from'/src/client/operator-state.ts';import{createInitialWorkspaceState,workspaceReducer}from'/src/client/workspace-state.ts';import{createHttpProductAdapter,workspaceSnapshotFromBody}from'/src/client/product-adapter.ts';import{createResourceLibraryApi}from'/src/client/resource-library.ts';import{createBoardHistoryApi}from'/src/client/board-history.ts';import'/src/client/styles.css';import'/src/client/home.css';
     const adapter=createHttpProductAdapter({projectId:'project',boardId:'board'}),library=createResourceLibraryApi('project','board'),history=createBoardHistoryApi('project','board');const initial=createInitialWorkspaceState(workspaceSnapshotFromBody(${JSON.stringify(workspace())},'project'));initial.selection={nodeIds:[]};initial.viewport={x:40,y:100,zoom:.8};const noop=()=>{};
@@ -39,7 +39,7 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
     if (url.pathname.endsWith("/workspace")) { reply(workspace()); return; }
     if (url.pathname.endsWith("/artifact-library")) { reply({ schemaVersion: 1, items: [...artifacts.keys()].map(resource) }); return; }
     const match = /\/artifact-library\/([^/]+)\/revisions(?:\/([^/]+))?$/.exec(url.pathname);
-    if (match) { const id = match[1]!; reply(match[2] ? { schemaVersion: 1, artifact: resource(id), revision: revision(id, match[2]) } : { schemaVersion: 1, artifactId: id, items: (artifacts.get(id)!.head === "r2" ? ["r2", "r1"] : ["r1"]).map((pin) => revision(id, pin)) }); return; }
+    if (match) { const id = match[1]!; const headNum = Number(artifacts.get(id)!.head.slice(1)); const pins = Array.from({ length: headNum }, (_, i) => `r${headNum - i}`); reply(match[2] ? { schemaVersion: 1, artifact: resource(id), revision: revision(id, match[2]) } : { schemaVersion: 1, artifactId: id, items: pins.map((pin) => revision(id, pin)) }); return; }
     if (url.pathname.endsWith("/board-history")) { reply({ boardId: "board", boardRevision, nextBeforeSequence: null, entries: [...transactions].sort((a, b) => b.sequence - a.sequence).map((item) => ({ originalTransactionId: item.id, expectedTransactionId: item.expected, nextAction: item.nextAction, lastActionSequence: item.sequence, acceptedAt: createdAt, operationTypes: [item.operation], available: true })) }); return; }
     if (request.method !== "POST") { reply({}); return; }
     const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));
@@ -66,11 +66,18 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
       expect([placed.artifactId, placed.artifactRevisionId, placed.elementRevision]).toEqual([target!.artifactId, target!.revisionId, target!.elementRevision]);
       if (operation === "remove") placements = placements.filter((item) => item.id !== placed!.id);
       else if (operation === "pin") { placed.artifactRevisionId = String(body["revisionId"]); placed.elementRevision++; }
+      else if (operation === "restore") {
+        expect(body["expectedHeadRevisionId"]).toBe(artifacts.get(placed.artifactId)!.head);
+        const nextHead = `r${Number(artifacts.get(placed.artifactId)!.head.slice(1)) + 1}`;
+        artifacts.get(placed.artifactId)!.head = nextHead;
+        placed.artifactRevisionId = nextHead;
+        placed.elementRevision++;
+      }
       else if (operation === "update") { placed.transform = body["patch"] as { x: number; y: number }; placed.elementRevision++; }
     }
     boardRevision++; const transactionId = `transaction-${boardRevision}`;
-    transactions.push({ id: transactionId, expected: transactionId, before, after: structuredClone(placements), nextAction: "undo", sequence: boardRevision, operation: operation === "remove" ? "deleteElements" : operation === "pin" ? "replaceArtifactRevision" : operation === "update" ? "transformElements" : "createElement" });
-    reply({ schemaVersion: 1, operation, mutationId: body["mutationId"], replayed: false, changed: true, transactionId, boardRevision, placement: operation === "remove" ? null : placed, ...(operation === "fork" ? { forkedFrom: source } : {}) });
+    transactions.push({ id: transactionId, expected: transactionId, before, after: structuredClone(placements), nextAction: "undo", sequence: boardRevision, operation: operation === "remove" ? "deleteElements" : operation === "pin" || operation === "restore" ? "replaceArtifactRevision" : operation === "update" ? "transformElements" : "createElement" });
+    reply({ schemaVersion: 1, operation, mutationId: body["mutationId"], replayed: false, changed: true, transactionId, boardRevision, placement: operation === "remove" ? null : placed, ...(operation === "restore" ? { revision: revision(placed!.artifactId, placed!.artifactRevisionId) } : {}), ...(operation === "fork" ? { forkedFrom: source } : {}) });
   }); } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } });
   await vite.listen();
   const address = vite.httpServer!.address();
@@ -120,6 +127,12 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
     await page.locator('.infinite-canvas').evaluate((element: HTMLElement) => { const dataTransfer = new DataTransfer(); dataTransfer.setData("application/x-canvas-artifact-revision", JSON.stringify({ artifactId: "X", revisionId: "r1" })); element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, clientX: 1200, clientY: 650, dataTransfer })); });
     await expect.poll(() => placements.length).toBe(5);
     expect(placements.at(-1)?.artifactRevisionId).toBe("r1");
+    await page.evaluate("window.dispatch({type:'selectPrototype',prototypeId:'B'})");
+    await panel.getByRole("button", { name: /Shared resource/ }).click();
+    await panel.locator(".resource-version-row").filter({ hasText: "v1" }).getByRole("button", { name: "恢复此版本为最新", exact: true }).click();
+    await expect.poll(() => artifacts.get("X")?.head).toBe("r3");
+    await expect.poll(() => placements.find((item) => item.id === "B")?.artifactRevisionId).toBe("r3");
+    expect(placements.find((item) => item.id === "A")?.artifactRevisionId).toBe("r1");
     const output = resolve(root, "../../output/resource-workbench"); mkdirSync(output, { recursive: true });
     await page.screenshot({ path: resolve(output, "desktop.png"), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });

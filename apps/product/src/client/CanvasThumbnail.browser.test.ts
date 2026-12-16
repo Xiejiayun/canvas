@@ -157,7 +157,7 @@ it("shows actual recent canvas content, opens inert thumbnails, and loads only v
     expect(await cards.nth(4).locator(".recent-card-preview").innerText()).toContain("尚未生成 · 继续创作");
     await cards.nth(5).getByText("预览暂不可用", { exact: true }).waitFor();
     expect((await page.evaluate("window.previewRequests")).sort()).toEqual(["diagram", "error", "mobile", "web"]);
-    expect(await cards.locator("iframe").evaluateAll((frames: HTMLIFrameElement[]) => frames.every(frame => frame.tabIndex === -1 && frame.inert && getComputedStyle(frame).pointerEvents === "none"))).toBe(true);
+    expect(await cards.locator("iframe").evaluateAll((frames: HTMLIFrameElement[]) => frames.every(frame => frame.tabIndex === -1 && frame.inert && getComputedStyle(frame).pointerEvents === "none" && frame.getAttribute("sandbox")?.includes("allow-forms") === true))).toBe(true);
     await page.screenshot({ path: resolve(output, "desktop-library.png"), animations: "disabled" });
     await page.getByRole("button", { name: "首页", exact: true }).click();
 

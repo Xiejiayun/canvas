@@ -12,13 +12,24 @@ const source = { kind: "revision" as const, artifactId: "saved-scene", revisionI
 const prototype = { kind: "scene", artifactId: source.artifactId, artifactRevisionId: source.revisionId } as NativePrototype;
 
 describe("native Home session resources", () => {
-  it("rejects another project or board before requesting any resource", () => {
+  it("rejects missing session, project, or actor identity before requesting any resource", () => {
     const fetcher = vi.fn<typeof fetch>();
     const resolve = createHomeNativeThumbnailResolver({ mode: "web", actorId: "actor", projectId: "project", fetcher });
-    expect(resolve("board", { projectId: "foreign", boardId: "board" })).toBeUndefined();
-    expect(resolve("board", { projectId: "project", boardId: "other" })).toBeUndefined();
-    expect(resolve("board", { projectId: "project" })).toBeUndefined();
+    expect(resolve("", { projectId: "project", boardId: "board" })).toBeUndefined();
+    expect(resolve("board", { projectId: "" })).toBeUndefined();
+    expect(createHomeNativeThumbnailResolver({ mode: "web", actorId: "", projectId: "project", fetcher })("board", { projectId: "project", boardId: "board" })).toBeUndefined();
     expect(fetcher).not.toHaveBeenCalled();
+  });
+  it("resolves cross-session and cross-project Web Home cards using workspace.projectId and workspace.boardId ?? sessionId", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => new Response(bytes));
+    const resolve = createHomeNativeThumbnailResolver({ mode: "web", actorId: "actor", projectId: "active-project", fetcher });
+    const crossProject = resolve("session-card", { projectId: "foreign/project", boardId: "board/card" })!;
+    const fallbackBoard = resolve("session-fallback", { projectId: "foreign/project" })!;
+    expect(await crossProject.port.read(resource, source)).toEqual(bytes);
+    expect(await fallbackBoard.port.read(resource, source)).toEqual(bytes);
+    expect(fetcher.mock.calls.map(call => call[0])).toEqual(Array(2).fill(`/api/projects/foreign%2Fproject/artifact-resources/${encodeURIComponent(resource.hash)}?artifactId=saved-scene&revisionId=revision-1`));
+    expect(crossProject.scope).toEqual({ actorId: "actor", projectId: "foreign/project" });
+    expect(nativeThumbnailKey(crossProject.scope, prototype)).toBe(nativeThumbnailKey(fallbackBoard.scope, prototype));
   });
   it("uses the authenticated project and exact saved resource pin across Web cards", async () => {
     const fetcher = vi.fn<typeof fetch>(async () => new Response(bytes));

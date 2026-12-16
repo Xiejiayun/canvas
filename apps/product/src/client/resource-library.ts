@@ -6,7 +6,7 @@ import type { EditableArtifactRevisionRecord } from "@societas/editable-artifact
 import type { LocalArtifactStorageApi } from "../../../desktop/src/shared/artifact-storage";
 
 export const RESOURCE_DRAG_TYPE = "application/x-canvas-artifact-revision";
-export interface ResourceSource { artifactId: string; revisionId: string }
+export interface ResourceSource { artifactId: string; revisionId: string; viewId?: string }
 export interface ResourceCapabilities { read: boolean; place: boolean; fork: boolean; pin: boolean }
 export interface LibraryResource {
   artifactId: string; kind: string; name: string; headRevisionId: string; revisionNumber: number; createdAt: string; updatedAt: string;
@@ -22,6 +22,7 @@ export interface LibraryPage<T> { items: T[]; nextCursor?: string }
 export type ResourceAction =
   | { operation: "place" | "fork"; source: ResourceSource; anchor?: Point }
   | { operation: "pin"; target: Prototype; revisionId: string }
+  | { operation: "restore"; target: Prototype; sourceRevisionId: string; expectedHeadRevisionId: string }
   | { operation: "remove"; target: Prototype }
   | { operation: "update"; target: Prototype; patch: { x: number; y: number } };
 export interface ResourceMutationReceipt { mutationId: string; boardRevision: number; transactionId: string | null; placementId?: string }
@@ -90,9 +91,8 @@ export function createDesktopResourceLibraryApi(projectId: string, sessionId: st
     revisionUrl: () => undefined,
     list: cursor => api.list({ sessionId, limit: 30, ...(cursor === undefined ? {} : { cursor }) }),
     revisions: (artifactId, cursor) => api.listRevisions({ sessionId, artifactId, limit: 30, ...(cursor === undefined ? {} : { cursor }) }),
-    read: source => api.getRevision({ sessionId, ...source }),
-    mutate: async (body, native) => {
-      if (!native) throw new Error("This local resource is not supported by the native artifact store.");
+    read: source => api.getRevision({ sessionId, artifactId: source.artifactId, revisionId: source.revisionId }),
+    mutate: async (body) => {
       const { parseArtifactPlacementMutation } = await import("@societas/editable-artifact-contracts");
       return api.mutate({ sessionId, mutation: parseArtifactPlacementMutation(body) });
     },
@@ -107,8 +107,9 @@ interface ResourceLibraryTransport {
 }
 function createResourceLibraryClient(projectId: string, transport: ResourceLibraryTransport): ResourceLibraryApi {
   const read = async (source: ResourceSource) => {
-    const body = object(await transport.read(source)), artifact = resource(body["artifact"]), selected = object(body["revision"]);
-    if (body["schemaVersion"] !== 1 || artifact.artifactId !== source.artifactId || selected["artifactId"] !== source.artifactId || selected["projectId"] !== projectId || selected["revisionId"] !== source.revisionId) throw new Error("Resource revision belongs to another request.");
+    const cleanSource = { artifactId: source.artifactId, revisionId: source.revisionId };
+    const body = object(await transport.read(cleanSource)), artifact = resource(body["artifact"]), selected = object(body["revision"]);
+    if (body["schemaVersion"] !== 1 || artifact.artifactId !== cleanSource.artifactId || selected["artifactId"] !== cleanSource.artifactId || selected["projectId"] !== projectId || selected["revisionId"] !== cleanSource.revisionId) throw new Error("Resource revision belongs to another request.");
     return { selected, artifact, capabilities: capabilities(selected["capabilities"]), support: support(selected["documentSupport"]) };
   };
   const editable = (selected: Record<string, unknown>, documentSupport: LibraryResource["documentSupport"]): Prototype => {
@@ -119,7 +120,7 @@ function createResourceLibraryClient(projectId: string, transport: ResourceLibra
   // Repeating the same action then reuses its mutation ID and placement ID.
   const attempts = new Map<string, { body: Record<string, unknown>; native: boolean; receipt?: ResourceMutationReceipt }>();
   return {
-    revisionUrl: transport.revisionUrl,
+    revisionUrl: source => transport.revisionUrl({ artifactId: source.artifactId, revisionId: source.revisionId }),
     async list(cursor) { return page(await transport.list(cursor), resource); },
     async revisions(artifactId, cursor) {
       const body = object(await transport.revisions(artifactId, cursor));
@@ -142,22 +143,41 @@ function createResourceLibraryClient(projectId: string, transport: ResourceLibra
       const target = "target" in action ? action.target : undefined;
       if (target !== undefined && (target.placementIdentityUnresolved || target.boardElementId !== target.id || target.artifactRevisionId === undefined || target.elementRevision === undefined)) throw new Error("Reload this placement before changing it.");
       const position = "source" in action ? action.anchor ?? anchor : undefined;
+      const cleanSource = "source" in action ? { artifactId: action.source.artifactId, revisionId: action.source.revisionId } : undefined;
       const mutationTarget = target === undefined ? undefined : { placementId: target.id, artifactId: target.artifactId, revisionId: target.artifactRevisionId, elementRevision: target.elementRevision };
-      const key = JSON.stringify({ operation: action.operation, source: "source" in action ? action.source : undefined, target: mutationTarget, revisionId: "revisionId" in action ? action.revisionId : undefined, patch: "patch" in action ? action.patch : undefined, position });
+      const key = JSON.stringify({ operation: action.operation, source: cleanSource, target: mutationTarget, revisionId: "revisionId" in action ? action.revisionId : undefined, sourceRevisionId: "sourceRevisionId" in action ? action.sourceRevisionId : undefined, expectedHeadRevisionId: "expectedHeadRevisionId" in action ? action.expectedHeadRevisionId : undefined, patch: "patch" in action ? action.patch : undefined, position });
       let attempt = attempts.get(key);
       if (attempt === undefined) {
         const common = { mutationId: nextClientId(`placement-${action.operation}`), operation: action.operation, clientTimestamp: new Date().toISOString() };
-        if ("source" in action) {
-          const result = await read(action.source);
+        if (cleanSource !== undefined && "source" in action) {
+          const result = await read(cleanSource);
           if (!result.capabilities[action.operation]) throw new Error("You cannot place this resource with the current access or Canvas version.");
           const prototype = editable(result.selected, result.support);
-          attempt = { native: isNativePrototype(prototype), body: { ...common, source: action.source, placement: { placementId: nextClientId("placement"), ...position, ...prototypeSize(prototype) } } };
-        } else {
+          attempt = { native: isNativePrototype(prototype), body: { ...common, source: cleanSource, placement: { placementId: nextClientId("placement"), ...position, ...prototypeSize(prototype) } } };
+        } else if ("target" in action) {
           if (action.operation === "pin") {
             const result = await read({ artifactId: action.target.artifactId, revisionId: action.revisionId });
             if (!result.capabilities.pin) throw new Error("This revision cannot be pinned with the current access or Canvas version.");
+          } else if (action.operation === "restore") {
+            const result = await read({ artifactId: action.target.artifactId, revisionId: action.sourceRevisionId });
+            if (!result.capabilities.pin || result.support !== "editable") throw new Error("This revision cannot be restored with the current access or Canvas version.");
           }
-          attempt = { native: isNativePrototype(action.target), body: { ...common, target: mutationTarget, ...(action.operation === "pin" ? { revisionId: action.revisionId } : action.operation === "update" ? { patch: action.patch } : {}) } };
+          attempt = {
+            native: isNativePrototype(action.target),
+            body: {
+              ...common,
+              target: mutationTarget,
+              ...(action.operation === "pin"
+                ? { revisionId: action.revisionId }
+                : action.operation === "restore"
+                  ? { sourceRevisionId: action.sourceRevisionId, expectedHeadRevisionId: action.expectedHeadRevisionId }
+                  : action.operation === "update"
+                    ? { patch: action.patch }
+                    : {}),
+            },
+          };
+        } else {
+          throw new Error("Unsupported resource mutation.");
         }
         attempts.set(key, attempt);
       }
@@ -170,7 +190,14 @@ function createResourceLibraryClient(projectId: string, transport: ResourceLibra
         const placement = object(body["placement"]);
         placementId = text(placement["id"]);
         const expectedId = mutationTarget?.placementId ?? object(attempt.body["placement"])["placementId"];
-        if (placementId !== expectedId || (action.operation === "update" && (placement["artifactId"] !== action.target.artifactId || placement["artifactRevisionId"] !== action.target.artifactRevisionId)) || (action.operation === "pin" && (placement["artifactId"] !== action.target.artifactId || placement["artifactRevisionId"] !== action.revisionId)) || (action.operation === "place" && (placement["artifactId"] !== action.source.artifactId || placement["artifactRevisionId"] !== action.source.revisionId))) throw new Error("Placement mutation returned another placement's result.");
+        const restoredRevisionId = action.operation === "restore" && body["revision"] !== undefined ? text(object(body["revision"])["revisionId"]) : undefined;
+        if (
+          placementId !== expectedId
+          || (action.operation === "update" && (placement["artifactId"] !== action.target.artifactId || placement["artifactRevisionId"] !== action.target.artifactRevisionId))
+          || (action.operation === "pin" && (placement["artifactId"] !== action.target.artifactId || placement["artifactRevisionId"] !== action.revisionId))
+          || (action.operation === "restore" && (placement["artifactId"] !== action.target.artifactId || typeof placement["artifactRevisionId"] !== "string" || placement["artifactRevisionId"].trim() === "" || (restoredRevisionId !== undefined && placement["artifactRevisionId"] !== restoredRevisionId)))
+          || (action.operation === "place" && (placement["artifactId"] !== action.source.artifactId || placement["artifactRevisionId"] !== action.source.revisionId))
+        ) throw new Error("Placement mutation returned another placement's result.");
         if (action.operation === "fork" && (placement["artifactId"] === action.source.artifactId || object(body["forkedFrom"])["artifactId"] !== action.source.artifactId || object(body["forkedFrom"])["revisionId"] !== action.source.revisionId)) throw new Error("Fork did not create an independent resource.");
       }
       const receipt = { mutationId: text(body["mutationId"]), boardRevision: integer(body["boardRevision"]), transactionId: body["transactionId"] === null ? null : text(body["transactionId"]), ...(placementId === undefined ? {} : { placementId }) };

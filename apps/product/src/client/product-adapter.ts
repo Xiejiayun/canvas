@@ -509,7 +509,7 @@ export function createLlmProductAdapter(options: LlmProductAdapterOptions = {}):
           ...current, ...generated, id: current.id, artifactId: current.artifactId, x: current.x, y: current.y, locked: current.locked,
           artifactRevisionId: current.artifactRevisionId, version: current.version + 1,
           ...((current.kind === "mobile" || current.kind === "web") && (generated.kind === "mobile" || generated.kind === "web") ? { deviceFrame: generated.deviceFrame } : {}),
-          ...(current.kind === "diagram" && generated.kind === "diagram" ? { width: current.width, height: current.height } : {}),
+          ...(current.kind === "diagram" && generated.kind === "diagram" ? { width: Math.max(current.width, generated.width), height: Math.max(current.height, generated.height) } : {}),
           ...((current.kind === "mobile" || current.kind === "web") && (generated.kind === "mobile" || generated.kind === "web") && generated.pages.some((page) => page.id === current.activePageId) ? { activePageId: current.activePageId } : {}),
         },
       };

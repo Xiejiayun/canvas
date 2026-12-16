@@ -6,12 +6,18 @@ import { App, IntentEntry, artifactRevisionCandidateTargets, prototypeEditSelect
 import { AccessRequestScreen, WorkspaceAccessGate, workspaceEntryAccessEqual } from "./WorkspaceAccessGate";
 import type { AuthUser } from "./auth-client";
 import type { WorkspaceAccess } from "./workspace-access";
-import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, CanvasToolDock, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
+import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, CanvasToolDock, PreviewModal, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
-import { createDiagramPrototype, createPlaceholder, createRendererSpikeSnapshot, createWebPrototype } from "./model";
+import { createDiagramPrototype, createPlaceholder, createRendererSpikeSnapshot, createWebPrototype, isNativePrototype } from "./model";
 import { initialOperatorState } from "./operator-state";
+import { prototypeFromRevisionResponse } from "./product-adapter";
 import { ShareLinksDrawer, SharedLinkPage } from "./share-links";
 import { scopedPromptTargetError, createInitialWorkspaceState, workspaceReducer, type WorkspaceState } from "./workspace-state";
+import { NativeArtifactCard } from "./NativeArtifactPreview";
+import { builtinFontsForVersion, createPosterPage, elementBaseV4, initialPosterScene } from "@societas/poster-core";
+import { createEmptySpaceDocument } from "@societas/scene-core";
+import { buildPromptContextProjection } from "@societas/project-context";
+import { createUiReferencePrototype } from "@societas/prototype-artifacts";
 
 const NOW = "2026-07-31T08:00:00.000Z";
 
@@ -984,4 +990,195 @@ it("keeps questions and permission choices visible for concurrent generations", 
   expect(markup).toContain("Reject");
   expect(markup).toContain("npm run build");
   expect(markup).not.toContain('aria-label="Your answer"');
+});
+
+describe("cross-document host parity", () => {
+  const makePosterPrototype = () => {
+    const posterScene = initialPosterScene(4);
+    posterScene.fonts = structuredClone(builtinFontsForVersion(4));
+    posterScene.pageOrder = ["page-1", "page-2"];
+    posterScene.pages["page-1"] = createPosterPage(4, { name: "Cover", background: "#f7f3eb", size: { width: 1080, height: 1350 }, childIds: ["layer-1", "layer-2"] });
+    posterScene.pages["page-2"] = createPosterPage(4, { name: "Details", background: "#ffffff", size: { width: 1080, height: 1350 }, childIds: ["layer-3"] });
+    posterScene.elements["layer-1"] = { ...elementBaseV4("Headline", 800, 140), type: "text", text: "Autumn Botanical Fair", defaultStyle: { fontId: "noto-bold", fontSize: 56, letterSpacing: 0, fill: "#183a2c", italic: false, underline: false, strikethrough: false }, runs: [], paragraph: { align: "left", verticalAlign: "top", lineHeight: 1.2 }, flow: { kind: "box" } };
+    posterScene.elements["layer-2"] = { ...elementBaseV4("Subtitle", 640, 80), type: "text", text: "Saturday 10:00 - 18:00", defaultStyle: { fontId: "noto-regular", fontSize: 28, letterSpacing: 0, fill: "#385247", italic: false, underline: false, strikethrough: false }, runs: [], paragraph: { align: "left", verticalAlign: "top", lineHeight: 1.3 }, flow: { kind: "box" } };
+    posterScene.elements["layer-3"] = { ...elementBaseV4("Badge", 200, 200), type: "shape", kind: "rect", fill: "#d8e6dc", stroke: "#00000000", strokeWidth: 0, cornerRadius: 12 };
+    const proto = prototypeFromRevisionResponse({
+      revisionId: "poster-rev-2",
+      revisionNumber: 2,
+      status: "kept",
+      document: { schemaVersion: 1, kind: "poster", prototypeId: "poster-1", name: "Botanical Fair Poster", createdAt: NOW, updatedAt: NOW, content: { format: "canvas-poster/1", scene: posterScene, resources: {} } },
+    });
+    proto.id = "poster-el-1";
+    proto.boardElementId = "poster-el-1";
+    proto.artifactHeadRevisionId = "poster-rev-2";
+    proto.elementRevision = 1;
+    return proto;
+  };
+
+  it("displays real page and layer counts on NativeArtifactCard and in ArtifactHistoryDrawer metrics", () => {
+    const poster = makePosterPrototype();
+    if (!isNativePrototype(poster)) throw new Error("expected native poster");
+    const cardMarkup = renderToStaticMarkup(<NativeArtifactCard prototype={poster} onOpen={() => undefined} />);
+    expect(cardMarkup).toContain("2 pages · 3 layers · v2");
+
+    const historyMarkup = renderToStaticMarkup(<ArtifactHistoryDrawer
+      projectId="project-1"
+      status="ready"
+      history={{
+        artifactId: "poster-1",
+        currentRevisionId: "poster-rev-2",
+        kind: "ui",
+        createdBy: "owner",
+        createdAt: NOW,
+        revisions: [{ revisionId: "poster-rev-2", revisionNumber: 2, status: "kept", contentHash: "c".repeat(64), createdBy: "owner", createdAt: NOW, prototype: poster }],
+      }}
+      selectedRevisionId="poster-rev-2"
+      restoreStatus="idle"
+      onSelect={() => undefined}
+      onPreview={() => undefined}
+      onRequestRestore={() => undefined}
+      onCancelRestore={() => undefined}
+      onConfirmRestore={() => undefined}
+      onReload={() => undefined}
+      onClose={() => undefined}
+    />);
+    expect(historyMarkup).toContain("2 pages · 3 layers");
+  });
+
+  it("renders AppUserReviewPanel for ui and diagram revisions in ArtifactHistoryDrawer", () => {
+    const uiProto = createWebPrototype("ui-1", "Responsive portal", { x: 0, y: 0 });
+    const diagramProto = createDiagramPrototype("diag-1", "System topology", { x: 0, y: 0 });
+    for (const [kind, proto] of [["ui", uiProto], ["diagram", diagramProto]] as const) {
+      const markup = renderToStaticMarkup(<ArtifactHistoryDrawer
+        projectId="project-1"
+        actorId="actor-1"
+        status="ready"
+        history={{
+          artifactId: proto.artifactId,
+          currentRevisionId: "rev-1",
+          kind,
+          createdBy: "owner",
+          createdAt: NOW,
+          revisions: [{ revisionId: "rev-1", revisionNumber: 1, status: "kept", contentHash: "d".repeat(64), createdBy: "owner", createdAt: NOW, prototype: proto }],
+        }}
+        selectedRevisionId="rev-1"
+        restoreStatus="idle"
+        onSelect={() => undefined}
+        onPreview={() => undefined}
+        onRequestRestore={() => undefined}
+        onCancelRestore={() => undefined}
+        onConfirmRestore={() => undefined}
+        onReload={() => undefined}
+        onClose={() => undefined}
+      />);
+      expect(markup).toContain("app-user-review");
+    }
+  });
+
+  it("uses Open editor label on CanvasToolDock for native prototypes, hides App output for non-App targets, and unlocks prototype-scope native AI edit when available", () => {
+    const poster = makePosterPrototype();
+    let state = createInitialWorkspaceState({ projectId: "p1", boardId: "b1", projectName: "Demo", intent: "", prototypes: [poster], conversations: [] });
+    state = workspaceReducer(state, { type: "selectPrototype", prototypeId: poster.id });
+
+    const dockMarkup = renderToStaticMarkup(<CanvasToolDock
+      state={state}
+      selected={poster}
+      readOnly={false}
+      draftActionPending={false}
+      modifierLabel="Ctrl"
+      dispatch={() => undefined}
+      onFocusPrompt={() => undefined}
+      onAddNode={() => undefined}
+      onKeep={() => undefined}
+      onRevert={() => undefined}
+      onReview={() => undefined}
+    />);
+    expect(dockMarkup).toContain('aria-label="Open editor"');
+
+    const assistantMarkup = renderToStaticMarkup(<CanvasAssistant
+      state={state}
+      operator={initialOperatorState}
+      workspaceAccess={{ projectId: "p1", role: "owner", actor: { actorId: "a1", email: "a@example.com", displayName: "Owner" }, capabilities: { read: true, edit: true, comment: true, manageMembers: true } }}
+      onEditNativePrototype={async () => ({ retained: true })}
+      dispatch={() => undefined}
+      onPrompt={() => undefined}
+      onGenerateVariants={() => undefined}
+      onPreviewCandidate={() => undefined}
+      onApplyCandidate={() => undefined}
+      onRetryAgentTask={() => undefined}
+      onCancelAgentTask={() => undefined}
+      onInspectAgentArtifact={() => undefined}
+      inputRef={createRef<HTMLTextAreaElement>()}
+    />);
+    expect(assistantMarkup).not.toContain("App output");
+    expect(assistantMarkup).not.toContain("Open this document&#x27;s native editor");
+
+    const diagram = createDiagramPrototype("diag-app-opt", "Architecture", { x: 0, y: 0 });
+    let diagramState = createInitialWorkspaceState({ projectId: "p1", boardId: "b1", projectName: "Demo", intent: "", prototypes: [diagram], conversations: [] });
+    diagramState = workspaceReducer(diagramState, { type: "selectPrototype", prototypeId: diagram.id });
+    const diagramAssistant = renderToStaticMarkup(<CanvasAssistant
+      state={diagramState}
+      operator={initialOperatorState}
+      dispatch={() => undefined}
+      onPrompt={() => undefined}
+      onGenerateVariants={() => undefined}
+      onPreviewCandidate={() => undefined}
+      onApplyCandidate={() => undefined}
+      onRetryAgentTask={() => undefined}
+      onCancelAgentTask={() => undefined}
+      onInspectAgentArtifact={() => undefined}
+      inputRef={createRef<HTMLTextAreaElement>()}
+    />);
+    expect(diagramAssistant).toContain("App output");
+  });
+
+  it("renders static Preview subtitle for diagram/poster and Fit/Desktop/Mobile viewport switcher for responsive UI prototypes", () => {
+    const diagram = createDiagramPrototype("diag-1", "Payment flow", { x: 0, y: 0 });
+    const diagramPreview = renderToStaticMarkup(<PreviewModal prototype={diagram} onClose={() => undefined} />);
+    expect(diagramPreview).toContain("<span>Preview</span>");
+    expect(diagramPreview).not.toContain("Interactive preview");
+
+    const responsiveDoc = createUiReferencePrototype({ scenario: "booking", preset: "web", prototypeId: "ui-resp", now: NOW });
+    const responsiveUi = prototypeFromRevisionResponse({ revisionId: "ui-resp-r1", revisionNumber: 1, status: "kept", document: responsiveDoc });
+    const uiPreview = renderToStaticMarkup(<PreviewModal prototype={responsiveUi} onClose={() => undefined} />);
+    expect(uiPreview).toContain("<span>Interactive preview</span>");
+    expect(uiPreview).toContain('aria-label="Preview viewport"');
+    expect(uiPreview).toContain(">Desktop</button>");
+    expect(uiPreview).toContain(">Mobile</button>");
+  });
+
+  it("projects @Poster and @Scene references cleanly through buildPromptContextProjection and renders the 3D Scene starter on Home", () => {
+    const poster = makePosterPrototype();
+    if (!isNativePrototype(poster)) throw new Error("expected poster");
+    const sceneDoc = { schemaVersion: 1 as const, kind: "scene" as const, prototypeId: "scene-1", name: "Studio Loft", createdAt: NOW, updatedAt: NOW, content: createEmptySpaceDocument() };
+    const projection = buildPromptContextProjection(
+      {
+        id: "ctx-1",
+        projectId: "p1",
+        revisionNumber: 1,
+        projectGoals: ["Consistent visual identity"],
+        targetAudiences: ["Designers"],
+        brandVoice: ["Warm"],
+        semanticRationale: [],
+        accessibilityPolicy: { minimumContrastRatio: 4.5, minimumTargetSizePx: 44, requireKeyboardNavigation: true, respectReducedMotion: true, requireAltText: true },
+        forbiddenPatterns: [],
+        createdBy: "owner",
+        createdAt: NOW,
+      },
+      [
+        { label: poster.title, boardElementId: poster.id, artifactRevisionId: "poster-rev-2", document: poster.document },
+        { label: "Studio Loft", boardElementId: "scene-el-1", artifactRevisionId: "scene-rev-1", document: sceneDoc },
+      ],
+    );
+    expect(projection.text).toContain("Autumn Botanical Fair");
+    expect(projection.text).toContain("Native 3D Scene");
+
+    const homeMarkup = renderToStaticMarkup(<IntentEntry
+      state={createInitialWorkspaceState()}
+      dispatch={() => undefined}
+      onCreate={() => undefined}
+      onOpenSession={() => undefined}
+    />);
+    expect(homeMarkup).toContain("搭建 3D 场景");
+  });
 });

@@ -77,7 +77,8 @@ it("keeps App decisions with the selected saved version and actor through late r
     const preview = page.getByRole("dialog", { name: "Saved App 1 preview", exact: true });
     await preview.frameLocator("iframe").frameLocator("#canvas-html-app").getByRole("button", { name: "Try local demo" }).click();
     expect(await preview.frameLocator("iframe").frameLocator("#canvas-html-app").locator("output").innerText()).toBe("Version 1 works");
-    await page.getByRole("button", { name: "Close preview" }).click();
+    await page.keyboard.press("Escape");
+    await preview.waitFor({ state: "detached" });
     await ready.click(); await expect.poll(() => panel.locator("summary").innerText()).toContain("可用");
     await page.screenshot({ path: resolve(output, "01-selected-saved-version.png") });
     await panel.getByLabel("验收备注", { exact: true }).fill("Retry must retain the address");

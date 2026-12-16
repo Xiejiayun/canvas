@@ -34,6 +34,8 @@ function ExportSession({ actorId, source, document, dirty, disabled = false, api
   const [quality, setQuality] = useState(restoredOptions && "quality" in restoredOptions ? (restoredOptions.quality ?? .9) * 100 : 90);
   const [width, setWidth] = useState(restoredOptions && "width" in restoredOptions ? restoredOptions.width : 1600);
   const [height, setHeight] = useState(restoredOptions && "height" in restoredOptions ? restoredOptions.height : 1200);
+  const [transparent, setTransparent] = useState(restoredOptions && "transparent" in restoredOptions ? restoredOptions.transparent === true : false);
+  const [confirmIssues, setConfirmIssues] = useState(restoredOptions && "confirmIssues" in restoredOptions ? restoredOptions.confirmIssues === true : false);
   const [job, setJob] = useState<NativeExportJob | undefined>(restored.receipt?.job);
   const [pending, setPending] = useState(false), [error, setError] = useState("");
   const [recovering, setRecovering] = useState(restored.receipt !== undefined);
@@ -77,10 +79,11 @@ function ExportSession({ actorId, source, document, dirty, disabled = false, api
       .finally(() => { if (active && generation === sequence.current.value) { lock.current = false; setPending(false); setRecovering(false); } });
     return () => { active = false; controller.abort(); requests.delete(controller); lock.current = false; };
   }, [disabled, recovering, port, restored, source, receive, reportFailure]);
-  const selection = (): NativeExportSelection => {
+  const selection = (overrideConfirmIssues?: boolean): NativeExportSelection => {
+    const useConfirmIssues = overrideConfirmIssues ?? confirmIssues;
     const options = document.kind === "scene" ? format === "png" ? { viewId, width, height } : {}
-      : format === "png" ? { pageId, scale } : format === "jpeg" ? { pageId, scale, quality: quality / 100 }
-        : format === "svg" ? { pageId } : format === "pdf" ? { pageIds, quality: quality / 100 } : {};
+      : format === "png" ? { pageId, scale, ...(transparent ? { transparent: true } : {}) } : format === "jpeg" ? { pageId, scale, quality: quality / 100 }
+        : format === "svg" ? { pageId, ...(transparent ? { transparent: true } : {}) } : format === "pdf" ? { pageIds, quality: quality / 100, ...(useConfirmIssues ? { confirmIssues: true } : {}) } : {};
     return parseNativeExportSelection({ kind: document.kind, format, options });
   };
   const resubmitMissing = () => {
@@ -92,11 +95,12 @@ function ExportSession({ actorId, source, document, dirty, disabled = false, api
       return port.create(source, request, signal);
     });
   };
-  const create = () => {
+  const create = (overrideConfirmIssues?: boolean) => {
     if (lock.current || disabled || recovering) return;
     let selected: NativeExportSelection;
     if (format === "pdf" && pageIds.length > 20) { setError("needs_batches: PDF 每次最多导出 20 页，请减少页面选择后重试。"); return; }
-    try { selected = selection(); } catch (reason) { setError(describeError(reason)); return; }
+    try { selected = selection(overrideConfirmIssues); } catch (reason) { setError(describeError(reason)); return; }
+    if (overrideConfirmIssues === true && !confirmIssues) setConfirmIssues(true);
     const key = canonicalNativeExportJson(selected);
     const replacement = attempt.current?.key !== key;
     const nextAttempt = replacement ? { key, request: { schemaVersion: 1, idempotencyKey: nextClientId("native-export"), format: selected.format, options: selected.options } as NativeExportRequest } : attempt.current!;
@@ -184,7 +188,9 @@ function ExportSession({ actorId, source, document, dirty, disabled = false, api
       {document.kind === "poster" && ["png", "jpeg", "svg"].includes(format) && <label>已保存页面<select aria-label="服务端导出页面" value={pageId} disabled={locked} onChange={event => setPageId(event.target.value)}>{pages.map(id => <option key={id} value={id}>{document.content.scene.pages[id]?.name ?? id}</option>)}</select></label>}
       {document.kind === "poster" && format === "pdf" && <fieldset disabled={locked}><legend>PDF 页面（按已保存顺序，最多 20 页）</legend>{pages.map(id => <label key={id}><input type="checkbox" checked={pageIds.includes(id)} onChange={event => setPageIds(pages.filter(value => value === id ? event.target.checked : pageIds.includes(value)))} />{document.content.scene.pages[id]?.name ?? id}</label>)}</fieldset>}
       {document.kind === "poster" && ["png", "jpeg"].includes(format) && <label>倍率<select aria-label="服务端导出倍率" value={scale} disabled={locked} onChange={event => setScale(Number(event.target.value))}><option value={1}>1×</option><option value={2}>2×</option></select></label>}
+      {document.kind === "poster" && ["png", "svg"].includes(format) && <label><input aria-label="透明背景" type="checkbox" checked={transparent} disabled={locked} onChange={event => setTransparent(event.target.checked)} style={{ minHeight: 15, width: 15, margin: 0, padding: 0 }} />透明背景</label>}
       {["jpeg", "pdf"].includes(format) && <label>质量<input aria-label="服务端导出质量" type="number" min={10} max={100} value={quality} disabled={locked} onChange={event => setQuality(Number(event.target.value))} />%</label>}
+      {document.kind === "poster" && format === "pdf" && <label><input aria-label="允许栅格化阴影与混合模式" type="checkbox" checked={confirmIssues} disabled={locked} onChange={event => setConfirmIssues(event.target.checked)} style={{ minHeight: 15, width: 15, margin: 0, padding: 0 }} />允许栅格化阴影与混合模式</label>}
       {document.kind === "scene" && format === "png" && <><label>已保存视角<select aria-label="服务端导出视角" value={viewId} disabled={locked} onChange={event => setViewId(event.target.value)}>{Object.entries(document.content.scene.views).map(([id, view]) => <option key={id} value={id}>{view.name}</option>)}</select></label><label>宽<input aria-label="服务端导出宽度" type="number" min={64} max={2048} value={width} disabled={locked} onChange={event => setWidth(Number(event.target.value))} /></label><label>高<input aria-label="服务端导出高度" type="number" min={64} max={2048} value={height} disabled={locked} onChange={event => setHeight(Number(event.target.value))} /></label></>}
       {document.kind === "scene" && format === "stl" && <p>STL 使用毫米、Z 轴向上；文件本身不记录单位。仅导出通过网格校验的可见实体，无法完整导出时保留原文档并报告失败。</p>}
       <button type="submit" disabled={locked}>{pending ? "正在请求…" : "导出此已保存版本"}</button>
@@ -195,6 +201,7 @@ function ExportSession({ actorId, source, document, dirty, disabled = false, api
     {job && <div className="native-export-panel__job" data-export-id={job.exportId}><strong role="status">{labels[job.status]} · {job.format.toUpperCase()}</strong>{job.failure && <p role="alert">{job.failure.code}: {job.failure.message}</p>}<div>
       {missingJob && <button type="button" disabled={disabled || pending || recovering} onClick={resubmitMissing}>重新提交此固定版本</button>}
       {!missingJob && working && <button type="button" disabled={disabled || pending || recovering} onClick={() => void run(signal => port.change(source, job, "cancel", signal))}>取消导出</button>}
+      {!missingJob && job.status === "failed" && job.failure?.code === "needs_confirmation" && document.kind === "poster" && format === "pdf" && <button type="button" disabled={disabled || pending || recovering} onClick={() => create(true)}>确认栅格化效果并重新导出</button>}
       {!missingJob && (job.status === "failed" || job.status === "cancelled") && <button type="button" disabled={disabled || pending || recovering} onClick={() => void run(signal => port.change(source, job, "retry", signal))}>重试此导出</button>}
       {error && <button type="button" disabled={disabled || pending || recovering} onClick={() => void run(signal => port.read(source, job, signal))}>刷新导出状态</button>}
       {!missingJob && job.status === "succeeded" && job.result && <a href={nativeExportDownloadUrl(source.projectId, job.exportId)} download={job.result.filename}>下载 {job.result.filename}</a>}

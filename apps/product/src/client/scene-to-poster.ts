@@ -1,7 +1,8 @@
-import { createPosterPage, elementBaseV4, fullCrop, initialPosterScene, materializePosterContent } from "@societas/poster-core";
+import { builtinFontsForVersion, createPosterPage, elementBaseV4, fullCrop, initialPosterScene, materializePosterContent } from "@societas/poster-core";
 import { assertSceneRenderRecipe, validateEditableArtifactDocument, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type EditableArtifactRevisionRecord, type NewPlacement, type PosterArtifactDocument, type SceneRenderRecipe } from "@societas/editable-artifact-contracts";
 import { nextClientId } from "./client-id";
 import type { NativeArtifactPort } from "./native-artifact-api";
+import { withNativeRenderTurn } from "./native-thumbnail-cache";
 
 export interface SceneToPosterOptions {
   source: EditableArtifactRevisionRecord;
@@ -37,10 +38,14 @@ export function createSceneToPosterAttempt(options: SceneToPosterOptions): Scene
     if (receipt) return receipt;
     options.signal?.throwIfAborted();
     if (!prepared) {
-      const { renderSceneSnapshot } = await import("@societas/scene-editor/snapshot");
-      const bytes = await renderSceneSnapshot(scene.content, resource => options.port.read(resource, { kind: "revision", artifactId: source.artifactId, revisionId: source.revisionId }), { width: recipe.width, height: recipe.height, viewId, ...(options.signal === undefined ? {} : { signal: options.signal }) });
+      const bytes = await withNativeRenderTurn(async () => {
+        options.signal?.throwIfAborted();
+        const { renderSceneSnapshot } = await import("@societas/scene-editor/snapshot");
+        return renderSceneSnapshot(scene.content, resource => options.port.read(resource, { kind: "revision", artifactId: source.artifactId, revisionId: source.revisionId }), { width: recipe.width, height: recipe.height, viewId, ...(options.signal === undefined ? {} : { signal: options.signal }) });
+      });
       options.signal?.throwIfAborted();
-      const poster = initialPosterScene();
+      const poster = initialPosterScene(4);
+      poster.fonts = structuredClone(builtinFontsForVersion(4));
       poster.pageSize = { width: recipe.width, height: recipe.height };
       poster.pages["page-1"] = createPosterPage(4, { name: scene.name, background: scene.content.scene.environment.background, size: poster.pageSize, childIds: [layerId] });
       poster.elements[layerId] = { ...elementBaseV4(scene.name, recipe.width, recipe.height), type: "image", assetId, fit: "contain", crop: fullCrop() };
