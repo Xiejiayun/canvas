@@ -1112,6 +1112,24 @@ describe("cross-document host parity", () => {
     />);
     expect(assistantMarkup).not.toContain("App output");
     expect(assistantMarkup).not.toContain("Open this document&#x27;s native editor");
+
+    const diagram = createDiagramPrototype("diag-app-opt", "Architecture", { x: 0, y: 0 });
+    let diagramState = createInitialWorkspaceState({ projectId: "p1", boardId: "b1", projectName: "Demo", intent: "", prototypes: [diagram], conversations: [] });
+    diagramState = workspaceReducer(diagramState, { type: "selectPrototype", prototypeId: diagram.id });
+    const diagramAssistant = renderToStaticMarkup(<CanvasAssistant
+      state={diagramState}
+      operator={initialOperatorState}
+      dispatch={() => undefined}
+      onPrompt={() => undefined}
+      onGenerateVariants={() => undefined}
+      onPreviewCandidate={() => undefined}
+      onApplyCandidate={() => undefined}
+      onRetryAgentTask={() => undefined}
+      onCancelAgentTask={() => undefined}
+      onInspectAgentArtifact={() => undefined}
+      inputRef={createRef<HTMLTextAreaElement>()}
+    />);
+    expect(diagramAssistant).toContain("App output");
   });
 
   it("renders static Preview subtitle for diagram/poster and Fit/Desktop/Mobile viewport switcher for responsive UI prototypes", () => {

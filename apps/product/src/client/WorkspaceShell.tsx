@@ -306,7 +306,7 @@ const CanvasChatbox = memo(function CanvasChatbox({ state, operator, projectCont
   const [output, setOutput] = useState<GenerationOutputChoice>("auto");
   const creating = state.promptScope === "canvas" || state.promptScope === "generate-here";
   const selected = currentPrototype(state);
-  const canEditSelectedAsApp = selected === undefined || selected.kind === "mobile" || selected.kind === "web";
+  const canEditSelectedAsApp = selected === undefined || (!isNativePrototype(selected) && selected.kind !== "blank" && selected.kind !== "unsupported");
   const canRouteNativeEdit = state.promptScope === "prototype"
     && isNativePrototype(selected)
     && !isHistoricalPrototype(selected)
