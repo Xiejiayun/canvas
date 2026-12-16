@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyOperations, booleanDependents, cloneDocument, createEmptyBooleanDocument, createEmptyConstraintDocument, decodeSnapshot, encodeSnapshot, evaluateSceneGeometry, identityTransform, migrateToBoolean, parameterDependents, SceneError, SceneHistory, validateDocument, validateSchema, constraintSnapshotSchema, type BooleanDocument, type BooleanMeshGeometry, type BooleanNode, type SceneDocument, type SceneOperation } from '@societas/scene-core';
+import { applyOperations, booleanDependents, cloneDocument, createEmptyBooleanDocument, createEmptyConstraintDocument, decodeSnapshot, encodeSnapshot, evaluateSceneGeometry, identityTransform, migrateToAssembly, migrateToBoolean, migrateToComponent, migrateToMechanism, migrateToSpace, parameterDependents, SceneError, SceneHistory, validateDocument, validateSchema, constraintSnapshotSchema, type BooleanDocument, type BooleanMeshGeometry, type BooleanNode, type SceneDocument, type SceneOperation } from '@societas/scene-core';
 import { bid, booleanBox, booleanFixture, booleanIds as ids, booleanNode, enclosureFixture, mm } from './boolean-fixtures.js';
 import { rectangle, sid, sketchFixture } from './sketch-fixtures.js';
 import { revolveFixture } from './revolve-fixtures.js';
@@ -143,6 +143,27 @@ describe('Boolean document graph and atomic editing', () => {
     expect(mesh(changed.document as BooleanDocument)).toEqual(before); expect(new Set(changed.changedIds)).toEqual(new Set([ids.inner, ids.result]));
     const locked = cloneDocument(source) as BooleanDocument; locked.scene.nodes[ids.result]!.locked = true;
     rejects(locked, [{ type: 'setParametricBox', id: ids.inner, dimensions: { width: mm(101), height: mm(100), depth: mm(100) } }], 'node_locked');
+  });
+  it.each([
+    [7, (doc: BooleanDocument) => migrateToComponent(doc)],
+    [8, (doc: BooleanDocument) => migrateToAssembly(doc)],
+    [9, (doc: BooleanDocument) => migrateToMechanism(doc)],
+    [10, (doc: BooleanDocument) => migrateToSpace(doc)],
+  ] as const)('propagates transitive Boolean changedIds when editing operands in v%i documents', (version, migrate) => {
+    const base = enclosureFixture();
+    const doc = migrate(base);
+    expect(doc.version).toBe(version);
+    const translated = applyOperations(doc, [{ type: 'translate', id: ids.inner, space: 'local', delta: [0.001, 0, 0] }]);
+    expect(new Set(translated.changedIds)).toEqual(new Set([ids.inner, ids.hollow, ids.result]));
+    const resized = applyOperations(doc, [{ type: 'setParametricBox', id: ids.inner, dimensions: { width: mm(105), height: mm(27), depth: mm(70) } }]);
+    expect(new Set(resized.changedIds)).toEqual(new Set([ids.inner, ids.hollow, ids.result]));
+    const transformed = applyOperations(doc, [{ type: 'setTransform', id: ids.outer, transform: { position: [0.002, 0, 0] } }]);
+    expect(new Set(transformed.changedIds)).toEqual(new Set([ids.outer, ids.hollow, ids.result]));
+    // Adding a new Boolean consumer also reports it in changedIds alongside direct edits
+    const withoutResult = cloneDocument(doc);
+    delete withoutResult.scene.nodes[ids.result];
+    const added = applyOperations(withoutResult, [{ type: 'createNode', id: ids.result, node: booleanNode([ids.hollow, ids.outer], 'union') }]);
+    expect(added.changedIds).toContain(ids.result);
   });
   it('counts hidden features and rejects excessive dependency depth before computing', () => {
     const source = booleanFixture(); delete source.scene.nodes[ids.result];

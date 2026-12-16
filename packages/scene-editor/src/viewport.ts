@@ -300,9 +300,9 @@ export class SceneViewport {
     this.renderer.domElement.setAttribute('aria-label', '3D 场景视口'); this.renderer.domElement.tabIndex = 0;
     element.appendChild(this.renderer.domElement);
     this.snapHint = element.ownerDocument.createElement('div'); this.snapHint.setAttribute('role', 'status'); this.snapHint.setAttribute('aria-label', '平移捕捉提示'); this.snapHint.hidden = true;
-    this.snapHint.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:2;max-width:calc(100% - 24px);padding:4px 7px;border:1px solid #24463a;border-radius:4px;background:#fffffff5;color:#24463a;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+    this.snapHint.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:2;max-width:calc(100% - 24px);padding:4px 7px;border:1px solid var(--accent, #24463a);border-radius:4px;background:color-mix(in srgb, var(--paper, #ffffff) 96%, transparent);color:var(--accent, #24463a);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
     this.snapMark = element.ownerDocument.createElement('div'); this.snapMark.setAttribute('aria-hidden', 'true'); this.snapMark.hidden = true;
-    this.snapMark.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:2;width:12px;height:12px;transform:translate(-50%,-50%);border:2px solid #24463a;background:#ffffffb8;border-radius:50%';
+    this.snapMark.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:2;width:12px;height:12px;transform:translate(-50%,-50%);border:2px solid var(--accent, #24463a);background:color-mix(in srgb, var(--paper, #ffffff) 72%, transparent);border-radius:50%';
     element.appendChild(this.snapHint); element.appendChild(this.snapMark);
     this.orbit = this.createOrbit();
     this.controls = new TransformControls(this.camera, this.renderer.domElement);

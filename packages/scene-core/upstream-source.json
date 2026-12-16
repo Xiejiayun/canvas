@@ -163,7 +163,7 @@
       "path": "packages/doctype-scene/src/operations.ts",
       "sha256": "2c9787e3692ee10940603ef4bba64b17583b93aace8dc935bf319c2c8063964a",
       "target": "src/operations.ts",
-      "adaptedSha256": "b5ea97ea9139f50f8231e380a551a41ca2a7275dc397cf74efd302d0aa6bde84"
+      "adaptedSha256": "0f1cef7ed2c43ba118deae54dff6fa81bdb835787c203ea0e76cdc14484b1674"
     },
     {
       "path": "packages/doctype-scene/src/parameters.ts",
@@ -307,7 +307,7 @@
       "path": "tests/doctype-scene/booleans.test.ts",
       "sha256": "e506ba4cc583c34c59bf2c7fbeaa6b7a94d206e9fde2e1837f1e85f13239f7d0",
       "target": "test/doctype-scene/booleans.test.ts",
-      "adaptedSha256": "8ed8dd23abbd4c373f27a6828d45e7ac453ee2f10eb3bc41cbfbf8572fce2090"
+      "adaptedSha256": "c061106077cdfc5fe02978a86cb1dd53e273149228210a642ce1360fb46af113"
     },
     {
       "path": "tests/doctype-scene/component-fixtures.ts",

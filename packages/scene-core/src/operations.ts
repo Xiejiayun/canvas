@@ -445,7 +445,7 @@ export function applyOperations(document: SceneDocument, operations: readonly Sc
     const sketches = [...new Set([...Object.keys(document.scene.sketches), ...Object.keys(candidate.scene.sketches)])].filter(id => !valuesEqual(document.scene.sketches[id], candidate.scene.sketches[id]) || ((document.version === 5 || document.version === 6 || document.version === 7 || document.version === 8 || document.version === 9 || document.version === 10) && (candidate.version === 5 || candidate.version === 6 || candidate.version === 7 || candidate.version === 8 || candidate.version === 9 || candidate.version === 10) && !valuesEqual(document.scene.sketchConstraints[id], candidate.scene.sketchConstraints[id])));
     for (const id of [...sketchDependents(document, sketches), ...sketchDependents(candidate, sketches)]) affected.add(id);
   }
-  if (document.version === 6) {
+  if (document.version >= 6) {
     const sourceChanges = [...new Set([...Object.keys(document.scene.nodes), ...Object.keys(candidate.scene.nodes)])].filter(id => !valuesEqual(geometrySource(document.scene.nodes[id]), geometrySource(candidate.scene.nodes[id])));
     for (const id of [...booleanDependents(document, sourceChanges), ...booleanDependents(candidate, sourceChanges)]) affected.add(id);
   }

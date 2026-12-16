@@ -1,6 +1,7 @@
 import React, {forwardRef, useEffect, useImperativeHandle, useRef, useState} from 'react';
 import {exportNative, exportSceneStl, ownBuffer, SCENE_LIMITS, type MeshExportReport, type SceneDocument} from '@societas/scene-core';
 import {SceneEditor as Editor} from './editor.js';
+import {ScenePreview, type ScenePreviewProps} from './preview-entry.js';
 import {SceneSession} from './session.js';
 import {SceneViewport} from './viewport.js';
 import type {ReadSceneResource, SceneChangeContext, SceneContext, SceneDownload, SceneDraftContext, SceneEditorDraft, SceneEditorHost, SceneMarker, StageSceneResource} from './host.js';
@@ -114,7 +115,7 @@ const SceneSurface = forwardRef<SceneEditorHandle, SceneEditorProps & {thumbnail
     data-keyboard-owner={!props.thumbnail && props.active !== false ? 'scene' : undefined} data-editor-active={!props.thumbnail && props.active !== false}
     onPointerDown={event => {if (!(event.target instanceof HTMLElement && event.target.closest('input,textarea,select,button,[contenteditable=true]'))) root.current?.focus({preventScroll: true}); event.stopPropagation();}}
     onInputCapture={event => {if (visible && pendingField(event.target)) visible.session.pendingInput = true;}} onCompositionStartCapture={() => {if (visible) visible.session.pendingInput = true;}}
-    onBlurCapture={() => {if (visible) visible.session.pendingInput = false;}}
+    onBlurCapture={event => {if (visible && pendingField(event.target)) visible.session.pendingInput = false;}}
     onKeyDown={event => {if (!props.thumbnail && props.active !== false) event.stopPropagation();}} onWheel={event => event.stopPropagation()}>
     {error && <div role="alert" className="scene-host-error">{error}</div>}
     {visible ? <Editor session={visible.session} markers={props.markers ?? []} viewportReady={value => {viewport.current = value;}} exportFile={visible.exportFile} showSaveAction={props.showSaveAction}
@@ -123,8 +124,4 @@ const SceneSurface = forwardRef<SceneEditorHandle, SceneEditorProps & {thumbnail
   </div>;
 });
 export const SceneEditor = forwardRef<SceneEditorHandle, SceneEditorProps>(function SceneEditor(props, ref) {return <SceneSurface {...props} ref={ref}/>;});
-export interface ScenePreviewProps {content: SceneDocument; revisionId: string; placementId: string; resolveResource: ReadSceneResource; onError?(error: Error): void}
-export function ScenePreview(props: ScenePreviewProps) {
-  return <SceneSurface {...props} thumbnail readOnly active={false} stageResource={async () => {throw new Error('预览不可上传资源');}}
-    onSave={async () => {throw new Error('预览不可保存版本');}} onDraftChange={() => {throw new Error('预览不可写草稿');}}/>;
-}
+export {ScenePreview, type ScenePreviewProps};

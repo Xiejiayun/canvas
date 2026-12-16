@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { SceneViewport } from '../src/viewport.ts';
+import { SceneSession } from '../src/session.ts';
 import { createEmptyDocument, createAssetImport, applyOperations, cloneDocument, identityTransform, validateDocument, valuesEqual } from '@societas/scene-core';
 import { assemblyFixture, assemblyIds } from './assembly-fixture.ts';
 globalThis.sceneViewportProbe = async rawBytes => {
@@ -140,6 +141,42 @@ globalThis.sceneViewportProbe = async rawBytes => {
     assert(updated.material!==untouched.material,'Asset instances share a mutable material after an override');
     assert(valuesEqual(before.scene.nodes[meshNode[0]].materialOverride,undefined),'Original asset node was mutated');
     check('Asset material overrides rebuild isolated materials and leave the other instance unchanged');
+    const gestureStates = [];
+    const gestureViewport = new SceneViewport(globalThis.document.querySelector('#viewport'), async () => new Uint8Array(rawBytes), {
+      select() {}, error(error) { errors.push(String(error)); }, transform() {}, gesture(active) { gestureStates.push(active); }
+    });
+    try {
+      const gestureDoc = createEmptyDocument();
+      gestureDoc.scene.materials[id(9)] = { name:'Shared',type:'standard',baseColor:'#4488cc',roughness:.5,metalness:0 };
+      gestureDoc.scene.nodes[id(2)] = {kind:'primitive',name:'Box',parentId:null,order:0,visible:true,locked:false,transform:identityTransform(),geometry:{type:'box',width:1,height:1,depth:1},materialId:id(9)};
+      validateDocument(gestureDoc); await gestureViewport.setDocument(gestureDoc); gestureViewport.setSelection([id(2)], true); await gestureViewport.ready();
+      gestureViewport.controls.dispatchEvent({ type: 'dragging-changed', value: true });
+      assert(gestureStates.at(-1) === true, 'TransformControls drag start did not notify gesture(true)');
+      const gestureSession = new SceneSession({
+        resolveResource: async () => new Uint8Array(),
+        stageResource: async () => ({ kind: 'canvas-resource', hash: 'sha256:' + '0'.repeat(64), sizeBytes: 0, mediaType: 'model/gltf-binary' }),
+        saveContent: async () => ({ revisionId: 'rev-2' }),
+        saveDraft: async () => {},
+        download: async () => {},
+        selectMarker: async () => {},
+        eventRoot: () => null,
+        ownsKeyboard: () => false,
+      }, { placementId: 'p-1', revisionId: 'rev-1', readOnly: false, title: 'Gesture test' }, gestureDoc);
+      try {
+        gestureSession.pendingInput = true;
+        gestureSession.setGesturePending(true);
+        // Simulate entry.tsx onBlurCapture firing when pointerdown on <canvas> blurs a focused input
+        gestureSession.pendingInput = false;
+        assert(gestureSession.pendingInput === true, 'Blurring a text field clobbered active gizmo gesturePending');
+        gestureViewport.cancelTransform();
+        assert(gestureStates.at(-1) === false, 'TransformControls cancel did not notify gesture(false)');
+        gestureSession.setGesturePending(false);
+        assert(gestureSession.pendingInput === false, 'Ending gizmo drag did not clear gesturePending');
+      } finally {
+        gestureSession.dispose();
+      }
+      check('TransformControls drag lifecycle preserves session.pendingInput across field blur');
+    } finally { gestureViewport.dispose(); }
     assert(errors.length===0 && commits.length===0,'Unexpected viewport error or commit');
     return {checks,errors,assetReads:reads,assemblyFrameReadsDuringPreview:frameReads};
   } finally {viewport.dispose();}

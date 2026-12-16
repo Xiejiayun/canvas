@@ -52,6 +52,17 @@ try {
   await page.getByRole('button', {name: '关闭', exact: true}).click(); await page.evaluate(() => {globalThis.sceneBrowserTest.setOnline(true); globalThis.sceneBrowserTest.setReadsOffline(false);});
   await page.getByRole('button', {name: '保存', exact: true}).click(); await page.waitForFunction(() => Object.values(globalThis.sceneBrowserTest.value().content.scene.assets).every(asset => asset.blob !== null) && Object.keys(globalThis.sceneBrowserTest.value().content.scene.assets).length === 1);
   assert.equal(await page.getByTestId('scene-editor').getAttribute('data-dirty'), 'false');
+  await page.evaluate(() => globalThis.sceneBrowserTest.setReadsOffline(true));
+  await page.getByTestId('close-editor').click();
+  const previewAlert = page.locator('.canvas-scene-preview [role="alert"].scene-host-error');
+  await previewAlert.waitFor();
+  const previewHostBox = await page.locator('.canvas-scene-preview').boundingBox();
+  const alertBox = await previewAlert.boundingBox();
+  assert.ok(previewHostBox && alertBox);
+  assert.ok(alertBox.y >= previewHostBox.y && alertBox.y + alertBox.height <= previewHostBox.y + previewHostBox.height, 'ScenePreview error alert must be visible inside overflow:hidden host bounds');
+  await page.evaluate(() => globalThis.sceneBrowserTest.setReadsOffline(false));
+  await page.getByTestId('reopen-editor').click(); await ready();
+  await page.evaluate(() => { globalThis.sceneBrowserTest.clearError(); });
   await page.evaluate(async () => {for (const format of ['png', 'glb', 'scene']) await globalThis.sceneBrowserTest.export(format);});
   const downloads = await page.evaluate(() => globalThis.sceneBrowserTest.downloads); assert.equal(downloads.length, 3);
   for (const file of downloads) await writeFile(resolve(output, file.filename), Buffer.from(file.base64, 'base64'));
