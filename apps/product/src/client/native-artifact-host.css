@@ -429,7 +429,7 @@
 
 .native-artifact-card.has-snapshot {
   padding: 0;
-  justify-content: flex-end;
+  justify-content: center;
   background: var(--ui-panel, #f5f6f4);
 }
 
@@ -437,45 +437,30 @@
   position: absolute;
   inset: 0;
   width: 100%;
-  height: calc(100% - 74px);
+  height: 100%;
   object-fit: contain;
 }
 
-.has-snapshot .native-artifact-card__caption {
-  position: relative;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  width: 100%;
-  height: 74px;
-  box-sizing: border-box;
-  padding: 12px 16px;
-  gap: 3px 12px;
-  border-top: 1px solid var(--ui-line, #e3e7e1);
-  text-align: left;
-  background: rgb(255 255 255 / 96%);
+.native-artifact-card__floating-actions {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+  opacity: 0;
+  transition: opacity var(--ui-duration-fast, 130ms) var(--ui-ease, cubic-bezier(.2, .8, .2, 1));
 }
 
-.has-snapshot .native-artifact-card__caption strong {
-  display: none;
+.native-artifact-card:hover .native-artifact-card__floating-actions,
+.native-artifact-card:focus-within .native-artifact-card__floating-actions {
+  opacity: 1;
 }
 
-.has-snapshot .native-artifact-card__caption p {
-  color: var(--ui-ink, #161c18);
+.native-artifact-card__floating-actions button {
+  min-height: 32px;
+  padding: 6px 12px;
   font-size: var(--ui-text-sm, 12px);
-  font-weight: 600;
-}
-
-.has-snapshot .native-artifact-card__caption button {
-  grid-column: 2;
-  grid-row: 1 / 3;
-  min-height: 34px;
-  padding: 6px 14px;
-  font-size: var(--ui-text-sm, 12px);
-}
-
-.has-snapshot .native-artifact-card__caption small {
-  grid-column: 1;
 }
 
 .native-artifact-card__caption .native-artifact-card__retry {
