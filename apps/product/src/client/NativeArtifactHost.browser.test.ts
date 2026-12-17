@@ -7,7 +7,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 import { createDeskDocument, importNative } from "@societas/scene-core";
 import { importNativePoster, initialPosterScene } from "@societas/poster-core";
-import { collectArtifactResourceRefs, parseArtifactPlacementMutation, type NativeArtifactDocument } from "@societas/editable-artifact-contracts";
+import { collectArtifactResourceRefs, parseArtifactPlacementMutation, parseNativeExportRequest, type NativeArtifactDocument, type NativeExportJob } from "@societas/editable-artifact-contracts";
 import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
 import { triangleFixture } from "../../../../packages/scene-core/test/glb-fixtures";
 
@@ -29,6 +29,7 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
   const writes: unknown[] = [];
   const uploaded = new Map<string, { bytes: Buffer; resource: ArtifactResourceRef }>();
   const resourceReads: string[] = [];
+  const exportJobs = new Map<string, NativeExportJob>();
   const revision = (artifactId: string, revisionId: string) => ({ artifactId, projectId: "project", revisionId, revisionNumber: Number(revisionId.slice(1)), status: "kept", contentHash: "a".repeat(64), createdBy: "owner", createdAt, document: documents.get(`${artifactId}:${revisionId}`) });
   const workspace = () => ({ boardId: "board", board: { boardRevision, contextRevisionId: "context" }, frames: [], prototypes: placements.map(item => ({ elementId: item.id, elementRevision: item.elementRevision, artifactHeadRevisionId: heads.get(item.artifactId), transform: item.transform, width: item.width, height: item.height, revision: revision(item.artifactId, item.artifactRevisionId) })) });
   const code = `import React,{useReducer,useState}from'react';import{createRoot}from'react-dom/client';import{WorkspaceShell}from'/src/client/WorkspaceShell.tsx';import{initialOperatorState}from'/src/client/operator-state.ts';import{createInitialWorkspaceState,workspaceReducer}from'/src/client/workspace-state.ts';import{createHttpProductAdapter,workspaceSnapshotFromBody}from'/src/client/product-adapter.ts';import{createNativeArtifactHttpPort}from'/src/client/native-artifact-api.ts';import{createBrowserNativeDraftStore}from'/src/client/native-artifact-drafts.ts';import'/src/client/styles.css';import'/src/client/home.css';
@@ -61,6 +62,39 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
       if (upload === undefined || saved === undefined || !collectArtifactResourceRefs(saved).some(ref => ref.hash === hash)) { response.statusCode = 404; reply({ error: { code: "missing_resource", message: "Resource is outside the revision" } }); return; }
       resourceReads.push(`${url.searchParams.get("artifactId")}:${url.searchParams.get("revisionId")}`);
       response.setHeader("content-type", upload.resource.mediaType); response.end(upload.bytes); return;
+    }
+    const exportCreate = /^\/api\/projects\/([^/]+)\/artifacts\/([^/]+)\/revisions\/([^/]+)\/exports$/.exec(url.pathname);
+    if (exportCreate && request.method === "POST") {
+      const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+      const selected = parseNativeExportRequest(body, exportCreate[2] === "scene" ? "scene" : "poster");
+      const confirm = "confirmIssues" in selected.options && selected.options.confirmIssues === true;
+      const exportId = `exp-${exportJobs.size + 1}`;
+      const job: NativeExportJob = {
+        ...selected,
+        schemaVersion: 1,
+        exportId,
+        projectId: exportCreate[1]!,
+        artifactId: exportCreate[2]!,
+        revisionId: exportCreate[3]!,
+        status: selected.format === "pdf" && !confirm ? "failed" : "succeeded",
+        ...(selected.format === "pdf" && !confirm
+          ? { failure: { code: "needs_confirmation" as const, message: "Poster PDF contains rasterized shadow effects" } }
+          : { result: { filename: `saved.${selected.format}`, mediaType: selected.format === "pdf" ? "application/pdf" : "image/png", sizeBytes: 16, contentHash: `sha256:${"e".repeat(64)}`, rendererVersion: "test@1" } }),
+        sourceContentHash: `sha256:${"a".repeat(64)}`,
+        resourceManifestHash: `sha256:${"b".repeat(64)}`,
+        optionsHash: `sha256:${"c".repeat(64)}`,
+        createdAt,
+        updatedAt: createdAt,
+      };
+      exportJobs.set(exportId, job);
+      reply(job);
+      return;
+    }
+    const exportMatch = /^\/api\/projects\/[^/]+\/artifact-exports\/([^/]+)$/.exec(url.pathname);
+    if (exportMatch && exportJobs.has(exportMatch[1]!)) {
+      reply(exportJobs.get(exportMatch[1]!));
+      return;
     }
     if (!url.pathname.endsWith("/artifact-mutations")) { reply({}); return; }
     try {
@@ -321,7 +355,7 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     await page.getByRole("button", { name: "关闭", exact: true }).click();
     await page.locator(".native-artifact-host").waitFor({ state: "detached" });
 
-    // Read-only Web viewers can open 导出已保存版本 inside NativeArtifactHost.
+    // Read-only Web viewers can open 导出已保存版本 inside NativeArtifactHost, and Escape still closes the export panel then the host after transient export buttons unmount!
     await page.evaluate("window.setReadOnlyAccess(true)");
     await page.evaluate("window.dispatch({type:'focusPrototype',prototypeId:'P'})");
     await page.locator('[data-prototype="P"]').getByRole("button", { name: "Open Poster" }).click();
@@ -329,7 +363,20 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     expect(await page.getByRole("button", { name: "保存版本", exact: true }).count()).toBe(0);
     await page.getByRole("button", { name: "导出已保存版本", exact: true }).click();
     await page.locator('[data-export-revision="r3"]').waitFor();
-    await page.getByRole("button", { name: "关闭", exact: true }).click();
+    await page.getByLabel("服务端导出格式", { exact: true }).selectOption("pdf");
+    await page.getByRole("button", { name: "导出此已保存版本", exact: true }).click();
+    const confirmRasterButton = page.getByRole("button", { name: "确认栅格化效果并重新导出", exact: true });
+    await confirmRasterButton.waitFor();
+    await confirmRasterButton.click();
+    await page.getByRole("link", { name: "下载 saved.pdf", exact: true }).waitFor();
+    expect(await confirmRasterButton.count()).toBe(0);
+    // First Escape closes NativeArtifactExportPanel while keeping NativeArtifactHost open
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.locator('[aria-label="固定版本服务端导出"]').count()).toBe(0);
+    expect(await page.locator(".native-artifact-host").count()).toBe(1);
+    // Second Escape closes NativeArtifactHost cleanly even if focus was dropped to document.body
+    await page.evaluate("document.activeElement instanceof HTMLElement && document.activeElement.blur()");
+    await page.keyboard.press("Escape");
     await page.locator(".native-artifact-host").waitFor({ state: "detached" });
 
     expect(writes).toHaveLength(4); expect(errors).toEqual([]);

@@ -132,15 +132,36 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
     // The desktop bridge awaits every registered flusher before allowing the window to close.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [busy, props.document.kind]);
-  const close = async () => {
+  const close = useCallback(async () => {
     if (busy) return;
-    const handle = editorHandle();
+    const handle = latest.current.document.kind === "poster" ? posterHandle.current : sceneHandle.current;
     if (handle !== null && !handle.canClose()) { setError("请先完成当前文字输入或编辑操作，再关闭编辑器。"); return; }
     setBusy(true);
     try { await handle?.flushDraft(); session?.close(); latest.current.onClose(); }
     catch (reason) { fail(reason); }
     finally { setBusy(false); }
-  };
+  }, [busy, fail, session]);
+  useEffect(() => {
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || busy) return;
+      const host = hostRef.current;
+      if (host === null) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const active = globalThis.document?.activeElement instanceof HTMLElement ? globalThis.document.activeElement : null;
+      if (target?.matches("input,textarea,select,[contenteditable='true']") || active?.matches("input,textarea,select,[contenteditable='true']")) return;
+      if (target !== null && target !== globalThis.document?.body && target !== globalThis.document?.documentElement && !host.contains(target)) return;
+      if (host.querySelector('.canvas-poster-editor [role="dialog"], .canvas-poster-editor [role="alertdialog"], .canvas-poster-editor dialog[open], .canvas-scene-editor [role="dialog"], .canvas-scene-editor [role="alertdialog"], .canvas-scene-editor dialog[open]') !== null) return;
+      event.preventDefault();
+      if (exportOpen) {
+        setExportOpen(false);
+        closeButtonRef.current?.focus();
+      } else {
+        void close();
+      }
+    };
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => window.removeEventListener("keydown", onWindowKeyDown);
+  }, [busy, close, exportOpen]);
   const save = async (keepPrevious: boolean) => {
     const handle = editorHandle();
     if (busy || handle === null) return;
@@ -244,8 +265,10 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
     const target = event.target as HTMLElement | null;
     if (target?.matches("input,textarea,select,[contenteditable='true']")) return;
     event.preventDefault();
-    if (exportOpen) setExportOpen(false);
-    else void close();
+    if (exportOpen) {
+      setExportOpen(false);
+      closeButtonRef.current?.focus();
+    } else void close();
   }} onWheel={event => event.stopPropagation()}>
     <header className="native-artifact-host__toolbar">
       <div><strong>{document.name}</strong><span>{session?.historical ? "历史版本 · 只读" : dirty ? "有未保存的修改" : "已保存版本"}{checkpointAt === undefined ? "" : " · 本机恢复点已更新"}</span></div>

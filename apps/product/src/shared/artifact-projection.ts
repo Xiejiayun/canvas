@@ -94,6 +94,27 @@ function serializeUiNode(
     ...(node.presentation === undefined ? {} : { presentation: structuredClone(node.presentation) }),
     ...(node.visibleWhen === undefined ? {} : { visibleWhen: structuredClone(node.visibleWhen) }),
   };
+  if (node.kind === "shape" && singleSurface) {
+    const childIds = (node.childIds ?? siblingNodes.filter((item) => item.parentId === node.id).map((item) => item.id))
+      .filter((childId) => siblingNodes.some((item) => item.id === childId && item.parentId === node.id));
+    if (childIds.length === 0) {
+      const presentation = {
+        background: nonEmpty(node.fill) ?? "#e8e3f8",
+        color: nonEmpty(node.color) ?? "#1f2430",
+        radius: node.borderRadius ?? node.presentation?.radius ?? 14,
+        align: node.presentation?.align ?? ("center" as const),
+        ...node.presentation,
+      };
+      return {
+        ...base,
+        presentation: structuredClone(presentation),
+        type: "text",
+        text: nonEmpty(node.text) ?? nonEmpty(node.label) ?? "Editable shape",
+        fontSize: node.fontSize && node.fontSize > 0 ? node.fontSize : 16,
+        ...(node.colorAuthored === false ? {} : { color: nonEmpty(node.color) ?? "#1f2430" }),
+      };
+    }
+  }
   if (node.kind === "container" || node.kind === "shape") {
     const presentation = node.kind === "shape"
       ? {
@@ -182,17 +203,34 @@ function serializeUiNode(
   };
 }
 
-function uiNodeFromArtifact(value: Record<string, unknown>, experience?: UiExperience): UiNode {
+function uiNodeFromArtifact(value: Record<string, unknown>, experience?: UiExperience, options?: { singleSurface?: boolean }): UiNode {
   const type = string(value["type"]);
   const layout = value["layout"];
-  const kind = type === "text" ? "text" : type === "image" ? "image" : type === "container" ? "container" : "component";
+  const presentation = value["presentation"] as UiNode["presentation"];
+  const resolved = resolveUiPresentation(presentation, experience);
+  const blankShape = options?.singleSurface === true
+    && type === "text"
+    && typeof presentation?.background === "string"
+    && nonEmpty(presentation.background) !== undefined
+    && presentation.background !== "transparent";
+  const kind = blankShape ? "shape" : type === "text" ? "text" : type === "image" ? "image" : type === "container" ? "container" : "component";
   const alt = type === "image" ? string(value["alt"]) : undefined;
   const text = type === "text" ? string(value["text"]) : type === "button" ? string(value["label"]) : type === "input" ? String(value["placeholder"] ?? "Input") : undefined;
   const controlType = type === "button" || type === "input" ? type : undefined;
-  const fill = typeof value["fill"] === "string" ? value["fill"] : type === "text" || (type === "container" && experience !== undefined) ? "transparent" : type === "button" ? "#6b5ce7" : type === "input" ? "#f8fafc" : type === "image" ? "#e9edf6" : "#ffffff";
-  const color = typeof value["color"] === "string" ? value["color"] : type === "button" ? "#ffffff" : "#1f2933";
-  const presentation = value["presentation"] as UiNode["presentation"];
-  const resolved = resolveUiPresentation(presentation, experience);
+  const fill = typeof value["fill"] === "string"
+    ? value["fill"]
+    : blankShape
+      ? resolved.background!
+      : type === "text" || (type === "container" && experience !== undefined)
+        ? "transparent"
+        : type === "button"
+          ? "#6b5ce7"
+          : type === "input"
+            ? "#f8fafc"
+            : type === "image"
+              ? "#e9edf6"
+              : "#ffffff";
+  const color = typeof value["color"] === "string" ? value["color"] : resolved.color ?? (type === "button" ? "#ffffff" : "#1f2933");
   return {
     id: string(value["id"]), kind, label: text ?? alt ?? type, x: number(value["x"]), y: number(value["y"]),
     width: number(value["width"], 120), height: number(value["height"], 48), fill, color, ...(text === undefined ? {} : { text }),
@@ -219,7 +257,7 @@ function uiNodeFromArtifact(value: Record<string, unknown>, experience?: UiExper
     ...(typeof value["padding"] === "number" ? { padding: value["padding"] } : {}),
     ...(alt === undefined ? {} : { alt }),
     ...(typeof value["assetId"] === "string" ? { assetId: value["assetId"] } : {}),
-    ...(typeof value["navigateToPageId"] === "string" ? { targetPageId: value["navigateToPageId"] } : {}), borderRadius: resolved.radius ?? (type === "button" ? 14 : type === "input" ? 12 : type === "container" || type === "image" ? 18 : 4),
+    ...(typeof value["navigateToPageId"] === "string" ? { targetPageId: value["navigateToPageId"] } : {}), borderRadius: resolved.radius ?? (blankShape || type === "button" ? 14 : type === "input" ? 12 : type === "container" || type === "image" ? 18 : 4),
   };
 }
 
@@ -295,7 +333,7 @@ export function prototypeFromRevision(input: RevisionPayload, placed: PlacementP
   const blankNodeOrder = document.nodeOrder ?? Object.keys(blankNodesRecord);
   const rawBlankNodes = blankNodeOrder.flatMap((nodeId) => {
     const raw = blankNodesRecord[nodeId];
-    return raw === undefined ? [] : [uiNodeFromArtifact(object(raw), undefined)];
+    return raw === undefined ? [] : [uiNodeFromArtifact(object(raw), undefined, { singleSurface: true })];
   });
   const blankNodes = document.nodeOrder !== undefined ? rawBlankNodes : sortUiNodes(rawBlankNodes);
   const blankWidth = (typeof document.width === "number" && Number.isFinite(document.width) && document.width > 0 ? document.width : undefined) ?? placed.width ?? 720;
@@ -390,7 +428,9 @@ export function artifactDocument(prototype: Prototype, timestamp: string): Artif
     return { ...sourceFiles, schemaVersion: 1, kind: "blank", prototypeId: prototype.artifactId, name: nonEmpty(prototype.title) ?? "Blank canvas", createdAt, updatedAt };
   }
   const validContainerIds = new Set(
-    prototype.nodes.filter((node) => node.kind === "container" || node.kind === "shape").map((node) => node.id),
+    prototype.nodes
+      .filter((node) => node.kind === "container" || (node.kind === "shape" && prototype.nodes.some((candidate) => candidate.parentId === node.id)))
+      .map((node) => node.id),
   );
   const blankNodes = Object.fromEntries(prototype.nodes.map((node) => {
     const parentId = node.parentId !== undefined && validContainerIds.has(node.parentId) ? node.parentId : undefined;

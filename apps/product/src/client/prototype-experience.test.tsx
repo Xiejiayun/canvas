@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { IntentEntry } from "./App";
 import { createBlankPrototype, createMobilePrototype } from "./model";
 import { PrototypeDesignReview } from "./PrototypeDesignReview";
+import { InfiniteCanvas } from "./InfiniteCanvas";
+import { nodeTemplate } from "./workspace-shell-helpers";
 import { artifactDocument, prototypeFromRevision } from "../shared/artifact-projection";
 import { createDesktopProductAdapter, createHttpProductAdapter, createLlmProductAdapter, prototypeDocumentForContext, prototypeFromRevisionResponse } from "./product-adapter";
 import type { CanvasDesktopBridge } from "./desktop-runtime";
@@ -212,6 +214,70 @@ describe("Web and Mobile prototype experience", () => {
     expect(restored.nodes.map((node) => node.id)).toEqual(["card-shape", "heading-text", "cta-button"]);
     expect(restored.nodes.find((node) => node.id === "heading-text")?.text).toBe("Sprint Goals");
     expect(restored.nodes.find((node) => node.id === "cta-button")?.targetPageId).toBeUndefined();
+  });
+
+  it("preserves editable Blank shapes and their text across save/reload and offsets newly inserted nodes", () => {
+    const blank = createBlankPrototype("blank-shapes", "Shape board", { x: 0, y: 0 });
+    let state = createInitialWorkspaceState({ projectId: "project-1", projectName: "Shapes", intent: "Sketch", prototypes: [blank], conversations: [] });
+    const firstText = nodeTemplate("text", 0);
+    state = workspaceReducer(state, { type: "addNode", node: firstText });
+    const secondShape = nodeTemplate("shape", 1);
+    state = workspaceReducer(state, { type: "addNode", node: secondShape });
+    const thirdImage = nodeTemplate("image", 2);
+    state = workspaceReducer(state, { type: "addNode", node: thirdImage });
+
+    // Consecutive inserted nodes are staggered rather than stacked on identical (72, 92)
+    expect({ x: firstText.x, y: firstText.y }).toEqual({ x: 72, y: 92 });
+    expect(secondShape.x).toBeGreaterThan(firstText.x);
+    expect(secondShape.y).toBeGreaterThan(firstText.y);
+    expect(thirdImage.x).toBeGreaterThan(secondShape.x);
+    expect(thirdImage.y).toBeGreaterThan(secondShape.y);
+
+    // Edit the Blank shape's label text and colors
+    state = workspaceReducer(state, {
+      type: "updateNode",
+      prototypeId: blank.id,
+      nodeId: secondShape.id,
+      fields: { text: "Payment Gateway Box", fill: "#dbeafe", color: "#1e3a8a" },
+    });
+
+    const editedBlank = state.prototypes[0]!;
+    const serialized = artifactDocument(editedBlank, NOW);
+    expect(() => validatePrototypeArtifactDocument(serialized)).not.toThrow();
+
+    const reloaded = prototypeFromRevision({ revisionId: "blank-shapes-r2", revisionNumber: 2, status: "draft", document: serialized }, { elementId: blank.id, transform: { x: 0, y: 0 } });
+    if (reloaded.kind !== "blank") throw new Error("Expected blank prototype");
+    const restoredShape = reloaded.nodes.find((node) => node.id === secondShape.id);
+    expect(restoredShape).toMatchObject({
+      id: secondShape.id,
+      kind: "shape",
+      text: "Payment Gateway Box",
+      fill: "#dbeafe",
+      color: "#1e3a8a",
+      x: secondShape.x,
+      y: secondShape.y,
+      width: secondShape.width,
+      height: secondShape.height,
+      borderRadius: 14,
+    });
+
+    // Rendered on InfiniteCanvas with the restored shape selected -> remains contenteditable!
+    const reloadedState = workspaceReducer(
+      createInitialWorkspaceState({ projectId: "project-1", projectName: "Shapes", intent: "Sketch", prototypes: [reloaded], conversations: [] }),
+      { type: "selectNode", prototypeId: reloaded.id, nodeId: secondShape.id, additive: false },
+    );
+    const markup = renderToStaticMarkup(
+      <InfiniteCanvas
+        state={reloadedState}
+        dispatch={() => undefined}
+        onToggleFrame={() => undefined}
+        onBookmarkFrame={() => undefined}
+        onMoveFrame={() => undefined}
+      />,
+    );
+    expect(markup).toContain("Payment Gateway Box");
+    expect(markup).toContain("ui-node nodrag shape selected");
+    expect(markup).toContain('contentEditable="true"');
   });
 
   it("sorts UI containers topologically by ancestor depth so outer containers never occlude nested child cards", () => {

@@ -19,8 +19,10 @@ import "./assistant-composer.css";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { recoverableLazy } from "./recoverable-lazy";
 import {
+  existingSurfaceNodeCount,
   initialMemoryRawDrafts,
   materializeMemoryDraft,
+  nodeTemplate,
   parseMemoryCommaSeparated,
   parseMemoryLines,
   resolveWorkspaceShortcut,
@@ -98,7 +100,7 @@ export type { ProjectMemoryDraft, WorkspaceView };
 export type ProjectMemoryStatus = "idle" | "loading" | "saving" | "saved" | "conflict" | "error";
 
 export interface PromptSubmission {
-  artifactKind?: "poster" | "scene";
+  artifactKind?: "diagram" | "poster" | "scene";
   purpose?: "design" | "prototype";
   referenceImages?: GenerationImageAttachment[];
   prompt: string;
@@ -166,17 +168,6 @@ const UI_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, { dateStyle: "mediu
 
 function desktopAutoFocus(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(min-width: 721px) and (pointer: fine)").matches;
-}
-
-function nodeTemplate(kind: UiNode["kind"]): UiNode {
-  const image = kind === "image";
-  const text = kind === "text";
-  return {
-    id: nextClientId(kind), kind, label: text ? "New text" : image ? "Asset" : "New shape",
-    x: 72, y: 92, width: text ? 240 : image ? 220 : 180, height: text ? 54 : image ? 150 : 110,
-    fill: image ? "#e8edf7" : text ? "transparent" : "#e8e3f8", color: "#1f2430",
-    text: image ? undefined : text ? "Edit this text" : "Editable shape", borderRadius: 14,
-  };
 }
 
 function WorkspaceNavButton({ label, active, disabled, onClick, children }: { label: string; active?: boolean; disabled?: boolean; onClick(): void; children: ReactNode }) {
@@ -301,9 +292,9 @@ function referenceQuery(prompt: string): string | undefined {
   return match?.[1]?.toLowerCase();
 }
 
-const CanvasChatbox = memo(function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, onEditNativePrototype, onGenerateVariants, variantGenerationMessage, generationImageUpload, inputRef, readOnly = false }: Pick<WorkspaceShellProps, "state" | "operator" | "projectContext" | "dispatch" | "onPrompt" | "onGenerateVariants" | "variantGenerationMessage" | "generationImageUpload"> & { inputRef: RefObject<HTMLTextAreaElement | null>; readOnly?: boolean; onEditNativePrototype?: NativeArtifactWorkspace["edit"] }) {
+export const CanvasChatbox = memo(function CanvasChatbox({ state, operator, projectContext, dispatch, onPrompt, onEditNativePrototype, onGenerateVariants, variantGenerationMessage, generationImageUpload, inputRef, initialOutput = "auto", readOnly = false }: Pick<WorkspaceShellProps, "state" | "operator" | "projectContext" | "dispatch" | "onPrompt" | "onGenerateVariants" | "variantGenerationMessage" | "generationImageUpload"> & { inputRef: RefObject<HTMLTextAreaElement | null>; initialOutput?: GenerationOutputChoice; readOnly?: boolean; onEditNativePrototype?: NativeArtifactWorkspace["edit"] }) {
   const [prompt, setPrompt] = useState("");
-  const [output, setOutput] = useState<GenerationOutputChoice>("auto");
+  const [output, setOutput] = useState<GenerationOutputChoice>(initialOutput);
   const creating = state.promptScope === "canvas" || state.promptScope === "generate-here";
   const selected = currentPrototype(state);
   const canEditSelectedAsApp = selected === undefined || (!isNativePrototype(selected) && selected.kind !== "blank" && selected.kind !== "unsupported");
@@ -315,7 +306,7 @@ const CanvasChatbox = memo(function CanvasChatbox({ state, operator, projectCont
     && selected.boardElementId === selected.id
     && onEditNativePrototype !== undefined;
   const purpose = (creating || canEditSelectedAsApp) && (output === "design" || output === "prototype") ? output : "auto";
-  const artifactKind = creating && (output === "scene" || output === "poster") ? output : undefined;
+  const artifactKind = creating && (output === "diagram" || output === "scene" || output === "poster") ? output : undefined;
   const [images, setImages] = useState<GenerationImageAttachment[]>([]), [imagesBusy, setImagesBusy] = useState(false);
   const [references, setReferences] = useState<ArtifactReferencePin[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -391,7 +382,7 @@ const CanvasChatbox = memo(function CanvasChatbox({ state, operator, projectCont
   const totalEstimatedTokens = (promptContext?.estimatedTokens ?? 0) + Math.ceil((prompt.length + scopeDescription.length) / 4);
   const optionsSummary = [
     state.promptScope === "canvas" ? undefined : { prototype: "Prototype", page: "Page", selection: "Selection", "generate-here": "Here" }[state.promptScope],
-    artifactKind === "scene" ? "3D Scene" : artifactKind === "poster" ? "Poster" : purpose === "auto" ? undefined : purpose === "design" ? "Design" : "Interactive",
+    artifactKind === "diagram" ? "Diagram" : artifactKind === "scene" ? "3D Scene" : artifactKind === "poster" ? "Poster" : purpose === "auto" ? undefined : purpose === "design" ? "Design" : "Interactive",
   ].filter(Boolean).join(" · ") || "Options";
 
   const addReference = (prototype: Prototype) => {
@@ -1027,10 +1018,11 @@ export function PreviewModal({ prototype, nativePort, onClose, onSelectPage, onE
   const frame = useRef<HTMLIFrameElement>(null);
   const htmlApp = isHtmlPrototype(prototype);
   const uiApp = prototype.kind === "mobile" || prototype.kind === "web";
+  const mobileApp = prototype.kind === "mobile";
   const responsiveUi = uiApp && !htmlApp && prototype.experience?.layout === "responsive";
   const supportsViewportSwitch = htmlApp || responsiveUi;
   const staticPreview = prototype.kind === "diagram" || prototype.kind === "blank" || prototype.kind === "poster";
-  const [deviceId, setDeviceId] = useState(uiApp ? prototype.deviceFrame : undefined);
+  const [deviceId, setDeviceId] = useState(mobileApp ? prototype.deviceFrame : undefined);
   const device = getDeviceFrame(deviceId);
   const [previewWidth, setPreviewWidth] = useState<number | "fit">(htmlApp && prototype.kind === "mobile" ? prototype.defaultViewport?.width ?? 390 : "fit");
   const [pagePath, setPagePath] = useState(htmlApp ? htmlDesignPagePath(prototype.html, prototype.activePageId) : uiApp ? prototype.activePageId : undefined);
@@ -1101,7 +1093,7 @@ export function PreviewModal({ prototype, nativePort, onClose, onSelectPage, onE
         <div className="preview-header-controls">
           {htmlApp && prototype.html.purpose === "design" ? <><HtmlDesignPagePicker html={prototype.html} selected={pagePath} onChange={(path) => { setPagePath(path); onSelectPage?.(path); }} />{onEditPage === undefined ? null : <button className="html-design-edit-page" type="button" onClick={() => onEditPage(htmlDesignPagePath(prototype.html, pagePath))}>Edit page</button>}</> : null}
           {uiApp && !htmlApp && device !== undefined ? <label className="html-design-page-picker">Screen<select aria-label="Preview screen" value={pagePath} onChange={(event) => setPagePath(event.target.value)}>{prototype.pages.map((page) => <option key={page.id} value={page.id}>{page.name}</option>)}</select></label> : null}
-          {uiApp ? <DeviceFramePicker compact label="Preview device" value={deviceId} onChange={setDeviceId} /> : null}
+          {mobileApp ? <DeviceFramePicker compact label="Preview device" value={deviceId} onChange={setDeviceId} /> : null}
           {supportsViewportSwitch ? <div className="html-preview-viewport" aria-label="Preview viewport"><button type="button" aria-pressed={device === undefined && previewWidth === "fit"} onClick={() => selectWidth("fit")}>Fit</button><button type="button" aria-pressed={device === undefined && previewWidth === 1440} onClick={() => selectWidth(1440)}>Desktop</button><button type="button" aria-pressed={device === undefined && previewWidth === 390} onClick={() => selectWidth(390)}>Mobile</button></div> : null}
           <button type="button" className="preview-close" onClick={onClose} aria-label="Close preview"><X size={16} /></button>
         </div>
@@ -1516,7 +1508,8 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
   const canRedo = !historyActionPending && (localUndo ? state.future.length > 0 : redoEntry?.available === true);
   const undo = useCallback(() => { if (readOnly || !canUndo) return; if (localUndo) dispatch({ type: "undo" }); else if (undoEntry?.available) applyBoardHistory(undoEntry); }, [applyBoardHistory, canUndo, dispatch, localUndo, readOnly, undoEntry]);
   const redo = useCallback(() => { if (readOnly || !canRedo) return; if (localUndo) dispatch({ type: "redo" }); else if (redoEntry?.available) applyBoardHistory(redoEntry); }, [applyBoardHistory, canRedo, dispatch, localUndo, readOnly, redoEntry]);
-  const addNode = useCallback((kind: "text" | "shape" | "image") => dispatch({ type: "addNode", node: nodeTemplate(kind) }), [dispatch]);
+  const existingNodeCount = existingSurfaceNodeCount(selected, state.selection.pageId);
+  const addNode = useCallback((kind: "text" | "shape" | "image") => dispatch({ type: "addNode", node: nodeTemplate(kind, existingNodeCount) }), [dispatch, existingNodeCount]);
   const htmlEditorOpen = isHtmlPrototype(htmlEditorPrototype);
   const dockReviewRef = useRef({ selected, htmlEditorOpen });
   useLayoutEffect(() => {
@@ -1899,7 +1892,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
       {!isHistoricalPrototype(selected) || selected === undefined ? null : <div className="historical-placement-notice"><span>This placement pins a historical revision.</span>{onResourceAction === undefined ? null : <button type="button" disabled={readOnly} onClick={() => { void runResourceAction({ operation: "fork", source: { artifactId: selected.artifactId, revisionId: selected.artifactRevisionId! } }).catch(() => undefined); }}><GitBranch size={14} />Fork to edit</button>}</div>}
       {workspaceToasts.length === 0 ? null : <div className="workspace-toast-stack" aria-live="polite">{workspaceToasts.map((toast) => <div key={toast.id} className={`workspace-toast ${toast.className}`} role="alert"><span>{toast.message}</span><button type="button" className="workspace-toast-dismiss" onClick={toast.onDismiss} aria-label="Dismiss notification"><X size={13} /></button></div>)}</div>}
 
-      {isHtmlPrototype(htmlEditorPrototype) ? <div className={`html-app-editor-workspace${inlineHtmlEditor ? " html-app-inline-editor" : ""}`} hidden={view !== "canvas"}><ErrorBoundary title="App 编辑器" compact onDismiss={() => setHtmlEditorPrototypeId(undefined)}><HtmlAppEditor key={htmlEditorPrototype.id} visible={view === "canvas"} navigationBlocked={htmlEditorNavigationBlocked} onDirtyChange={updateHtmlEditorDirty} onAskCanvas={focusPrompt} prototype={htmlEditorPrototype} readOnly={readOnly || isHistoricalPrototype(htmlEditorPrototype)} saveStatus={state.saveErrorPrototypeIds.includes(htmlEditorPrototype.id) ? "error" : state.pendingSavePrototypeIds.includes(htmlEditorPrototype.id) ? "saving" : htmlEditorPrototype.artifactRevisionId?.startsWith("development:") || htmlEditorPrototype.artifactRevisionId === undefined ? "local" : "saved"} projectId={serverFeaturesAvailable ? state.projectId : undefined} onClose={() => setHtmlEditorPrototypeId(undefined)} onPreview={() => dispatch({ type: "openPreview", prototypeId: htmlEditorPrototype.id })} onSave={(html) => dispatch({ type: "updateHtmlSource", prototypeId: htmlEditorPrototype.id, html })} onDeviceFrame={(deviceFrame) => dispatch({ type: "setDeviceFrame", prototypeId: htmlEditorPrototype.id, deviceFrame })} onResize={(viewport) => dispatch({ type: "resizeHtmlViewport", prototypeId: htmlEditorPrototype.id, viewport })} /></ErrorBoundary></div> : null}
+      {isHtmlPrototype(htmlEditorPrototype) ? <div className={`html-app-editor-workspace${inlineHtmlEditor ? " html-app-inline-editor" : ""}`} hidden={view !== "canvas"}><ErrorBoundary title="App 编辑器" compact onDismiss={() => setHtmlEditorPrototypeId(undefined)}><HtmlAppEditor key={htmlEditorPrototype.id} visible={view === "canvas"} navigationBlocked={htmlEditorNavigationBlocked} onDirtyChange={updateHtmlEditorDirty} onAskCanvas={focusPrompt} prototype={htmlEditorPrototype} readOnly={readOnly || isHistoricalPrototype(htmlEditorPrototype)} saveStatus={state.saveErrorPrototypeIds.includes(htmlEditorPrototype.id) ? "error" : state.pendingSavePrototypeIds.includes(htmlEditorPrototype.id) ? "saving" : htmlEditorPrototype.artifactRevisionId?.startsWith("development:") || htmlEditorPrototype.artifactRevisionId === undefined ? "local" : "saved"} projectId={serverFeaturesAvailable ? state.projectId : undefined} onClose={() => setHtmlEditorPrototypeId(undefined)} onPreview={() => dispatch({ type: "openPreview", prototypeId: htmlEditorPrototype.id })} onSave={(html) => dispatch({ type: "updateHtmlSource", prototypeId: htmlEditorPrototype.id, html })} onDeviceFrame={htmlEditorPrototype.kind === "mobile" ? (deviceFrame) => dispatch({ type: "setDeviceFrame", prototypeId: htmlEditorPrototype.id, deviceFrame }) : undefined} onResize={(viewport) => dispatch({ type: "resizeHtmlViewport", prototypeId: htmlEditorPrototype.id, viewport })} /></ErrorBoundary></div> : null}
       {nativeArtifacts !== undefined && isNativePrototype(nativeEditorPrototype) && nativeEditorPrototype.artifactRevisionId !== undefined && nativeEditorPrototype.elementRevision !== undefined ? <ErrorBoundary title="原生编辑器" onDismiss={() => setNativeEditorPrototypeId(undefined)}><NativeArtifactHost key={nativeEditorKey} sessionKey={state.sessionId} scope={{ ...nativeArtifacts.scope, placementId: nativeEditorPrototype.id, artifactId: nativeEditorPrototype.artifactId }} document={nativeEditorPrototype.document} target={{ placementId: nativeEditorPrototype.id, artifactId: nativeEditorPrototype.artifactId, revisionId: nativeEditorPrototype.artifactRevisionId, elementRevision: nativeEditorPrototype.elementRevision }} expectedHeadRevisionId={nativeEditorPrototype.artifactHeadRevisionId ?? nativeEditorPrototype.artifactRevisionId} readOnly={workspaceAccess?.capabilities.edit !== true} store={nativeArtifacts.store} port={nativeArtifacts.port} onSaved={nativeArtifacts.saved} onDirtyChange={updateNativeEditorDirty} onCreatePosterFromScene={createPosterFromScene} onNativeEdit={submitNativeEdit} previousPlacement={() => ({ placementId: nextClientId("placement"), x: 60 + Math.max(...state.prototypes.filter(prototype => prototype.frameId === nativeEditorPrototype.frameId).map(prototype => prototype.x + prototypeSize(prototype).width)), y: nativeEditorPrototype.y, width: nativeEditorPrototype.width, height: nativeEditorPrototype.height, ...(nativeEditorPrototype.frameId === undefined ? {} : { parentId: nativeEditorPrototype.frameId }) })} onClose={() => setNativeEditorPrototypeId(undefined)} /></ErrorBoundary> : null}
     </main>
     {memoryOpen ? <ProjectMemoryDrawer key={projectContext?.id ?? "project-memory-loading"} context={projectContext} status={projectMemoryStatus} message={projectMemoryMessage} onClose={() => setMemoryOpen(false)} onSave={readOnly ? undefined : onSaveProjectContext} onReload={onReloadProjectContext} /> : null}

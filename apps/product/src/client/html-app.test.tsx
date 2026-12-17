@@ -279,4 +279,28 @@ describe("native HTML App client lifecycle", () => {
     captured!.preserveSource(prototype().html);
     expect(secondFramePreserve).toHaveBeenCalledTimes(1);
   });
+
+  it("exposes iPhone device frame pickers only for mobile HTML Apps and hides them on web HTML Apps", () => {
+    const webApp = prototype(app("web"));
+    const mobileApp = prototype({ ...app("mobile"), defaultViewport: { width: 393, height: 852 }, deviceFrame: "iphone-16" });
+
+    const webPreview = renderToStaticMarkup(<PreviewModal prototype={webApp} onClose={vi.fn()} />);
+    expect(webPreview).not.toContain('aria-label="Preview device"');
+
+    const mobilePreview = renderToStaticMarkup(<PreviewModal prototype={mobileApp} onClose={vi.fn()} />);
+    expect(mobilePreview).toContain('aria-label="Preview device"');
+
+    // Even if onDeviceFrame is passed, HtmlAppEditor Settings hides iPhone frames on web and shows them on mobile
+    const webSettings = renderToStaticMarkup(
+      <HtmlAppEditor prototype={webApp} initialMode="settings" readOnly={false} saveStatus="saved" onClose={vi.fn()} onPreview={vi.fn()} onSave={vi.fn()} onResize={vi.fn()} onDeviceFrame={vi.fn()} />,
+    );
+    expect(webSettings).not.toContain("iPhone frames");
+    expect(webSettings).not.toContain('aria-label="Device frame"');
+
+    const mobileSettings = renderToStaticMarkup(
+      <HtmlAppEditor prototype={mobileApp} initialMode="settings" readOnly={false} saveStatus="saved" onClose={vi.fn()} onPreview={vi.fn()} onSave={vi.fn()} onResize={vi.fn()} onDeviceFrame={vi.fn()} />,
+    );
+    expect(mobileSettings).toContain("iPhone frames");
+    expect(mobileSettings).toContain('aria-label="Device frame"');
+  });
 });
