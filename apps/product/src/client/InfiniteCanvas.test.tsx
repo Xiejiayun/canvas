@@ -211,13 +211,14 @@ describe("infinite canvas viewport", () => {
   });
 
   it("shows request analysis while waiting for a real task plan", () => {
-    const prototype = createPlaceholder("pending", { x: 0, y: 0 }, "Architecture diagram");
+    const prototype = createPlaceholder("pending", { x: 0, y: 0 }, "跑步App", { width: 390, height: 844 }, "mobile");
     delete prototype.generationLabel;
     const markup = renderToStaticMarkup(<BlankView prototype={prototype} />);
 
     expect(markup).toContain('role="status"');
     expect(markup).toContain("Analyzing your request");
     expect(markup).toContain('class="canvas-generation-spinner"');
+    expect(markup).toContain("blueprint-mobile");
     expect(markup).not.toContain("Preparing the canvas");
     expect(markup).not.toContain("<ol");
     expect(markup).not.toMatch(/\d+ (?:of \d+ )?steps?/);

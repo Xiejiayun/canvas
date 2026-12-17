@@ -727,7 +727,8 @@ describe("A25 product client", () => {
   });
 
   it("shows request analysis without a TODO list before a plan arrives", () => {
-    const state = workspaceReducer(createInitialWorkspaceState(), { type: "generationStarted", placeholderId: "pending", anchor: { x: 0, y: 0 }, label: "Generating Diagram" });
+    const base = workspaceReducer(createInitialWorkspaceState(), { type: "setIntent", value: "创建一个跑步app，参考Nike Running的风格" });
+    const state = workspaceReducer(base, { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 }, kind: "mobile" });
     const pending = state.prototypes.at(-1)!;
     delete pending.generationSteps;
     pending.generationLabel = "Analyzing your request";
@@ -737,6 +738,9 @@ describe("A25 product client", () => {
     expect(markup).not.toContain("Canvas created by");
     expect(markup).toContain('class="assistant-day"');
     expect(markup).toContain("Working");
+    expect(markup).toContain("跑步App");
+    expect(markup).toContain("创建一个跑步app，参考Nike Running的风格");
+    expect(markup).toContain('class="codex-stage-track"');
     expect(markup.match(/Analyzing your request/g)).toHaveLength(1);
     expect(markup).not.toMatch(/\d+ (?:of \d+ )?steps?/);
     expect(markup).not.toContain("<ol");

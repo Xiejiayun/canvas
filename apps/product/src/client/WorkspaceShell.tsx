@@ -56,7 +56,7 @@ import { downloadDiagramPng, downloadDiagramSvg } from "./diagram-export";
 import { isCanvasDesktop } from "./desktop-runtime";
 import { InfiniteCanvas } from "./InfiniteCanvas";
 import { CanvasBrandIcon, CanvasFocusMark } from "./CanvasBrandIcon";
-import { generationInterruptionLabel, isNativePrototype, isHistoricalPrototype, isHtmlPrototype, prototypeSize, type CanvasFrame, type CanvasOrganizationRequest, type ConversationEntry, type PromptScope, type Prototype, type UiNode } from "./model";
+import { generationInterruptionLabel, isNativePrototype, isHistoricalPrototype, isHtmlPrototype, prototypeSize, surfaceKindBadgeLabel, type CanvasFrame, type CanvasOrganizationRequest, type ConversationEntry, type PromptScope, type Prototype, type UiNode } from "./model";
 import { NativeArtifactPreview } from "./NativeArtifactPreview";
 import { NativeArtifactThumbnails } from "./NativeArtifactThumbnails";
 import type { NativeArtifactWorkspace } from "./native-artifact-workspace";
@@ -476,7 +476,15 @@ function GenerationCompletionSummary({ progress }: { progress: ConversationEntry
   return <><GenerationCompletionIcon kind={completion.kind} />{completion.label}</>;
 }
 
-function CodexProgress({ prototype }: { prototype: Pick<Prototype, "status" | "generationSteps" | "generationSources" | "generationWarnings" | "generationLabel" | "generationTools" | "generationActivity" | "generationStartedAt" | "generationUpdatedAt" | "generationRecovery" | "retainedSubmissionId"> }) {
+const PRE_PLAN_STAGES = ["Brief", "Structure", "Craft"] as const;
+
+function activePrePlanStageIndex(label: string | undefined): number {
+  if (label === "Preparing the canvas" || label === "Checking the result") return 2;
+  if (label !== undefined && label !== "Analyzing your request") return 1;
+  return 0;
+}
+
+function CodexProgress({ prototype, brief }: { prototype: Pick<Prototype, "status" | "generationSteps" | "generationSources" | "generationWarnings" | "generationLabel" | "generationTools" | "generationActivity" | "generationStartedAt" | "generationUpdatedAt" | "generationRecovery" | "retainedSubmissionId" | "placeholderKind">; brief?: string }) {
   const steps = prototype.generationSteps ?? [];
   const completed = steps.filter((step) => step.status === "complete").length;
   const skipped = steps.filter((step) => step.status === "skipped").length;
@@ -489,13 +497,24 @@ function CodexProgress({ prototype }: { prototype: Pick<Prototype, "status" | "g
   const label = working || checking || failed ? prototype.generationLabel ?? (working && steps.length === 0 ? "Analyzing your request" : undefined) : undefined;
   const showLabel = Boolean(label) && label !== statusLabel && !steps.some((step) => step.label === label);
   if (steps.length === 0 && !showLabel && warnings.length === 0 && (prototype.generationTools?.length ?? 0) === 0 && (prototype.generationSources?.length ?? 0) === 0) return null;
+  const progressPercent = steps.length === 0 ? 0 : Math.min(100, Math.round((completed + skipped) / steps.length * 100));
+  const stageIndex = activePrePlanStageIndex(label);
+  const surfaceBadge = prototype.placeholderKind !== undefined ? surfaceKindBadgeLabel(prototype.placeholderKind) : undefined;
+  const trimmedBrief = brief?.trim();
+  const showBrief = Boolean(trimmedBrief) && trimmedBrief !== label && trimmedBrief !== statusLabel;
   return <section className={`codex-progress${failed ? " failed" : working ? " running" : ""}`} aria-live="polite">
-    {steps.length === 0 && warnings.length === 0 ? null : <header><span className="codex-progress-mark" aria-hidden="true">{checking ? <History size={14} /> : failed ? <X size={14} /> : working ? <LoaderCircle size={14} /> : <GenerationCompletionIcon kind={completion.kind} />}</span><div><strong>{statusLabel}</strong>{steps.length === 0 ? null : <small>{completed} of {steps.length} steps complete{skipped === 0 ? null : ` · ${skipped} skipped`}</small>}</div></header>}
+    {showBrief ? <div className="codex-brief-card">{surfaceBadge === undefined ? null : <span className="codex-brief-kind">{surfaceBadge}</span>}<p className="codex-brief-text">{trimmedBrief}</p></div> : null}
+    {steps.length === 0 && warnings.length === 0 ? null : <header><span className="codex-progress-mark" aria-hidden="true">{checking ? <History size={14} /> : failed ? <X size={14} /> : working ? <LoaderCircle size={14} /> : <GenerationCompletionIcon kind={completion.kind} />}</span><div><strong>{working && steps.length > 0 ? "Execution plan" : statusLabel}</strong>{steps.length === 0 ? null : <small>{completed} of {steps.length} steps complete{skipped === 0 ? null : ` · ${skipped} skipped`}</small>}</div>{steps.length === 0 ? null : <span className="codex-progress-percent" aria-hidden="true">{progressPercent}%</span>}</header>}
+    {steps.length === 0 ? null : <div className="codex-progress-meter" aria-hidden="true"><span style={{ width: `${Math.max(working && progressPercent === 0 ? 8 : 0, progressPercent)}%` }} /></div>}
+    {steps.length === 0 && working && showLabel ? <div className="codex-preplan-focus">
+      <div className="codex-phase-hero"><span className="codex-phase-pulse" aria-hidden="true" /><p>{label}</p></div>
+      <div className="codex-stage-track" aria-hidden="true">{PRE_PLAN_STAGES.map((stage, index) => <span key={stage} className={index < stageIndex ? "done" : index === stageIndex ? "current" : ""}><i>{index + 1}</i>{stage}</span>)}</div>
+    </div> : null}
     {steps.length === 0 ? null : <ol>{steps.map((step) => <li key={step.id} className={step.status === "active" && !working ? "pending" : step.status}>
       <span aria-hidden="true">{step.status === "complete" ? <Check size={13} /> : step.status === "skipped" ? <Minus size={13} /> : step.status === "active" && working ? <LoaderCircle size={13} /> : step.status === "failed" ? <X size={13} /> : <Circle size={10} />}</span>
       <span>{step.label}{step.status === "skipped" ? <small className="generation-step-skipped">Skipped</small> : null}</span>
     </li>)}</ol>}
-    {showLabel ? <p>{label}</p> : null}
+    {showLabel && !(steps.length === 0 && working) ? <p>{label}</p> : null}
     {warnings.length === 0 ? null : <div className="generation-warnings" role="status" aria-label="Generation warnings"><strong>Generation warnings</strong><ul>{warnings.map((warning, index) => <li key={`${warning.code}:${warning.stepId ?? "run"}:${index}`}>{warning.message}</li>)}</ul></div>}
     {!completion.reviewRequired ? null : <div className="generation-review-notice" role="status" aria-label="Review before use"><strong>Review before use</strong><p>AI image review passed. Check the content and layout before using this draft. Your final acceptance is still needed; factual accuracy and physical dimensions are not certified.</p></div>}
     <GenerationActivity prototype={prototype} />
@@ -702,7 +721,7 @@ export const CanvasAssistant = memo(function CanvasAssistant({ submissionRecover
         {messages.map((message) => message.role === "user"
           ? <article key={message.id} className="assistant-message user"><small>You</small><p>{message.text}</p></article>
           : <details className="assistant-review" key={message.id} open><summary><span>{message.role === "system" ? <><TriangleAlert size={14} />Needs attention</> : <GenerationCompletionSummary progress={message.generationProgress} />}</span><span>{(message.generationProgress?.steps.length ?? 0) > 0 ? `${message.generationProgress!.steps.length} steps` : null}<ChevronDown size={13} /></span></summary><article className={`assistant-message ${message.role}`}><small>Canvas</small><p>{message.text}</p></article>{message.generationProgress === undefined ? null : <CodexProgress prototype={{ status: "draft", generationSteps: message.generationProgress.steps, generationSources: message.generationProgress.sources, generationTools: message.generationProgress.tools, generationWarnings: message.generationProgress.warnings }} />}</details>)}
-        {activeGeneration === undefined ? null : <details className="assistant-review working" open><summary><span>{activeGeneration.status === "failed" ? <X size={14} /> : <LoaderCircle size={14} />}{activeGeneration.status === "failed" ? generationInterruptionLabel(activeGeneration) : "Working"}</span><span>{(activeGeneration.generationSteps?.length ?? 0) > 0 ? `${activeGeneration.generationSteps!.length} steps` : null}<ChevronDown size={13} /></span></summary><CodexProgress prototype={activeGeneration} /></details>}
+        {activeGeneration === undefined ? null : <details className={`assistant-review working${activeGeneration.status === "failed" ? " failed" : ""}`} open><summary><span>{activeGeneration.status === "failed" ? <X size={14} /> : <LoaderCircle size={14} />}{activeGeneration.status === "failed" ? generationInterruptionLabel(activeGeneration) : "Working"}</span><span>{(activeGeneration.generationSteps?.length ?? 0) > 0 ? `${activeGeneration.generationSteps!.length} steps` : activeGeneration.title && activeGeneration.status === "generating" ? <em className="assistant-surface-chip">{activeGeneration.title}</em> : null}<ChevronDown size={13} /></span></summary><CodexProgress prototype={activeGeneration} brief={messages.length === 0 && state.intent.trim() !== "" ? state.intent : undefined} /></details>}
         {recoveredGenerations.map((prototype) => <details className="assistant-review" key={prototype.id} open>
           <summary><span><History size={14} />{prototype.generationRecovery!.status === "running" ? "Generation in progress" : prototype.generationRecovery!.status === "failed" ? "Generation failed" : "Generation interrupted"}</span><ChevronDown size={13} /></summary>
           <article className="assistant-message"><p>{prototype.generationRecovery!.intent}</p><p>{prototype.generationRecovery!.hasNativeDraft
@@ -1893,7 +1912,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
         <NativeArtifactThumbnails scope={nativeArtifacts?.scope} port={nativeArtifacts?.port} enabled={view === "canvas" && !resourceMutationPending && nativeEditorPrototypeId === undefined && htmlEditorPrototypeId === undefined && preview === undefined && historyPreview === undefined}>
         <InfiniteCanvas onOpenNative={canvasOpenNative} onDropResource={handleDropResource} onMovePrototype={handleMovePrototype} state={state} dispatch={dispatch} readOnly={readOnly} navigationTarget={navigationTarget} comments={commentThreads ?? EMPTY_COMMENT_THREADS} activeCommentId={activeCommentId} commentPlacementActive={commentPlacementActive} canComment={canComment} presence={livePresence.members} selfActorId={livePresence.selfActorId} presenceStatus={livePresence.status} agentJobs={livePresence.agentJobs} onPresenceCursor={livePresence.setCursor} onPresenceViewport={livePresence.setViewport} onPlaceComment={handlePlaceComment} onSelectComment={handleSelectComment} onToggleFrame={handleToggleFrame} onBookmarkFrame={handleBookmarkFrame} onMoveFrame={handleMoveFrame} /></NativeArtifactThumbnails>
         <CanvasToolDock undoDescription={localUndo ? undefined : boardHistoryUnavailableMessage(undoEntry)} redoDescription={localUndo ? undefined : boardHistoryUnavailableMessage(redoEntry)} contentReadOnly={readOnly || isHistoricalPrototype(selected)} onUndo={undo} onRedo={redo} canUndo={canUndo && state.saveInFlight === undefined} canRedo={canRedo && state.saveInFlight === undefined} onDeleteSelection={deleteSelection} state={state} selected={selected} readOnly={readOnly} draftActionPending={draftActionPending} modifierLabel={modifierLabel} dispatch={dispatch} onFocusPrompt={focusPrompt} onAddNode={addNode} onKeep={onKeep} onRevert={onRevert} onReview={handleDockReview} />
-        {selected === undefined ? null : <aside className="selection-hud" aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>Active surface</small><strong>{selected.title}</strong></div><kbd>{isNativePrototype(selected) && nativeArtifacts !== undefined ? "↵ Open" : "↵ Focus"}</kbd></aside>}
+        {selected === undefined ? null : <aside className={`selection-hud${selected.status === "generating" ? " generating" : ""}`} aria-live="polite"><span className="selection-signal"><Radio size={14} /></span><div><small>Active · {surfaceKindBadgeLabel(selected.placeholderKind ?? selected.kind)}</small><strong>{selected.title}</strong></div><kbd>{isNativePrototype(selected) && nativeArtifacts !== undefined ? "↵ Open" : "↵ Focus"}</kbd></aside>}
       </section>
       <CanvasAssistant submissionRecovery={nativeEditorPrototypeId !== undefined || htmlEditorPrototypeId !== undefined ? undefined : submissionRecovery} generationImageUpload={generationImageUpload} generationInteractions={generationInteractions} onGenerationInteractionResponse={onGenerationInteractionResponse} onResumeGeneration={onResumeGeneration} onTakeOverGeneration={openSavedNativeDraft} onEditNativePrototype={submitNativeEdit} state={state} operator={operator} projectContext={projectContext} workspaceAccess={workspaceAccess} dispatch={dispatch} onPrompt={onPrompt} onGenerateVariants={handleAssistantGenerateVariants} variantGenerationMessage={htmlEditorDirty ? "Save or reset the open editor before creating variants." : nativeEditorPrototypeId !== undefined ? "Close the native editor before creating variants." : variantGenerationMessage} onPreviewCandidate={onPreviewCandidate} onApplyCandidate={onApplyCandidate} onRetryAgentTask={onRetryAgentTask} onCancelAgentTask={onCancelAgentTask} onInspectAgentArtifact={onInspectAgentArtifact} inputRef={promptRef} onClose={handleAssistantClose} />
       {!isHistoricalPrototype(selected) || selected === undefined ? null : <div className="historical-placement-notice"><span>This placement pins a historical revision.</span>{onResourceAction === undefined ? null : <button type="button" disabled={readOnly} onClick={() => { void runResourceAction({ operation: "fork", source: { artifactId: selected.artifactId, revisionId: selected.artifactRevisionId! } }).catch(() => undefined); }}><GitBranch size={14} />Fork to edit</button>}</div>}
