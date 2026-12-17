@@ -153,14 +153,23 @@
   color: var(--ui-accent, #1f3a2e);
 }
 
-.submission-recovery article > button:first-of-type {
+.submission-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.submission-recovery article > button:first-of-type,
+.submission-recovery-actions > button:first-of-type {
   justify-self: start;
   border-color: var(--ui-accent, #1f3a2e);
   background: var(--ui-accent, #1f3a2e);
   color: var(--ui-on-accent, #ffffff);
 }
 
-.submission-recovery article > button:first-of-type:hover:not(:disabled) {
+.submission-recovery article > button:first-of-type:hover:not(:disabled),
+.submission-recovery-actions > button:first-of-type:hover:not(:disabled) {
   border-color: var(--ui-accent-hover, #2b4e3e);
   background: var(--ui-accent-hover, #2b4e3e);
   color: var(--ui-on-accent, #ffffff);

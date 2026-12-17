@@ -42,6 +42,7 @@ import { createCandidateApplyAttempt } from "./candidate-apply-attempt";
 import { variantGenerationUnavailableReason, variantSourceStillCurrent } from "./variant-generation";
 import { useHomeSubmissionRecovery, type HomeRecoveryCallbacks } from "./use-home-submission-recovery";
 import { SubmissionRecoveryPanel } from "./SubmissionRecoveryPanel";
+import { localizeSubmissionError } from "./submission-error-locale";
 import type { SubmissionRecoveryRecord } from "./submission-recovery-store";
 import type { AgentTaskObservation } from "./agent-submission-recovery";
 import { useAgentSubmissionRecovery } from "./use-agent-submission-recovery";
@@ -588,6 +589,11 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const homeAccess = initialWorkspaceAccess?.projectId === webProjectId ? initialWorkspaceAccess : workspaceAccess;
   const homeCanEdit = homeAccess?.projectId === webProjectId && homeAccess.actor.actorId === accountActorId && homeAccess.capabilities.edit;
   const homeRecovery = useHomeSubmissionRecovery({ enabled: usesWebCanvases, actorId: accountActorId, projectId: webProjectId, canEdit: homeCanEdit });
+  const reconcileHomeSessions = homeRecovery.reconcileSessions;
+  useEffect(() => {
+    if (!usesWebCanvases || !homeCanEdit || webSessions.length === 0) return;
+    void reconcileHomeSessions(webSessions);
+  }, [usesWebCanvases, homeCanEdit, webSessions, reconcileHomeSessions]);
   const webSubmissionCanEdit = effectiveWorkspaceAccess?.actor.actorId === accountActorId && effectiveWorkspaceAccess?.projectId === state.projectId && effectiveWorkspaceAccess?.capabilities.edit === true;
   const generationRecovery = useGenerationSubmissionRecovery({ enabled: usesWebCanvases,
     scope: accountActorId === undefined || state.projectId === undefined || state.boardId === undefined ? undefined : { actorId: accountActorId, projectId: state.projectId, boardId: state.boardId },
@@ -957,36 +963,38 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       },
       progress(phase) { if (ownsNavigation()) dispatch({ type: "generationProgressed", placeholderId: prepared.id, phase }); },
       interaction(value) { if (ownsNavigation()) receiveGenerationInteraction(prepared.id, value); },
-      async completed(result, request) {
+      async completed(result, request, observedSnapshot) {
         void reloadCanvasSessions();
         if (!ownsNavigation()) return;
         const scoped = createHttpProductAdapter({ projectId: webProjectId, boardId: request.canvas.canvasId });
-        // Another tab may already have completed the retained request. Retrieve
-        // its saved canvas without starting generation again.
-        const snapshot: WorkspaceSnapshot = result === undefined ? await scoped.loadWorkspace() : {
+        // Another tab or admitted server run may already own this submission.
+        // Retrieve its saved canvas without starting generation again.
+        const snapshot: WorkspaceSnapshot = observedSnapshot ?? (result === undefined ? await scoped.loadWorkspace() : {
           projectId: webProjectId, boardId: result.boardId, boardRevision: result.boardRevision, contextRevisionId: result.contextRevisionId,
           projectName: request.canvas.title, intent: request.canvas.intent, prototypes: [result.prototype],
           conversations: [
             { id: `${result.prototype.generationId}:prompt`, role: "user", text: request.canvas.intent, createdAt: prepared.createdAt },
             { id: `${result.prototype.generationId}:result`, role: "assistant", text: isNativeGenerationKind(result.prototype.kind) ? `Created an editable ${result.prototype.kind === "scene" ? "3D Scene" : "Poster"}.` : `Created a durable ${result.prototype.kind} Draft.`, createdAt: new Date().toISOString() },
           ],
-        };
+        });
         if (snapshot.projectId !== webProjectId || snapshot.boardId !== request.canvas.canvasId) throw new Error("恢复的画布与原提交不一致，请重新打开原画布。");
         if (!ownsNavigation()) return;
         setWebConnection({ adapter: scoped, manualLoad: true });
         const url = new URL(window.location.href);
         url.searchParams.set("canvasId", request.canvas.canvasId);
         window.history.replaceState(window.history.state, "", url);
-        dispatch({ type: "workspaceLoaded", placeholderId: prepared.id, snapshot });
+        const recovered = snapshot.prototypes.some((prototype) => prototype.generationRecovery !== undefined);
+        dispatch({ type: recovered ? "homeSubmissionObserved" : "workspaceLoaded", placeholderId: prepared.id, snapshot });
         activeHomeSubmission.current = undefined;
       },
-      unconfirmed(record, message) {
+      unconfirmed(record, message, options) {
         if (!ownsNavigation()) return;
         const completed = record.checkpoint.phase === "completed";
-        if (!completed) dispatch({ type: "workspaceFailed", placeholderId: record.id, message });
-        if (completed || canvasId === undefined && record.checkpoint.canvasId === undefined) {
-          // A saved result that failed to open must not appear as a failed
-          // generation. Keep its read-only recovery action beside the Home draft.
+        const dismissed = options?.dismissed === true;
+        if (!completed && !dismissed) dispatch({ type: "workspaceFailed", placeholderId: record.id, message });
+        if (completed || dismissed || canvasId === undefined && record.checkpoint.canvasId === undefined) {
+          // A saved result that failed to open or a deleted canvas must return
+          // cleanly to Home rather than stranding an empty workspace placeholder.
           activeHomeSubmission.current = undefined;
           dispatch({ type: "newSession" });
           setNavigationMessage(message);
@@ -1003,14 +1011,21 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     if (openingSession || homeRecovery.preparing || pendingCanvasChanges || !homeCanEdit) return;
     if (record.checkpoint.phase !== "completed" && !homeRecovery.runningIds.includes(record.id) && effectiveModelConfigured !== true) { openModelSettings(); return; }
     void homeRecovery.resume(record, homeRecoveryCallbacks()).catch((error: unknown) => {
-      setNavigationMessage(error instanceof Error ? error.message : "原提交暂时无法恢复。");
+      setNavigationMessage(localizeSubmissionError(error, "原提交暂时无法恢复。"));
+    });
+  };
+
+  const dismissHomeSubmission = (record: SubmissionRecoveryRecord) => {
+    if (openingSession || homeRecovery.preparing || pendingCanvasChanges || !homeCanEdit) return;
+    void homeRecovery.dismiss(record).catch((error: unknown) => {
+      setNavigationMessage(localizeSubmissionError(error, "暂时无法移除该恢复记录。"));
     });
   };
 
   const startWorkspace = (intent: string, allowUnreadableHomeRecords = false) => {
     if (openingSession || entryImagesBusy || homeRecovery.preparing || desktopRecoveryLock.current) return;
     if (usesWebCanvases && pendingCanvasChanges) {
-      setNavigationMessage("Open the current canvas and finish saving it before starting another canvas.");
+      setNavigationMessage("请先打开当前画布并完成保存，再创建新画布。");
       return;
     }
     if (effectiveModelConfigured !== true) {
@@ -1854,7 +1869,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         return;
       }
       if (pendingCanvasChanges) {
-        setNavigationMessage("Open the current canvas and finish saving it before switching canvases.");
+        setNavigationMessage("请先打开当前画布并完成保存，再切换画布。");
         return;
       }
       const request = invalidateCanvasNavigation();
@@ -1914,6 +1929,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     }
     if (usesWebCanvases) {
       await canvasSessions.delete(sessionId);
+      void homeRecovery.dismissCanvas(sessionId);
       canvasListRequest.current += 1;
       setWebSessions(current => current.filter(session => session.canvasId !== sessionId));
       setSessionsLoading(false);
@@ -1963,7 +1979,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     if (usesWebCanvases) {
       if (openingSession) return;
       if (pendingCanvasChanges) {
-        setNavigationMessage("Open the current canvas and finish saving it before starting another canvas.");
+        setNavigationMessage("请先打开当前画布并完成保存，再创建新画布。");
         return;
       }
       invalidateCanvasNavigation();
@@ -2342,18 +2358,18 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const homeRecoveryPanel = usesWebCanvases ? <SubmissionRecoveryPanel
     records={homeRecovery.records.filter(record => state.stage === "entry" || record.checkpoint.canvasId === state.boardId || state.prototypes.some(prototype => prototype.id === record.id))}
     runningIds={homeRecovery.runningIds} waitingIds={homeRecovery.waitingIds} disabled={!homeCanEdit || openingSession || homeRecovery.preparing || pendingCanvasChanges}
-    message={homeRecovery.message} onRetry={retryHomeSubmission} onRefresh={() => { void homeRecovery.refresh(); }}
+    message={homeRecovery.message} onRetry={retryHomeSubmission} onDismiss={dismissHomeSubmission} onRefresh={() => { void homeRecovery.refresh(); }}
     onCreateWithUnreadableRecords={state.stage === "entry" && homeRecovery.unreadable > 0 ? () => { startWorkspace(entryIntent.trim(), true); } : undefined}
     createDisabled={entryImagesBusy || !entryIntent.trim()}
   /> : desktopRecoveryPanel;
   const workspaceRecoveryPanel = <>{homeRecoveryPanel}{usesWebCanvases ? <SubmissionRecoveryPanel
     records={agentRecovery.records} runningIds={agentRecovery.runningIds} waitingIds={[]}
     disabled={!webSubmissionCanEdit || pendingCanvasChanges || agentRecovery.runningIds.length > 0}
-    message={agentRecovery.message} onRetry={record => { void agentRecovery.resume(record).catch(rejectLifecycle); }} onRefresh={() => { void agentRecovery.refresh(); }}
+    message={agentRecovery.message} onRetry={record => { void agentRecovery.resume(record).catch(rejectLifecycle); }} onDismiss={record => { void agentRecovery.dismiss(record).catch(rejectLifecycle); }} onRefresh={() => { void agentRecovery.refresh(); }}
   /> : null}{usesWebCanvases ? <SubmissionRecoveryPanel
     records={generationRecovery.records} runningIds={generationRecovery.runningIds} waitingIds={generationRecovery.waitingIds}
     disabled={!webSubmissionCanEdit || state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0 || state.saveErrorPrototypeIds.length > 0 || state.hasLocalOnlyChanges}
-    message={generationRecovery.message} onRetry={record => { void generationRecovery.resume(record, generationRecoveryCallbacks()).catch(rejectLifecycle); }} onRefresh={() => { void generationRecovery.refresh(); }}
+    message={generationRecovery.message} onRetry={record => { void generationRecovery.resume(record, generationRecoveryCallbacks()).catch(rejectLifecycle); }} onDismiss={record => { void generationRecovery.dismiss(record).catch(rejectLifecycle); }} onRefresh={() => { void generationRecovery.refresh(); }}
   /> : null}</>;
 
   const mappedWebSessions = useMemo(

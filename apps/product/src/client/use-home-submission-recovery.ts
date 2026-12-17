@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { GenerationInteraction } from "@societas/product-runtime/generation-interaction";
-import type { GenerationProgressUpdate } from "./model";
-import { createCanvasSessionsClient } from "./canvas-sessions";
+import type { GenerationProgressUpdate, WorkspaceSnapshot } from "./model";
+import { createCanvasSessionsClient, type CanvasSession } from "./canvas-sessions";
 import { createHttpProductAdapter, type PrototypeGenerationResult } from "./product-adapter";
+import { localizeSubmissionError } from "./submission-error-locale";
 import { createHomeSubmissionRecovery, prepareHomeSubmission, readHomeSubmissionRequest, type HomeSubmissionRequest } from "./home-submission-recovery";
 import { createSubmissionRecoveryStore, sameSubmissionDraft, submissionRecoveryScopeKey, type SubmissionRecoveryDraft, type SubmissionRecoveryRecord, type SubmissionRecoveryScope } from "./submission-recovery-store";
 
@@ -11,8 +12,8 @@ export interface HomeRecoveryCallbacks {
   canvasReady(canvasId: string, record: SubmissionRecoveryRecord): void;
   progress(phase: GenerationProgressUpdate): void;
   interaction(value: GenerationInteraction): void;
-  completed(result: PrototypeGenerationResult | undefined, request: HomeSubmissionRequest): void | Promise<void>;
-  unconfirmed(record: SubmissionRecoveryRecord, message: string): void;
+  completed(result: PrototypeGenerationResult | undefined, request: HomeSubmissionRequest, snapshot?: WorkspaceSnapshot): void | Promise<void>;
+  unconfirmed(record: SubmissionRecoveryRecord, message: string, options?: { dismissed?: boolean }): void;
 }
 
 interface RunningHomeSubmission {
@@ -20,6 +21,7 @@ interface RunningHomeSubmission {
   request: HomeSubmissionRequest;
   observer: HomeRecoveryCallbacks;
   result?: PrototypeGenerationResult;
+  snapshot?: WorkspaceSnapshot;
   progress?: GenerationProgressUpdate;
   interactions: Map<string, GenerationInteraction>;
 }
@@ -78,6 +80,7 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
   const runner = useMemo(() => createHomeSubmissionRecovery(store, {
     authorize,
     createCanvas: request => createCanvasSessionsClient(current.current.projectId).create(request),
+    loadWorkspace: canvasId => createHttpProductAdapter({ projectId: current.current.projectId, boardId: canvasId }).loadWorkspace(),
     canvasReady: (canvasId, record) => {
       const active = running.current.get(record.id);
       if (active !== undefined) {
@@ -106,12 +109,12 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
 
   const deliver = async (active: RunningHomeSubmission, observer: HomeRecoveryCallbacks) => {
     try {
-      await observer.completed(active.result, active.request);
+      await observer.completed(active.result, active.request, active.snapshot);
       failedDeliveries.current.delete(deliveryKey(active.record));
     } catch (error) {
       // Server completion is already durable. A view/load failure must expose a
       // read-only retry rather than disappear or issue another generation.
-      const message = `结果已保存，但暂时未能打开画布。${error instanceof Error ? error.message : "请重新打开原结果。"}`;
+      const message = `结果已保存，但暂时未能打开画布。${localizeSubmissionError(error, "请重新打开原结果。")}`;
       failedDeliveries.current.set(deliveryKey(active.record), message);
       if (visible(active.record)) observer.unconfirmed(active.record, message);
     } finally {
@@ -142,13 +145,14 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
       const outcome = await runner.resume(record.scope, record.id);
       active.record = outcome.record;
       active.result = outcome.result;
+      active.snapshot = outcome.snapshot;
       authorize(record.scope);
       if (outcome.record.checkpoint.phase === "completed") await deliver(active, active.observer);
-      else if (outcome.error !== undefined) active.observer.unconfirmed(outcome.record, outcome.error);
+      else if (outcome.error !== undefined) active.observer.unconfirmed(outcome.record, outcome.error, outcome.dismissed ? { dismissed: true } : undefined);
     } catch (error) {
       // Even a checkpoint-write failure must leave the locally frozen request
       // available. Never replace it with a newly allocated canvas identity.
-      if (visible(record)) active.observer.unconfirmed(active.record, error instanceof Error ? error.message : "无法确认本次提交结果，原请求仍保留。");
+      if (visible(record)) active.observer.unconfirmed(active.record, localizeSubmissionError(error, "无法确认本次提交结果，原请求仍保留。"));
     } finally {
       running.current.delete(record.id);
       if (current.current.mounted) {
@@ -197,6 +201,57 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
       if (scope === undefined) return;
       authorize(record.scope);
       await run(record, observer);
+    },
+    async dismiss(record: SubmissionRecoveryRecord) {
+      if (scope === undefined) return;
+      authorize(record.scope);
+      if (running.current.has(record.id)) return;
+      failedDeliveries.current.delete(deliveryKey(record));
+      await store.dismiss?.(record.scope, record.id);
+      if (current.current.mounted) await refreshCurrent.current();
+    },
+    async dismissCanvas(canvasId: string) {
+      if (scope === undefined || !current.current.mounted) return;
+      try {
+        const stored = await store.list(scope);
+        let changed = false;
+        for (const record of stored.records) {
+          if (record.entry !== "home" || running.current.has(record.id)) continue;
+          const recordCanvasId = record.checkpoint.canvasId ?? (typeof record.request.canvas === "object" && record.request.canvas !== null ? (record.request.canvas as Record<string, unknown>)["canvasId"] : undefined);
+          if (recordCanvasId !== canvasId) continue;
+          failedDeliveries.current.delete(deliveryKey(record));
+          await store.dismiss?.(record.scope, record.id);
+          changed = true;
+        }
+        if (changed && current.current.mounted) await refreshCurrent.current();
+      } catch {
+        // Keep Home usable even if IndexedDB is temporarily unavailable.
+      }
+    },
+    async reconcileSessions(sessions: readonly CanvasSession[]) {
+      if (scope === undefined || !current.current.mounted || !current.current.canEdit || sessions.length === 0) return;
+      try {
+        const byCanvasId = new Map(sessions.map(session => [session.canvasId, session]));
+        const stored = await store.list(scope);
+        let changed = false;
+        for (const record of stored.records) {
+          if (record.entry !== "home" || record.checkpoint.phase === "completed" || running.current.has(record.id)) continue;
+          const canvasId = record.checkpoint.canvasId;
+          if (canvasId === undefined) continue;
+          const session = byCanvasId.get(canvasId);
+          if (session === undefined) continue;
+          const activity = session.generationActivity;
+          const serverAdmitted = session.prototypeCount > 0
+            || activity !== undefined && (activity.running > 0 || activity.interrupted > 0 || activity.failed > 0);
+          if (!serverAdmitted) continue;
+          failedDeliveries.current.delete(deliveryKey(record));
+          await store.advance(record.scope, record.id, record.revision, { ...record.checkpoint, phase: "completed", message: undefined });
+          changed = true;
+        }
+        if (changed && current.current.mounted) await refreshCurrent.current();
+      } catch {
+        // Ignore background reconciliation races; explicit actions still check server state.
+      }
     },
   };
 }

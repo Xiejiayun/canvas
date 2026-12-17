@@ -301,3 +301,292 @@ it("retains Home requests across receipt loss, reload and later navigation witho
     cleanup();
   }
 }, 120_000);
+
+it("hands off admitted server failures to Canvas, supports explicit dismiss, and localizes failure messages", async () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const output = resolve(root, "../../output/submission-recovery/home-browser-handoff");
+  mkdirSync(output, { recursive: true });
+  const cacheRoot = resolve(root, "node_modules/.cache/home-recovery-tests");
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
+  const context = {
+    id: "context-handoff",
+    projectId: "project-home",
+    revisionNumber: 1,
+    projectGoals: [],
+    targetAudiences: [],
+    brandVoice: [],
+    semanticRationale: [],
+    forbiddenPatterns: [],
+    createdBy: "home-owner",
+    createdAt: now,
+    accessibilityPolicy: { minimumContrastRatio: 4.5, requireKeyboardNavigation: true, respectReducedMotion: true, minimumTargetSizePx: 44, requireAltText: true },
+  };
+  const user = { actorId: "home-owner", email: "home@example.invalid", displayName: "Home recovery", authMethod: "development" };
+  const access = { projectId: context.projectId, actor: user, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
+  const fixture = `import React from'react';import{createRoot}from'react-dom/client';import{App}from'/src/client/App.tsx';import'/src/client/styles.css';
+    createRoot(document.getElementById('root')).render(React.createElement(App,{authUser:${JSON.stringify(user)},initialWorkspaceAccess:${JSON.stringify(access)}}));`;
+
+  const creations: Array<Record<string, unknown>> = [];
+  const generations: Array<Record<string, unknown>> = [];
+  const canvases = new Map<string, Record<string, unknown>>();
+  const admittedRuns = new Map<string, Array<Record<string, unknown>>>();
+  const failures: string[] = [];
+  let mode: "admitted-native-failure" | "pre-admission-resource-failure" | "complete" = "admitted-native-failure";
+  let delayCanvasesList = false;
+
+  const vite = await startWarmBrowserViteServer({
+    root,
+    cacheDir,
+    configFile: false,
+    appType: "custom",
+    logLevel: "error",
+    esbuild: { jsx: "automatic" },
+    plugins: [{
+      name: "home-recovery-handoff-test",
+      resolveId(id) { if (id === "virtual:home-recovery-handoff") return "\0home-recovery-handoff"; },
+      load(id) { if (id === "\0home-recovery-handoff") return fixture; },
+      configureServer(server) {
+        server.middlewares.use(async (request, response, next) => {
+          const url = new URL(request.url ?? "/", "http://127.0.0.1"), path = url.pathname;
+          if (path === "/test") {
+            response.setHeader("content-type", "text/html");
+            response.end(await server.transformIndexHtml("/test", '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/@id/virtual:home-recovery-handoff"></script></body></html>'));
+            return;
+          }
+          if (!path.startsWith("/api/")) return next();
+          response.setHeader("content-type", "application/json");
+          const json = (body: unknown) => response.end(JSON.stringify(body));
+          try {
+            if (path === "/api/account/model-connection") {
+              json({ connection: { protocol: "openai-responses", baseUrl: "http://127.0.0.1/controlled-fixture", model: "fixture", timeoutMs: 180000, hasApiKey: false, version: 1, verifiedAt: now, updatedAt: now } });
+              return;
+            }
+            if (path.endsWith("/context")) { json({ context }); return; }
+            if (path.endsWith("/canvases") && request.method === "GET") {
+              if (delayCanvasesList) await new Promise(resolveDelay => setTimeout(resolveDelay, 60_000));
+              json({ canvases: [...canvases.values()] });
+              return;
+            }
+            if (request.method === "DELETE" && path.includes("/canvases/")) {
+              const canvasId = decodeURIComponent(path.split("/").at(-1)!);
+              canvases.delete(canvasId);
+              admittedRuns.delete(canvasId);
+              json({ deleted: true, canvasId });
+              return;
+            }
+            if (path.endsWith("/workspace")) {
+              const boardId = url.searchParams.get("boardId") ?? "board-home";
+              const canvas = canvases.get(boardId);
+              if (boardId !== "board-home" && canvas === undefined) {
+                response.statusCode = 404;
+                json({ rejection: { code: "workspace_not_found", message: "Project workspace was not found." } });
+                return;
+              }
+              json({
+                boardId,
+                board: { boardRevision: 1, contextRevisionId: context.id },
+                prototypes: [],
+                generations: admittedRuns.get(boardId) ?? [],
+                ...(canvas === undefined ? {} : { canvas }),
+              });
+              return;
+            }
+            if (request.method === "POST" && (path.endsWith("/canvases") || path.endsWith("/generations"))) {
+              let source = "";
+              for await (const chunk of request) source += chunk.toString();
+              const body = JSON.parse(source) as Record<string, unknown>;
+              if (path.endsWith("/canvases")) {
+                creations.push(body);
+                const id = String(body["canvasId"]);
+                const canvas = canvases.get(id) ?? { ...body, projectId: context.projectId, prototypeCount: 0, createdAt: now, updatedAt: now };
+                canvases.set(id, canvas);
+                response.statusCode = 201;
+                json({ canvas });
+                return;
+              }
+              generations.push(body);
+              const boardId = url.searchParams.get("boardId")!;
+              const idempotencyKey = String(body["idempotencyKey"]);
+              const rawError = "The native resource could not be stored or read with its authorized binding. Retry when resource storage is available; expired uploads require creating the resource again.";
+              if (mode === "admitted-native-failure") {
+                const run = {
+                  generationId: `generation:${idempotencyKey}`,
+                  prototypeId: `prototype:${idempotencyKey}`,
+                  idempotencyKey,
+                  status: "failed",
+                  canResume: true,
+                  hasCheckpoint: true,
+                  hasNativeDraft: true,
+                  intent: body["intent"],
+                  kind: body["kind"],
+                  scope: body["scope"],
+                  anchor: body["anchor"],
+                  createdAt: now,
+                  updatedAt: now,
+                  pagePreviews: [],
+                  failure: { code: "generation_native_resource_unavailable", message: rawError },
+                  progress: { steps: [{ id: "stage", label: "Stage 3D mesh", status: "failed" }], sources: [] },
+                };
+                admittedRuns.set(boardId, [run]);
+                const existingCanvas = canvases.get(boardId);
+                if (existingCanvas !== undefined) {
+                  canvases.set(boardId, { ...existingCanvas, generationActivity: { running: 0, interrupted: 0, failed: 1 } });
+                }
+                response.statusCode = 502;
+                json({ rejection: { code: "generation_native_resource_unavailable", message: rawError } });
+                return;
+              }
+              if (mode === "pre-admission-resource-failure") {
+                response.statusCode = 502;
+                json({ rejection: { code: "generation_native_resource_unavailable", message: rawError } });
+                return;
+              }
+              const id = `diagram-${generations.length}`;
+              const result = {
+                boardId,
+                boardRevision: 2,
+                contextRevisionId: body["contextRevisionId"],
+                drafts: [{
+                  generationId: `generation-${id}`,
+                  placement: { elementId: `placement-${id}`, transform: body["anchor"], width: 600, height: 300 },
+                  revision: {
+                    revisionId: `revision-${id}`,
+                    revisionNumber: 1,
+                    status: "draft",
+                    document: {
+                      schemaVersion: 1,
+                      kind: "diagram",
+                      prototypeId: id,
+                      name: "Recovered diagram",
+                      diagramType: "architecture",
+                      nodeOrder: ["client"],
+                      nodes: { client: { id: "client", type: "service", label: "Client", x: 40, y: 40, width: 160, height: 80 } },
+                      edgeOrder: [],
+                      edges: {},
+                      createdAt: now,
+                      updatedAt: now,
+                    },
+                  },
+                }],
+              };
+              response.statusCode = 201;
+              json(result);
+              return;
+            }
+            response.statusCode = 404;
+            json({ rejection: { code: "fixture_endpoint_unused", message: "Outside this controlled browser test." } });
+          } catch (error) {
+            failures.push(String(error));
+            response.statusCode = 500;
+            json({ rejection: { code: "fixture_error", message: String(error) } });
+          }
+        });
+      },
+    }],
+    server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
+  }, ["virtual:home-recovery-handoff"]);
+
+  const address = vite.httpServer!.address();
+  assert.ok(address && typeof address !== "string");
+  const browser = await chromium.launch({ headless: true, ...(process.env["BROWSER_EXECUTABLE_PATH"] ? { executablePath: process.env["BROWSER_EXECUTABLE_PATH"] } : {}) });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    const errors: string[] = [];
+    page.on("pageerror", (error: Error) => errors.push(error.message));
+    await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+    const prompt = page.getByRole("textbox", { name: "Creation prompt", exact: true });
+    const create = page.getByRole("button", { name: "Create session", exact: true });
+    const recovery = page.getByRole("region", { name: "保留的提交", exact: true });
+    await prompt.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+
+    // 1. Admitted server failure hands off to Canvas (Open saved draft + Resume generation)
+    // and NEVER leaves a stuck "继续之前的提交" banner when returning to Home!
+    const porschePrompt = "创建一个保时捷的3D模型";
+    await prompt.fill(porschePrompt);
+    await create.click();
+    await page.getByRole("button", { name: "Resume generation", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Open saved draft", exact: true }).waitFor();
+    expect(generations.length).toBe(1);
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    await prompt.waitFor();
+    await expect.poll(async () => await recovery.count()).toBe(0);
+    await page.locator(".home-recent-card").filter({ hasText: porschePrompt }).getByText("1 生成失败", { exact: true }).waitFor();
+
+    // 2. Simulate a legacy browser with a pre-existing stuck unconfirmed Home record for an admitted run:
+    //2a. Before /canvases finishes loading, clicking "继续原提交" opens the Canvas cleanly without re-POSTing /generations!
+    //2b. When /canvases loads on Home, background reconciliation also automatically clears any stale banner!
+    const existingCanvasId = String(creations[0]!["canvasId"]);
+    const existingKey = String(generations[0]!["idempotencyKey"]);
+    const restoreStuckHomeRecord = async () => {
+      await page.evaluate(async ({ canvasId, idempotencyKey }: { canvasId: string; idempotencyKey: string }) => {
+        const open = indexedDB.open("canvas-submission-recovery", 1);
+        const db = await new Promise<IDBDatabase>((done, fail) => { open.onsuccess = () => done(open.result); open.onerror = () => fail(open.error); });
+        await new Promise<void>((done, fail) => {
+          const tx = db.transaction("submissions", "readwrite");
+          const store = tx.objectStore("submissions");
+          const getAll = store.getAll();
+          getAll.onsuccess = () => {
+            const match = getAll.result.find((item: { value: SubmissionRecoveryRecord }) => item.value.id === idempotencyKey);
+            if (match !== undefined) {
+              match.value.checkpoint = {
+                canvasId,
+                phase: "unconfirmed",
+                message: "The native resource could not be stored or read with its authorized binding. Retry when resource storage is available; expired uploads require creating the resource again.",
+              };
+              store.put(match);
+            }
+          };
+          tx.oncomplete = () => done();
+          tx.onabort = () => fail(tx.error);
+        });
+        db.close();
+      }, { canvasId: existingCanvasId, idempotencyKey: existingKey });
+    };
+
+    delayCanvasesList = true;
+    await restoreStuckHomeRecord();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await recovery.getByText("原生 3D/海报资源暂存凭证已失效或存储暂不可用，请重试或重新发起创建。", { exact: true }).waitFor();
+    await recovery.getByRole("button", { name: "继续原提交", exact: true }).click();
+    await page.getByRole("button", { name: "Resume generation", exact: true }).waitFor();
+    expect(generations.length).toBe(1);
+    delayCanvasesList = false;
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    await prompt.waitFor();
+    await expect.poll(async () => await recovery.count()).toBe(0);
+
+    // 2b. Verify automatic Home session reconciliation retires a stale stuck Home record without user click!
+    await restoreStuckHomeRecord();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await prompt.waitFor();
+    await expect.poll(async () => await recovery.count()).toBe(0);
+
+    // 3. Pre-admission failure shows localized Chinese error and "放弃此记录" button;
+    // clicking "放弃此记录" removes the banner and unblocks re-submitting the exact same prompt!
+    mode = "pre-admission-resource-failure";
+    const retryablePrompt = "绘制保时捷系统架构图";
+    await prompt.fill(retryablePrompt);
+    await create.click();
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    const card = recovery.getByRole("article", { name: `保留的提交：${retryablePrompt}`, exact: true });
+    await card.waitFor();
+    await card.getByText("原生 3D/海报资源暂存凭证已失效或存储暂不可用，请重试或重新发起创建。", { exact: true }).waitFor();
+    expect(await card.innerText()).not.toContain("The native resource could not be stored");
+    await card.getByRole("button", { name: "放弃此记录", exact: true }).click();
+    await expect.poll(async () => await recovery.count()).toBe(0);
+
+    mode = "complete";
+    await prompt.fill(retryablePrompt);
+    await create.click();
+    await page.getByText("Created a durable diagram Draft.", { exact: true }).waitFor();
+    expect(creations.length).toBe(3);
+    expect(creations[2]!["canvasId"]).not.toBe(creations[1]!["canvasId"]);
+    expect(failures).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+    await vite.close();
+    cleanup();
+  }
+}, 120_000);

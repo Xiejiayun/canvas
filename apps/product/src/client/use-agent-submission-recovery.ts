@@ -92,6 +92,14 @@ export function useAgentSubmissionRecovery(options: AgentRecoveryOptions) {
     runningIds,
     refresh,
     resume,
+    async dismiss(record: SubmissionRecoveryRecord) {
+      authorize(record.scope);
+      const key = JSON.stringify([submissionRecoveryScopeKey(record.scope), record.id]);
+      if (activeRuns.current.has(key)) return;
+      setDeliveryErrors(previous => { const next = { ...previous }; delete next[key]; return next; });
+      await store.dismiss?.(record.scope, record.id);
+      if (current.current.mounted) await refresh();
+    },
     async start(input: CreateTaskInput, draft: SubmissionRecoveryDraft, expectedScope?: SubmissionRecoveryScope) {
       // Callers that save/read a native source first must not adopt an account
       // or canvas selected while that asynchronous preparation was in flight.

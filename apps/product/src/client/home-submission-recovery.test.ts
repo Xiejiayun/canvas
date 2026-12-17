@@ -1,0 +1,299 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { createHomeSubmissionRecovery, prepareHomeSubmission, type HomeSubmissionRequest } from "./home-submission-recovery";
+import { createBlankPrototype, createDiagramPrototype, type WorkspaceSnapshot } from "./model";
+import { ProductApiError, type PrototypeGenerationResult } from "./product-adapter";
+import { localizeSubmissionError, localizeSubmissionErrorMessage } from "./submission-error-locale";
+import { submissionRecoveryScopeKey, type SubmissionRecoveryCheckpoint, type SubmissionRecoveryRecord, type SubmissionRecoveryScope, type SubmissionRecoveryStore } from "./submission-recovery-store";
+import { SubmissionRecoveryPanel } from "./SubmissionRecoveryPanel";
+import { createInitialWorkspaceState, workspaceReducer } from "./workspace-state";
+
+const now = "2026-11-06T00:00:00.000Z";
+const scope: SubmissionRecoveryScope = { actorId: "home-owner", projectId: "project-home" };
+const request: HomeSubmissionRequest = {
+  canvas: { canvasId: "canvas-porsche", title: "创建一个保时捷的3D模型", intent: "创建一个保时捷的3D模型" },
+  generation: {
+    prompt: "创建一个保时捷的3D模型",
+    artifactKind: "scene",
+    scope: "canvas",
+    placeholderId: "placeholder-porsche",
+    anchor: { x: 0, y: 0 },
+    contextRevisionId: "context-1",
+    selectedNodeIds: [],
+  },
+};
+const draft = { prompt: request.canvas.intent, images: [], artifactReferences: [], outputChoice: "auto" };
+
+async function createFixture() {
+  const records = new Map<string, SubmissionRecoveryRecord>();
+  const key = (targetScope: SubmissionRecoveryScope, id: string) => JSON.stringify([submissionRecoveryScopeKey(targetScope), id]);
+  const store: SubmissionRecoveryStore = {
+    async prepare(input) {
+      const record: SubmissionRecoveryRecord = {
+        ...structuredClone(input),
+        schemaVersion: 1,
+        revision: 1,
+        createdAt: now,
+        updatedAt: now,
+        checkpoint: { phase: "prepared" },
+      };
+      records.set(key(input.scope, input.id), record);
+      return structuredClone(record);
+    },
+    async read(targetScope, id) {
+      return structuredClone(records.get(key(targetScope, id)));
+    },
+    async list(targetScope) {
+      return {
+        records: [...records.values()]
+          .filter(record => submissionRecoveryScopeKey(record.scope) === submissionRecoveryScopeKey(targetScope))
+          .map(record => structuredClone(record)),
+        unreadable: 0,
+      };
+    },
+    async advance(targetScope, id, revision, checkpoint: SubmissionRecoveryCheckpoint) {
+      const record = records.get(key(targetScope, id));
+      if (record === undefined || record.revision !== revision) throw new Error("Stale checkpoint");
+      const next: SubmissionRecoveryRecord = { ...record, revision: revision + 1, updatedAt: now, checkpoint: structuredClone(checkpoint) };
+      records.set(key(targetScope, id), next);
+      return structuredClone(next);
+    },
+    async removeCompleted() {
+      throw new Error("removeCompleted should remain strict");
+    },
+    async dismiss(targetScope, id) {
+      records.delete(key(targetScope, id));
+    },
+    close() {},
+  };
+  await prepareHomeSubmission(store, scope, request, draft);
+  const emptySnapshot: WorkspaceSnapshot = {
+    projectId: scope.projectId,
+    boardId: request.canvas.canvasId,
+    boardRevision: 1,
+    contextRevisionId: request.generation.contextRevisionId,
+    projectName: request.canvas.title,
+    intent: request.canvas.intent,
+    prototypes: [],
+    conversations: [],
+  };
+  const completedResult: PrototypeGenerationResult = {
+    boardId: request.canvas.canvasId,
+    boardRevision: 2,
+    contextRevisionId: request.generation.contextRevisionId,
+    prototype: {
+      ...createDiagramPrototype("generated-scene", "Porsche 3D", { x: 0, y: 0 }),
+      generationId: "generation:porsche",
+      generationPlaceholderId: request.generation.placeholderId,
+      artifactRevisionId: "revision:porsche:1",
+      boardElementId: "element:porsche",
+    },
+  };
+  const createCanvas = vi.fn(async (input: HomeSubmissionRequest["canvas"]) => ({
+    ...input,
+    projectId: scope.projectId,
+    prototypeCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  }));
+  const loadWorkspace = vi.fn<NonNullable<Parameters<typeof createHomeSubmissionRecovery>[1]["loadWorkspace"]>>(async () => structuredClone(emptySnapshot));
+  const generate = vi.fn(async () => structuredClone(completedResult));
+  const authorize = vi.fn((current: SubmissionRecoveryScope) => {
+    expect(current).toEqual(scope);
+  });
+  return { store, createCanvas, loadWorkspace, generate, authorize, emptySnapshot, completedResult };
+}
+
+describe("Home submission recovery handoff, dismiss and localization", () => {
+  it("hands off to Canvas and marks Home record completed when POST /generations fails after server admission", async () => {
+    const f = await createFixture();
+    const admittedFailure: WorkspaceSnapshot = {
+      ...f.emptySnapshot,
+      prototypes: [{
+        ...createBlankPrototype(request.generation.placeholderId, "Saved run", { x: 0, y: 0 }),
+        status: "interrupted",
+        generationId: "generation:porsche",
+        generationPlaceholderId: request.generation.placeholderId,
+        generationLabel: "The native resource could not be stored or read with its authorized binding. Retry when resource storage is available; expired uploads require creating the resource again.",
+        generationRecovery: {
+          intent: request.canvas.intent,
+          status: "failed",
+          canResume: true,
+          hasCheckpoint: true,
+          hasNativeDraft: true,
+          createdAt: now,
+        },
+      }],
+    };
+    f.generate.mockRejectedValueOnce(new ProductApiError(
+      "The native resource could not be stored or read with its authorized binding. Retry when resource storage is available; expired uploads require creating the resource again.",
+      502,
+      "generation_native_resource_unavailable",
+    ));
+    f.loadWorkspace.mockResolvedValueOnce(admittedFailure);
+
+    const runner = createHomeSubmissionRecovery(f.store, f);
+    const outcome = await runner.resume(scope, request.generation.placeholderId);
+
+    expect(f.createCanvas).toHaveBeenCalledTimes(1);
+    expect(f.generate).toHaveBeenCalledTimes(1);
+    expect(f.loadWorkspace).toHaveBeenCalledExactlyOnceWith(request.canvas.canvasId);
+    expect(outcome.error).toBeUndefined();
+    expect(outcome.record.checkpoint).toEqual({
+      canvasId: request.canvas.canvasId,
+      generationId: "generation:porsche",
+      phase: "completed",
+      message: undefined,
+    });
+    expect(outcome.snapshot).toEqual(admittedFailure);
+
+    const entered = workspaceReducer(createInitialWorkspaceState(), {
+      type: "enterWorkspace",
+      placeholderId: request.generation.placeholderId,
+      anchor: request.generation.anchor,
+      kind: "scene",
+    });
+    const observed = workspaceReducer(entered, {
+      type: "homeSubmissionObserved",
+      placeholderId: request.generation.placeholderId,
+      snapshot: outcome.snapshot!,
+    });
+    expect(observed.busyGenerationIds).toEqual([]);
+    expect(observed.prototypes[0]?.generationRecovery).toMatchObject({
+      status: "failed",
+      canResume: true,
+      hasNativeDraft: true,
+    });
+  });
+
+  it("opens an already-admitted server run on retry without re-POSTing /generations", async () => {
+    const f = await createFixture();
+    await f.store.advance(scope, request.generation.placeholderId, 1, {
+      canvasId: request.canvas.canvasId,
+      phase: "unconfirmed",
+      message: "The native resource could not be stored or read with its authorized binding. Retry when resource storage is available; expired uploads require creating the resource again.",
+    });
+    const savedSnapshot: WorkspaceSnapshot = {
+      ...f.emptySnapshot,
+      prototypes: [{
+        ...createBlankPrototype(request.generation.placeholderId, "Saved run", { x: 0, y: 0 }),
+        status: "interrupted",
+        generationId: "generation:porsche",
+        generationPlaceholderId: request.generation.placeholderId,
+        generationRecovery: {
+          intent: request.canvas.intent,
+          status: "failed",
+          canResume: true,
+          hasCheckpoint: true,
+          createdAt: now,
+        },
+      }],
+    };
+    f.loadWorkspace.mockResolvedValueOnce(savedSnapshot);
+
+    const runner = createHomeSubmissionRecovery(f.store, f);
+    const outcome = await runner.resume(scope, request.generation.placeholderId);
+
+    expect(f.createCanvas).not.toHaveBeenCalled();
+    expect(f.generate).not.toHaveBeenCalled();
+    expect(f.loadWorkspace).toHaveBeenCalledExactlyOnceWith(request.canvas.canvasId);
+    expect(outcome.record.checkpoint).toEqual({
+      canvasId: request.canvas.canvasId,
+      generationId: "generation:porsche",
+      phase: "completed",
+      message: undefined,
+    });
+    expect(outcome.snapshot).toEqual(savedSnapshot);
+  });
+
+  it("keeps phase unconfirmed and replays POST /generations when failure occurred before server admission", async () => {
+    const f = await createFixture();
+    f.generate.mockRejectedValueOnce(new ProductApiError("生成服务暂时不可用，原提交仍保留。", 503, "controlled_unavailable"));
+
+    const runner = createHomeSubmissionRecovery(f.store, f);
+    const first = await runner.resume(scope, request.generation.placeholderId);
+
+    expect(first.record.checkpoint).toEqual({
+      canvasId: request.canvas.canvasId,
+      phase: "unconfirmed",
+      message: "生成服务暂时不可用，原提交仍保留。",
+    });
+    expect(first.error).toBe("生成服务暂时不可用，原提交仍保留。");
+
+    const second = await runner.resume(scope, request.generation.placeholderId);
+    expect(f.generate).toHaveBeenCalledTimes(2);
+    expect(second.record.checkpoint.phase).toBe("completed");
+    expect(second.result).toEqual(f.completedResult);
+  });
+
+  it("automatically dismisses a stale Home record when the target canvas was deleted on the server", async () => {
+    const f = await createFixture();
+    await f.store.advance(scope, request.generation.placeholderId, 1, {
+      canvasId: request.canvas.canvasId,
+      phase: "unconfirmed",
+    });
+    f.loadWorkspace.mockRejectedValueOnce(new ProductApiError(
+      "This canvas was deleted. Create a new canvas to generate again.",
+      409,
+      "canvas_deleted",
+    ));
+
+    const runner = createHomeSubmissionRecovery(f.store, f);
+    const outcome = await runner.resume(scope, request.generation.placeholderId);
+
+    expect(outcome.dismissed).toBe(true);
+    expect(outcome.error).toBe("原画布已被删除，请新建画布后重新生成。");
+    expect(f.generate).not.toHaveBeenCalled();
+    expect(await f.store.read(scope, request.generation.placeholderId)).toBeUndefined();
+  });
+
+  it("renders Chinese localized failure messages and the 放弃此记录 button while preserving custom fixture strings", () => {
+    expect(localizeSubmissionError(
+      new ProductApiError(
+        "The native resource could not be stored or read with its authorized binding. Retry when resource storage is available; expired uploads require creating the resource again.",
+        502,
+        "generation_native_resource_unavailable",
+      ),
+      "fallback",
+    )).toBe("原生 3D/海报资源暂存凭证已失效或存储暂不可用，请重试或重新发起创建。");
+
+    expect(localizeSubmissionError(
+      new ProductApiError("Controlled failure before generation admission", 503, "admission_unavailable"),
+      "fallback",
+    )).toBe("Controlled failure before generation admission");
+
+    expect(localizeSubmissionErrorMessage("This task is still running. Its saved progress will remain available."))
+      .toBe("该生成任务仍在运行中，打开画布即可查看实时进度。");
+
+    const record: SubmissionRecoveryRecord = {
+      schemaVersion: 1,
+      id: request.generation.placeholderId,
+      scope,
+      entry: "home",
+      request: { canvas: request.canvas, generation: request.generation },
+      draft,
+      revision: 2,
+      createdAt: now,
+      updatedAt: now,
+      checkpoint: {
+        canvasId: request.canvas.canvasId,
+        phase: "unconfirmed",
+        message: "The native resource could not be stored or read with its authorized binding. Retry when resource storage is available; expired uploads require creating the resource again.",
+      },
+    };
+    const dismissed: string[] = [];
+    const markup = renderToStaticMarkup(createElement(SubmissionRecoveryPanel, {
+      records: [record],
+      runningIds: [],
+      waitingIds: [],
+      onRetry() {},
+      onDismiss: item => dismissed.push(item.id),
+      onRefresh() {},
+    }));
+    expect(markup).toContain("原生 3D/海报资源暂存凭证已失效或存储暂不可用，请重试或重新发起创建。");
+    expect(markup).not.toContain("The native resource could not be stored");
+    expect(markup).toContain("继续原提交");
+    expect(markup).toContain("放弃此记录");
+  });
+});
