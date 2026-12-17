@@ -130,6 +130,8 @@ it("retains Home requests across receipt loss, reload and later navigation witho
     await expect.poll(() => generations.length).toBe(1);
     expect(creations[2]).toEqual(creations[0]); expect(generations[0]).toMatchObject({ intent: brief, contextRevisionId: "context-original", imageReferences: [{ revisionId: "uploaded-reference", name: "reference.png", role: "reference" }] });
     expect(contextReads).toBe(originalContextReads); expect(uploads).toBe(1);
+    await expect.poll(async () => await recovery.count()).toBe(0);
+    expect(await page.locator(".sync-badge").count()).toBe(0);
     await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
     expect(await prompt.inputValue()).toBe(newerBrief);
     await page.screenshot({ path: resolve(output, "new-draft-while-original-runs.png") });

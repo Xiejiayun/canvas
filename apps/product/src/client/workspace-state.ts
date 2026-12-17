@@ -518,7 +518,7 @@ export function canReloadFailedInitialGeneration(state: WorkspaceState): boolean
 
 function computedSyncStatus(state: WorkspaceState): WorkspaceState["syncStatus"] {
   if (state.saveErrorPrototypeIds.length > 0) return "error";
-  if (state.saveInFlight !== undefined || state.busyGenerationIds.length > 0) return "saving";
+  if (state.saveInFlight !== undefined) return "saving";
   if (
     state.pendingSavePrototypeIds.length > 0
     || state.hasLocalOnlyChanges
@@ -924,7 +924,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "enterWorkspace": {
       const presentation = generationPlaceholderForKind(action.kind ?? "diagram");
       const placeholder = createPlaceholder(action.placeholderId, action.anchor, presentation.label, presentation.size);
-      return {
+      return withComputedSyncStatus({
         ...state,
         stage: "workspace",
         sessionId: nextClientId("workspace-session"),
@@ -946,8 +946,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         saveErrorPrototypeIds: [],
         hasLocalOnlyChanges: false,
         busyGenerationIds: [placeholder.id],
-        syncStatus: "saving",
-      };
+      });
     }
     case "canvasCreated": return state.busyGenerationIds.includes(action.placeholderId)
       ? { ...state, projectId: action.projectId, boardId: action.boardId }
@@ -1219,13 +1218,12 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       if (state.busyGenerationIds.includes(action.placeholderId) || existing !== undefined && (existing.retainedSubmissionId !== action.placeholderId || existing.artifactRevisionId !== undefined)) return state;
       const placeholder = createPlaceholder(action.placeholderId, action.anchor, action.label, action.size);
       if (action.retainedSubmission) { placeholder.retainedSubmissionId = action.placeholderId; placeholder.generationPlaceholderId = action.placeholderId; }
-      return {
+      return withComputedSyncStatus({
         ...state,
         prototypes: existing === undefined ? [...state.prototypes, placeholder] : state.prototypes.map(prototype => prototype.id === action.placeholderId ? placeholder : prototype),
         selection: { prototypeId: placeholder.id, nodeIds: [] },
         busyGenerationIds: [...state.busyGenerationIds, placeholder.id],
-        syncStatus: "saving",
-      };
+      });
     }
     case "generationSubmissionObserved": {
       // Recovery reads can finish after another generation or edit has advanced
@@ -1240,15 +1238,14 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "generationResumed": {
       const prototype = state.prototypes.find((item) => item.id === action.placeholderId);
       if (!prototype?.generationRecovery?.canResume || state.busyGenerationIds.includes(action.placeholderId)) return state;
-      return {
+      return withComputedSyncStatus({
         ...state,
         prototypes: state.prototypes.map((item) => item.id === action.placeholderId ? {
           ...item, status: "generating", generationLabel: action.mode === "manual" ? "Opening the saved draft" : "Resuming from saved progress", generationUpdatedAt: Date.now(),
         } : item),
         busyGenerationIds: [...state.busyGenerationIds, action.placeholderId],
         selection: { prototypeId: action.placeholderId, nodeIds: [] },
-        syncStatus: "saving",
-      };
+      });
     }
     case "generationProgressed": return {
       ...state,

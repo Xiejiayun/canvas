@@ -222,8 +222,8 @@ function afterNextPaint(callback: () => void): void {
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- navigation safety is unit-tested independently from the browser hook
-export function shouldWarnBeforeWorkspaceUnload(state: Pick<WorkspaceState, "stage" | "syncStatus">): boolean {
-  return state.stage === "workspace" && state.syncStatus !== "saved";
+export function shouldWarnBeforeWorkspaceUnload(state: Pick<WorkspaceState, "stage" | "syncStatus"> & { busyGenerationIds?: readonly string[] }): boolean {
+  return state.stage === "workspace" && (state.syncStatus !== "saved" || (state.busyGenerationIds?.length ?? 0) > 0);
 }
 
 export function App(props: AppProps) {
@@ -2356,7 +2356,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       onNewAttempt={record => { void continueDesktopSubmission(record, undefined, true); }} />
   </>;
   const homeRecoveryPanel = usesWebCanvases ? <SubmissionRecoveryPanel
-    records={homeRecovery.records.filter(record => state.stage === "entry" || record.checkpoint.canvasId === state.boardId || state.prototypes.some(prototype => prototype.id === record.id))}
+    records={homeRecovery.records.filter(record => state.stage === "entry" || (record.checkpoint.canvasId === state.boardId || state.prototypes.some(prototype => prototype.id === record.id)) && !state.busyGenerationIds.includes(record.id))}
     runningIds={homeRecovery.runningIds} waitingIds={homeRecovery.waitingIds} disabled={!homeCanEdit || openingSession || homeRecovery.preparing || pendingCanvasChanges}
     message={homeRecovery.message} onRetry={retryHomeSubmission} onDismiss={dismissHomeSubmission} onRefresh={() => { void homeRecovery.refresh(); }}
     onCreateWithUnreadableRecords={state.stage === "entry" && homeRecovery.unreadable > 0 ? () => { startWorkspace(entryIntent.trim(), true); } : undefined}
@@ -2367,7 +2367,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     disabled={!webSubmissionCanEdit || pendingCanvasChanges || agentRecovery.runningIds.length > 0}
     message={agentRecovery.message} onRetry={record => { void agentRecovery.resume(record).catch(rejectLifecycle); }} onDismiss={record => { void agentRecovery.dismiss(record).catch(rejectLifecycle); }} onRefresh={() => { void agentRecovery.refresh(); }}
   /> : null}{usesWebCanvases ? <SubmissionRecoveryPanel
-    records={generationRecovery.records} runningIds={generationRecovery.runningIds} waitingIds={generationRecovery.waitingIds}
+    records={generationRecovery.records.filter(record => !state.busyGenerationIds.includes(record.id))} runningIds={generationRecovery.runningIds} waitingIds={generationRecovery.waitingIds}
     disabled={!webSubmissionCanEdit || state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0 || state.saveErrorPrototypeIds.length > 0 || state.hasLocalOnlyChanges}
     message={generationRecovery.message} onRetry={record => { void generationRecovery.resume(record, generationRecoveryCallbacks()).catch(rejectLifecycle); }} onDismiss={record => { void generationRecovery.dismiss(record).catch(rejectLifecycle); }} onRefresh={() => { void generationRecovery.refresh(); }}
   /> : null}</>;

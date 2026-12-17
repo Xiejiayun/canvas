@@ -370,6 +370,21 @@ describe("workspace reducer", () => {
     expect(failed.syncStatus).toBe("local");
   });
 
+  it("does not report saving before the first artifact is generated", () => {
+    const started = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 }, kind: "mobile" });
+    expect(started.syncStatus).toBe("saved");
+    const bound = workspaceReducer(started, { type: "canvasCreated", placeholderId: "pending", projectId: "project-1", boardId: "board-1" });
+    expect(bound.syncStatus).toBe("saved");
+
+    const durable = createInitialWorkspaceState(durableSnapshot());
+    const generating = workspaceReducer(durable, { type: "generationStarted", placeholderId: "pending-2", anchor: { x: 900, y: 0 }, label: "Mobile prototype" });
+    expect(generating.syncStatus).toBe("saved");
+
+    const localEdited = workspaceReducer(durable, { type: "movePrototype", prototypeId: durable.prototypes[0]!.id, x: 100, y: 120 });
+    const generatingWithUnsavedEdit = workspaceReducer(localEdited, { type: "generationStarted", placeholderId: "pending-3", anchor: { x: 900, y: 0 }, label: "Mobile prototype" });
+    expect(generatingWithUnsavedEdit.syncStatus).toBe("local");
+  });
+
   it("waits for the model plan during initial creation and records no invented history without one", () => {
     const started = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 } });
     expect(started.prototypes[0]?.generationSteps).toBeUndefined();
