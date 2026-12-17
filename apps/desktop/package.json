@@ -1,7 +1,7 @@
 {
   "name": "@societas/desktop",
   "productName": "Canvas",
-  "version": "1.4.21",
+  "version": "1.4.22",
   "description": "Local-first AI canvas desktop client",
   "author": "Societas",
   "private": true,
