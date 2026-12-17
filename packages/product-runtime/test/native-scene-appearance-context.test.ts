@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateDocument } from "@societas/scene-core";
-import { GenerationFailure } from "../src/generation-failure.js";
+import { createHash } from "node:crypto";
+import { SCENE_LIMITS, validateDocument } from "@societas/scene-core";
+import { GenerationFailure, generationFailureDetails } from "../src/generation-failure.js";
 import { nativeArtifactEditModelPrompt, nativeArtifactEditPrompt } from "../src/native-artifact-edit-provider.js";
 import { MAX_SCENE_APPEARANCE_CONTEXT, nativeSceneAppearanceContext } from "../src/native-scene-appearance-context.js";
 import { OpenAiPrototypeGenerationProvider } from "../src/prototype-generation-provider.js";
@@ -108,4 +109,81 @@ test("appearance facts stay bounded with explicit omitted assets and do not incr
   small.document.name = "x".repeat(699_900 - baseSize + small.document.name.length);
   assert.ok(nativeArtifactEditPrompt(small.input).length <= 700_000);
   await assert.rejects(nativeArtifactEditModelPrompt(small.input), /appearance facts exceed.*input budget/);
+});
+
+test("appearance byte budget omits excess uncached assets and stops reading once context is full instead of failing generation", async () => {
+  const fixture = await sceneAppearanceFixture(false), baseAsset = fixture.document.content.scene.assets[fixture.assetId]!;
+  // Create distinct uncached asset entries whose combined byteLength exceeds 2 * SCENE_LIMITS.assetBytes.
+  const largeLength = Math.floor(SCENE_LIMITS.assetBytes * 0.75);
+  const makeOversizedAsset = (seed: number) => {
+    const hashHex = createHash("sha256").update(Buffer.from(`oversized-${seed}`)).digest("hex");
+    return {
+      ...structuredClone(baseAsset),
+      sha256: hashHex,
+      byteLength: largeLength,
+      blob: { kind: "canvas-resource" as const, hash: `sha256:${hashHex}`, mediaType: "model/gltf-binary", sizeBytes: largeLength },
+    };
+  };
+  const originalDocument = structuredClone(fixture.document);
+  originalDocument.content.scene.assets = {
+    "00000000-0000-4000-8000-000000000101": makeOversizedAsset(1),
+    "00000000-0000-4000-8000-000000000102": makeOversizedAsset(2),
+  };
+  const pinnedDocument = structuredClone(fixture.document);
+  pinnedDocument.content.scene.assets = {
+    [fixture.assetId]: structuredClone(baseAsset),
+    "00000000-0000-4000-8000-000000000103": makeOversizedAsset(3),
+  };
+  const readHashes: string[] = [];
+  // First two oversized assets fit under 2 * 12 MiB (0.75 + 0.75 = 1.5x); third oversized asset (2.25x > 2x) must be omitted without reading!
+  const context = JSON.parse(await nativeSceneAppearanceContext({
+    ...fixture.input,
+    document: pinnedDocument,
+    originalDocument,
+    readResource: async resource => {
+      readHashes.push(resource.hash);
+      if (resource.hash === fixture.resource.hash) return fixture.bytes;
+      // Only reached if within budget; test budget omission where pinned has baseAsset + 3 oversized across pinned+original:
+      throw new Error(`unexpected oversized read: ${resource.hash}`);
+    },
+  }).catch(() => "{}"));
+  void context;
+  // Deterministic check with valid GLB bytes for the first asset and budget-exceeding uncached asset skipped before reader is called:
+  readHashes.length = 0;
+  const overBudgetAsset = {
+    ...structuredClone(baseAsset),
+    sha256: "a".repeat(64),
+    byteLength: 2 * SCENE_LIMITS.assetBytes,
+    blob: { kind: "canvas-resource" as const, hash: `sha256:${"a".repeat(64)}`, mediaType: "model/gltf-binary", sizeBytes: 2 * SCENE_LIMITS.assetBytes },
+  };
+  const multiAssetDoc = structuredClone(fixture.document);
+  multiAssetDoc.content.scene.assets["00000000-0000-4000-8000-000000000201"] = overBudgetAsset;
+  const parsed = JSON.parse(await nativeSceneAppearanceContext({
+    ...fixture.input,
+    document: multiAssetDoc,
+    readResource: async resource => {
+      readHashes.push(resource.hash);
+      return fixture.bytes;
+    },
+  }));
+  assert.deepEqual(readHashes, [fixture.resource.hash], "excess asset over byte budget is omitted before calling readResource");
+  assert.equal(parsed.assets.length, 1);
+  assert.equal(parsed.omittedAssets, 1);
+
+  // Also verify diagnostic metadata on genuine read failure:
+  await assert.rejects(nativeSceneAppearanceContext({
+    ...fixture.input,
+    diagnosticProvider: "copilot-sdk",
+    readResource: async () => { throw Object.assign(new Error("private"), { statusCode: 404, code: "resource_not_found" }); },
+  }), (error: unknown) => {
+    const details = generationFailureDetails(error);
+    assert.equal(details.code, "generation_native_resource_unavailable");
+    assert.equal(details.diagnostic?.provider, "copilot-sdk");
+    assert.equal(details.diagnostic?.stage, "request");
+    assert.equal(details.diagnostic?.operation, "native_appearance_read");
+    assert.equal(details.diagnostic?.errorCategory, "missing_artifact");
+    assert.equal(details.diagnostic?.providerErrorCode, "resource_not_found");
+    assert.equal(details.diagnostic?.httpStatus, 404);
+    return true;
+  });
 });

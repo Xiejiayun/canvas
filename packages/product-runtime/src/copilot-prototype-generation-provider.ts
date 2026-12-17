@@ -500,7 +500,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
     try { nativeArtifactEditPrompt(input); }
     catch { throw diagnostics.failure("generation_configuration_invalid"); }
     return withCopilot({ ...this.#options, ...(signal === undefined ? {} : { signal }) }, async context => {
-      const prompt = await nativeArtifactEditModelPrompt({ ...input, signal: context.signal });
+      const prompt = await nativeArtifactEditModelPrompt({ ...input, signal: context.signal, diagnosticProvider: "copilot-sdk", ...(input.modelId === undefined ? { modelId: this.#options.model } : {}) });
       let result: NativeArtifactEditResult | undefined;
       let validationFailure: GenerationFailure | undefined;
       let resourceFailure: GenerationFailure | undefined;
@@ -512,7 +512,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
           submissions += 1;
           try {
             if (result !== undefined) throw new NativeArtifactEditValidationError("duplicate_submission");
-            result = await prepareNativeArtifactEditResult(raw, { ...input, signal: context.signal }, this.id);
+            result = await prepareNativeArtifactEditResult(raw, { ...input, signal: context.signal, diagnosticProvider: "copilot-sdk", ...(input.modelId === undefined ? { modelId: this.#options.model } : {}) }, this.id);
             validationFailure = undefined;
             return { textResultForLlm: "The native operation batch passed document and scope validation.", resultType: "success" };
           } catch (error) {

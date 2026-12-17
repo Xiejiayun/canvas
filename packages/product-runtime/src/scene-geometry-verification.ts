@@ -1,5 +1,5 @@
 import { analyzeInterference, isNodeVisible, type SavedView, type SceneDocument, type Vec3 } from "@societas/scene-core";
-import { GenerationFailure } from "./generation-failure.js";
+import { GenerationFailure, generationErrorMetadata } from "./generation-failure.js";
 import type { NativeGenerationResourceReader } from "./native-generation-review.js";
 import { meters, requestedTolerance, type SceneModelingPlan } from "./scene-modeling-plan.js";
 import { createProductMeasurement } from "./scene-product-support.js";
@@ -87,9 +87,17 @@ export async function verifySceneGeometry(document: SceneDocument, plan: SceneMo
   const parts = plan.parts.filter(part => !options.structureOnly || part.phase === "structure");
   const byName = new Map(parts.map(part => [part.name, [] as Body[]]));
   const measurement = createProductMeasurement(document, async asset => {
-    if (!asset.blob) throw new GenerationFailure("generation_native_resource_unavailable");
+    if (!asset.blob) throw new GenerationFailure("generation_native_resource_unavailable", { provider: "openai-compatible", stage: "artifact_validation", operation: "native_geometry_read", errorCategory: "missing_artifact" });
     try { return (await options.readResource(asset.blob)).bytes; }
-    catch { options.signal?.throwIfAborted(); throw new GenerationFailure("generation_native_resource_unavailable"); }
+    catch (error) {
+      options.signal?.throwIfAborted();
+      throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_native_resource_unavailable", {
+        provider: "openai-compatible",
+        stage: "artifact_validation",
+        operation: "native_geometry_read",
+        ...generationErrorMetadata(error),
+      });
+    }
   });
   const defects: string[] = [];
   const failed = () => ({ defects: defects.slice(0, 16), label: `几何不符：${defects.join("；").slice(0, 800)}` });

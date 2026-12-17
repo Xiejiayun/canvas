@@ -9,7 +9,7 @@ import type { PrototypeVariantLineage } from "@societas/prototype-artifacts";
 import type { NativeGenerationKind } from "@societas/editable-artifact-contracts/metadata";
 import type { PrototypeGenerationInput, PrototypeGenerationProvider, PrototypeGenerationProgress } from "./prototype-generation-provider.js";
 import { parsePrototypeGenerationImages, type PrototypeGenerationImage } from "./generation-images.js";
-import { GenerationFailure } from "./generation-failure.js";
+import { GenerationFailure, generationErrorMetadata } from "./generation-failure.js";
 import { nativeExportHash } from "@societas/persistence-postgres";
 import { addGenerationWarning } from "./generation-warning.js";
 import { NATIVE_GENERATION_RENDER_POLICY, NATIVE_GENERATION_QUALITY_POLICY, type NativeGenerationReviewer, type NativeGenerationResourceReader } from "./native-generation-review.js";
@@ -170,17 +170,18 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
     return input.readResource(resource);
   };
   const stageResource: SceneModelOperationInput["stageResource"] = input.stageResource === undefined ? undefined : async (resource, bytes) => {
-    const binding = await input.stageResource!(resource, bytes);
-    if (binding.hash !== resource.hash || binding.source.kind !== "upload") throw new Error("Generated resource upload receipt does not match its bytes.");
     const previous = generatedResources.find(item => item.resource.hash === resource.hash);
     if (previous !== undefined && nativeExportHash(previous.resource) !== nativeExportHash(resource)) throw new Error("Generated resource metadata cannot change.");
+    const binding = await input.stageResource!(resource, bytes);
+    if (binding.hash !== resource.hash || binding.source.kind !== "upload") throw new Error("Generated resource upload receipt does not match its bytes.");
     if (previous === undefined) generatedResources.push({ resource: structuredClone(resource), binding: structuredClone(binding) });
     else previous.binding = structuredClone(binding);
     return binding;
   };
   const stagedPosterAssetIds = new Map<string, string>();
+  const stagedPosterResourceHashes = new Set<string>();
   if (seed.kind === "poster" && posterImages.some(image => image.role === "asset")) {
-    if (stageResource === undefined) throw new GenerationFailure("generation_native_resource_unavailable");
+    if (stageResource === undefined) throw new GenerationFailure("generation_native_resource_unavailable", { provider: provider.id === "github-copilot" ? "copilot-sdk" : "openai-compatible", ...(input.modelId === undefined ? {} : { model: input.modelId }), stage: "request", operation: "native_resource_stage", errorCategory: "configuration" });
     const existingResourceBytes = Object.values(seed.content.resources).reduce((sum, ref) => sum + ref.sizeBytes, 0);
     let totalAssetBytes = existingResourceBytes;
     const existingAssetCount = Object.keys(seed.content.scene.assets).length;
@@ -207,8 +208,15 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
         await stageResource(resourceRef, bytes);
       } catch (error) {
         input.signal?.throwIfAborted();
-        throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_native_resource_unavailable");
+        throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_native_resource_unavailable", {
+          provider: provider.id === "github-copilot" ? "copilot-sdk" : "openai-compatible",
+          ...(input.modelId === undefined ? {} : { model: input.modelId }),
+          stage: "request",
+          operation: "native_resource_stage",
+          ...generationErrorMetadata(error),
+        });
       }
+      stagedPosterResourceHashes.add(hash);
       let assetId = `attached-${hex.slice(0, 12)}`;
       let suffix = 2;
       while (Object.hasOwn(seed.content.scene.assets, assetId)) {
@@ -219,7 +227,52 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
       stagedPosterAssetIds.set(image.revisionId, assetId);
     }
   }
-  let document = resumed?.nativeDocument === undefined ? undefined : validateNativeGeneration(resumed.nativeDocument, validationInput);
+  const pruneGeneratedResources = (activeDocument: NativeArtifactDocument | undefined) => {
+    const activeHashes = new Set<string>(stagedPosterResourceHashes);
+    if (activeDocument !== undefined) {
+      for (const ref of collectArtifactResourceRefs(activeDocument)) activeHashes.add(ref.hash);
+    }
+    const kept = generatedResources.filter(item => activeHashes.has(item.resource.hash));
+    generatedResources.splice(0, generatedResources.length, ...kept);
+  };
+  let document: NativeArtifactDocument | undefined;
+  if (resumed?.nativeDocument !== undefined) {
+    let candidate: NativeArtifactDocument | undefined;
+    try {
+      candidate = validateNativeGeneration(resumed.nativeDocument, validationInput);
+    } catch {
+      resumed = undefined;
+      pruneGeneratedResources(undefined);
+    }
+    if (candidate !== undefined) {
+      let readable = true;
+      for (const ref of collectArtifactResourceRefs(candidate)) {
+        input.signal?.throwIfAborted();
+        try {
+          const resolved = await readResource(ref);
+          input.signal?.throwIfAborted();
+          if (nativeExportHash(resolved.resource) !== nativeExportHash(ref) || resolved.bytes.byteLength !== ref.sizeBytes) {
+            readable = false;
+            break;
+          }
+        } catch {
+          input.signal?.throwIfAborted();
+          readable = false;
+          break;
+        }
+      }
+      if (readable) {
+        document = candidate;
+        pruneGeneratedResources(document);
+      } else {
+        resumed = undefined;
+        pruneGeneratedResources(undefined);
+        if (preparation?.state.plan?.parts.some(part => part.phase === "detail")) {
+          preparation.state.structureOnly = true;
+        }
+      }
+    }
+  }
   let providerId = resumed?.providerId ?? provider.id;
   let renderCheck = resumed?.nativeRenderCheck;
   let qualityCheck = resumed?.nativeQualityCheck;
@@ -297,6 +350,7 @@ export async function generateNativeArtifact(provider: PrototypeGenerationProvid
       const candidate = validateNativeGeneration(pruned, validationInput);
       if (preparation && (candidate.kind !== "scene" || candidate.content.version !== preparation.version)) throw new Error("Keep the original Scene document version.");
       document = candidate;
+      pruneGeneratedResources(document);
       rejectedEdit = undefined;
       providerId = result.providerId; renderCheck = undefined; qualityCheck = undefined; reviewFailure = undefined;
     } catch (error) {

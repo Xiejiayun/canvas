@@ -16,7 +16,7 @@ import {
   canvasOrganizationInput, canvasOrganizationOperations, canvasOrganizationStateRejection,
   closedObject, finiteNumber, isEditablePlacement, nonEmptyString,
 } from "@societas/editable-artifact-contracts/canvas-organization";
-import { ArtifactLibraryReadError, nativeExportHash, type AuthorizedArtifactResource } from "@societas/persistence-postgres";
+import { ArtifactLibraryReadError, ArtifactResourceStoreError, nativeExportHash, type AuthorizedArtifactResource } from "@societas/persistence-postgres";
 import {
   DIAGRAM_TYPES,
   HTML_APP_CSP,
@@ -44,7 +44,7 @@ import type { UiDeliverableRenderer } from "./ui-deliverable-renderer.js";
 import { buildUiDocument } from "./ui-document.js";
 import { buildUiPresentation } from "./ui-presentation.js";
 import { buildUiWorkbook } from "./ui-workbook.js";
-import { GenerationFailure, generationFailureDetails } from "./generation-failure.js";
+import { GenerationFailure, generationErrorMetadata, generationFailureDetails } from "./generation-failure.js";
 import { addGenerationWarning } from "./generation-warning.js";
 import { ArtifactCompatibilityError, assertWorkspaceArtifactCompatibility, assertLegacyPlacementCompatibility } from "./artifact-compatibility.js";
 import {
@@ -849,9 +849,24 @@ export function createWorkspaceReadHandler(
         await execution.onCheckpoint?.({ ...checkpoint, progress });
         await execution.beforeCommit?.();
         execution.signal?.throwIfAborted();
-        await products.commitNativeGeneration!({ operation: "create", mutationId: ids.generationId, clientTimestamp: checkpoint.nativeInput?.now ?? document.createdAt,
-          document, resources: nativeGenerationResources(document, checkpoint.nativeInput?.variantBase, checkpoint.nativeInput?.generatedResources), placement: { placementId: ids.elementId, ...input.anchor, ...nativeGenerationSize(document.kind) } }, request.artifactCapabilities, execution.fence,
-          checkpoint.nativeInput === undefined ? undefined : nativeGenerationVariant(checkpoint.nativeInput, checkpoint.providerId));
+        try {
+          await products.commitNativeGeneration!({ operation: "create", mutationId: ids.generationId, clientTimestamp: checkpoint.nativeInput?.now ?? document.createdAt,
+            document, resources: nativeGenerationResources(document, checkpoint.nativeInput?.variantBase, checkpoint.nativeInput?.generatedResources), placement: { placementId: ids.elementId, ...input.anchor, ...nativeGenerationSize(document.kind) } }, request.artifactCapabilities, execution.fence,
+            checkpoint.nativeInput === undefined ? undefined : nativeGenerationVariant(checkpoint.nativeInput, checkpoint.providerId));
+        } catch (error) {
+          if (execution.signal?.aborted) return rejection(499, "generation_cancelled", "Generation was cancelled before its draft was saved.");
+          if (error instanceof ArtifactResourceStoreError) {
+            const failure = generationFailureDetails(new GenerationFailure("generation_native_resource_unavailable", {
+              provider: checkpoint.providerId === "github-copilot" ? "copilot-sdk" : "openai-compatible",
+              ...(checkpoint.nativeInput?.modelId === undefined ? {} : { model: checkpoint.nativeInput.modelId }),
+              stage: "finalization",
+              operation: "native_commit",
+              ...generationErrorMetadata(error),
+            }));
+            return rejection(502, failure.code, failure.message, failure.diagnostic);
+          }
+          throw error;
+        }
         return nativeReceipt({ ...execution.run!, progress });
       });
     }
@@ -1043,8 +1058,24 @@ export function createWorkspaceReadHandler(
           }
           await execution.beforeCommit?.();
           execution.signal?.throwIfAborted();
-          const saved = await products.commitNativeGeneration!({ operation: "create", mutationId: ids.generationId, clientTimestamp: nativeInput.now, document, resources: nativeGenerationResources(document, nativeInput.variantBase, nativeInput.generatedResources),
-            placement: { placementId: ids.elementId, ...input.anchor, ...nativeGenerationSize(kind) } }, request.artifactCapabilities, execution.fence, nativeGenerationVariant(nativeInput, providerId));
+          let saved;
+          try {
+            saved = await products.commitNativeGeneration!({ operation: "create", mutationId: ids.generationId, clientTimestamp: nativeInput.now, document, resources: nativeGenerationResources(document, nativeInput.variantBase, nativeInput.generatedResources),
+              placement: { placementId: ids.elementId, ...input.anchor, ...nativeGenerationSize(kind) } }, request.artifactCapabilities, execution.fence, nativeGenerationVariant(nativeInput, providerId));
+          } catch (error) {
+            if (execution.signal?.aborted) return rejection(499, "generation_cancelled", "Generation was cancelled before its draft was saved.");
+            if (error instanceof ArtifactResourceStoreError) {
+              const failure = generationFailureDetails(new GenerationFailure("generation_native_resource_unavailable", {
+                provider: providerId === "github-copilot" ? "copilot-sdk" : "openai-compatible",
+                ...(nativeInput.modelId === undefined ? {} : { model: nativeInput.modelId }),
+                stage: "finalization",
+                operation: "native_commit",
+                ...generationErrorMetadata(error),
+              }));
+              return rejection(502, failure.code, failure.message, failure.diagnostic);
+            }
+            throw error;
+          }
           if (saved.placement === null || saved.revision === undefined || saved.artifact === undefined) throw new Error("Native generation was not placed.");
           return { statusCode: 201, body: { schemaVersion: 1, boardId: config.boardId, boardRevision: saved.boardRevision, contextRevisionId: snapshot!.document.contextRevisionId,
             generation: { generationId: ids.generationId, status: "completed", provider: providerId, progress, intent: input.intent, kind, scope: input.scope, createdAt: nativeInput.now },

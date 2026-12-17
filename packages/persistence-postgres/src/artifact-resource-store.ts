@@ -27,6 +27,8 @@ export interface ArtifactResourceStoreOptions {
 export interface AuthorizedArtifactResource { resource: ArtifactResourceRef; bytes: Uint8Array }
 export const ARTIFACT_UPLOAD_LIFETIME_MS = 24 * 60 * 60 * 1000;
 export const ARTIFACT_DRAFT_LIFETIME_MS = 7 * ARTIFACT_UPLOAD_LIFETIME_MS;
+export const ARTIFACT_UPLOAD_STAGING_MAX_COUNT = 512;
+export const ARTIFACT_UPLOAD_STAGING_MAX_BYTES = 256 * 1024 * 1024;
 function missing(): never { throw new ArtifactResourceStoreError(404, "resource_not_found", "Resource not found."); }
 export function artifactResourceConflict(code: string, message: string): never { throw new ArtifactResourceStoreError(409, code, message); }
 export function artifactResourceTimestamp(value: unknown): string {
@@ -64,9 +66,48 @@ export class PostgresArtifactResourceStore {
         if (expiresAt <= currentTime) artifactResourceConflict("artifact_upload_expired", "This upload expired; upload again with a new upload id.");
         return { schemaVersion: 1, uploadId: input.uploadId, resource: input.resource, expiresAt, replayed: true };
       }
-      const quota = await tx.query("SELECT count(*)::int AS count, coalesce(sum(size_bytes),0)::bigint AS bytes FROM artifact_resource_upload WHERE tenant_id=$1 AND project_id=$2 AND actor_id=$3 AND expires_at>$4", [actor.tenantId, actor.projectId, actor.actorId, currentTime]);
-      if (Number(quota.rows[0]?.["count"]) >= 128 || Number(quota.rows[0]?.["bytes"]) + bytes.length > 64 * 1024 * 1024) {
-        throw new ArtifactResourceStoreError(413, "artifact_upload_quota", "Active private uploads exceed the 128-resource or 64 MiB staging budget.");
+      await tx.query("DELETE FROM artifact_resource_upload WHERE tenant_id=$1 AND project_id=$2 AND actor_id=$3 AND expires_at<=$4", [actor.tenantId, actor.projectId, actor.actorId, currentTime]);
+      const existingByHash = await tx.query("SELECT * FROM artifact_resource_upload WHERE tenant_id=$1 AND project_id=$2 AND actor_id=$3 AND content_hash=$4 AND expires_at>$5 ORDER BY expires_at DESC LIMIT 1", [actor.tenantId, actor.projectId, actor.actorId, input.resource.hash, currentTime]);
+      const existingRow = existingByHash.rows[0];
+      if (existingRow !== undefined && sameResource(artifactResourceFromRow(existingRow), input.resource)) {
+        const expiresAt = new Date(Math.max(Date.parse(artifactResourceTimestamp(existingRow["expires_at"])), Date.parse(currentTime) + ARTIFACT_UPLOAD_LIFETIME_MS)).toISOString();
+        const existingScopeId = String(existingRow["scope_id"]), existingUploadId = String(existingRow["upload_id"]);
+        await new PostgresA26BlobStore(bindSqlClientToTransaction(tx)).updateRetention({
+          access: { actorId: actor.actorId, projectId: actor.projectId, capabilities: ["retain"] },
+          hash: input.resource.hash, expectedClass: "source", expectedScope: scope("artifact_upload", existingScopeId),
+          retention: { kind: "staged", gcEligibleAfter: expiresAt },
+        });
+        await tx.query("UPDATE artifact_resource_upload SET expires_at=$5 WHERE tenant_id=$1 AND project_id=$2 AND actor_id=$3 AND upload_id=$4", [actor.tenantId, actor.projectId, actor.actorId, existingUploadId, expiresAt]);
+        if (existingUploadId !== input.uploadId) {
+          const scopeId = this.newId();
+          await new PostgresA26BlobStore(bindSqlClientToTransaction(tx)).put({ access: { actorId: actor.actorId, projectId: actor.projectId, capabilities: ["write"] },
+            expectedHash: input.resource.hash, class: "source", scope: scope("artifact_upload", scopeId), mediaType: input.resource.mediaType,
+            retention: { kind: "staged", gcEligibleAfter: expiresAt }, bytes });
+          await tx.query(`INSERT INTO artifact_resource_upload (tenant_id,project_id,actor_id,upload_id,scope_id,content_hash,media_type,size_bytes,created_at,expires_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [actor.tenantId, actor.projectId, actor.actorId, input.uploadId, scopeId, input.resource.hash, input.resource.mediaType, input.resource.sizeBytes, currentTime, expiresAt]);
+          await tx.query(`DELETE FROM artifact_resource_upload
+            WHERE tenant_id=$1 AND project_id=$2 AND actor_id=$3 AND content_hash=$4
+              AND upload_id NOT IN (
+                SELECT upload_id FROM artifact_resource_upload
+                WHERE tenant_id=$1 AND project_id=$2 AND actor_id=$3 AND content_hash=$4
+                ORDER BY created_at DESC, upload_id DESC LIMIT 4
+              )`, [actor.tenantId, actor.projectId, actor.actorId, input.resource.hash]);
+        }
+        return { schemaVersion: 1, uploadId: input.uploadId, resource: input.resource, expiresAt, replayed: false };
+      }
+      const alreadyAdopted = (await tx.query("SELECT 1 FROM artifact_revision_resource WHERE tenant_id=$1 AND project_id=$2 AND content_hash=$3 LIMIT 1", [actor.tenantId, actor.projectId, input.resource.hash])).rowCount! > 0;
+      const quota = await tx.query(`SELECT count(*)::int AS count, coalesce(sum(size_bytes),0)::bigint AS bytes
+        FROM (
+          SELECT DISTINCT ON (u.content_hash) u.content_hash, u.size_bytes
+          FROM artifact_resource_upload u
+          WHERE u.tenant_id=$1 AND u.project_id=$2 AND u.actor_id=$3 AND u.expires_at>$4
+            AND NOT EXISTS (
+              SELECT 1 FROM artifact_revision_resource r
+              WHERE r.tenant_id=u.tenant_id AND r.project_id=u.project_id AND r.content_hash=u.content_hash
+            )
+        ) un_adopted`, [actor.tenantId, actor.projectId, actor.actorId, currentTime]);
+      if (!alreadyAdopted && (Number(quota.rows[0]?.["count"]) >= ARTIFACT_UPLOAD_STAGING_MAX_COUNT || Number(quota.rows[0]?.["bytes"]) + bytes.length > ARTIFACT_UPLOAD_STAGING_MAX_BYTES)) {
+        throw new ArtifactResourceStoreError(413, "artifact_upload_quota", `Active private uploads exceed the ${ARTIFACT_UPLOAD_STAGING_MAX_COUNT}-resource or ${ARTIFACT_UPLOAD_STAGING_MAX_BYTES / (1024 * 1024)} MiB staging budget.`);
       }
       const scopeId = this.newId(), expiresAt = new Date(Date.parse(currentTime) + ARTIFACT_UPLOAD_LIFETIME_MS).toISOString();
       await new PostgresA26BlobStore(bindSqlClientToTransaction(tx)).put({ access: { actorId: actor.actorId, projectId: actor.projectId, capabilities: ["write"] },

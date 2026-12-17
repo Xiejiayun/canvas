@@ -43,8 +43,8 @@ const STAGES = ["configuration", "authentication", "startup", "workspace", "sess
 export type GenerationFailureStage = typeof STAGES[number];
 const TASK_KINDS = ["analyze", "web-search", "research", "workspace", "review", "artifact"] as const;
 const ERROR_CATEGORIES = ["authentication", "authorization", "quota", "rate_limit", "context_limit", "provider", "transport", "configuration", "validation", "missing_artifact", "timeout", "cancelled", "cleanup", "unknown"] as const;
-const OPERATIONS = ["token_read", "client_start", "session_create", "session_send", "session_event", "runtime_ping", "native_submit", "native_validate", "workflow_submit", "cleanup"] as const;
-const PROVIDER_ERROR_CODES = ["user_weekly_rate_limited", "user_global_rate_limited", "rate_limited", "user_model_rate_limited", "integration_rate_limited", "quota_exceeded", "session_quota_exceeded", "billing_not_configured", "ECONNRESET", "ECONNREFUSED", "EPIPE", "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_SOCKET"] as const;
+const OPERATIONS = ["token_read", "client_start", "session_create", "session_send", "session_event", "runtime_ping", "native_submit", "native_validate", "native_resource_stage", "native_resource_read", "native_appearance_read", "native_geometry_read", "native_commit", "workflow_submit", "cleanup"] as const;
+const PROVIDER_ERROR_CODES = ["user_weekly_rate_limited", "user_global_rate_limited", "rate_limited", "user_model_rate_limited", "integration_rate_limited", "quota_exceeded", "session_quota_exceeded", "billing_not_configured", "artifact_upload_quota", "artifact_upload_expired", "resource_not_found", "artifact_resource_missing", "artifact_resource_integrity", "ECONNRESET", "ECONNREFUSED", "EPIPE", "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_SOCKET"] as const;
 const VALIDATION_CODES = ["invalid_envelope", "invalid_operations_json", "invalid_operations", "duplicate_submission"] as const;
 export type NativeValidationCode = typeof VALIDATION_CODES[number];
 
@@ -114,7 +114,9 @@ export function generationErrorMetadata(error: unknown): Pick<GenerationFailureD
   if (result.errorCategory === undefined) {
     if (result.providerErrorCode?.startsWith("E") || result.providerErrorCode?.startsWith("UND_ERR_")) result.errorCategory = "transport";
     else if (result.providerErrorCode?.endsWith("rate_limited") || result.httpStatus === 429) result.errorCategory = "rate_limit";
-    else if (["quota_exceeded", "session_quota_exceeded", "billing_not_configured"].includes(result.providerErrorCode ?? "")) result.errorCategory = "quota";
+    else if (["quota_exceeded", "session_quota_exceeded", "billing_not_configured", "artifact_upload_quota"].includes(result.providerErrorCode ?? "") || result.httpStatus === 413) result.errorCategory = "quota";
+    else if (["artifact_resource_integrity"].includes(result.providerErrorCode ?? "")) result.errorCategory = "validation";
+    else if (["artifact_upload_expired", "resource_not_found", "artifact_resource_missing"].includes(result.providerErrorCode ?? "")) result.errorCategory = "missing_artifact";
     else if (result.httpStatus === 401) result.errorCategory = "authentication";
     else if (result.httpStatus === 403) result.errorCategory = "authorization";
     else if (result.httpStatus !== undefined && result.httpStatus >= 400) result.errorCategory = "provider";

@@ -85,3 +85,142 @@ for (const mode of ["generated", "operation-repaired", "appearance-repaired"] as
     assert.equal((await pool.query("SELECT count(*)::int AS count FROM artifact_resource_upload")).rows[0].count, 1);
   } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
 });
+
+test("multi-pass 15-part 3D Porsche generation deduplicates actor staging quota, releases adopted quota, and regenerates expired checkpoint bindings on resume", { timeout: 180_000 }, async () => {
+  const postgres = await startTestPostgres(), pool = new Pool({ connectionString: postgres.getConnectionUri() });
+  const config = parseProductRuntimeConfig({ DATABASE_URL: postgres.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email, WORKER_IDLE_BACKOFF_MS: "20", RELAY_POLL_MS: "20" });
+  let handler!: ProductRuntimeApiHandler, calls = 0, failRender = false, triggerQualityRepair = true;
+  const porscheBatch = (variantColor: string) => [
+    ...Array.from({ length: 15 }, (_, index) => ({
+      type: "createQualityObject",
+      alias: `porsche_part_${index + 1}`,
+      name: `Porsche Part ${index + 1}`,
+      position: [(index % 5) * 0.35 - 0.7, 0.15 + Math.floor(index / 5) * 0.12, 0],
+      parts: [{
+        key: "mesh",
+        geometry: { type: "rounded-box", size: [0.22 + (index % 3) * 0.02, 0.1 + (index % 2) * 0.03, 0.18 + (index % 4) * 0.01], radius: 0.01 },
+        material: { preset: index % 2 === 0 ? "ceramic" : "leather", baseColor: index === 0 ? variantColor : `#${((index + 1) * 11).toString(16).padStart(2, "0")}3344` },
+      }],
+    })),
+    { type: "createProductStage", objectIds: Array.from({ length: 15 }, (_, index) => `$porsche_part_${index + 1}`) },
+  ];
+  const createRuntime = () => new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) { handler = input.workspaceHandler; return { async listen() {}, async close() {} }; } }, {
+    accountModels: {
+      async resolveRoute() { return { providerId: "porsche-fixture", modelOrAgentId: "porsche-model" }; },
+      providerFor() {
+        return {
+          id: "porsche-fixture",
+          async generate() { throw new Error("unused"); },
+          async editNative(input) {
+            calls++;
+            assert.equal(input.document.kind, "scene");
+            // Verify appearance context works cleanly on multi-part 15-asset scene during repair pass!
+            if (Object.keys(input.document.content.scene.assets).length > 0) {
+              const prompt = await nativeArtifactEditModelPrompt(input);
+              assert.match(prompt, /Embedded Scene appearance/);
+              // Delete previous nodes when re-emitting full 15-part car in repair pass (14 unchanged hashes + 1 updated body color!)
+              const rootIds = Object.entries(input.document.content.scene.nodes)
+                .filter(([, node]) => node.parentId === null)
+                .map(([id]) => id);
+              return prepareNativeArtifactEditResult({
+                summary: "Refined 15-part Porsche 3D model",
+                operationsJson: JSON.stringify([...(rootIds.length ? [{ type: "delete", ids: rootIds }] : []), ...porscheBatch("#d4af37")]),
+              }, input, "porsche-fixture");
+            }
+            return prepareNativeArtifactEditResult({
+              summary: "Created 15-part Porsche 3D model",
+              operationsJson: JSON.stringify(porscheBatch("#c8102e")),
+            }, input, "porsche-fixture");
+          },
+          async reviewNative() {
+            if (triggerQualityRepair) {
+              triggerQualityRepair = false;
+              return { approved: false, feedback: "Refine primary body finish to gold while preserving remaining 14 parts." };
+            }
+            return { approved: true, feedback: "Approved 15-part Porsche 3D model." };
+          },
+        };
+      },
+    },
+    nativeExportRenderer: {
+      async render({ source }) {
+        assert.equal(source.resources.length, 15);
+        if (failRender) throw new Error("Controlled renderer outage before completion");
+        const bytes = Buffer.alloc(24);
+        bytes.set([137, 80, 78, 71, 13, 10, 26, 10]);
+        bytes.writeUInt32BE(1024, 16);
+        bytes.writeUInt32BE(768, 20);
+        return {
+          bytes,
+          result: { filename: "porsche.png", mediaType: "image/png", sizeBytes: bytes.length, contentHash: "porsche-png", rendererVersion: "controlled", widthPx: 1024, heightPx: 768 },
+          contentInspection: { visiblePixels: 50000, totalPixels: 1024 * 768 },
+        };
+      },
+    },
+  }));
+  const runtime = createRuntime();
+  const call = (method: string, suffix: string, body?: unknown) => handler({
+    method,
+    path: `/api/projects/${config.projectId}${suffix}${suffix.startsWith("/artifact-resource") ? "" : `${suffix.includes("?") ? "&" : "?"}boardId=${config.boardId}`}`,
+    ...(body === undefined ? {} : { body }),
+    artifactCapabilities: ARTIFACT_CLIENT_CAPABILITIES,
+  }, owner);
+  try {
+    await runtime.start();
+    value(await call("GET", "/workspace"));
+
+    // 1. Complete a full multi-pass (Pass 1 + Quality Repair Pass 2) 15-part Porsche generation.
+    const completed = value<{ drafts: { revision: { revisionId: string; document: NativeArtifactDocument } }[] }>(
+      await call("POST", "/generations", { idempotencyKey: "porsche-run-1", intent: "创建一个保时捷的3D模型", kind: "scene", scope: "project", anchor: { x: 0, y: 0 }, artifactReferences: [] }),
+      201,
+    );
+    assert.equal(calls, 2, "Pass 1 + quality repair Pass 2 executed");
+    assert.equal(collectArtifactResourceRefs(completed.drafts[0]!.revision.document).length, 15);
+
+    // Verify un-adopted staging quota is strictly bounded: the 15 adopted hashes no longer count against un-adopted quota,
+    // and only the 1 superseded Pass-1 body hash remains un-adopted!
+    const unAdoptedAfterCommit = (await pool.query(`
+      SELECT count(DISTINCT u.content_hash)::int AS count
+      FROM artifact_resource_upload u
+      WHERE u.actor_id = $1
+        AND NOT EXISTS (
+          SELECT 1 FROM artifact_revision_resource r
+          WHERE r.tenant_id = u.tenant_id AND r.project_id = u.project_id AND r.content_hash = u.content_hash
+        )
+    `, [owner.actorId])).rows[0];
+    assert.equal(unAdoptedAfterCommit.count, 1, "adopted 15 parts are excluded from un-adopted staging quota; only 1 superseded repair hash remains");
+
+    // 2. Start a second Porsche generation that saves a checkpoint and fails on renderer outage, then expire its upload receipts!
+    failRender = true;
+    value(await call("POST", "/generations", { idempotencyKey: "porsche-expired-resume", intent: "创建一个保时捷的3D模型", kind: "scene", scope: "project", anchor: { x: 480, y: 0 }, artifactReferences: [] }), 502);
+    const failedRun = (await pool.query("SELECT generation_id, status, checkpoint FROM canvas_generation_run WHERE request->>'idempotencyKey' = 'porsche-expired-resume'")).rows[0];
+    assert.equal(failedRun.status, "failed");
+    assert.equal(failedRun.checkpoint.nativeInput.generatedResources.length, 15);
+
+    // Expire every staged upload row for this actor in PostgreSQL (simulating returning >24h later and clicking 继续原提交 / Resume).
+    await pool.query("UPDATE artifact_resource_upload SET created_at = '2020-01-01', expires_at = '2020-01-02' WHERE actor_id = $1", [owner.actorId]);
+
+    // Verify /takeover on expired upload receipt returns clean 502 generation_native_resource_unavailable (NOT 503 generation_interrupted)!
+    const takeoverExpired = await call("POST", `/generations/${failedRun.generation_id}/takeover`, {});
+    assert.equal(takeoverExpired.statusCode, 502);
+    assert.equal((takeoverExpired.body as { rejection: { code: string; detail?: { operation?: string } } }).rejection.code, "generation_native_resource_unavailable");
+    assert.equal((takeoverExpired.body as { rejection: { detail?: { operation?: string } } }).rejection.detail?.operation, "native_commit");
+
+    // Now re-POST /generations with the exact same idempotencyKey (exact Home 继续原提交 replay!) or /resume with renderer restored:
+    // Expired checkpoint bindings must be pruned + regenerated cleanly from seed, succeeding with 201!
+    failRender = false;
+    const callsBeforeResume = calls;
+    const recovered = value<{ drafts: { revision: { revisionId: string; document: NativeArtifactDocument } }[] }>(
+      await call("POST", "/generations", { idempotencyKey: "porsche-expired-resume", intent: "创建一个保时捷的3D模型", kind: "scene", scope: "project", anchor: { x: 480, y: 0 }, artifactReferences: [] }),
+      201,
+    );
+    assert.equal(calls, callsBeforeResume + 1, "expired checkpoint upload receipts discarded stale draft and regenerated fresh GLBs");
+    assert.equal(collectArtifactResourceRefs(recovered.drafts[0]!.revision.document).length, 15);
+    // Expired rows were also pruned on upload!
+    assert.equal((await pool.query("SELECT count(*)::int AS expired FROM artifact_resource_upload WHERE expires_at <= '2020-01-03'")).rows[0].expired, 0);
+  } finally {
+    await runtime.stop();
+    await pool.end();
+    await postgres.stop();
+  }
+});

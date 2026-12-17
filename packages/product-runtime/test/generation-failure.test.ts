@@ -54,7 +54,19 @@ test("structured provider errors retain only allowlisted categories, codes and n
   assert.deepEqual(generationErrorMetadata({ errorType: "quota", errorCode: "billing_not_configured", statusCode: 402, message: "secret" }), { errorCategory: "quota", providerErrorCode: "billing_not_configured", httpStatus: 402 });
   assert.deepEqual(generationErrorMetadata({ errorType: "rate_limit", errorCode: "user_weekly_rate_limited", statusCode: 429 }), { errorCategory: "rate_limit", providerErrorCode: "user_weekly_rate_limited", httpStatus: 429 });
   assert.deepEqual(generationErrorMetadata({ errorType: "query", statusCode: 503 }), { errorCategory: "provider", httpStatus: 503 });
-  for (const [status, errorCategory] of [[401, "authentication"], [403, "authorization"], [429, "rate_limit"], [502, "provider"]]) assert.deepEqual(generationErrorMetadata({ status }), { httpStatus: status, errorCategory });
+  for (const [status, errorCategory] of [[401, "authentication"], [403, "authorization"], [413, "quota"], [429, "rate_limit"], [502, "provider"]]) assert.deepEqual(generationErrorMetadata({ status }), { httpStatus: status, errorCategory });
+  for (const [code, statusCode, errorCategory] of [
+    ["artifact_upload_quota", 413, "quota"],
+    ["artifact_upload_expired", 409, "missing_artifact"],
+    ["resource_not_found", 404, "missing_artifact"],
+    ["artifact_resource_missing", 409, "missing_artifact"],
+    ["artifact_resource_integrity", 400, "validation"],
+  ] as const) {
+    assert.deepEqual(generationErrorMetadata({ code, statusCode, message: "secret resource path" }), { providerErrorCode: code, httpStatus: statusCode, errorCategory });
+  }
+  for (const operation of ["native_resource_stage", "native_resource_read", "native_appearance_read", "native_geometry_read", "native_commit"] as const) {
+    assert.deepEqual(generationFailureDiagnostic({ provider: "openai-compatible", stage: "artifact_validation", operation, message: "secret" }), { provider: "openai-compatible", stage: "artifact_validation", operation });
+  }
   for (const status of ["401", NaN, Infinity, 401.5, 99, 600]) assert.deepEqual(generationErrorMetadata({ status }), {});
 });
 
