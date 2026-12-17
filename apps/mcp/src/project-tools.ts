@@ -84,14 +84,25 @@ export async function callProjectTool(definition: McpToolDefinition, args: unkno
       return result(await client.mutateArtifact(projectId, boardId, createDocumentMutation(input, boardId), opts));
     }
     case "create_native_export": {
-      const request = { schemaVersion: 1, format: input.format, options: input.options, idempotencyKey: text(input.idempotencyKey, "idempotencyKey") };
-      const scene = ["scene", "glb", "stl"].includes(String(input.format)) || (input.format === "png" && input.options && Object.hasOwn(input.options, "viewId"));
+      const artifactId = id("artifactId");
+      const revisionId = id("revisionId");
+      const options = input.options;
+      const optionsObj = options !== null && typeof options === "object" && !Array.isArray(options)
+        ? options as Record<string, unknown>
+        : undefined;
+      const request = { schemaVersion: 1, format: input.format, options, idempotencyKey: text(input.idempotencyKey, "idempotencyKey") };
+      const scene = ["scene", "glb", "stl"].includes(String(input.format))
+        || (input.format === "png" && optionsObj !== undefined && (
+          Object.hasOwn(optionsObj, "viewId")
+          || Object.hasOwn(optionsObj, "width")
+          || Object.hasOwn(optionsObj, "height")
+        ));
       try { parseNativeExportRequest(request, scene ? "scene" : "poster"); }
       catch (error) {
         if (error instanceof NativeExportValidationError) throw new McpInvalidParamsError(error.message);
         throw error;
       }
-      return result(await client.createNativeExport(projectId, id("artifactId"), id("revisionId"), request as CanvasNativeExportRequest, opts));
+      return result(await client.createNativeExport(projectId, artifactId, revisionId, request as CanvasNativeExportRequest, opts));
     }
     case "get_native_export": return result(await client.getNativeExport(projectId, id("exportId"), opts));
     case "cancel_native_export": return result(await client.cancelNativeExport(projectId, id("exportId"), opts));

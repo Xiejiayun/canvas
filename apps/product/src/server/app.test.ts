@@ -12,7 +12,17 @@ import {
   type ProductApiHandlers,
 } from "./app";
 import { createGoogleAuthService, type ProductAuthService } from "./google-auth";
-import type { GoogleAuthIdentity, GoogleAuthLoginAttempt, GoogleAuthSession, GoogleAuthStore } from "@societas/product-runtime";
+import {
+  createProjectApiTokenHandler,
+  createUserModelConnectionHandler,
+  createWorkflowGraphHandler,
+  isProjectApiTokenRequest,
+  isUserModelConnectionRequest,
+  type GoogleAuthIdentity,
+  type GoogleAuthLoginAttempt,
+  type GoogleAuthSession,
+  type GoogleAuthStore,
+} from "@societas/product-runtime";
 import { GenerationInteractionBroker } from "./generation-interactions";
 import { GenerationDeploymentGate, startGenerationDeploymentControl } from "./generation-deployment";
 import type { PrototypeGenerationProgress } from "@societas/product-runtime/prototype-generation-provider";
@@ -1331,6 +1341,193 @@ describe("product server", { timeout: 10_000 }, () => {
       expect(workspace).not.toHaveBeenCalled();
     });
   }
+
+  it("keeps closed HTTP request envelopes clean when X-Canvas-Artifact-Capabilities is sent to account, token, and workflow routes", async () => {
+    const capabilities = { protocolVersion: 1, documentVersions: { ui: [1], html: [1], diagram: [1], blank: [1], poster: [1], scene: [1] } };
+    const cookieIdentity = { actorId: "owner-1", email: "owner@example.test", displayName: "Owner", authMethod: "google" as const };
+    const apiIdentity = { actorId: "owner-1", email: "owner@example.test", displayName: "Owner", authMethod: "api_token" as const };
+
+    const savedConnection = {
+      version: 1,
+      baseUrl: "https://api.example.test/v1",
+      model: "gpt-4.1",
+      protocol: "chat_completions" as const,
+      timeoutMs: 30_000,
+      hasApiKey: true,
+      updatedAt: "2026-12-17T00:00:00.000Z",
+    };
+    const userModelService = {
+      get: vi.fn(async () => savedConnection),
+      save: vi.fn(async () => savedConnection),
+      delete: vi.fn(async () => undefined),
+      test: vi.fn(async () => ({ ok: true, models: ["gpt-4.1"], message: "Connected" })),
+    };
+    const modelHandler = createUserModelConnectionHandler(userModelService as never);
+    const tokenPort = {
+      listTokens: vi.fn(async () => []),
+      createToken: vi.fn(async (input: Record<string, unknown>) => ({
+        ...input,
+        status: "active",
+      })),
+      revokeToken: vi.fn(),
+    };
+    const tokenHandler = createProjectApiTokenHandler(tokenPort as never, { tenantId: "tenant-1", projectId: "project-1" }, {
+      now: () => "2026-12-17T00:00:00.000Z",
+      newId: () => "token-1",
+      newSecret: () => `canvas_pat_${"a".repeat(43)}`,
+    });
+    const access = {
+      projectId: "project-1",
+      actor: cookieIdentity,
+      role: "owner" as const,
+      capabilities: { read: true as const, edit: true, comment: true, manageMembers: true },
+    };
+    const workspace: ApiHandler = async (raw, identity) => {
+      if (isUserModelConnectionRequest(raw)) return modelHandler(raw, identity);
+      if (isProjectApiTokenRequest(raw)) return tokenHandler(raw, identity!, access);
+      return { statusCode: 404, body: { rejection: { code: "resource_not_found", message: "Not found." } } };
+    };
+    const workflowGraph = createWorkflowGraphHandler(
+      {
+        listCurrentBoardGraphs: vi.fn(async () => []),
+        getCurrentGraph: vi.fn(async () => undefined),
+        getGraphRevision: vi.fn(async () => undefined),
+        saveGraph: vi.fn(async ({ document }: { document: unknown }) => document),
+      } as never,
+      {
+        projectId: "project-1",
+        boardId: "board-1",
+        actorId: "owner-1",
+        authorizeProject: (id) => id === "project-1",
+      },
+    );
+
+    const server = await createProductServer({
+      serveStatic: false,
+      apiHandlers: createHandlers({ workspace, workflowGraph }),
+      auth: authService({ cookieIdentity, apiIdentity }),
+    });
+    servers.push(server);
+
+    const capHeader = JSON.stringify(capabilities);
+    const modelRes = await server.inject({
+      method: "GET",
+      url: "/api/account/model-connection",
+      headers: { cookie: "canvas_session=valid", [ARTIFACT_CAPABILITIES_HEADER]: capHeader },
+    });
+    expect(modelRes.statusCode).toBe(200);
+    expect(modelRes.json()).toEqual({ connection: savedConnection });
+
+    const modelPutRes = await server.inject({
+      method: "PUT",
+      url: "/api/account/model-connection",
+      headers: { cookie: "canvas_session=valid", [ARTIFACT_CAPABILITIES_HEADER]: capHeader },
+      payload: { expectedVersion: 0, connection: { baseUrl: "https://api.example.test/v1", model: "gpt-4.1" } },
+    });
+    expect(modelPutRes.statusCode).toBe(200);
+
+    const modelDeleteRes = await server.inject({
+      method: "DELETE",
+      url: "/api/account/model-connection",
+      headers: { cookie: "canvas_session=valid", [ARTIFACT_CAPABILITIES_HEADER]: capHeader },
+      payload: { expectedVersion: 1 },
+    });
+    expect(modelDeleteRes.statusCode).toBe(204);
+
+    const tokensRes = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/api-tokens",
+      headers: { cookie: "canvas_session=valid", [ARTIFACT_CAPABILITIES_HEADER]: capHeader },
+    });
+    expect(tokensRes.statusCode).toBe(200);
+    expect(tokensRes.json()).toEqual({ apiTokens: [] });
+
+    const createTokenRes = await server.inject({
+      method: "POST",
+      url: "/api/projects/project-1/api-tokens",
+      headers: { cookie: "canvas_session=valid", [ARTIFACT_CAPABILITIES_HEADER]: capHeader },
+      payload: { name: "CI Token", scope: "write", expiresAt: "2027-01-17T00:00:00.000Z" },
+    });
+    expect(createTokenRes.statusCode).toBe(201);
+
+    const graphsCookieRes = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/workflows",
+      headers: { cookie: "canvas_session=valid", [ARTIFACT_CAPABILITIES_HEADER]: capHeader },
+    });
+    expect(graphsCookieRes.statusCode).toBe(200);
+    expect(graphsCookieRes.json()).toMatchObject({ projectId: "project-1", graphs: [] });
+
+    const graphsV1Res = await server.inject({
+      method: "GET",
+      url: "/api/v1/projects/project-1/graphs",
+      headers: { authorization: "Bearer canvas_pat_valid", [ARTIFACT_CAPABILITIES_HEADER]: capHeader },
+    });
+    expect(graphsV1Res.statusCode).toBe(200);
+    expect(graphsV1Res.json()).toMatchObject({ projectId: "project-1", graphs: [] });
+
+    const createGraphV1Res = await server.inject({
+      method: "POST",
+      url: "/api/v1/projects/project-1/graphs",
+      headers: { authorization: "Bearer canvas_pat_valid", [ARTIFACT_CAPABILITIES_HEADER]: capHeader },
+      payload: {
+        idempotencyKey: "graph-create-1",
+        blocks: [
+          {
+            blockId: "img-1",
+            kind: "image",
+            label: "Image",
+            position: { x: 0, y: 0 },
+            config: {
+              mode: "generate",
+              prompt: "Hero",
+              sourceRevisionId: "",
+              maskRevisionId: "",
+              size: "1024x1024",
+              quality: "medium",
+              format: "png",
+              crop: { enabled: false, x: 0, y: 0, width: 0, height: 0 },
+              adjustments: { brightness: 0, contrast: 0, saturation: 0, blur: 0 },
+              expand: { enabled: false, top: 0, right: 0, bottom: 0, left: 0, fillMode: "transparent", prompt: "" },
+            },
+          },
+          {
+            blockId: "exp-1",
+            kind: "export",
+            label: "Export",
+            position: { x: 240, y: 0 },
+            config: { format: "png" },
+          },
+        ],
+        edges: [
+          { edgeId: "e-1", sourceBlockId: "img-1", sourcePortId: "image", targetBlockId: "exp-1", targetPortId: "artifact" },
+        ],
+      },
+    });
+    expect(createGraphV1Res.statusCode).toBe(201);
+  });
+
+  it("encodes non-ASCII Content-Disposition filenames with RFC 5987 fallback so HTTP headers never throw ERR_INVALID_CHAR", async () => {
+    const workspace = vi.fn<ApiHandler>(async () => ({
+      statusCode: 200,
+      body: "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+      headers: {
+        "content-type": "image/svg+xml",
+        "content-disposition": 'attachment; filename="订单支付时序图.svg"',
+      },
+    }));
+    const server = await createProductServer({ serveStatic: false, apiHandlers: createHandlers({ workspace }) });
+    servers.push(server);
+
+    const response = await server.inject({
+      method: "GET",
+      url: "/api/projects/project-1/artifacts/diag-1/revisions/rev-1/export.svg",
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-disposition"]).toBe(
+      `attachment; filename="download.svg"; filename*=UTF-8''${encodeURIComponent("订单支付时序图.svg")}`,
+    );
+  });
 
   for (const routeCase of routeCases) {
     it(`forwards the exact ${routeCase.name} envelope once`, async () => {

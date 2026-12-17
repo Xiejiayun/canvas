@@ -428,7 +428,12 @@ function validateConfig(kind: WorkflowBlockKind, value: unknown, path: string): 
     const format = enumValue(config, "format", WORKFLOW_EXPORT_FORMATS, path);
     if (config["nativeOptions"] !== undefined) {
       const options = object(config["nativeOptions"], `${path}.nativeOptions`);
-      const nativeKind = format === "glb" || format === "stl" || format === "scene" || Object.hasOwn(options, "viewId") ? "scene" : "poster";
+      const nativeKind = format === "glb"
+        || format === "stl"
+        || format === "scene"
+        || (format === "png" && (Object.hasOwn(options, "viewId") || Object.hasOwn(options, "width") || Object.hasOwn(options, "height")))
+        ? "scene"
+        : "poster";
       try { parseNativeExportSelection({ kind: nativeKind, format, options }); }
       catch { fail("invalid_value", `${path}.nativeOptions`, "must be valid bounded native options for this export format"); }
     }

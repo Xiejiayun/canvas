@@ -71,6 +71,10 @@ test("automation and native job tools use the authenticated project and scoped a
   }
   await assert.rejects(callCanvasMcpTool("list_schedules", { projectId: "elsewhere" }, context), McpInvalidParamsError);
   await assert.rejects(callCanvasMcpTool("create_native_export", { format: "poster", options: { width: 32 }, idempotencyKey: "job" }, context), McpInvalidParamsError);
+  await assert.rejects(
+    callCanvasMcpTool("create_native_export", { artifactId: "scene-1", revisionId: "rev-1", format: "png", options: { width: 640, height: 480 }, idempotencyKey: "scene-png" }, context),
+    (error: unknown) => error instanceof McpInvalidParamsError && /export\.options\.viewId/u.test(error.message),
+  );
   await assert.rejects(callCanvasMcpTool("delete_canvas", { boardId: "one" }, context), McpInvalidParamsError);
   assert.equal(calls.length, invocations.length);
 });

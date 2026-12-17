@@ -1227,6 +1227,106 @@ test("Prototype, Review, and Export reuse the durable workspace routes", async (
     heightPx: 400,
   });
 
+  // Image -> Export persists a rasterized PNG image-asset revision when source is SVG and format is png
+  const persistedImages = new Map<string, { record: StoredImageArtifactRevision; bytes: Uint8Array }>();
+  const svgSourceBytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect width="120" height="80" fill="#0f766e"/></svg>', "utf8");
+  const svgSourceHash = imageHash(svgSourceBytes);
+  persistedImages.set("svg-rev-1", {
+    bytes: svgSourceBytes,
+    record: {
+      artifact: { id: "img-svg-1", projectId: "project-1", kind: "image", currentRevisionId: "svg-rev-1", createdBy: "human-1", createdAt: NOW },
+      revision: {
+        id: "svg-rev-1",
+        artifactId: "img-svg-1",
+        revisionNumber: 1,
+        schemaVersion: 1,
+        recipe: { kind: "image", schemaVersion: 1, sourceBlobId: svgSourceHash, steps: [] },
+        sourceBlobIds: [svgSourceHash],
+        outputBlobIds: [svgSourceHash],
+        previewBlobIds: [svgSourceHash],
+        metadata: { mediaType: "image/svg+xml", width: 120, height: 80, sizeBytes: svgSourceBytes.byteLength },
+        contentHash: svgSourceHash,
+        provenance: { schemaVersion: 1, source: "agent", toolVersions: {}, inputRevisionIds: [], safetyResults: [], recipeSchemaVersion: 1 },
+        createdBy: "human-1",
+        createdAt: NOW,
+      },
+      mediaType: "image/svg+xml",
+      width: 120,
+      height: 80,
+      sizeBytes: svgSourceBytes.byteLength,
+    },
+  });
+  let imageExportWriteCount = 0;
+  const imageExportExecutor = new ProductWorkflowBlockExecutor({ projectId: "project-1", actorId: "human-1" }, {
+    researchProvider: deterministicWorkflowResearchProvider,
+    listProvider: deterministicWorkflowListProvider,
+    tableProvider: deterministicWorkflowTableProvider,
+    deepResearchProvider: deterministicWorkflowDeepResearchProvider,
+    browserProvider: deterministicWorkflowBrowserProvider,
+    workspaceHandler: async () => ({ statusCode: 500, body: {} }),
+    imageAssets: {
+      async getRevision(_projectId, revisionId) {
+        return persistedImages.get(revisionId)?.record;
+      },
+      async readContent(_projectId, revisionId) {
+        return persistedImages.get(revisionId);
+      },
+      async writeRevision(input) {
+        imageExportWriteCount += 1;
+        const stored: StoredImageArtifactRevision = {
+          artifact: input.artifact,
+          revision: input.revision,
+          mediaType: input.mediaType,
+          width: input.width,
+          height: input.height,
+          sizeBytes: input.sizeBytes,
+        };
+        persistedImages.set(input.revision.id, { record: stored, bytes: input.bytes });
+        return stored;
+      },
+    },
+  });
+  const imagePngExportInput = executeInput({
+    blockId: "image-png-export",
+    kind: "export",
+    label: "PNG Image Export",
+    position: { x: 0, y: 0 },
+    config: { format: "png" },
+  }, [{ portId: "artifact", values: [{ kind: "image-result", value: { artifactId: "img-svg-1", revisionId: "svg-rev-1" } }] }]);
+  const imagePngExport = await imageExportExecutor.executeBlock(imagePngExportInput);
+  const exportedImg = imagePngExport[0]?.context.value as {
+    artifactId: string;
+    revisionId: string;
+    format: string;
+    url: string;
+    downloadUrl: string;
+    filename: string;
+    mediaType: string;
+    sizeBytes: number;
+    contentHash: string;
+    sourceContentHash: string;
+    widthPx: number;
+    heightPx: number;
+  };
+  assert.equal(imageExportWriteCount, 1);
+  assert.notEqual(exportedImg.revisionId, "svg-rev-1");
+  assert.equal(exportedImg.format, "png");
+  assert.equal(exportedImg.mediaType, "image/png");
+  assert.equal(exportedImg.url, `/api/projects/project-1/image-assets/${encodeURIComponent(exportedImg.revisionId)}/content`);
+  assert.equal(exportedImg.downloadUrl, exportedImg.url);
+  assert.equal(exportedImg.sourceContentHash, svgSourceHash);
+  const storedPng = persistedImages.get(exportedImg.revisionId);
+  assert.ok(storedPng !== undefined);
+  assert.equal(storedPng.record.mediaType, "image/png");
+  assert.equal(storedPng.bytes.byteLength, exportedImg.sizeBytes);
+  assert.equal(imageHash(storedPng.bytes), exportedImg.contentHash);
+  assert.deepEqual([...storedPng.bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  // Retry recovers persisted PNG revision without writing a duplicate revision
+  imagePngExportInput.attemptNumber = 2;
+  const recoveredPngExport = await imageExportExecutor.executeBlock(imagePngExportInput);
+  assert.equal(imageExportWriteCount, 1);
+  assert.deepEqual(recoveredPngExport, imagePngExport);
+
   // Review block validates HTML/UI/Diagram deliverables and rejects structurally invalid documents
   const badHtmlExecutor = new ProductWorkflowBlockExecutor({ projectId: "project-1", actorId: "human-1" }, {
     researchProvider: deterministicWorkflowResearchProvider,
