@@ -130,6 +130,7 @@ export type WorkspaceAction =
   | { type: "enterWorkspace"; placeholderId: string; anchor: Point; kind?: PrototypeKind | DiagramType }
   | { type: "canvasCreated"; placeholderId: string; projectId: string; boardId: string }
   | { type: "workspaceLoaded"; placeholderId: string; snapshot: WorkspaceSnapshot }
+  | { type: "homeSubmissionObserved"; placeholderId: string; snapshot: WorkspaceSnapshot }
   | { type: "workspaceReconciled"; snapshot: WorkspaceSnapshot; basePrototypes?: Prototype[]; expectedSessionId?: string; clearHistory?: boolean }
   | { type: "desktopSnapshotSaved"; snapshot: WorkspaceSnapshot; baseSnapshot: WorkspaceSnapshot; expectedSessionId: string; completedPlaceholderId?: string }
   | { type: "desktopSaveFailed"; message: string; expectedSessionId: string }
@@ -982,6 +983,35 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         saveErrorPrototypeIds: [],
         hasLocalOnlyChanges: false,
         history: [{ id: `${Date.now()}:create`, label: "Created first structured draft", createdAt: new Date().toISOString() }],
+      });
+    }
+    case "homeSubmissionObserved": {
+      if (!state.busyGenerationIds.includes(action.placeholderId)) return state;
+      const prototypes = placeWorkspacePrototypes([
+        ...state.prototypes.filter((prototype) => prototype.id !== action.placeholderId),
+        ...action.snapshot.prototypes,
+      ]);
+      const resolved = prototypes.find((prototype) => prototype.generationPlaceholderId === action.placeholderId || prototype.id === action.placeholderId) ?? prototypes[0];
+      return withComputedSyncStatus({
+        ...state,
+        stage: "workspace",
+        intent: action.snapshot.intent,
+        projectId: action.snapshot.projectId,
+        boardId: action.snapshot.boardId,
+        boardRevision: action.snapshot.boardRevision,
+        contextRevisionId: action.snapshot.contextRevisionId,
+        projectName: action.snapshot.projectName,
+        prototypes,
+        frames: structuredClone(action.snapshot.frames ?? []),
+        conversations: action.snapshot.conversations,
+        selection: resolved === undefined ? { nodeIds: [] } : { prototypeId: resolved.id, nodeIds: [] },
+        focusedPrototypeId: resolved?.id,
+        busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
+        pendingSavePrototypeIds: [],
+        editSequenceByPrototype: {},
+        saveInFlight: undefined,
+        saveErrorPrototypeIds: [],
+        hasLocalOnlyChanges: false,
       });
     }
     case "desktopSaveFailed": return action.expectedSessionId === state.sessionId ? { ...state, syncStatus: "error", desktopSaveMessage: action.message } : state;

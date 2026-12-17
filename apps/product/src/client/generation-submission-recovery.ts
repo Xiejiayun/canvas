@@ -3,6 +3,7 @@ import { validateArtifactReferencePins } from "@societas/project-context/pins";
 import { generationImageBytes, generationImageReferences } from "./generation-image-attachments.js";
 import type { GenerationRequest, WorkspaceSnapshot } from "./model.js";
 import type { PrototypeGenerationResult } from "./product-adapter.js";
+import { localizeSubmissionError } from "./submission-error-locale.js";
 import { submissionRecoveryScopeKey, type SubmissionRecoveryDraft, type SubmissionRecoveryRecord, type SubmissionRecoveryScope, type SubmissionRecoveryStore } from "./submission-recovery-store.js";
 
 export type RetainedGenerationRequest = Omit<GenerationRequest, "onProgress" | "onInteraction" | "desktopSessionId" | "createVariant"> & {
@@ -110,7 +111,7 @@ export function createGenerationSubmissionRecovery(store: SubmissionRecoveryStor
       if (result.boardId !== scope.boardId || result.contextRevisionId !== request.contextRevisionId || !Number.isSafeInteger(result.boardRevision)) throw new Error("生成回执与原画布或上下文不一致。");
       text(result.prototype.generationId);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "尚未确认原生成的接收结果。";
+      const message = localizeSubmissionError(error, "尚未确认原生成的接收结果。");
       record = await store.advance(scope, id, record.revision, { ...record.checkpoint, phase: "unconfirmed", message });
       return { record, error: message };
     }

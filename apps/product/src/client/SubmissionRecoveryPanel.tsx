@@ -1,3 +1,4 @@
+import { localizeSubmissionErrorMessage } from "./submission-error-locale";
 import type { SubmissionRecoveryRecord } from "./submission-recovery-store";
 import "./submission-recovery.css";
 
@@ -8,16 +9,17 @@ export interface SubmissionRecoveryPanelProps {
   disabled?: boolean;
   message?: string;
   onRetry(record: SubmissionRecoveryRecord): void;
+  onDismiss?(record: SubmissionRecoveryRecord): void;
   onRefresh(): void;
   onCreateWithUnreadableRecords?: () => void;
   createDisabled?: boolean;
 }
 
-export function SubmissionRecoveryPanel({ records, runningIds, waitingIds, disabled, message, onRetry, onRefresh, onCreateWithUnreadableRecords, createDisabled }: SubmissionRecoveryPanelProps) {
+export function SubmissionRecoveryPanel({ records, runningIds, waitingIds, disabled, message, onRetry, onDismiss, onRefresh, onCreateWithUnreadableRecords, createDisabled }: SubmissionRecoveryPanelProps) {
   if (records.length === 0 && message === undefined) return null;
   return <section className="submission-recovery" aria-label="保留的提交">
     <header><strong>继续之前的提交</strong><span>原输入保留在此浏览器</span></header>
-    {message === undefined ? null : <p role="alert">{message} <button type="button" onClick={onRefresh}>重试读取</button></p>}
+    {message === undefined ? null : <p role="alert">{localizeSubmissionErrorMessage(message)} <button type="button" onClick={onRefresh}>重试读取</button></p>}
     {onCreateWithUnreadableRecords === undefined ? null : <details>
       <summary>旧记录无法读取时继续创建</summary>
       <p>无法确认旧提交是否已执行。提交当前输入可能产生重复画布。所有旧记录仍保留，可以稍后重试读取。</p>
@@ -40,8 +42,11 @@ export function SubmissionRecoveryPanel({ records, runningIds, waitingIds, disab
         {record.draft.artifactReferences.length === 0 ? null : <ul aria-label="原提交的作品引用">{record.draft.artifactReferences.map((reference, index) => <li key={index}>{String(reference["label"] ?? "作品引用")} · {String(reference["artifactRevisionId"] ?? "原版本")}</li>)}</ul>}
         {record.draft.images.length === 0 ? null : <ul className="submission-recovery-images">{record.draft.images.map(image => <li key={image.revisionId}><img src={`data:${image.mediaType};base64,${image.base64}`} alt={image.name} /><span>{image.name}</span></li>)}</ul>}
         <p role="status">{agent ? running ? "正在读取原任务进度。" : record.checkpoint.taskId === undefined ? "尚未确认任务接收结果，继续将使用原请求。" : "原任务已接收，打开将读取同一任务的进度与结果。" : running ? waitingIds.includes(record.id) ? "原提交正在等待你的回答，请打开后继续。" : "正在处理原提交，可以打开查看进度。" : record.checkpoint.phase === "completed" ? "原结果已经保存，可以重新打开画布。" : generation ? record.checkpoint.generationId === undefined ? "尚未确认生成接收结果，继续将先查找原生成，再使用原请求。" : "原生成已接收，打开后可查看保存的进度、结果或恢复选项。" : record.checkpoint.canvasId === undefined ? "尚未确认创建结果，重试将继续原来的创建请求。" : "原画布已创建，继续确认这次生成的结果。"}</p>
-        {record.checkpoint.message === undefined ? null : <p className="submission-recovery-error">{record.checkpoint.message}</p>}
-        <button type="button" disabled={disabled || agent && running} onClick={() => onRetry(record)}>{agent && record.checkpoint.taskId !== undefined ? "查看原任务" : running ? "查看原提交" : record.checkpoint.phase === "completed" ? "打开原结果" : generation && record.checkpoint.generationId !== undefined ? "查看原生成" : "继续原提交"}</button>
+        {record.checkpoint.message === undefined ? null : <p className="submission-recovery-error">{localizeSubmissionErrorMessage(record.checkpoint.message)}</p>}
+        <div className="submission-recovery-actions">
+          <button type="button" disabled={disabled || agent && running} onClick={() => onRetry(record)}>{agent && record.checkpoint.taskId !== undefined ? "查看原任务" : running ? "查看原提交" : record.checkpoint.phase === "completed" ? "打开原结果" : generation && record.checkpoint.generationId !== undefined ? "查看原生成" : "继续原提交"}</button>
+          {onDismiss === undefined ? null : <button type="button" disabled={disabled || running} onClick={() => onDismiss(record)}>放弃此记录</button>}
+        </div>
       </article>;
     })}
   </section>;

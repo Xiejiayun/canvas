@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { GenerationInteraction } from "@societas/product-runtime/generation-interaction";
 import type { GenerationProgressUpdate } from "./model";
 import { createHttpProductAdapter } from "./product-adapter";
+import { localizeSubmissionError } from "./submission-error-locale";
 import { createGenerationSubmissionRecovery, prepareGenerationSubmission, readGenerationSubmissionRequest, type GenerationSubmissionOutcome, type RetainedGenerationRequest } from "./generation-submission-recovery";
 import { createSubmissionRecoveryStore, submissionRecoveryScopeKey, type SubmissionRecoveryDraft, type SubmissionRecoveryRecord, type SubmissionRecoveryScope } from "./submission-recovery-store";
 
@@ -96,7 +97,7 @@ export function useGenerationSubmissionRecovery(options: { enabled: boolean; sco
       if (outcome.error !== undefined) throw new Error(outcome.error);
       if (visible(record.scope)) running.observer.completed(outcome);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "原生成暂时无法读取，原请求仍保留。";
+      const message = localizeSubmissionError(error, "原生成暂时无法读取，原请求仍保留。");
       failures.current.set(key, message);
       if (visible(record.scope)) running.observer.failed(running.record, message);
     } finally {
@@ -108,6 +109,14 @@ export function useGenerationSubmissionRecovery(options: { enabled: boolean; sco
     records: options.enabled && listing.key === scopeKey ? listing.records : [],
     message: options.enabled && listing.key === scopeKey ? listing.message : undefined,
     runningIds, waitingIds, refresh, resume,
+    async dismiss(record: SubmissionRecoveryRecord) {
+      authorize(record.scope);
+      const key = keyFor(record.scope, record.id);
+      if (active.current.has(key)) return;
+      failures.current.delete(key);
+      await store.dismiss?.(record.scope, record.id);
+      if (current.current.mounted) await refresh();
+    },
     attachCurrent(observer: GenerationRecoveryCallbacks) {
       if (current.current.scope === undefined) return;
       for (const running of active.current.values()) if (visible(running.record.scope)) attach(running, observer);
