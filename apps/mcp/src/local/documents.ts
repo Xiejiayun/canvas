@@ -5,7 +5,7 @@ import { CanvasApiError, type CanvasArtifactExport, type CanvasArtifactExportFor
 import type { EditableArtifactDocument, EditableArtifactRevisionRecord } from "@societas/editable-artifact-contracts";
 import { exportNativePoster, hydratePosterContent } from "@societas/poster-core";
 import { createNodePosterFontValidator } from "@societas/poster-core/node";
-import { buildUiDeliverable, buildUiDocument, buildUiPresentation, buildUiWorkbook, diagramToSvg } from "@societas/product-runtime/offline-exports";
+import { buildUiDeliverable, buildUiDocument, buildUiPresentation, buildUiWorkbook, diagramExportFilename, diagramToSvg } from "@societas/product-runtime/offline-exports";
 import { exportNative, exportSceneStl } from "@societas/scene-core";
 import { starterDocument } from "../starter-documents.js";
 
@@ -26,7 +26,7 @@ export function exportArtifact(revision: EditableArtifactRevisionRecord, format:
   const { document } = revision;
   try {
     if (document.kind === "diagram" && format === "svg") {
-      return { kind: "binary", format, ...file(Buffer.from(diagramToSvg(document)), "diagram.svg", "image/svg+xml") };
+      return { kind: "binary", format, ...file(Buffer.from(diagramToSvg(document)), diagramExportFilename(document.name, "svg"), "image/svg+xml") };
     }
     if ((document.kind === "html" || document.kind === "ui") && (format === "html" || format === "zip")) {
       return { kind: "binary", format, ...buildUiDeliverable({ ...revision, document })[format] };

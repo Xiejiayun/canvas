@@ -383,7 +383,7 @@ export const WORKFLOW_BLOCK_PORTS: Readonly<Record<WorkflowBlockKind, WorkflowBl
     inputs: [
       {
         portId: "artifact",
-        accepts: ["artifact-revision"],
+        accepts: ["artifact-revision", "image-result"],
         required: true,
         allowMultiple: false,
       },

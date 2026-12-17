@@ -149,11 +149,18 @@ test("all six native starters round-trip through admission and the offline deliv
     assert.equal((await call<Mutation>("get_resource_revision", source)).revision.document.kind, kind);
     for (const format of formats) {
       const tool = format === "poster" || format === "scene" ? "export_native_source" : "get_artifact_export";
-      const file = await call<{ base64: string; sizeBytes: number }>(tool, { ...source, format });
+      const file = await call<{ base64: string; sizeBytes: number; filename?: string }>(tool, { ...source, format });
       assert.ok(file.sizeBytes > 0, format);
       assert.equal(Buffer.from(file.base64, "base64").length, file.sizeBytes);
+      if (kind === "diagram" && format === "svg") {
+        assert.equal(file.filename, "Test-diagram.svg");
+      }
     }
   }
+  const cjkDiagramDraft = await call<{ document: Record<string, unknown> }>("new_document", { kind: "diagram", name: "订单支付时序图", artifactId: "doc-diagram-cjk" });
+  const cjkDiagramSaved = await mutate({ operation: "create", placement: placement("diagram-cjk"), document: cjkDiagramDraft.document, resources: [] });
+  const cjkDiagramExport = await call<{ base64: string; sizeBytes: number; filename?: string }>("get_artifact_export", { ...pin(cjkDiagramSaved.placement), format: "svg" });
+  assert.equal(cjkDiagramExport.filename, "订单支付时序图.svg");
   const subApp = await call<Mutation>("create_app", {
     boardId,
     clientTimestamp,

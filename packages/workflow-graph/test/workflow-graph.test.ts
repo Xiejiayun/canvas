@@ -24,6 +24,7 @@ test("native Workflow exports validate fixed document options without extending 
   for (const config of [
     { format: "html", nativeOptions: {} }, { format: "glb", nativeOptions: { url: "https://example.com" } },
     { format: "png", nativeOptions: { viewId: "saved-view", width: 9000, height: 1200 } },
+    { format: "png", nativeOptions: { width: 800, height: 600 } },
     { format: "pdf", nativeOptions: { pageIds: ["p1", "p1"] } },
   ]) assert.throws(() => validateWorkflowGraphDocument(graph({ blocks: [{ ...exportBlock, config } as WorkflowBlock], edges: [] })));
   for (const nativeOptions of [{ pageId: "page" }, { viewId: "default" }, { unit: "m" }, { upAxis: "Y" }, { url: "https://example.com/mesh.stl" }]) {
@@ -313,17 +314,20 @@ test("Browser requires an allowed HTTPS origin and bounded controlled actions", 
 
 test("Image closes generation, edit, crop, adjustment, expansion, and typed artifact flow", () => {
   const imageGraph = graph({
-    blocks: [block("prompt", "input", 0), block("image", "image", 240), block("edit", "image", 480), block("review", "review", 720)],
+    blocks: [block("prompt", "input", 0), block("image", "image", 240), block("edit", "image", 480), block("review", "review", 720), block("export", "export", 960)],
     edges: [
       edge("prompt-image", "prompt", "value", "image", "instructions"),
       edge("image-edit", "image", "image", "edit", "image"),
       edge("edit-review", "edit", "image", "review", "artifact"),
+      edge("edit-export", "edit", "image", "export", "artifact"),
+      edge("review-export", "review", "review", "export", "review"),
     ],
   });
   const edit = imageGraph.blocks[2];
   assert.ok(edit?.kind === "image");
   imageGraph.blocks[2] = { ...edit, config: { ...edit.config, mode: "edit", prompt: "", sourceRevisionId: "" } };
   assert.doesNotThrow(() => validateWorkflowGraphDocument(imageGraph));
+  assert.doesNotThrow(() => assertWorkflowGraphRunnable(imageGraph));
   const generated = imageGraph.blocks[1];
   assert.ok(generated?.kind === "image");
   assert.throws(

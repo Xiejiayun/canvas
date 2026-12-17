@@ -1490,6 +1490,13 @@ export function createPostgresCandidateHandler(
   };
 }
 
+function withoutArtifactCapabilities(raw: unknown): unknown {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw) || !Object.hasOwn(raw, "artifactCapabilities")) return raw;
+  const { artifactCapabilities: _capabilities, ...transport } = raw as Record<string, unknown>;
+  void _capabilities;
+  return transport;
+}
+
 export function createPostgresRuntimeComposition(
   config: ProductRuntimeConfig,
   httpFactory: PostgresRuntimeHttpFactory,
@@ -2073,7 +2080,8 @@ export function createPostgresRuntimeComposition(
             ? (raw as Record<string, unknown>)["path"]
             : undefined;
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/context(?:\?|$)/u.test(path)) return projectContextHandler(raw);
-          if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-sources(?:\/|\?|$)/u.test(path)) return researchSourceHandler(raw);
+          const closedRaw = withoutArtifactCapabilities(raw);
+          if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-sources(?:\/|\?|$)/u.test(path)) return researchSourceHandler(closedRaw);
           if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders\/[^/]+\/syntheses(?:\/|\?|$)/u.test(path)) {
             if (actorId !== config.agentActorId && !(config.devAuthEnabled && config.nodeEnv !== "production")
               && (raw as Record<string, unknown>)["method"] === "POST") {
@@ -2082,67 +2090,68 @@ export function createPostgresRuntimeComposition(
                 message: "Folder synthesis does not yet support personal model connections.",
               } } });
             }
-            return researchFolderSynthesisHandler(raw);
+            return researchFolderSynthesisHandler(closedRaw);
           }
-          if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders(?:\/|\?|$)/u.test(path)) return researchFolderHandler(raw);
-          if (typeof path === "string" && /^\/api\/projects\/[^/]+\/image-assets(?:\/|\?|$)/u.test(path)) return imageAssetHandler(raw);
+          if (typeof path === "string" && /^\/api\/projects\/[^/]+\/research-folders(?:\/|\?|$)/u.test(path)) return researchFolderHandler(closedRaw);
+          if (typeof path === "string" && /^\/api\/projects\/[^/]+\/image-assets(?:\/|\?|$)/u.test(path)) return imageAssetHandler(closedRaw);
           return workspaceLifecycleHandler(raw, undefined, signal, ...callbacks);
         };
       };
       const workspaceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity, signal, onProgress, onInteraction, onClaimed) => {
-        if (isUserModelConnectionRequest(raw)) {
-          return userModelConnectionHandler(raw, requestIdentity(config, suppliedIdentity), signal, onProgress, onInteraction);
+        const closedRaw = withoutArtifactCapabilities(raw);
+        if (isUserModelConnectionRequest(closedRaw)) {
+          return userModelConnectionHandler(closedRaw, requestIdentity(config, suppliedIdentity), signal, onProgress, onInteraction);
         }
-        if (isProjectWebhookRequest(raw)) {
+        if (isProjectWebhookRequest(closedRaw)) {
           const identity = requestIdentity(config, suppliedIdentity);
           if (identity === undefined) return unauthenticatedRuntimeResponse();
-          const authorization = await projectAccess.authorize(raw, identity);
+          const authorization = await projectAccess.authorize(closedRaw, identity);
           return authorization.status === "allowed"
-            ? projectWebhookHandler(raw, identity, authorization.access)
+            ? projectWebhookHandler(closedRaw, identity, authorization.access)
             : projectAccessDeniedResponse(authorization);
         }
-        if (isProjectApiTokenRequest(raw)) {
+        if (isProjectApiTokenRequest(closedRaw)) {
           const identity = requestIdentity(config, suppliedIdentity);
           if (identity === undefined) return unauthenticatedRuntimeResponse();
           const access = await projectAccess.resolve(identity);
           return access === undefined
             ? projectAccessDeniedResponse({ status: "not_found" })
-            : projectApiTokenHandler(raw, identity, access);
+            : projectApiTokenHandler(closedRaw, identity, access);
         }
-        if (isProjectMembershipManagementRequest(raw)) {
+        if (isProjectMembershipManagementRequest(closedRaw)) {
           const identity = requestIdentity(config, suppliedIdentity);
           return identity === undefined
             ? unauthenticatedRuntimeResponse()
-            : projectMembershipHandler(raw, identity);
+            : projectMembershipHandler(closedRaw, identity);
         }
-        if (isProjectShareLinkRequest(raw)) {
+        if (isProjectShareLinkRequest(closedRaw)) {
           const identity = requestIdentity(config, suppliedIdentity);
           if (identity === undefined) return unauthenticatedRuntimeResponse();
           const access = await projectAccess.resolve(identity);
           if (access === undefined) return projectAccessDeniedResponse({ status: "not_found" });
-          try { return await projectShareLinkHandler(raw, identity, access); }
+          try { return await projectShareLinkHandler(closedRaw, identity, access); }
           catch (error) {
             if (error instanceof ArtifactLibraryReadError) return artifactLibraryRejection(error.statusCode, error.code, error.message);
             throw error;
           }
         }
-        if (isCanvasCommentRequest(raw)) {
+        if (isCanvasCommentRequest(closedRaw)) {
           const identity = requestIdentity(config, suppliedIdentity);
           if (identity === undefined) return unauthenticatedRuntimeResponse();
           const access = await projectAccess.resolve(identity);
           if (access === undefined) return projectAccessDeniedResponse({ status: "not_found" });
-          const scope = await resolveBoard(raw);
+          const scope = await resolveBoard(closedRaw);
           if (scope === undefined) return boardNotFound();
-          return canvasCommentHandlerFor(scope.boardId)(raw, identity, access);
+          return canvasCommentHandlerFor(scope.boardId)(closedRaw, identity, access);
         }
-        if (isProjectPresenceRequest(raw)) {
+        if (isProjectPresenceRequest(closedRaw)) {
           const identity = requestIdentity(config, suppliedIdentity);
           if (identity === undefined) return unauthenticatedRuntimeResponse();
           const access = await projectAccess.resolve(identity);
           if (access === undefined) return projectAccessDeniedResponse({ status: "not_found" });
-          const scope = await resolveBoard(raw);
+          const scope = await resolveBoard(closedRaw);
           if (scope === undefined) return boardNotFound();
-          return projectPresenceHandlerFor(scope.boardId)(raw, identity, access, signal);
+          return projectPresenceHandlerFor(scope.boardId)(closedRaw, identity, access, signal);
         }
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
@@ -2516,6 +2525,7 @@ export function createPostgresRuntimeComposition(
           newId: randomUUID,
         });
       const workflowGraphHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+        raw = withoutArtifactCapabilities(raw);
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
         const scope = await resolveBoard(raw);
@@ -2529,7 +2539,7 @@ export function createPostgresRuntimeComposition(
         })(withoutCanvasBoardQuery(raw)));
       };
       const scopedWorkflowRequest = (raw: unknown, boardId: string): unknown => {
-        const request = withoutCanvasBoardQuery(raw);
+        const request = withoutCanvasBoardQuery(withoutArtifactCapabilities(raw));
         if (boardId === config.boardId || typeof request !== "object" || request === null || !("body" in request)) return request;
         const body = request.body;
         if (typeof body !== "object" || body === null || !("idempotencyKey" in body) || typeof body.idempotencyKey !== "string") return request;
@@ -2583,6 +2593,7 @@ export function createPostgresRuntimeComposition(
         })(scopedWorkflowRequest(raw, scope.boardId), authorized.identity, authorized.access);
       };
       const lifecycleApiHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+        raw = withoutArtifactCapabilities(raw);
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
         const scope = await resolveBoard(raw);
@@ -2693,6 +2704,7 @@ export function createPostgresRuntimeComposition(
       };
       const candidateHandler: ProductRuntimeApiHandler = (raw, identity, signal) => executeCandidateRequest(raw, identity, signal);
       const presenceHandler: ProductRuntimeApiHandler = async (raw, suppliedIdentity) => {
+        raw = withoutArtifactCapabilities(raw);
         const authorized = await authorizeRequest(raw, suppliedIdentity);
         if (authorized.status === "denied") return authorized.response;
         if (await resolveBoard(raw) === undefined) return boardNotFound();
@@ -2783,8 +2795,9 @@ export function createPostgresRuntimeComposition(
       const dispatch = (key: ProjectHandlerKey): ProductRuntimeApiHandler => async (raw, suppliedIdentity, signal, onProgress, onInteraction, onClaimed) => {
         const identity = requestIdentity(config, suppliedIdentity);
         if (identity === undefined) return unauthenticatedRuntimeResponse();
-        if (key === "workspaceHandler" && isUserModelConnectionRequest(raw)) {
-          return userModelConnectionHandler(raw, identity, signal, onProgress, onInteraction);
+        const closedRaw = withoutArtifactCapabilities(raw);
+        if (key === "workspaceHandler" && isUserModelConnectionRequest(closedRaw)) {
+          return userModelConnectionHandler(closedRaw, identity, signal, onProgress, onInteraction);
         }
         const scope = await scopeFor(raw, identity);
         if (scope === undefined) return hiddenWorkspace();

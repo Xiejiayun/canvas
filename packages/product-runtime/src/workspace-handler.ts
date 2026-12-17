@@ -38,7 +38,7 @@ import {
   type ResolvedDesignSystemProjection,
 } from "@societas/project-context";
 
-import { buildDiagramRenderDocument, DIAGRAM_SVG_BUILDER_VERSION, diagramToPng } from "./diagram-export.js";
+import { buildDiagramRenderDocument, DIAGRAM_SVG_BUILDER_VERSION, diagramExportFilename, diagramToPng } from "./diagram-export.js";
 import { buildUiDeliverable, buildUiRenderDocument } from "./ui-deliverable.js";
 import type { UiDeliverableRenderer } from "./ui-deliverable-renderer.js";
 import { buildUiDocument } from "./ui-document.js";
@@ -1744,7 +1744,7 @@ export function createWorkspaceReadHandler(
     if (request.method === "GET" && exportMatch !== null) {
       const artifactId = decodePathSegment(exportMatch[1]);
       const revisionId = decodePathSegment(exportMatch[2]);
-      const format = exportMatch[3];
+      const format = exportMatch[3] as "svg" | "png" | "html" | "zip" | "pdf" | "pptx" | "docx" | "xlsx";
       const artifact = artifactId === undefined ? undefined : await products.getArtifact(artifactId);
       const revision = revisionId === undefined ? undefined : await products.getRevision(revisionId);
       if (
@@ -1921,7 +1921,7 @@ export function createWorkspaceReadHandler(
       if (revision.document.kind !== "diagram") {
         return rejection(422, "artifact_not_exportable", "Only Diagram revisions support SVG and PNG export.");
       }
-      const filename = `${revision.document.name.replaceAll(/[^a-z0-9_-]+/gi, "-").replaceAll(/^-|-$/g, "") || "diagram"}.${format}`;
+      const filename = diagramExportFilename(revision.document.name, format);
       const sourceContentHash = `sha256:${revision.contentHash.replace(/^sha256:/u, "")}`;
       if (format === "svg") {
         const renderDoc = buildDiagramRenderDocument(revision.document);

@@ -891,7 +891,7 @@ async function callApiHandler(
   }
   response = generationLog?.finish(response) ?? response;
   if (controller !== undefined && reply.raw.destroyed) return;
-  for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, value);
+  for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, safeHeaderValue(name, value));
   return reply.code(response.statusCode).send(response.body);
 }
 
@@ -912,7 +912,7 @@ async function callVersionedApiHandler(
   try { raw = withArtifactCapabilities(raw, request); }
   catch (error) { return artifactCapabilitiesFailure(error, reply); }
   const response = await handler(raw, identity);
-  for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, value);
+  for (const [name, value] of Object.entries(response.headers ?? {})) reply.header(name, safeHeaderValue(name, value));
   reply.header("x-canvas-api-version", "1");
   const cacheControl = reply.getHeader("cache-control");
   if (cacheControl !== PRIVATE_IMMUTABLE_API_CACHE_CONTROL) {
@@ -921,11 +921,42 @@ async function callVersionedApiHandler(
   return reply.code(response.statusCode).send(response.body);
 }
 
+function rfc5987Encode(value: string): string {
+  return encodeURIComponent(value).replaceAll(/['()*]/gu, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+function safeHeaderValue(name: string, value: string): string {
+  const sanitized = value.replaceAll(/[\r\n\0]+/gu, " ");
+  if (!/[^\x20-\x7e]/u.test(sanitized)) return sanitized;
+  if (name.toLowerCase() === "content-disposition") {
+    const match = /^\s*(inline|attachment)\s*;\s*filename="([^"]*)"\s*$/iu.exec(sanitized);
+    if (match !== null) {
+      const disposition = match[1]!.toLowerCase();
+      const rawFilename = match[2]!;
+      const dotIndex = rawFilename.lastIndexOf(".");
+      const stem = dotIndex > 0 ? rawFilename.slice(0, dotIndex) : rawFilename;
+      const ext = dotIndex > 0 ? rawFilename.slice(dotIndex).replaceAll(/[^.A-Za-z0-9_-]+/gu, "") : "";
+      const asciiStem = stem.normalize("NFKD").replaceAll(/[^A-Za-z0-9._-]+/gu, "-").replaceAll(/^[.-]+|[.-]+$/gu, "") || "download";
+      return `${disposition}; filename="${asciiStem}${ext}"; filename*=UTF-8''${rfc5987Encode(rawFilename)}`;
+    }
+  }
+  return sanitized.replaceAll(/[^\x20-\x7e]+/gu, "_");
+}
+
+function routeForwardsArtifactCapabilities(path: string): boolean {
+  const pathname = path.split("?", 1)[0] ?? "";
+  return /^\/api\/boards\/[^/]+\/candidate-sets\/[^/]+\/(?:preview|apply)$/u.test(pathname)
+    || /^\/api\/projects\/[^/]+\/(?:workspace|context|generations|canvas-board|canvas-organization|placement-mutations|artifact-mutations|artifact-library|artifact-resource-uploads|artifact-resources|artifact-exports|artifact-drafts|artifacts|board-history|drafts|commands|undo|redo|native-user-reviews|app-user-reviews|webhooks|webhook-deliveries)(?:\/|$)/u.test(pathname);
+}
+
 function withArtifactCapabilities(raw: unknown, request: FastifyRequest): unknown {
   const occurrences = request.raw.rawHeaders.filter((value, index) => index % 2 === 0 && value.toLowerCase() === ARTIFACT_CAPABILITIES_HEADER).length;
   if (occurrences > 1) throw new ArtifactCompatibilityError(400, "invalid_artifact_capabilities", "Only one artifact capabilities header is allowed.");
   const capabilities = parseArtifactCapabilitiesHeader(request.headers[ARTIFACT_CAPABILITIES_HEADER]);
-  return capabilities === undefined ? raw : { ...(raw as Record<string, unknown>), artifactCapabilities: capabilities };
+  if (capabilities === undefined) return raw;
+  const record = raw as Record<string, unknown>;
+  const path = typeof record["path"] === "string" ? record["path"] : requestPath(request);
+  return routeForwardsArtifactCapabilities(path) ? { ...record, artifactCapabilities: capabilities } : raw;
 }
 
 function artifactCapabilitiesFailure(error: unknown, reply: FastifyReply): unknown {

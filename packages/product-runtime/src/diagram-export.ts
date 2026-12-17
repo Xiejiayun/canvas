@@ -6,6 +6,15 @@ import type { DiagramRenderDocument, UiDeliverableRenderer } from "./ui-delivera
 export const DIAGRAM_SVG_BUILDER_VERSION = "canvas-diagram-svg@1";
 export const DIAGRAM_JSON_BUILDER_VERSION = "canvas-diagram-json@1";
 
+export function diagramExportFilename(title: string, extension: "svg" | "png" | "json"): string {
+  const sanitized = title
+    .trim()
+    .replaceAll(/[^\p{L}\p{N}._-]+/gu, "-")
+    .replaceAll(/^[.-]+|[.-]+$/gu, "")
+    .slice(0, 80);
+  return `${sanitized || "diagram"}.${extension}`;
+}
+
 function diagramSvgInput(document: DiagramPrototypeDocument): DiagramSvgInput {
   return {
     title: document.name, diagramType: document.diagramType, width: 960, height: 620,

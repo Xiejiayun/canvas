@@ -1482,6 +1482,38 @@ test("Diagram PNG export reports missing renderer instead of silently omitting a
   assert.equal((response.body as { rejection: { code: string } }).rejection.code, "diagram_renderer_unavailable");
 });
 
+test("Diagram SVG and PNG exports preserve Unicode and CJK titles in filenames", async () => {
+  const baseDiagram = generateDemoPrototype({ kind: "diagram", prototypeId: "artifact-1", intent: "Sequence", now: SAVED_AT });
+  const document = { ...baseDiagram, name: "订单支付时序图" };
+  const setup = await durablePort({ document });
+  const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
+  const handler = createWorkspaceReadHandler(
+    setup.product,
+    { projectId: "project-demo", boardId: "board-demo" },
+    undefined,
+    undefined,
+    {
+      render: async () => { throw new Error("unexpected UI render"); },
+      renderDiagram: async ({ document: renderDoc }) => ({
+        bytes: pngBytes,
+        contentHash: `sha256:${createHash("sha256").update(pngBytes).digest("hex")}`,
+        mediaType: "image/png",
+        rendererVersion: "canvas-playwright-renderer@1",
+        pageCount: 1,
+        widthPx: renderDoc.widthPx,
+        heightPx: renderDoc.heightPx,
+      }),
+    },
+  );
+  const svg = await handler({ method: "GET", path: "/api/projects/project-demo/artifacts/artifact-1/revisions/artifact-revision-2/export.svg" });
+  assert.equal(svg.statusCode, 200);
+  assert.equal((svg.body as { filename: string }).filename, "订单支付时序图.svg");
+
+  const png = await handler({ method: "GET", path: "/api/projects/project-demo/artifacts/artifact-1/revisions/artifact-revision-2/export.png" });
+  assert.equal(png.statusCode, 200);
+  assert.equal((png.body as { filename: string }).filename, "订单支付时序图.png");
+});
+
 test("Generation forwards trusted progress and user interaction before saving the draft", async () => {
   const setup = await durablePort();
   const controller = new AbortController();

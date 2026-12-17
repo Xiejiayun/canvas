@@ -33,7 +33,7 @@ import {
   type WorkflowBrowserProvider,
 } from "./workflow-browser-provider.js";
 import { imageAssetView } from "./image-asset-handler.js";
-import { DIAGRAM_JSON_BUILDER_VERSION, DIAGRAM_SVG_BUILDER_VERSION } from "./diagram-export.js";
+import { DIAGRAM_JSON_BUILDER_VERSION, DIAGRAM_SVG_BUILDER_VERSION, diagramExportFilename } from "./diagram-export.js";
 import {
   ensureRasterWorkflowImage,
   materializeLocalImageRecipe,
@@ -1392,27 +1392,127 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
     }
     if (rawCandidate?.kind === "image-result") {
       const reference = imageReference(rawCandidate);
-      if (this.#deps.imageAssets === undefined || this.#config.actorId === undefined) {
+      const assets = this.#deps.imageAssets;
+      const actorId = this.#config.actorId;
+      if (assets === undefined || actorId === undefined) {
         providerFailure("artifact_export_unavailable", "Image asset store is unavailable for export.", false);
       }
-      const content = await this.#deps.imageAssets.readContent(this.#config.projectId, reference.revisionId, this.#config.actorId);
+      const content = await assets.readContent(this.#config.projectId, reference.revisionId, actorId);
       if (content === undefined || content.record.artifact.id !== reference.artifactId) {
         providerFailure("artifact_export_failed", "Image revision could not be read for export.", false);
       }
       const exportBytes = block.config.format === "png" && content.record.mediaType === "image/svg+xml"
         ? ensureRasterWorkflowImage({ bytes: content.bytes, mediaType: content.record.mediaType, width: content.record.width, height: content.record.height })
         : { bytes: content.bytes, mediaType: content.record.mediaType, width: content.record.width, height: content.record.height };
-      const ext = exportBytes.mediaType === "image/jpeg" ? "jpg" : exportBytes.mediaType === "image/svg+xml" ? "svg" : exportBytes.mediaType.slice("image/".length);
-      const url = `/api/projects/${encodeURIComponent(this.#config.projectId)}/image-assets/${encodeURIComponent(reference.revisionId)}/content`;
       const contentHash = sha256(exportBytes.bytes);
       const sourceContentHash = sha256(content.bytes);
+      let exportedReference = reference;
+      if (exportBytes.mediaType !== content.record.mediaType) {
+        const lineageKeyFor = (attemptNumber: number) => [
+          input.runId,
+          block.blockId,
+          attemptNumber,
+          input.fanoutItemId ?? "single",
+          reference.revisionId,
+          exportBytes.mediaType,
+        ].join(":");
+        let persisted: StoredImageArtifactRevision | undefined;
+        for (let attemptNumber = input.attemptNumber; attemptNumber >= 1; attemptNumber -= 1) {
+          const recovered = await assets.getRevision(
+            this.#config.projectId,
+            stableImageId("image-revision", lineageKeyFor(attemptNumber)),
+          );
+          if (
+            recovered !== undefined
+            && recovered.mediaType === exportBytes.mediaType
+            && recovered.revision.contentHash === contentHash
+            && recovered.sizeBytes === exportBytes.bytes.byteLength
+          ) {
+            persisted = recovered;
+            break;
+          }
+        }
+        if (persisted === undefined) {
+          const lineageKey = lineageKeyFor(input.attemptNumber);
+          const exportArtifactId = stableImageId("image", lineageKey);
+          const exportRevisionId = stableImageId("image-revision", lineageKey);
+          const createdAt = new Date().toISOString();
+          const sourceBlobHash = content.record.revision.outputBlobIds[0] ?? sourceContentHash;
+          const recipe: ImageRecipe = {
+            kind: "image",
+            schemaVersion: 1,
+            sourceBlobId: sourceBlobHash,
+            steps: [{ type: "replace", replacementBlobId: contentHash }],
+          };
+          const provenance: Provenance = {
+            schemaVersion: 1,
+            source: "system",
+            providerId: "canvas-image-export",
+            modelOrAgentId: "rasterize-v1",
+            toolVersions: { "canvas-image-export": "1.0.0" },
+            inputRevisionIds: [reference.revisionId],
+            safetyResults: [{ checkId: "image-structure", status: "passed" }],
+            recipeSchemaVersion: 1,
+          };
+          const artifact: Artifact = {
+            id: exportArtifactId,
+            projectId: this.#config.projectId,
+            kind: "image",
+            currentRevisionId: exportRevisionId,
+            createdBy: actorId,
+            createdAt,
+          };
+          const revision: ArtifactRevision = {
+            id: exportRevisionId,
+            artifactId: exportArtifactId,
+            revisionNumber: 1,
+            schemaVersion: 1,
+            recipe,
+            sourceBlobIds: [...new Set([sourceBlobHash, contentHash])],
+            outputBlobIds: [contentHash],
+            previewBlobIds: [contentHash],
+            metadata: {
+              sourceArtifactId: reference.artifactId,
+              sourceRevisionId: reference.revisionId,
+              mediaType: exportBytes.mediaType,
+              width: exportBytes.width,
+              height: exportBytes.height,
+              sizeBytes: exportBytes.bytes.byteLength,
+            },
+            contentHash,
+            provenance,
+            createdBy: actorId,
+            createdAt,
+          };
+          persisted = await assets.writeRevision({
+            artifact,
+            revision,
+            actorId,
+            idempotencyKey: `workflow-image-export:${lineageKey}`,
+            bytes: exportBytes.bytes,
+            mediaType: exportBytes.mediaType,
+            width: exportBytes.width,
+            height: exportBytes.height,
+            sizeBytes: exportBytes.bytes.byteLength,
+            additionalBlobs: sourceBlobHash === contentHash
+              ? []
+              : [{ hash: sourceBlobHash, bytes: content.bytes, mediaType: content.record.mediaType }],
+          }, input);
+        }
+        exportedReference = {
+          artifactId: persisted.artifact.id,
+          revisionId: persisted.revision.id,
+        };
+      }
+      const ext = exportBytes.mediaType === "image/jpeg" ? "jpg" : exportBytes.mediaType === "image/svg+xml" ? "svg" : exportBytes.mediaType.slice("image/".length);
+      const url = `/api/projects/${encodeURIComponent(this.#config.projectId)}/image-assets/${encodeURIComponent(exportedReference.revisionId)}/content`;
       return output("export", "export-artifact", {
         schemaVersion: 1,
-        ...reference,
+        ...exportedReference,
         format: ext,
         url,
         downloadUrl: url,
-        filename: `image-${reference.revisionId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-").slice(0, 48)}.${ext}`,
+        filename: `image-${exportedReference.revisionId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-").slice(0, 48)}.${ext}`,
         mediaType: exportBytes.mediaType,
         sizeBytes: exportBytes.bytes.byteLength,
         contentHash,
@@ -1598,7 +1698,9 @@ export class ProductWorkflowBlockExecutor implements WorkflowBlockExecutor {
         const rawRevHash = typeof revisionObj?.["contentHash"] === "string" ? revisionObj["contentHash"] : undefined;
         const sourceContentHash = rawRevHash !== undefined ? `sha256:${rawRevHash.replace(/^sha256:/u, "")}` : contentHash;
         const rawName = typeof docObj["name"] === "string" ? docObj["name"] : artifact.artifactId;
-        const filename = `${rawName.toLowerCase().replaceAll(/[^a-z0-9_-]+/gu, "-").replaceAll(/^-+|-+$/gu, "").slice(0, 72) || "artifact"}.json`;
+        const filename = docObj["kind"] === "diagram"
+          ? diagramExportFilename(rawName, "json")
+          : `${rawName.toLowerCase().replaceAll(/[^a-z0-9_-]+/gu, "-").replaceAll(/^-+|-+$/gu, "").slice(0, 72) || "artifact"}.json`;
         return output("export", "export-artifact", {
           schemaVersion: 1,
           ...artifact,
