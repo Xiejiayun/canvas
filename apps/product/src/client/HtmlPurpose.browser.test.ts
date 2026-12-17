@@ -65,6 +65,13 @@ it("selects output purpose, browses Design pages, and edits the selected page wi
     expect(await page.evaluate("Object.hasOwn(window.submissions[0], 'purpose')")).toBe(false);
     await page.getByLabel("Generation options", { exact: true }).click();
     await page.getByRole("combobox", { name: "Prompt scope", exact: true }).selectOption("canvas");
+    await outputType.selectOption("diagram");
+    await expect.poll(() => page.getByLabel("Generation options", { exact: true }).innerText()).toContain("Diagram");
+    await prompt.fill("Build a mobile checkout app screen");
+    await page.getByRole("button", { name: "Send prompt", exact: true }).click();
+    expect(await page.evaluate("window.submissions.at(-1)")).toMatchObject({ prompt: "Build a mobile checkout app screen", artifactKind: "diagram" });
+    expect(await page.evaluate("Object.hasOwn(window.submissions.at(-1), 'purpose')")).toBe(false);
+    await page.getByLabel("Generation options", { exact: true }).click();
     await outputType.selectOption("scene");
     await prompt.fill("A room in natural wood");
     await page.getByRole("button", { name: "Send prompt", exact: true }).click();
@@ -85,6 +92,7 @@ it("selects output purpose, browses Design pages, and edits the selected page wi
     const dialog = page.getByRole("dialog", { name: "Page designs preview", exact: true });
     await dialog.waitFor();
     expect(await dialog.getByRole("combobox", { name: "Design page" }).inputValue()).toBe("details.html");
+    expect(await dialog.getByRole("combobox", { name: "Preview device" }).count()).toBe(0);
     const preview = page.frameLocator('.preview-dialog .html-app-frame > iframe').frameLocator('iframe');
     const attachPreviewFrame = async () => {
       await page.locator('.preview-dialog .html-app-frame[data-app-state="ready"]').waitFor();
@@ -158,7 +166,7 @@ it("selects output purpose, browses Design pages, and edits the selected page wi
       })).toBe(true);
       await page.screenshot({ path: resolve(output, `content-editor-${viewport.width}x${viewport.height}.png`), animations: "disabled", style: 'nav[aria-label="Test controls"] { visibility:hidden !important; }' });
       await editor.getByRole("button", { name: "Settings", exact: true }).click();
-      expect(await editor.getByRole("combobox", { name: "Device frame", exact: true }).isVisible()).toBe(true);
+      expect(await editor.getByRole("combobox", { name: "Device frame", exact: true }).count()).toBe(0);
       expect(await editor.getByRole("link", { name: "Download source ZIP", exact: true }).getAttribute("href")).toContain("/revision-pages/export.zip");
       await editor.getByRole("button", { name: "Source", exact: true }).click();
       const source = editor.getByRole("textbox", { name: "Source for details.html", exact: true });

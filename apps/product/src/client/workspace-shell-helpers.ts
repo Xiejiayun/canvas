@@ -1,4 +1,28 @@
 import type { ProjectContextRevision } from "@societas/project-context";
+import { nextClientId } from "./client-id";
+import { isHtmlPrototype, type Prototype, type UiNode } from "./model";
+
+export function nodeTemplate(kind: UiNode["kind"], existingCount = 0): UiNode {
+  const image = kind === "image";
+  const text = kind === "text";
+  const step = existingCount % 8;
+  return {
+    id: nextClientId(kind), kind, label: text ? "New text" : image ? "Asset" : "New shape",
+    x: 72 + step * 28, y: 92 + step * 24, width: text ? 240 : image ? 220 : 180, height: text ? 54 : image ? 150 : 110,
+    fill: image ? "#e8edf7" : text ? "transparent" : "#e8e3f8", color: "#1f2430",
+    text: image ? undefined : text ? "Edit this text" : "Editable shape", borderRadius: 14,
+  };
+}
+
+export function existingSurfaceNodeCount(selected: Prototype | undefined, selectedPageId?: string): number {
+  if (selected === undefined) return 0;
+  if (selected.kind === "blank" || selected.kind === "diagram") return selected.nodes.length;
+  if ((selected.kind === "mobile" || selected.kind === "web") && !isHtmlPrototype(selected)) {
+    const pageId = selectedPageId ?? selected.activePageId;
+    return selected.pages.find((page) => page.id === pageId)?.nodes.length ?? 0;
+  }
+  return 0;
+}
 
 export type WorkspaceView = "canvas" | "workflow";
 

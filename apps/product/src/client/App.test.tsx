@@ -6,9 +6,12 @@ import { App, IntentEntry, artifactRevisionCandidateTargets, prototypeEditSelect
 import { AccessRequestScreen, WorkspaceAccessGate, workspaceEntryAccessEqual } from "./WorkspaceAccessGate";
 import type { AuthUser } from "./auth-client";
 import type { WorkspaceAccess } from "./workspace-access";
-import { ArtifactHistoryDrawer, CanvasAssistant, CanvasCommentsDrawer, CanvasToolDock, PreviewModal, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
+import { ArtifactHistoryDrawer, CanvasAssistant, CanvasChatbox, CanvasCommentsDrawer, CanvasToolDock, PreviewModal, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
-import { createDiagramPrototype, createPlaceholder, createRendererSpikeSnapshot, createWebPrototype, isNativePrototype } from "./model";
+import { createDiagramPrototype, createMobilePrototype, createPlaceholder, createRendererSpikeSnapshot, createWebPrototype, isNativePrototype } from "./model";
+import { generationOutputSelection } from "./generation-output";
+import { prepareGenerationSubmission, readGenerationSubmissionRequest } from "./generation-submission-recovery";
+import type { SubmissionRecoveryRecord, SubmissionRecoveryStore } from "./submission-recovery-store";
 import { initialOperatorState } from "./operator-state";
 import { prototypeFromRevisionResponse } from "./product-adapter";
 import { ShareLinksDrawer, SharedLinkPage } from "./share-links";
@@ -1180,5 +1183,81 @@ describe("cross-document host parity", () => {
       onOpenSession={() => undefined}
     />);
     expect(homeMarkup).toContain("搭建 3D 场景");
+  });
+
+  it("preserves explicit diagram selection in CanvasChatbox summary, generation routing, and submission recovery", async () => {
+    const canvasState = { ...createInitialWorkspaceState(), promptScope: "canvas" as const };
+    const diagramChatbox = renderToStaticMarkup(<CanvasChatbox
+      state={canvasState}
+      operator={initialOperatorState}
+      initialOutput="diagram"
+      dispatch={() => undefined}
+      onPrompt={() => undefined}
+      onGenerateVariants={() => undefined}
+      inputRef={createRef<HTMLTextAreaElement>()}
+    />);
+    expect(diagramChatbox).toContain('title="Generation options · Diagram"');
+    expect(diagramChatbox).toContain("<span>Diagram</span>");
+
+    const hereState = { ...canvasState, promptScope: "generate-here" as const };
+    const hereDiagramChatbox = renderToStaticMarkup(<CanvasChatbox
+      state={hereState}
+      operator={initialOperatorState}
+      initialOutput="diagram"
+      dispatch={() => undefined}
+      onPrompt={() => undefined}
+      onGenerateVariants={() => undefined}
+      inputRef={createRef<HTMLTextAreaElement>()}
+    />);
+    expect(hereDiagramChatbox).toContain('title="Generation options · Here · Diagram"');
+    expect(hereDiagramChatbox).toContain("<span>Here · Diagram</span>");
+
+    // App-like prompt with explicit "diagram" output choice must resolve to diagram rather than mobile/web
+    const prompt = "Build a mobile checkout app screen";
+    expect(recommendedPreset(prompt)).toBe("mobile");
+    const selected = generationOutputSelection("diagram", "mobile");
+    expect(selected).toEqual({ kind: "diagram" });
+
+    // Submission recovery persists outputChoice: "diagram" and artifactKind: "diagram"
+    let stored: SubmissionRecoveryRecord | undefined;
+    const memoryStore: SubmissionRecoveryStore = {
+      async prepare(input) {
+        stored = { ...structuredClone(input), schemaVersion: 1, revision: 1, createdAt: NOW, updatedAt: NOW, checkpoint: { phase: "prepared" } };
+        return structuredClone(stored);
+      },
+      async list() { return { records: stored === undefined ? [] : [structuredClone(stored)], unreadable: 0 }; },
+      async read() { return stored === undefined ? undefined : structuredClone(stored); },
+      async advance(_scope, _id, revision, checkpoint) {
+        if (stored === undefined) throw new Error("missing record");
+        stored = { ...stored, revision: revision + 1, checkpoint: structuredClone(checkpoint) };
+        return structuredClone(stored);
+      },
+      async removeCompleted() {},
+      close() {},
+    };
+    const prepared = await prepareGenerationSubmission(
+      memoryStore,
+      { actorId: "owner", projectId: "project-1", boardId: "board-1" },
+      {
+        prompt,
+        artifactKind: selected.kind,
+        scope: "canvas",
+        placeholderId: "diag-placeholder",
+        anchor: { x: 120, y: 160 },
+        contextRevisionId: "ctx-1",
+        selectedNodeIds: [],
+        artifactReferences: [],
+      },
+      { prompt, images: [], artifactReferences: [], outputChoice: "diagram" },
+    );
+    expect(prepared.draft.outputChoice).toBe("diagram");
+    expect(readGenerationSubmissionRequest(prepared)).toMatchObject({ prompt, artifactKind: "diagram", scope: "canvas" });
+
+    // PreviewModal only renders "Preview device" picker on mobile surfaces, not web UI prototypes
+    const webUi = createWebPrototype("web-ui", "Web Portal", { x: 0, y: 0 });
+    const mobileUi = createMobilePrototype("mobile-ui", "Mobile App", { x: 0, y: 0 });
+    mobileUi.deviceFrame = "iphone-16-pro";
+    expect(renderToStaticMarkup(<PreviewModal prototype={webUi} onClose={() => undefined} />)).not.toContain("Preview device");
+    expect(renderToStaticMarkup(<PreviewModal prototype={mobileUi} onClose={() => undefined} />)).toContain('aria-label="Preview device"');
   });
 });

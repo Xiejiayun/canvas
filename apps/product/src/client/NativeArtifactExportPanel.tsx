@@ -178,10 +178,28 @@ function ExportSession({ actorId, source, document, dirty, disabled = false, api
       }
     };
   }, [job, pending, port, source, receive, recovering, reportFailure]);
+  const panelRef = useRef<HTMLElement>(null);
+  const hadFocusRef = useRef(false);
   const working = job?.status === "queued" || job?.status === "running";
   const locked = disabled || pending || working || recovering;
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (panel === null || typeof globalThis.document === "undefined") return;
+    const active = globalThis.document.activeElement;
+    if (panel.contains(active)) {
+      hadFocusRef.current = true;
+      return;
+    }
+    if (hadFocusRef.current && (active === null || active === globalThis.document.body || active === globalThis.document.documentElement)) {
+      const fallback = panel.querySelector<HTMLElement>('button:not(:disabled), a[href], select:not(:disabled), input:not(:disabled), [tabindex="0"]') ?? panel;
+      fallback.focus({ preventScroll: true });
+      hadFocusRef.current = panel.contains(globalThis.document.activeElement);
+    } else {
+      hadFocusRef.current = false;
+    }
+  });
   const formats: NativeExportFormat[] = document.kind === "poster" ? ["png", "jpeg", "svg", "pdf", "poster"] : ["png", "glb", "stl", "scene"];
-  return <section className="native-export-panel" aria-label="固定版本服务端导出" aria-busy={pending || recovering}>
+  return <section ref={panelRef} tabIndex={-1} className="native-export-panel" aria-label="固定版本服务端导出" aria-busy={pending || recovering} onFocusCapture={() => { hadFocusRef.current = true; }}>
     <div className="native-export-panel__source"><strong>{document.name} · 服务端导出</strong><span data-export-revision={source.revisionId}>已保存版本</span><small>{dirty ? "当前有未保存编辑；此次仅导出上述已保存版本。要包含这些编辑，请先保存版本。" : "从此画布实例引用的已保存版本生成文件。"}</small><details><summary>导出详情</summary><span>资源 {source.artifactId}</span><span>版本 {source.revisionId}</span>{job && <><span>任务 {job.exportId}</span><span>来源校验 {job.sourceContentHash}</span><span>资源校验 {job.resourceManifestHash}</span><span>参数校验 {job.optionsHash}</span></>}</details></div>
     <form onSubmit={event => { event.preventDefault(); create(); }}>
       <label>导出格式<select aria-label="服务端导出格式" value={format} disabled={locked} onChange={event => setFormat(event.target.value as NativeExportFormat)}>{formats.map(value => <option key={value} value={value}>{value === "scene" ? ".scene.zip 源文件" : value === "poster" ? ".poster 源文件" : value.toUpperCase()}</option>)}</select></label>
