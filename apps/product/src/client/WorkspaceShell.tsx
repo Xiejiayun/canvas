@@ -1332,6 +1332,13 @@ const canvasSaveLabels: Record<WorkspaceState["syncStatus"], string> = {
   saved: "Canvas saved", saving: "Saving canvas…", local: "Canvas unsaved", offline: "Canvas offline", error: "Canvas save failed",
 };
 
+function workspaceBadgeLabel(state: Pick<WorkspaceState, "syncStatus" | "boardId" | "busyGenerationIds" | "prototypes">): string | undefined {
+  if (state.syncStatus !== "saved") return canvasSaveLabels[state.syncStatus];
+  const hasDurablePlacement = state.prototypes.some((prototype) => prototype.artifactRevisionId !== undefined && !prototype.artifactRevisionId.startsWith("development:"));
+  if (state.busyGenerationIds.length > 0 && (state.boardId === undefined || !hasDurablePlacement)) return undefined;
+  return canvasSaveLabels.saved;
+}
+
 export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHistory, onBoardHistoryAction, resourceLibrary, resourceMutationPending = false, onResourceAction, generationImageUpload, generationInteractions, onGenerationInteractionResponse, onResumeGeneration, onTakeOverGeneration, state, operator, view, authUser, workspaceAccess, workspaceAccessMessage, onSignOut, onOpenDesktopAccount, onOpenDesktopSettings, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, variantGenerationMessage, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
   const collaborationAvailable = !isCanvasDesktop();
   const serverFeaturesAvailable = collaborationAvailable;
@@ -1856,7 +1863,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     <header className="workspace-topbar">
       <div className="workspace-titlebar">
         <button className="workspace-brand-button" type="button" title="Back to sessions" onClick={() => leaveWorkspace(onHome)} aria-label="Back to sessions"><CanvasBrandIcon size={32} /></button>
-        <div className="session-meta"><div><small>Editable workspace</small><h1 title={state.projectName}>{state.projectName}</h1></div><span className={`sync-badge ${state.syncStatus}`} role="status" aria-live="polite"><i /><span>{canvasSaveLabels[state.syncStatus]}{editorDirty ? <span className="editor-draft-status">Editor unsaved</span> : null}</span></span></div>
+        <div className="session-meta"><div><small>Editable workspace</small><h1 title={state.projectName}>{state.projectName}</h1></div>{(() => { const badgeLabel = workspaceBadgeLabel(state); return badgeLabel === undefined && !editorDirty ? null : <span className={`sync-badge ${state.syncStatus}`} role="status" aria-live="polite"><i /><span>{badgeLabel}{editorDirty ? <span className="editor-draft-status">Editor unsaved</span> : null}</span></span>; })()}</div>
         <Tooltip.Provider delayDuration={250}><nav className="workspace-topnav" aria-label="Workspace navigation">
           <WorkspaceNavButton label="Artifact canvas" active={view === "canvas"} onClick={() => onViewChange("canvas")}><LayoutDashboard size={17} /><span className="workspace-view-label">Canvas</span></WorkspaceNavButton>
           <WorkspaceNavButton label="Workflow builder · server required" active={view === "workflow"} disabled={!serverFeaturesAvailable || state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={17} /><span className="workspace-view-label">Workflow</span></WorkspaceNavButton>

@@ -6,7 +6,7 @@ import { App, IntentEntry, artifactRevisionCandidateTargets, prototypeEditSelect
 import { AccessRequestScreen, WorkspaceAccessGate, workspaceEntryAccessEqual } from "./WorkspaceAccessGate";
 import type { AuthUser } from "./auth-client";
 import type { WorkspaceAccess } from "./workspace-access";
-import { ArtifactHistoryDrawer, CanvasAssistant, CanvasChatbox, CanvasCommentsDrawer, CanvasToolDock, PreviewModal, ProjectMembersDrawer, WorkspaceRoleBadge } from "./WorkspaceShell";
+import { ArtifactHistoryDrawer, CanvasAssistant, CanvasChatbox, CanvasCommentsDrawer, CanvasToolDock, PreviewModal, ProjectMembersDrawer, WorkspaceRoleBadge, WorkspaceShell } from "./WorkspaceShell";
 import type { AgentArtifactResult, AgentOrchestrationRun, CandidatePreviewResult, CandidateSet, DurableTaskAttempt, LifecycleEvent } from "./lifecycle-api";
 import { createDiagramPrototype, createMobilePrototype, createPlaceholder, createRendererSpikeSnapshot, createWebPrototype, isNativePrototype } from "./model";
 import { generationOutputSelection } from "./generation-output";
@@ -521,12 +521,61 @@ describe("A25 product client", () => {
     expect(markup).not.toContain("Start with a signal");
   });
 
-  it("warns before leaving only while workspace truth is not persisted", () => {
+  it("warns before leaving only while workspace truth is not persisted or generation is running", () => {
     expect(shouldWarnBeforeWorkspaceUnload({ stage: "entry", syncStatus: "local" })).toBe(false);
+    expect(shouldWarnBeforeWorkspaceUnload({ stage: "entry", syncStatus: "saved", busyGenerationIds: ["pending"] })).toBe(false);
     expect(shouldWarnBeforeWorkspaceUnload({ stage: "workspace", syncStatus: "saved" })).toBe(false);
+    expect(shouldWarnBeforeWorkspaceUnload({ stage: "workspace", syncStatus: "saved", busyGenerationIds: ["pending"] })).toBe(true);
     for (const syncStatus of ["local", "saving", "offline", "error"] as const) {
       expect(shouldWarnBeforeWorkspaceUnload({ stage: "workspace", syncStatus })).toBe(true);
     }
+  });
+
+  it("hides the save badge until the first version is saved and never claims Saving canvas during initial generation", () => {
+    const noop = () => undefined;
+    const renderShell = (state: WorkspaceState) => renderToStaticMarkup(<WorkspaceShell
+      state={state}
+      operator={initialOperatorState}
+      view="canvas"
+      dispatch={noop}
+      onViewChange={noop}
+      onHome={noop}
+      onPrompt={async () => undefined}
+      onOrganizeCanvas={noop}
+      onLoadArtifactHistory={async () => { throw new Error("unused"); }}
+      onRestoreArtifactRevision={async () => { throw new Error("unused"); }}
+      onGenerateVariants={noop}
+      onKeep={noop}
+      onRevert={noop}
+      onPreviewCandidate={noop}
+      onApplyCandidate={noop}
+      onRetryAgentTask={noop}
+      onCancelAgentTask={noop}
+      onInspectAgentArtifact={noop}
+    />);
+    const initialCreating = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 }, kind: "mobile" });
+    const boundCreating = workspaceReducer(initialCreating, { type: "canvasCreated", placeholderId: "pending", projectId: "project-1", boardId: "board-1" });
+    for (const creating of [initialCreating, boundCreating]) {
+      const markup = renderShell(creating);
+      expect(markup).not.toContain("Saving canvas…");
+      expect(markup).not.toContain("Canvas saved");
+    }
+
+    const firstSaved = createInitialWorkspaceState({
+      projectId: "project-1",
+      boardId: "board-1",
+      boardRevision: 1,
+      contextRevisionId: "context-1",
+      projectName: "Running app",
+      intent: "Create a running app",
+      prototypes: [{ ...createMobilePrototype("run-1", "Nike Running", { x: 0, y: 0 }), artifactRevisionId: "rev-1", boardElementId: "run-1" }],
+      conversations: [],
+    });
+    expect(renderShell(firstSaved)).toContain("Canvas saved");
+    const secondGenerating = workspaceReducer(firstSaved, { type: "generationStarted", placeholderId: "pending-2", anchor: { x: 900, y: 0 }, label: "Second prototype" });
+    const secondMarkup = renderShell(secondGenerating);
+    expect(secondMarkup).toContain("Canvas saved");
+    expect(secondMarkup).not.toContain("Saving canvas…");
   });
 
   it("shows the authenticated Google account and a sign-out control", () => {
