@@ -3,7 +3,7 @@ import { centerCrop } from "@societas/poster-core";
 import { SceneBudgetError, SceneError } from "@societas/scene-core";
 import type { GenerationInteractionHandler } from "./generation-interaction.js";
 import type { PrototypeGenerationImage } from "./generation-images.js";
-import { GenerationFailure, type NativeValidationCode } from "./generation-failure.js";
+import { GenerationFailure, generationErrorMetadata, type GenerationFailureDiagnostic, type NativeValidationCode } from "./generation-failure.js";
 import { NATIVE_FACTUAL_FIDELITY_INSTRUCTIONS } from "./native-factual-fidelity.js";
 import { sceneModelOperationsPrompt } from "./scene-modeling.js";
 import { hasSceneQualityOperations, prepareSceneModelOperations, SCENE_QUALITY_REPAIR_GUIDANCE, sceneProfileOperationsPrompt, sceneQualityOperationsPrompt, type SceneGeneratedResource, type SceneModelOperationInput } from "./scene-quality-generation.js";
@@ -56,6 +56,7 @@ export interface NativeArtifactEditInput {
   stageResource?: SceneModelOperationInput["stageResource"];
   readResource?: SceneModelOperationInput["readResource"];
   referenceImages?: readonly PrototypeGenerationImage[];
+  diagnosticProvider?: GenerationFailureDiagnostic["provider"];
 }
 export interface NativeArtifactEditResult { document: NativeArtifactDocument; summary: string; providerId: string; generatedResources?: SceneGeneratedResource[] }
 export const NATIVE_EDIT_SCHEMA = {
@@ -172,15 +173,34 @@ export function parseNativeArtifactEditResult(raw: unknown, input: NativeArtifac
 export async function prepareNativeArtifactEditResult(raw: unknown, input: NativeArtifactEditInput, providerId: string): Promise<NativeArtifactEditResult> {
   const { operations, operationsJson, summary } = parseEditEnvelope(raw, input);
   if (input.document.kind !== "scene" || !hasSceneQualityOperations(operations)) return parseNativeArtifactEditResult(raw, input, providerId);
+  const diagnosticProvider: GenerationFailureDiagnostic["provider"] = input.diagnosticProvider ?? (providerId === "github-copilot" ? "copilot-sdk" : "openai-compatible");
   try {
     const prepared = await prepareSceneModelOperations({ document: input.document, operations: operations as unknown[], scope: input.editScope, now: input.now,
       ...(input.signal === undefined ? {} : { signal: input.signal }), ...(input.stageResource === undefined ? {} : { stageResource: async (resource, bytes) => {
         try { return await input.stageResource!(resource, bytes); }
-        catch { input.signal?.throwIfAborted(); throw new GenerationFailure("generation_native_resource_unavailable"); }
+        catch (error) {
+          input.signal?.throwIfAborted();
+          throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_native_resource_unavailable", {
+            provider: diagnosticProvider,
+            ...(input.modelId === undefined ? {} : { model: input.modelId }),
+            stage: "artifact_validation",
+            operation: "native_resource_stage",
+            ...generationErrorMetadata(error),
+          });
+        }
       } }),
       ...(input.readResource === undefined ? {} : { readResource: async resource => {
         try { return await input.readResource!(resource); }
-        catch { input.signal?.throwIfAborted(); throw new GenerationFailure("generation_native_resource_unavailable"); }
+        catch (error) {
+          input.signal?.throwIfAborted();
+          throw error instanceof GenerationFailure ? error : new GenerationFailure("generation_native_resource_unavailable", {
+            provider: diagnosticProvider,
+            ...(input.modelId === undefined ? {} : { model: input.modelId }),
+            stage: "artifact_validation",
+            operation: "native_resource_read",
+            ...generationErrorMetadata(error),
+          });
+        }
       } }) });
     return { ...prepared, summary, providerId };
   } catch (error) {

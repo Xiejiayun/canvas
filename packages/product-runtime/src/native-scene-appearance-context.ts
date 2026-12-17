@@ -1,6 +1,6 @@
 import type { NativeArtifactDocument } from "@societas/editable-artifact-contracts";
 import { parseGlb, SCENE_LIMITS, verifyAssetBytes, type SceneAsset } from "@societas/scene-core";
-import { GenerationFailure } from "./generation-failure.js";
+import { GenerationFailure, generationErrorMetadata, type GenerationFailureDiagnostic } from "./generation-failure.js";
 import type { SceneModelOperationInput } from "./scene-quality-generation.js";
 
 export const MAX_SCENE_APPEARANCE_CONTEXT = 32_000;
@@ -9,6 +9,7 @@ interface AppearanceInput {
   originalDocument?: NativeArtifactDocument | null;
   readResource?: SceneModelOperationInput["readResource"];
   signal?: AbortSignal;
+  diagnosticProvider?: GenerationFailureDiagnostic["provider"];
 }
 interface GlbMaterial {
   pbrMetallicRoughness?: {
@@ -61,7 +62,7 @@ export async function nativeSceneAppearanceContext(input: AppearanceInput): Prom
     ...(input.originalDocument?.kind === "scene" ? [{ role: "original", document: input.originalDocument }] : [])];
   if (sources.every(source => Object.keys(source.document.content.scene.assets).length === 0)) return "";
   const records: object[] = [], cache = new Map<string, Uint8Array>();
-  let bytesRead = 0, omittedAssets = 0;
+  let bytesRead = 0, omittedAssets = 0, contextFull = false;
   for (const { role, document } of sources) for (const [assetId, asset] of Object.entries(document.content.scene.assets)) {
     input.signal?.throwIfAborted();
     let record: object;
@@ -72,8 +73,11 @@ export async function nativeSceneAppearanceContext(input: AppearanceInput): Prom
         if (asset.blob.hash !== `sha256:${asset.sha256}` || asset.blob.sizeBytes !== asset.byteLength || asset.blob.mediaType !== "model/gltf-binary") throw new Error("Asset binding differs");
         let bytes = cache.get(asset.sha256);
         if (bytes === undefined) {
+          if (contextFull || bytesRead + asset.byteLength > 2 * SCENE_LIMITS.assetBytes) {
+            omittedAssets++;
+            continue;
+          }
           bytesRead += asset.byteLength;
-          if (bytesRead > 2 * SCENE_LIMITS.assetBytes) throw new Error("Appearance resource budget exceeded");
           const resource = structuredClone(asset.blob), reader = input.readResource;
           const read = await readWithAbort(() => reader(resource), input.signal);
           input.signal?.throwIfAborted();
@@ -82,17 +86,26 @@ export async function nativeSceneAppearanceContext(input: AppearanceInput): Prom
         }
         await verifyAssetBytes(asset, bytes);
         input.signal?.throwIfAborted();
+        if (contextFull) {
+          omittedAssets++;
+          continue;
+        }
         record = { role, assetId, sha256: asset.sha256, status: "verified", ...materialFacts(asset, bytes) };
       } catch (error) {
         input.signal?.throwIfAborted();
         if (error instanceof GenerationFailure) throw error;
-        throw new GenerationFailure("generation_native_resource_unavailable");
+        throw new GenerationFailure("generation_native_resource_unavailable", {
+          provider: input.diagnosticProvider ?? "openai-compatible",
+          stage: "request",
+          operation: "native_appearance_read",
+          ...generationErrorMetadata(error),
+        });
       }
     }
     // Omit whole records explicitly instead of truncating JSON or inventing defaults
     // for a material that was not read. Reserve space for the envelope and count.
-    if (JSON.stringify([...records, record]).length <= MAX_SCENE_APPEARANCE_CONTEXT - 128) records.push(record);
-    else omittedAssets++;
+    if (!contextFull && JSON.stringify([...records, record]).length <= MAX_SCENE_APPEARANCE_CONTEXT - 128) records.push(record);
+    else { contextFull = true; omittedAssets++; }
   }
   return JSON.stringify({ assets: records, omittedAssets });
 }

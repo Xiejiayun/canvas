@@ -5,7 +5,7 @@ import { Pool } from "pg";
 import { initialPosterScene } from "@societas/poster-core";
 import { createEmptyDocument } from "@societas/scene-core";
 import { admitNativeArtifactResources, type ArtifactDraftRead, type ArtifactDraftCheckpointResult, type ArtifactResourceUploadResult, type PosterArtifactDocument } from "@societas/editable-artifact-contracts";
-import { bindSqlClientToTransaction, createPgSqlClient, PostgresA26BlobStore, PostgresArtifactResourceStore, type ArtifactResourceStoreOptions } from "@societas/persistence-postgres";
+import { ARTIFACT_UPLOAD_STAGING_MAX_BYTES, ARTIFACT_UPLOAD_STAGING_MAX_COUNT, bindSqlClientToTransaction, createPgSqlClient, PostgresA26BlobStore, PostgresArtifactResourceStore, type ArtifactResourceStoreOptions } from "@societas/persistence-postgres";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity } from "../src/index.js";
 
@@ -97,6 +97,30 @@ test("native staging, private checkpoints and revision manifests enforce ownersh
     value(await request("GET", "/artifact-drafts/draft-1"), 404); value(await request("GET", `${resourcePath}?draftId=draft-1`), 404);
     value(await request("POST", "/artifact-drafts/draft-1/checkpoint", { ...checkpointAfterSave, mutationId: "after-discard", expectedDraftVersion: 3 }), 409);
     assert.deepEqual(value<Buffer>(await request("GET", `${resourcePath}?artifactId=poster-artifact&revisionId=poster-r1`)), bytes);
+    // Re-uploading identical content_hash across new uploadIds re-extends staging without multiplying quota or unbounded rows, while keeping both recent receipts readable.
+    for (let i = 1; i <= 6; i++) {
+      const deduped = value<ArtifactResourceUploadResult>(await request("POST", "/artifact-resource-uploads", { ...upload, uploadId: `dedup-${i}` }), 201);
+      assert.equal(deduped.uploadId, `dedup-${i}`);
+    }
+    assert.deepEqual(value<Buffer>(await request("GET", `${resourcePath}?uploadId=dedup-6`)), bytes);
+    assert.deepEqual(value<Buffer>(await request("GET", `${resourcePath}?uploadId=dedup-5`)), bytes);
+    assert.equal((await pool.query("SELECT count(*)::int AS count FROM artifact_resource_upload WHERE actor_id=$1 AND content_hash=$2", [owner.actorId, resource.hash])).rows[0].count, 4);
+    // Distinct un-adopted uploads still enforce ARTIFACT_UPLOAD_STAGING_MAX_COUNT / ARTIFACT_UPLOAD_STAGING_MAX_BYTES strictly.
+    assert.equal(ARTIFACT_UPLOAD_STAGING_MAX_COUNT, 512);
+    assert.equal(ARTIFACT_UPLOAD_STAGING_MAX_BYTES, 256 * 1024 * 1024);
+    for (let index = 0; index < 32; index++) {
+      const synthBytes = Buffer.alloc(16);
+      synthBytes.writeUInt32BE(index + 1, 0);
+      const synthHash = `sha256:${createHash("sha256").update(synthBytes).digest("hex")}`;
+      await pool.query(`INSERT INTO artifact_resource_upload (tenant_id,project_id,actor_id,upload_id,scope_id,content_hash,media_type,size_bytes,created_at,expires_at)
+        VALUES ($1,$2,$3,$4,$5,$6,'model/gltf-binary',$7,$8,$9)`,
+        [config.tenantId, config.projectId, owner.actorId, `quota-seed-${index}`, `quota-scope-${index}`, synthHash, 8 * 1024 * 1024, now, "2099-01-01T00:00:00.000Z"]);
+    }
+    const overBudgetBytes = Buffer.from("over-budget-payload");
+    const overBudgetRef = { kind: "canvas-resource" as const, hash: `sha256:${createHash("sha256").update(overBudgetBytes).digest("hex")}`, mediaType: "model/gltf-binary", sizeBytes: overBudgetBytes.length };
+    const quotaRejected = await request("POST", "/artifact-resource-uploads", { schemaVersion: 1, uploadId: "over-budget-upload", resource: overBudgetRef, dataBase64: overBudgetBytes.toString("base64") });
+    assert.equal(quotaRejected.statusCode, 413);
+    assert.equal((quotaRejected.body as { rejection: { code: string } }).rejection.code, "artifact_upload_quota");
     value(await request("POST", "/artifact-resource-uploads", { ...upload, uploadId: "forged-token" }, { ...owner, authMethod: "api_token", apiTokenId: "missing-token", apiTokenProjectId: config.projectId, apiTokenScope: "write" }), 403);
   } finally { await runtime.stop(); await pool.end(); await postgres.stop(); }
 });

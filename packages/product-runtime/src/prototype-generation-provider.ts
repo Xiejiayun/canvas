@@ -533,7 +533,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
     const startedAt = Date.now();
     const timeout = AbortSignal.timeout(this.#timeoutMs);
     const signal = input.signal === undefined ? timeout : AbortSignal.any([input.signal, timeout]);
-    const prompt = await nativeArtifactEditModelPrompt({ ...input, signal }), transport = createGenerationFetch(this.#fetch, { requirePublicAddress: this.#requirePublicAddress });
+    const prompt = await nativeArtifactEditModelPrompt({ ...input, signal, diagnosticProvider: "openai-compatible", ...(input.modelId === undefined ? { modelId: this.#model } : {}) }), transport = createGenerationFetch(this.#fetch, { requirePublicAddress: this.#requirePublicAddress });
     try {
       const apiKey = (this.#apiKey ?? (this.#apiKeyFile === undefined ? "" : await this.#readApiKey(this.#apiKeyFile))).trim();
       signal.throwIfAborted();
@@ -567,7 +567,7 @@ export class OpenAiPrototypeGenerationProvider implements PrototypeGenerationPro
       const payload = await response.json() as AerialResponse | ChatCompletionsResponse;
       signal.throwIfAborted();
       // Pass input.signal (not the request HTTP timeout) into CPU-bound mesh compilation so valid responses don't fail on a short HTTP timeout.
-      return await prepareNativeArtifactEditResult(JSON.parse(responses ? outputText(payload as AerialResponse) : chatOutputText(payload as ChatCompletionsResponse)), input, this.id);
+      return await prepareNativeArtifactEditResult(JSON.parse(responses ? outputText(payload as AerialResponse) : chatOutputText(payload as ChatCompletionsResponse)), { ...input, diagnosticProvider: "openai-compatible", ...(input.modelId === undefined ? { modelId: this.#model } : {}) }, this.id);
     } catch (error) {
       if (timeout.aborted && !input.signal?.aborted) {
         throw new GenerationFailure("generation_provider_timeout", { provider: "openai-compatible", model: input.modelId ?? this.#model, stage: "request", timeoutMs: this.#timeoutMs, elapsedMs: Math.max(0, Date.now() - startedAt) });

@@ -242,7 +242,7 @@ export { CanvasStoreError, PostgresCanvasStore } from "./canvas-store.js";
 export type { CanvasRecord, CanvasSummary } from "./canvas-store.js";
 export { ArtifactLibraryReadError, PostgresArtifactLibraryReader } from "./artifact-library-reader.js";
 export type { ArtifactLibraryReadScope } from "./artifact-library-reader.js";
-export { ArtifactResourceStoreError, PostgresArtifactResourceStore, ARTIFACT_UPLOAD_LIFETIME_MS, ARTIFACT_DRAFT_LIFETIME_MS } from "./artifact-resource-store.js";
+export { ArtifactResourceStoreError, PostgresArtifactResourceStore, ARTIFACT_UPLOAD_LIFETIME_MS, ARTIFACT_DRAFT_LIFETIME_MS, ARTIFACT_UPLOAD_STAGING_MAX_COUNT, ARTIFACT_UPLOAD_STAGING_MAX_BYTES } from "./artifact-resource-store.js";
 export type { ArtifactResourceActorScope, ArtifactResourceStoreOptions, AuthorizedArtifactResource } from "./artifact-resource-store.js";
 export { PostgresArtifactDraftStore } from "./artifact-draft-store.js";
 export { PostgresGitHubCopilotConnectionStore } from "./github-copilot-connection-store.js";
