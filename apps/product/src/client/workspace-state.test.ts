@@ -232,20 +232,37 @@ describe("workspace reducer", () => {
 
   it.each([
     ["architecture", "Architecture diagram", { width: 1120, height: 640 }],
-    ["web", "Web prototype", { width: 1200, height: 760 }],
-    ["mobile", "Mobile prototype", { width: 390, height: 844 }],
+    ["web", "Web App", { width: 1200, height: 760 }],
+    ["mobile", "Mobile App", { width: 390, height: 844 }],
+    ["scene", "3D Scene", { width: 960, height: 640 }],
   ] as const)("reserves a %s surface before the model returns its content", (kind, title, size) => {
     const state = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 }, kind });
-    expect(state.prototypes[0]).toMatchObject({ title, status: "generating", ...size });
+    expect(state.prototypes[0]).toMatchObject({ title, placeholderKind: kind, status: "generating", ...size });
     expect(state.prototypes[0]?.generationSteps).toBeUndefined();
+  });
+
+  it("derives a concise, intent-specific surface title instead of a generic prototype label", () => {
+    const prompted = workspaceReducer(
+      createInitialWorkspaceState(),
+      { type: "setIntent", value: "创建一个跑步app，参考Nike Running的风格" },
+    );
+    const mobile = workspaceReducer(prompted, { type: "enterWorkspace", placeholderId: "run-app", anchor: { x: 0, y: 0 }, kind: "mobile" });
+    expect(mobile.prototypes[0]).toMatchObject({ title: "跑步App", placeholderKind: "mobile", status: "generating" });
+
+    const englishPrompt = workspaceReducer(
+      createInitialWorkspaceState(),
+      { type: "setIntent", value: "Please create a SaaS billing dashboard, with Stripe metrics" },
+    );
+    const web = workspaceReducer(englishPrompt, { type: "enterWorkspace", placeholderId: "saas-web", anchor: { x: 0, y: 0 }, kind: "web" });
+    expect(web.prototypes[0]).toMatchObject({ title: "SaaS billing dashboard", placeholderKind: "web", status: "generating" });
   });
 
   it("uses the planned surface size when reserving space beside existing content", () => {
     const state = createInitialWorkspaceState(snapshot());
     const size = { width: 1200, height: 760 };
     const anchor = nextAutomaticPrototypeAnchor(state.prototypes, { x: 100, y: 100 }, size);
-    const pending = workspaceReducer(state, { type: "generationStarted", placeholderId: "pending", anchor, label: "Web prototype", size });
-    expect(pending.prototypes.at(-1)).toMatchObject({ title: "Web prototype", ...anchor, ...size });
+    const pending = workspaceReducer(state, { type: "generationStarted", placeholderId: "pending", anchor, label: "Web App", size, kind: "web" });
+    expect(pending.prototypes.at(-1)).toMatchObject({ title: "Web App", placeholderKind: "web", ...anchor, ...size });
     expect(pending.prototypes[0]).toEqual(state.prototypes[0]);
   });
 

@@ -1275,8 +1275,8 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     const basePrototypes = state.prototypes;
     return {
       sending(record, request) {
-        const presentation = generationPlaceholderForKind(request.artifactKind);
-        dispatch({ type: "generationStarted", placeholderId: record.id, anchor: request.anchor, label: presentation.label, size: presentation.size, retainedSubmission: true });
+        const presentation = generationPlaceholderForKind(request.artifactKind, request.prompt);
+        dispatch({ type: "generationStarted", placeholderId: record.id, anchor: request.anchor, label: presentation.label, size: presentation.size, kind: request.artifactKind, retainedSubmission: true });
       },
       progress(record, phase) { dispatch({ type: "generationProgressed", placeholderId: record.id, phase }); },
       interaction(record, interaction) { receiveGenerationInteraction(record.id, interaction); },
@@ -1332,8 +1332,8 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     const preset = recommendedPreset(prompt);
     const { kind: artifactKind } = generationOutputSelection(selectedKind ?? purpose ?? "auto", nativeKindForIntent(prompt) ?? (preset === "mobile" || preset === "web" ? preset : diagramTypeForIntent(prompt) ?? "diagram"));
     const presentation = localEdit === undefined
-      ? generationPlaceholderForKind(artifactKind)
-      : { label: localEdit.title, size: prototypeSize(localEdit) };
+      ? generationPlaceholderForKind(artifactKind, prompt)
+      : { label: localEdit.title, size: prototypeSize(localEdit), kind: localEdit.kind };
     const selectedSize = selected === undefined ? presentation.size : prototypeSize(selected);
     const placeholderId = nextClientId("prototype");
     const preferredAnchor = selected === undefined
@@ -1358,7 +1358,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     const desktopExpectedAccountId = effectiveAuthUser?.actorId ?? null;
     let acknowledge!: (value: PromptSubmissionAcknowledgement) => void, rejectPreparation!: (reason: unknown) => void;
     const preparation = desktopRetention ? new Promise<PromptSubmissionAcknowledgement>((resolve, reject) => { acknowledge = resolve; rejectPreparation = reject; }) : undefined;
-    if (!desktopRetention) dispatch({ type: "generationStarted", placeholderId, anchor, label: presentation.label, size: presentation.size });
+    if (!desktopRetention) dispatch({ type: "generationStarted", placeholderId, anchor, label: presentation.label, size: presentation.size, kind: presentation.kind });
     const generate = async () => {
       if (isCanvasDesktop()) {
         if (activeDesktopSessionId === undefined || state.projectId === undefined || activeDesktopProjectId !== state.projectId) throw new Error("Wait for the Canvas to finish saving before generating native content.");
@@ -1375,7 +1375,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         ...(desktopSubmissionId === undefined ? {} : { desktopSubmissionId, desktopExpectedAccountId }),
         ...(preparation === undefined ? {} : { onDesktopPrepared: () => {
           if (navigation !== canvasNavigationRequest.current || currentDesktopActor.current !== desktopExpectedAccountId) throw new Error("画布或账号已改变；原请求已保留，本次没有开始生成。");
-          dispatch({ type: "generationStarted", placeholderId, anchor, label: presentation.label, size: presentation.size, retainedSubmission: true });
+          dispatch({ type: "generationStarted", placeholderId, anchor, label: presentation.label, size: presentation.size, kind: presentation.kind, retainedSubmission: true });
           refreshDesktopRecovery();
           acknowledge({ retained: true });
         } }),
@@ -1517,7 +1517,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
           const anchor = nextAutomaticPrototypeAnchor(planned, preferredAnchor, size);
           planned.push({ ...selected, ...size, id: placeholderId, artifactId: placeholderId, boardElementId: undefined, x: anchor.x, y: anchor.y });
           preferredAnchor = { x: anchor.x + size.width + 96, y: anchor.y };
-          dispatch({ type: "generationStarted", placeholderId, anchor, label: `${selected.title} · ${model.displayName}`, size });
+          dispatch({ type: "generationStarted", placeholderId, anchor, label: `${selected.title} · ${model.displayName}`, size, kind: selected.kind });
           return { model, placeholderId, anchor };
         });
         for (const { model, placeholderId, anchor } of variants) {

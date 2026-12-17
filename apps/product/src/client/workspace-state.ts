@@ -146,7 +146,7 @@ export type WorkspaceAction =
   | { type: "clearNodeSelection" }
   | { type: "movePrototype"; prototypeId: string; x: number; y: number }
   | { type: "moveNode"; prototypeId: string; pageId?: string; nodeId: string; x: number; y: number }
-  | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string; size?: Size; retainedSubmission?: boolean }
+  | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string; size?: Size; kind?: PrototypeKind | DiagramType; retainedSubmission?: boolean }
   | { type: "generationSubmissionObserved"; placeholderId: string; snapshot: WorkspaceSnapshot; basePrototypes: Prototype[] }
   | { type: "generationResumed"; placeholderId: string; mode?: "manual" }
   | { type: "generationProgressed"; placeholderId: string; phase: GenerationProgressUpdate }
@@ -746,6 +746,7 @@ function completedGeneration(prototype: Prototype | undefined, pending: Prototyp
   delete completed.generationPages;
   delete completed.generationRecovery;
   delete completed.retainedSubmissionId;
+  delete completed.placeholderKind;
   const steps = prototype.generationSteps ?? pending?.generationSteps;
   const sources = prototype.generationSources ?? pending?.generationSources;
   const warnings = prototype.generationWarnings ?? pending?.generationWarnings;
@@ -922,8 +923,9 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       selection: state.prototypes[0] === undefined ? { nodeIds: [] } : { prototypeId: state.prototypes[0].id, nodeIds: [] },
     };
     case "enterWorkspace": {
-      const presentation = generationPlaceholderForKind(action.kind ?? "diagram");
-      const placeholder = createPlaceholder(action.placeholderId, action.anchor, presentation.label, presentation.size);
+      const targetKind = action.kind ?? "diagram";
+      const presentation = generationPlaceholderForKind(targetKind, state.intent);
+      const placeholder = createPlaceholder(action.placeholderId, action.anchor, presentation.label, presentation.size, targetKind);
       return withComputedSyncStatus({
         ...state,
         stage: "workspace",
@@ -1216,7 +1218,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "generationStarted": {
       const existing = state.prototypes.find(prototype => prototype.id === action.placeholderId);
       if (state.busyGenerationIds.includes(action.placeholderId) || existing !== undefined && (existing.retainedSubmissionId !== action.placeholderId || existing.artifactRevisionId !== undefined)) return state;
-      const placeholder = createPlaceholder(action.placeholderId, action.anchor, action.label, action.size);
+      const placeholder = createPlaceholder(action.placeholderId, action.anchor, action.label, action.size, action.kind);
       if (action.retainedSubmission) { placeholder.retainedSubmissionId = action.placeholderId; placeholder.generationPlaceholderId = action.placeholderId; }
       return withComputedSyncStatus({
         ...state,

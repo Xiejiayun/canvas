@@ -208,6 +208,8 @@ interface PrototypeBase {
   generationActivity?: PrototypeGenerationProgress["activity"];
   generationStartedAt?: number;
   generationUpdatedAt?: number;
+  /** Temporary surface kind while a placeholder is generating. */
+  placeholderKind?: PrototypeKind | DiagramType;
   /** Temporary page previews; replaced by the authoritative artifact at completion. */
   generationPages?: GenerationPage[];
 }
@@ -591,21 +593,61 @@ export function createBlankPrototype(id: string, intent: string, anchor: Point, 
   };
 }
 
-export function generationPlaceholderForKind(kind: PrototypeKind | DiagramType): { label: string; size: Size } {
-  if (kind === "mobile") return { label: "Mobile prototype", size: { width: 390, height: 844 } };
-  if (kind === "web") return { label: "Web prototype", size: { width: 1200, height: 760 } };
-  if (kind === "blank") return { label: "Canvas", size: { width: 960, height: 640 } };
-  if (kind === "poster" || kind === "scene") return { label: kind === "poster" ? "Poster" : "Scene", size: nativeGenerationSize(kind) };
-  if (kind === "unsupported") return { label: "Unsupported document", size: { width: 720, height: 480 } };
-  return { label: kind === "diagram" ? "Diagram" : `${DIAGRAM_TYPE_LABELS[kind]} diagram`, size: { width: 1120, height: 640 } };
+const PLACEHOLDER_ZH_PREFIX = /^(?:请\s*(?:(?:帮我|给我|为我们)\s*)?|(?:帮我|给我|为我们)\s*|我要\s*|我想\s*|麻烦\s*)?(?:创建|制作|设计|生成|搭建|开发|写|绘制|画|构建)\s*(?:一个|一款|一张|一套|一份|一组|个)?\s*/u;
+const PLACEHOLDER_EN_PREFIX = /^(?:please\s+)?(?:(?:can|could)\s+you\s+)?(?:help\s+me\s+)?(?:create|build|design|make|generate|draft|draw|develop|sketch)\s+(?:a|an|the)?\s*/iu;
+
+function defaultSurfaceLabelForKind(kind: PrototypeKind | DiagramType): string {
+  if (kind === "mobile") return "Mobile App";
+  if (kind === "web") return "Web App";
+  if (kind === "blank") return "Canvas";
+  if (kind === "poster") return "Poster";
+  if (kind === "scene") return "3D Scene";
+  if (kind === "unsupported") return "Unsupported document";
+  return kind === "diagram" ? "Diagram" : `${DIAGRAM_TYPE_LABELS[kind]} diagram`;
 }
 
-export function createPlaceholder(id: string, anchor: Point, label: string, size: Size = { width: 1120, height: 640 }): BlankPrototype {
+export function surfaceKindBadgeLabel(kind: PrototypeKind | DiagramType): string {
+  return defaultSurfaceLabelForKind(kind);
+}
+
+export function deriveSurfaceTitleFromIntent(kind: PrototypeKind | DiagramType, intent?: string): string {
+  const fallback = defaultSurfaceLabelForKind(kind);
+  const raw = intent?.trim() ?? "";
+  if (raw === "") return fallback;
+  const firstClause = raw.split(/[\r\n，,。；;！!？?]/u, 1)[0]?.trim() ?? "";
+  const stripped = firstClause
+    .replace(PLACEHOLDER_ZH_PREFIX, "")
+    .replace(PLACEHOLDER_EN_PREFIX, "")
+    .replace(/^(?:关于|用于|面向)\s*/u, "")
+    .trim();
+  if (stripped.length < 2) return fallback;
+  const formatted = stripped.replace(/\bapp\b/giu, "App");
+  return formatted.length > 34 ? `${formatted.slice(0, 33).trimEnd()}…` : formatted;
+}
+
+export function generationPlaceholderForKind(kind: PrototypeKind | DiagramType, intent?: string): { label: string; size: Size; kind: PrototypeKind | DiagramType } {
+  const label = deriveSurfaceTitleFromIntent(kind, intent);
+  if (kind === "mobile") return { label, size: { width: 390, height: 844 }, kind };
+  if (kind === "web") return { label, size: { width: 1200, height: 760 }, kind };
+  if (kind === "blank") return { label, size: { width: 960, height: 640 }, kind };
+  if (kind === "poster" || kind === "scene") return { label, size: nativeGenerationSize(kind), kind };
+  if (kind === "unsupported") return { label, size: { width: 720, height: 480 }, kind };
+  return { label, size: { width: 1120, height: 640 }, kind };
+}
+
+export function createPlaceholder(
+  id: string,
+  anchor: Point,
+  label: string,
+  size: Size = { width: 1120, height: 640 },
+  placeholderKind?: PrototypeKind | DiagramType,
+): BlankPrototype {
   return {
     ...createBlankPrototype(id, label, anchor, size),
     title: label,
     status: "generating",
     generationStartedAt: Date.now(),
+    ...(placeholderKind === undefined ? {} : { placeholderKind }),
     ...generationStatusForPhase("understanding"),
   };
 }

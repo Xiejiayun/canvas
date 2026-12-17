@@ -5,8 +5,20 @@
 .canvas-skill-shell { color: var(--ui-ink, #161c18); background: var(--ui-bg, #ffffff); }
 .canvas-skill-shell .session-canvas,
 .canvas-skill-shell .canvas-assistant { background: var(--ui-bg, #ffffff); }
-.canvas-skill-shell .canvas-workspace,
-.canvas-skill-shell .infinite-canvas { background: var(--ui-panel, #f5f6f4); }
+.canvas-skill-shell .canvas-workspace {
+  background-color: #f4f3f1;
+  background-image:
+    radial-gradient(circle at 50% 18%, rgb(255 255 255 / 86%), transparent 56%),
+    radial-gradient(circle at 18% 82%, rgb(237 87 46 / 4.5%), transparent 46%),
+    radial-gradient(circle at 86% 78%, rgb(31 111 91 / 4%), transparent 48%);
+}
+.canvas-skill-shell .infinite-canvas {
+  background-color: transparent;
+  background-image:
+    linear-gradient(rgb(30 30 36 / 2.2%) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(30 30 36 / 2.2%) 1px, transparent 1px);
+  background-size: 120px 120px;
+}
 
 /* Workspace topbar & navigation */
 .canvas-skill-shell > .workspace-topbar {
@@ -155,9 +167,13 @@
   color: var(--ui-danger-fg, #b42318);
 }
 .canvas-skill-shell .selection-hud {
-  border-color: var(--ui-line);
-  background: var(--ui-bg);
-  box-shadow: var(--ui-shadow-sm);
+  border-color: rgb(224 224 228 / 92%);
+  background: rgb(255 255 255 / 92%);
+  box-shadow: var(--ui-shadow-md);
+  backdrop-filter: blur(10px);
+}
+.canvas-skill-shell .selection-hud.generating {
+  border-color: var(--ui-accent-line, #fac8b4);
 }
 @media (min-width: 1081px) and (max-width: 1310px) {
   .canvas-skill-shell .selection-hud { bottom: 76px; }
@@ -175,8 +191,13 @@
 .canvas-skill-shell .prototype-chrome strong { color: var(--ui-ink, #161c18); }
 .canvas-skill-shell .prototype-chrome span { color: var(--ui-muted, #636d66); }
 .canvas-skill-shell .prototype-frame {
-  border-color: var(--ui-line, #e3e7e1);
-  box-shadow: var(--ui-shadow-sm, 0 1px 2px rgb(22 28 24 / 4%), 0 4px 12px rgb(22 28 24 / 6%));
+  border-color: rgb(222 222 227 / 95%);
+  border-radius: 14px;
+  box-shadow: 0 2px 6px rgb(24 24 32 / 4%), 0 14px 36px rgb(24 24 32 / 7%);
+}
+.canvas-skill-shell .prototype-frame.generating {
+  border-color: var(--ui-accent-line, #fac8b4);
+  box-shadow: 0 0 0 2px rgb(237 87 46 / 12%), 0 16px 42px rgb(24 24 32 / 9%);
 }
 .canvas-skill-shell .prototype-frame:hover { border-color: var(--ui-line-strong, #c7d0c7); }
 .canvas-skill-shell .prototype-frame.selected,
@@ -229,8 +250,13 @@
 .canvas-skill-shell .assistant-day::before,
 .canvas-skill-shell .assistant-day::after { background: var(--ui-line, #e3e7e1); }
 .canvas-skill-shell .assistant-review { border-color: var(--ui-line); border-radius: var(--ui-radius-lg); }
-.canvas-skill-shell .assistant-review > summary { background: var(--ui-bg); color: var(--ui-ink); }
-.canvas-skill-shell .assistant-review > summary:hover { background: var(--ui-surface-subtle); }
+.canvas-skill-shell .assistant-review.working { border-color: var(--ui-accent-line, #fac8b4); }
+.canvas-skill-shell .assistant-review.failed { border-color: var(--ui-danger-border, #f5c2c2); }
+.canvas-skill-shell .assistant-review > summary { background: var(--ui-surface-subtle, #fafafa); color: var(--ui-ink); }
+.canvas-skill-shell .assistant-review.working > summary { background: linear-gradient(90deg, var(--ui-accent-soft, #fff1eb), #ffffff 84%); }
+.canvas-skill-shell .assistant-review.failed > summary { background: linear-gradient(90deg, var(--ui-danger-bg, #fef2f2), #ffffff 84%); }
+.canvas-skill-shell .assistant-review > summary:hover { background: var(--ui-surface-hover, #f1f1f3); }
+.canvas-skill-shell .assistant-review.working > summary:hover { background: linear-gradient(90deg, var(--ui-accent-soft-hover, #ffe6da), #ffffff 88%); }
 .canvas-skill-shell .assistant-review > .assistant-message { padding-top: 4px; }
 .canvas-skill-shell .assistant-review > summary > span { font-size: var(--ui-text-sm, 12px); font-weight: 560; }
 .canvas-skill-shell .assistant-review > summary > span:last-child { color: var(--ui-muted, #636d66); font-size: var(--ui-text-xs, 11px); }

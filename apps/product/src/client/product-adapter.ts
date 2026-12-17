@@ -875,8 +875,9 @@ export function workspaceSnapshotFromBody(
     if (placements.length > 0) continue;
     const anchor = object(run["anchor"]);
     if (typeof anchor["x"] !== "number" || !Number.isFinite(anchor["x"]) || typeof anchor["y"] !== "number" || !Number.isFinite(anchor["y"])) throw new Error("Saved generation position is invalid.");
-    const presentation = generationPlaceholderForKind(kind as Parameters<typeof generationPlaceholderForKind>[0]);
-    const placeholder = createPlaceholder(placeholderId, { x: anchor["x"], y: anchor["y"] }, presentation.label, presentation.size);
+    const targetKind = kind as Parameters<typeof generationPlaceholderForKind>[0];
+    const presentation = generationPlaceholderForKind(targetKind, prompt);
+    const placeholder = createPlaceholder(placeholderId, { x: anchor["x"], y: anchor["y"] }, presentation.label, presentation.size, targetKind);
     const previews = run["pagePreviews"];
     if (!Array.isArray(previews)) throw new Error("Saved generation previews are invalid.");
     const documents = new Map(previews.map((value) => {
