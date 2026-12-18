@@ -39,10 +39,14 @@ function record(value: unknown, label: string): asserts value is Record<string, 
   }
 }
 
-function fields(value: Record<string, unknown>, expected: string[], label: string): void {
-  if (Object.keys(value).sort().join(",") !== [...expected].sort().join(",")) {
-    throw new TypeError(`${label} has missing or unknown fields`);
+function hasExactPosterContentFields(value: Record<string, unknown>): boolean {
+  let count = 0;
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    if (key !== "format" && key !== "scene" && key !== "resources") return false;
+    count++;
   }
+  return count === 3;
 }
 
 function assertReference(value: unknown, entry: DraftResourceEntry): asserts value is PosterResourceRef {
@@ -56,7 +60,9 @@ function assertReference(value: unknown, entry: DraftResourceEntry): asserts val
 
 export function assertPosterContent(value: unknown): asserts value is PosterContent {
   record(value, "Poster content");
-  fields(value, ["format", "scene", "resources"], "Poster content");
+  if (!hasExactPosterContentFields(value)) {
+    throw new TypeError("Poster content has missing or unknown fields");
+  }
   if (value.format !== "canvas-poster/1") throw new TypeError("Unsupported Poster content format");
   assertPosterScene(value.scene);
   // Keep the source's conservative complexity/encoding admission until a measured
@@ -64,24 +70,43 @@ export function assertPosterContent(value: unknown): asserts value is PosterCont
   assertPosterSnapshotFitsHost(value.scene);
   record(value.resources, "Poster resources");
   const entries = collectResourceEntries(value.scene);
-  if (Object.keys(value.resources).sort().join(",") !== entries.map(entry => entry.id).sort().join(",")) {
+  const resourceKeys = Object.keys(value.resources);
+  if (resourceKeys.length !== entries.length) {
     throw new TypeError("Poster resource references must exactly cover the scene");
+  }
+  const entryIdSet = new Set<string>();
+  for (let i = 0; i < entries.length; i++) {
+    const id = entries[i]!.id;
+    if (!Object.hasOwn(value.resources, id) || entryIdSet.has(id)) {
+      throw new TypeError("Poster resource references must exactly cover the scene");
+    }
+    entryIdSet.add(id);
   }
   const identities = new Map<string, string>();
   for (const entry of entries) {
     const ref = value.resources[entry.id];
     assertReference(ref, entry);
     const identity = `${ref.sizeBytes}:${ref.mediaType}`;
-    if (identities.has(ref.hash) && identities.get(ref.hash) !== identity) {
+    const existingIdentity = identities.get(ref.hash);
+    if (existingIdentity !== undefined && existingIdentity !== identity) {
       throw new TypeError("One blob identity cannot describe different Poster bytes");
     }
     identities.set(ref.hash, identity);
   }
 }
 
-function ownResources(scene: PosterDraftScene, input: LocalAssetBytes): LocalAssetBytes {
+function ownResources(scene: PosterDraftScene, input: LocalAssetBytes, entries?: readonly DraftResourceEntry[]): LocalAssetBytes {
   validateAssetBytes(scene, input);
-  return Object.fromEntries(collectResourceEntries(scene).map(entry => [entry.id, Uint8Array.from(resourceBytes(input, entry.id))]));
+  const resolvedEntries = entries ?? collectResourceEntries(scene);
+  const out: LocalAssetBytes = {};
+  for (let i = 0; i < resolvedEntries.length; i++) {
+    const id = resolvedEntries[i]!.id;
+    const src = resourceBytes(input, id);
+    const copy = new Uint8Array(src.byteLength);
+    copy.set(src);
+    out[id] = copy;
+  }
+  return out;
 }
 
 function resourceBytes(assets: LocalAssetBytes, id: string): Uint8Array {
@@ -90,13 +115,19 @@ function resourceBytes(assets: LocalAssetBytes, id: string): Uint8Array {
   return bytes;
 }
 
-async function admit(scene: PosterDraftScene, assets: LocalAssetBytes, options: PosterContentAdmission): Promise<void> {
+async function admit(
+  scene: PosterDraftScene,
+  assets: LocalAssetBytes,
+  options: PosterContentAdmission,
+  precollectedEntries?: readonly DraftResourceEntry[],
+): Promise<void> {
   validateAssetBytes(scene, assets);
-  for (const entry of collectResourceEntries(scene)) {
+  const entries = precollectedEntries ?? collectResourceEntries(scene);
+  for (const entry of entries) {
     if (entry.kind === "image") validateImageHeader(resourceBytes(assets, entry.id), entry.metadata.mediaType, entry.metadata);
   }
   await admitPosterFontSources(scene, assets, options);
-  if (options.validateImages) await options.validateImages(clonePoster(scene), ownResources(scene, assets));
+  if (options.validateImages) await options.validateImages(clonePoster(scene), ownResources(scene, assets, entries));
 }
 
 /** Uploads a captured scene; the host separately commits its revision atomically. */
@@ -106,22 +137,29 @@ export async function materializePosterContent(
   store: StorePosterResource,
   options: PosterContentAdmission = {},
 ): Promise<PosterContent> {
-  const owned = readPosterScene(scene), assets = ownResources(owned, input);
+  const owned = readPosterScene(scene);
+  const entries = collectResourceEntries(owned);
+  const assets = ownResources(owned, input, entries);
   assertPosterSnapshotFitsHost(owned);
-  await admit(owned, assets, options);
+  await admit(owned, assets, options, entries);
   const resources: Record<string, PosterResourceRef> = {};
-  for (const entry of collectResourceEntries(owned)) {
+  const identities = new Map<string, string>();
+  for (const entry of entries) {
     const bytes = resourceBytes(assets, entry.id), sha256 = await sha256Hex(bytes);
-    const returned = await store({ resource: clonePoster(entry), bytes: Uint8Array.from(bytes), sha256 });
+    const returned = await store({ resource: clonePoster(entry), bytes: bytes.slice(), sha256 });
     // Capture the callback result before another await; callbacks do not own our content.
     const reference = clonePoster(returned);
     assertReference(reference, entry);
     if (reference.hash !== `sha256:${sha256}`) throw new Error(`Stored Poster digest mismatch: ${entry.id}`);
+    const identity = `${reference.sizeBytes}:${reference.mediaType}`;
+    const existingIdentity = identities.get(reference.hash);
+    if (existingIdentity !== undefined && existingIdentity !== identity) {
+      throw new TypeError("One blob identity cannot describe different Poster bytes");
+    }
+    identities.set(reference.hash, identity);
     resources[entry.id] = reference;
   }
-  const result: PosterContent = { format: "canvas-poster/1", scene: owned, resources };
-  assertPosterContent(result);
-  return result;
+  return { format: "canvas-poster/1", scene: owned, resources };
 }
 
 /** Reads only captured references and rejects corrupted or substituted resources. */
@@ -130,21 +168,22 @@ export async function hydratePosterContent(
   read: ReadPosterResource,
   options: PosterContentAdmission = {},
 ): Promise<{ scene: PosterDraftScene; assets: LocalAssetBytes }> {
-  assertPosterContent(value);
+  // Clone first to prevent getter/mutation TOCTOU, then validate once on the owned copy.
   const content = clonePoster(value);
   assertPosterContent(content);
+  const entries = collectResourceEntries(content.scene);
   const assets: LocalAssetBytes = {};
-  for (const entry of collectResourceEntries(content.scene)) {
-    const reference = content.resources[entry.id];
-    assertReference(reference, entry);
+  for (const entry of entries) {
+    const reference = content.resources[entry.id]!;
     const result = await read({ ...reference });
     if (!(result instanceof Uint8Array)) throw new TypeError(`Poster resource bytes missing: ${entry.id}`);
-    const bytes = Uint8Array.from(result);
+    const bytes = new Uint8Array(result.byteLength);
+    bytes.set(result);
     if (bytes.length !== reference.sizeBytes || `sha256:${await sha256Hex(bytes)}` !== reference.hash) {
       throw new Error(`Poster resource integrity mismatch: ${entry.id}`);
     }
     assets[entry.id] = bytes;
   }
-  await admit(content.scene, assets, options);
+  await admit(content.scene, assets, options, entries);
   return { scene: content.scene, assets };
 }

@@ -47,12 +47,33 @@ function errorOf(reason: unknown): Error { return reason instanceof Error ? reas
 function envelope(placementId: string, value: {baseRevisionId: string; editSequence: number; format: string; bytes: Uint8Array}): PosterEditorDraft {
   return {format: 'canvas-poster-editor-draft/1', placementId, baseRevisionId: value.baseRevisionId, editSequence: value.editSequence, encoding: value.format, bytesBase64: bytesBase64(value.bytes)};
 }
+const ASCII_WS_RE = /[\t\n\f\r ]/;
+const STRICT_BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+function decodeBase64ArrayBuffer(b64: string): ArrayBuffer {
+  const maybeFromBase64 = (Uint8Array as Uint8ArrayConstructor & {
+    fromBase64?: (input: string, options?: { alphabet?: 'base64'; lastChunkHandling?: 'loose' | 'strict' }) => Uint8Array<ArrayBuffer>;
+  }).fromBase64;
+  if (typeof maybeFromBase64 === 'function') {
+    if (ASCII_WS_RE.test(b64)) throw new SyntaxError('Invalid base64 whitespace');
+    return maybeFromBase64(b64, { alphabet: 'base64', lastChunkHandling: 'loose' }).buffer;
+  }
+  if (!STRICT_BASE64_RE.test(b64)) throw new SyntaxError('Invalid base64');
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out.buffer;
+}
 function readEnvelope(value: PosterEditorDraft, placementId: string): StoredDraft {
   if (value.format !== 'canvas-poster-editor-draft/1' || value.placementId !== placementId || typeof value.baseRevisionId !== 'string' || !value.baseRevisionId
     || !Number.isSafeInteger(value.editSequence) || value.editSequence < 0 || typeof value.bytesBase64 !== 'string'
-    || value.bytesBase64.length > Math.ceil(MAX_DRAFT_BYTES / 3) * 4 || value.bytesBase64.length % 4 !== 0
-    || !/^[A-Za-z0-9+/]*={0,2}$/.test(value.bytesBase64)) throw new Error('Canvas 海报草稿封装无效，原始数据仍由宿主保留。');
-  return {baseRevisionId: value.baseRevisionId, editSequence: value.editSequence, format: value.encoding, bytes: Uint8Array.from(atob(value.bytesBase64), char => char.charCodeAt(0)).buffer, state: {}};
+    || value.bytesBase64.length > Math.ceil(MAX_DRAFT_BYTES / 3) * 4 || value.bytesBase64.length % 4 !== 0) {
+    throw new Error('Canvas 海报草稿封装无效，原始数据仍由宿主保留。');
+  }
+  try {
+    return {baseRevisionId: value.baseRevisionId, editSequence: value.editSequence, format: value.encoding, bytes: decodeBase64ArrayBuffer(value.bytesBase64), state: {}};
+  } catch {
+    throw new Error('Canvas 海报草稿封装无效，原始数据仍由宿主保留。');
+  }
 }
 async function browserDownload(file: PosterDownload): Promise<void> {
   const url = URL.createObjectURL(new Blob([file.bytes], {type: file.contentType}));

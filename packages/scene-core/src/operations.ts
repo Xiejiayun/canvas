@@ -48,8 +48,17 @@ function freshId(doc: SceneDocument, proposed = newId()): string {
   return proposed;
 }
 function roots(doc: SceneDocument, ids: string[]): string[] {
-  ids.forEach(id => requireNode(doc, id));
-  return ids.filter(id => { let p = doc.scene.nodes[id]!.parentId; while (p !== null) { if (ids.includes(p)) return false; p = doc.scene.nodes[p]!.parentId; } return true; });
+  for (let i = 0; i < ids.length; i++) requireNode(doc, ids[i]!);
+  if (ids.length <= 1) return ids.slice();
+  const idSet = new Set(ids);
+  return ids.filter(id => {
+    let p = doc.scene.nodes[id]!.parentId;
+    while (p !== null) {
+      if (idSet.has(p)) return false;
+      p = doc.scene.nodes[p]!.parentId;
+    }
+    return true;
+  });
 }
 function ordinaryRoot(doc: SceneDocument, id: string): void { if (requireNode(doc, id).kind === 'asset-node') throw new SceneError('unsupported_asset_edit', 'Imported internal nodes cannot be deleted, regrouped, duplicated or reparented separately'); }
 function parentAllowed(doc: SceneDocument, parent: string | null): void {

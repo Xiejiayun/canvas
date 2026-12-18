@@ -353,3 +353,31 @@ test("board-context, unknown type, and unsupported schema reject structurally", 
     );
   }
 });
+
+test("multi-operation transaction undo eligibility and inverse generation preserve z-order and sibling subtree order", () => {
+  const before = baseBoard();
+  const operations: BoardOperation[] = [
+    createOp(shapeInput("batch-1"), "frame-a"),
+    createOp(shapeInput("batch-2"), "frame-a"),
+    {
+      operationId: "del-shape-a",
+      schemaVersion: 1,
+      type: "deleteElements",
+      elementIds: ["shape-a"],
+    },
+    {
+      operationId: "move-batch-1",
+      schemaVersion: 1,
+      type: "transformElements",
+      transforms: [{ elementId: "batch-1", transform: { x: 42, y: 84, scaleX: 1, scaleY: 1, rotation: 0 } }],
+    },
+  ];
+  const transaction = acceptedTransaction(before, operations);
+  const accepted = applyTransaction(before, transaction);
+  const inverse = assertInverseEligible(before, transaction, accepted);
+  const undone = reduce(accepted, inverse, { ...ctx(accepted.boardRevision + 1), allowElementRestore: true }).board;
+  assert.deepEqual(undone.orderByParent["frame-a"], ["shape-a", "shape-b"]);
+  assert.equal(undone.elements["batch-1"], undefined);
+  assert.equal(undone.elements["batch-2"], undefined);
+  assert.equal(undone.elements["shape-a"]?.id, "shape-a");
+});

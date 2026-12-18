@@ -111,3 +111,31 @@ test("missing and foreign pins fail closed while database failures propagate", a
   const unavailable = new Error("database unavailable");
   await assert.rejects(assertWorkspaceArtifactCompatibility({ async getRevision() { throw unavailable; } }, boardWith(), "project", undefined), error => error === unavailable);
 });
+
+test("assertWorkspaceArtifactCompatibility batches distinct revisions in one query when getRevisionsBatch is supported", async () => {
+  const blank1 = { ...envelope, prototypeId: "art-1", kind: "blank" };
+  const blank2 = { ...envelope, prototypeId: "art-2", kind: "blank" };
+  const board = boardWith("ui");
+  board.elements["placement"] = { ...board.elements["placement"]!, artifactId: "art-1", artifactRevisionId: "rev-1" } as BoardElement;
+  board.elements["second"] = { ...board.elements["placement"]!, id: "second", artifactId: "art-2", artifactRevisionId: "rev-2" } as BoardElement;
+  board.orderByParent["root"] = ["placement", "second"];
+  let batchCalls = 0;
+  let singleCalls = 0;
+  const batchReader = {
+    async getRevision() {
+      singleCalls++;
+      return undefined;
+    },
+    async getRevisionsBatch(ids: readonly string[]) {
+      batchCalls++;
+      assert.deepEqual(ids, ["rev-1", "rev-2"]);
+      return new Map([
+        ["rev-1", { artifactId: "art-1", projectId: "project", document: blank1 }],
+        ["rev-2", { artifactId: "art-2", projectId: "project", document: blank2 }],
+      ]);
+    },
+  };
+  await assertWorkspaceArtifactCompatibility(batchReader, board, "project", undefined);
+  assert.equal(batchCalls, 1);
+  assert.equal(singleCalls, 0);
+});

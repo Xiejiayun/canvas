@@ -13,6 +13,7 @@ import type { PosterContentAdmission } from "@societas/poster-core";
 import { artifactDocument, prototypeFromRevision, type ArtifactDocument } from "../../../product/src/shared/artifact-projection.js";
 import { isLegacyPrototype, prototypeSize, type Prototype } from "../../../product/src/client/model.js";
 import type { LocalResourceBinding } from "../shared/artifact-storage.js";
+import { localSnapshotEquals } from "../shared/local-snapshot-merge.js";
 import type { WorkspaceSnapshotRecord } from "./local-session-store.js";
 import { LocalArtifactResources } from "./local-artifact-resources.js";
 
@@ -52,10 +53,10 @@ function canonicalTimestampOr(value: unknown, fallback: string): string {
   }
   return fallback;
 }
-function extractSessionPrototypeDocument(
+function extractSessionPrototypeIdentity(
   rawPrototype: Record<string, unknown>,
   fallbackTimestamp: string,
-): { artifactId: string; placementId: string; revisionId: string; revisionNumber: number; status: "draft" | "kept"; document: Exclude<EditableArtifactDocument, NativeArtifactDocument> } | undefined {
+): { artifactId: string; placementId: string; revisionId: string; revisionNumber: number; status: "draft" | "kept"; explicitRevisionId: boolean; document?: Exclude<EditableArtifactDocument, NativeArtifactDocument> } | undefined {
   const placementId = typeof rawPrototype["id"] === "string" && rawPrototype["id"].trim() !== "" && rawPrototype["id"].length <= 240 ? rawPrototype["id"] : undefined;
   if (placementId === undefined) return undefined;
   const rawStatus = rawPrototype["status"];
@@ -67,6 +68,10 @@ function extractSessionPrototypeDocument(
   const version = typeof rawPrototype["version"] === "number" && Number.isSafeInteger(rawPrototype["version"]) && rawPrototype["version"] >= 1
     ? rawPrototype["version"]
     : 1;
+  const explicitRev = typeof rawPrototype["artifactRevisionId"] === "string" && rawPrototype["artifactRevisionId"].trim() !== "" && rawPrototype["artifactRevisionId"].length <= 240
+    ? rawPrototype["artifactRevisionId"]
+    : undefined;
+
   let extracted: Exclude<EditableArtifactDocument, NativeArtifactDocument> | undefined;
   if (rawPrototype["document"] !== undefined) {
     try {
@@ -86,11 +91,16 @@ function extractSessionPrototypeDocument(
     }
   }
   if (extracted === undefined || extracted.prototypeId !== artifactId) return undefined;
-  const contentDigest = hash(extracted);
-  const revisionId = typeof rawPrototype["artifactRevisionId"] === "string" && rawPrototype["artifactRevisionId"].trim() !== "" && rawPrototype["artifactRevisionId"].length <= 240
-    ? rawPrototype["artifactRevisionId"]
-    : `local:${contentDigest.slice(0, 32)}`;
-  return { artifactId, placementId, revisionId, revisionNumber: version, status, document: extracted };
+  const revisionId = explicitRev ?? `local:${hash(extracted).slice(0, 32)}`;
+  return { artifactId, placementId, revisionId, revisionNumber: version, status, explicitRevisionId: explicitRev !== undefined, document: extracted };
+}
+
+function extractSessionPrototypeDocument(
+  rawPrototype: Record<string, unknown>,
+  fallbackTimestamp: string,
+): { artifactId: string; placementId: string; revisionId: string; revisionNumber: number; status: "draft" | "kept"; document: Exclude<EditableArtifactDocument, NativeArtifactDocument> } | undefined {
+  const result = extractSessionPrototypeIdentity(rawPrototype, fallbackTimestamp);
+  return result?.document === undefined ? undefined : { ...result, document: result.document };
 }
 
 /** All authoritative native state shares the session DB. Admission runs before the transaction;
@@ -450,7 +460,7 @@ export class LocalNativeArtifacts {
         }
         const source = mutation.operation === "restore" ? this.#revision(current.project_id, artifactId, mutation.sourceRevisionId) : head;
         const comparison = mutation.operation === "save" ? { ...mutation.document, createdAt: head.document.createdAt, updatedAt: head.document.updatedAt } : source.document;
-        const sameContent = mutation.operation === "restore" ? source.revisionId === head.revisionId : canonical(comparison) === canonical(head.document);
+        const sameContent = mutation.operation === "restore" ? source.revisionId === head.revisionId : localSnapshotEquals(comparison, head.document);
         const sized = prototypeSize(targetEntry as unknown as Prototype);
         const currentPlacement: NewPlacement = {
           placementId: mutation.target.placementId,
@@ -647,7 +657,7 @@ export class LocalNativeArtifacts {
         if (mutation.operation === "save" && (mutation.document.prototypeId !== artifactId || mutation.document.kind !== artifact!.kind)) throw new Error("Saving cannot change artifact identity or kind.");
         const source = mutation.operation === "restore" ? this.#revision(current.project_id, artifactId, mutation.sourceRevisionId) : head;
         const comparison = mutation.operation === "save" ? { ...mutation.document, createdAt: head.document.createdAt, updatedAt: head.document.updatedAt } : source.document;
-        const sameContent = mutation.operation === "restore" ? source.revisionId === head.revisionId : canonical(comparison) === canonical(head.document);
+        const sameContent = mutation.operation === "restore" ? source.revisionId === head.revisionId : localSnapshotEquals(comparison, head.document);
         if (sameContent) {
           revision = head;
           if (mutation.operation === "save") this.resources.attachRevisionManifest(sessionId, artifactId, head.revisionId, collectArtifactResourceRefs(head.document), this.#bindings(head.document, mutation.resources));
@@ -669,7 +679,7 @@ export class LocalNativeArtifacts {
       } else if (mutation.operation === "update") {
         const { x, y, ...fields } = mutation.patch;
         const next = { ...target!, ...fields, transform: { ...target!.transform, ...(x === undefined ? {} : { x }), ...(y === undefined ? {} : { y }) } };
-        if (canonical(next) !== canonical(target)) { target = { ...next, elementRevision: target!.elementRevision + 1, updatedBy: actorId }; persistPlacement(target); }
+        if (!localSnapshotEquals(next, target)) { target = { ...next, elementRevision: target!.elementRevision + 1, updatedBy: actorId }; persistPlacement(target); }
       } else {
         revision = this.#revision(current.project_id, artifactId, mutation.source.revisionId);
         if (mutation.operation === "fork") {
@@ -704,15 +714,31 @@ export class LocalNativeArtifacts {
   projectSnapshot(sessionId: string, snapshot: WorkspaceSnapshotRecord): WorkspaceSnapshotRecord {
     const board = this.database.prepare("SELECT board_id, board_revision FROM desktop_native_board WHERE session_id = ?").get(sessionId) as Board | undefined;
     const rows = this.database.prepare("SELECT placement_id, element_json, removed FROM desktop_native_placement WHERE session_id = ? ORDER BY rowid").all(sessionId) as unknown as PlacementRow[];
-    const registered = new Map(rows.map(row => [row.placement_id, row]));
-    const old = this.database.prepare("SELECT snapshot_json FROM desktop_session WHERE session_id = ?").get(sessionId) as { snapshot_json: string } | undefined;
-    const prior = old ? (JSON.parse(old.snapshot_json) as WorkspaceSnapshotRecord).prototypes : [];
+    const registered = rows.length === 0 ? undefined : new Map(rows.map(row => [row.placement_id, row]));
+    let prior: unknown[] | undefined;
+    const loadPrior = (): unknown[] => {
+      if (prior === undefined) {
+        const old = this.database.prepare("SELECT snapshot_json FROM desktop_session WHERE session_id = ?").get(sessionId) as { snapshot_json: string } | undefined;
+        prior = old ? (JSON.parse(old.snapshot_json) as WorkspaceSnapshotRecord).prototypes : [];
+      }
+      return prior;
+    };
     const projected = new Map<string, unknown>();
+    let frameIdSet: Set<string> | undefined;
     for (const row of rows) {
       if (row.removed) continue;
       const element = JSON.parse(row.element_json) as Placement, artifact = this.#artifact(snapshot.projectId, element.artifactId);
-      if (element.parentId && !snapshot.frames?.some(value => object(value)?.["id"] === element.parentId)) {
-        throw new Error("请先移除画框内的原生作品实例，再删除画框。");
+      if (element.parentId) {
+        if (frameIdSet === undefined) {
+          frameIdSet = new Set<string>();
+          for (const frameVal of snapshot.frames ?? []) {
+            const fid = object(frameVal)?.["id"];
+            if (typeof fid === "string") frameIdSet.add(fid);
+          }
+        }
+        if (!frameIdSet.has(element.parentId)) {
+          throw new Error("请先移除画框内的原生作品实例，再删除画框。");
+        }
       }
       if (!artifact) throw new Error("Native placement artifact is missing.");
       const revision = this.#revision(snapshot.projectId, element.artifactId, element.artifactRevisionId);
@@ -726,14 +752,14 @@ export class LocalNativeArtifacts {
     const prototypes: unknown[] = [];
     for (const value of snapshot.prototypes) {
       const entry = object(value), placementId = entry?.["id"];
-      if (typeof placementId === "string" && registered.has(placementId)) {
+      if (typeof placementId === "string" && registered?.has(placementId) === true) {
         if (projected.has(placementId)) { prototypes.push(projected.get(placementId)); projected.delete(placementId); }
       } else {
-        if ((entry?.["kind"] === "poster" || entry?.["kind"] === "scene") && !prior.some(previous => canonical(previous) === canonical(value))) throw new Error("Native documents must be committed through the artifact mutation boundary.");
+        if ((entry?.["kind"] === "poster" || entry?.["kind"] === "scene") && !loadPrior().some(previous => localSnapshotEquals(previous, value))) throw new Error("Native documents must be committed through the artifact mutation boundary.");
         prototypes.push(value);
       }
     }
-    prototypes.push(...projected.values());
+    for (const remaining of projected.values()) prototypes.push(remaining);
     return { ...snapshot, prototypes, ...(board ? { boardId: board.board_id, boardRevision: board.board_revision } : {}) };
   }
 
@@ -745,6 +771,120 @@ export class LocalNativeArtifacts {
     if (!Number.isInteger(page.limit) || page.limit < 1 || page.limit > 100 || page.cursor !== undefined && !/^\d{1,9}$/u.test(page.cursor)) throw new Error("Invalid artifact library page.");
     return { offset: Number(page.cursor ?? 0), limit: page.limit };
   }
+
+  #scanProjectLibraryIndex(projectId: string): {
+    all: Array<{ artifact: EditableArtifactRecord; fallbackRevision?: EditableArtifactRevisionRecord }>;
+    nativePlacementsByArtifact: Map<string, ArtifactLibraryItem["placements"]>;
+    legacyPlacementsByArtifact: Map<string, ArtifactLibraryItem["placements"]>;
+  } {
+    const storedRows = this.database.prepare("SELECT record_json FROM desktop_native_artifact WHERE project_id = ? ORDER BY artifact_id").all(projectId) as unknown as Array<{ record_json: string }>;
+    const storedById = new Map<string, EditableArtifactRecord>();
+    const combined = new Map<string, { artifact: EditableArtifactRecord; fallbackRevision?: EditableArtifactRevisionRecord }>();
+    for (const row of storedRows) {
+      const artifact = JSON.parse(row.record_json) as EditableArtifactRecord;
+      storedById.set(artifact.artifactId, artifact);
+      if (!artifact.deletedAt) combined.set(artifact.artifactId, { artifact });
+    }
+
+    const nativeBoardsRows = this.database.prepare(
+      "SELECT b.session_id, b.board_id FROM desktop_native_board AS b JOIN desktop_session AS s ON s.session_id = b.session_id WHERE s.project_id = ? AND s.archived_at IS NULL",
+    ).all(projectId) as unknown as Array<{ session_id: string; board_id: string }>;
+    const boardIdBySession = new Map<string, string>();
+    for (const row of nativeBoardsRows) boardIdBySession.set(row.session_id, row.board_id);
+
+    const nativePlacementRows = this.database.prepare(`SELECT placement.placement_id, placement.element_json, board.board_id FROM desktop_native_placement AS placement
+      JOIN desktop_session AS session ON placement.session_id = session.session_id JOIN desktop_native_board AS board ON board.session_id = session.session_id
+      WHERE session.project_id = ? AND session.archived_at IS NULL AND placement.removed = 0`).all(projectId) as unknown as Array<{ placement_id: string; element_json: string; board_id: string }>;
+    const nativePlacementsByArtifact = new Map<string, ArtifactLibraryItem["placements"]>();
+    for (const row of nativePlacementRows) {
+      const element = JSON.parse(row.element_json) as Placement;
+      let list = nativePlacementsByArtifact.get(element.artifactId);
+      if (list === undefined) {
+        list = [];
+        nativePlacementsByArtifact.set(element.artifactId, list);
+      }
+      list.push({ boardId: row.board_id, placementId: row.placement_id, revisionId: element.artifactRevisionId });
+    }
+
+    const sessionRows = this.database.prepare(
+      "SELECT session_id, project_id, account_id, snapshot_json, updated_at, created_at FROM desktop_session WHERE project_id = ? AND archived_at IS NULL ORDER BY session_id ASC",
+    ).all(projectId) as unknown as SessionFullRow[];
+
+    const legacyPlacementsByArtifact = new Map<string, ArtifactLibraryItem["placements"]>();
+    const parsedSessions: Array<{
+      row: SessionFullRow;
+      fallbackNow: string;
+      boardId: string;
+      extractedList: Array<NonNullable<ReturnType<typeof extractSessionPrototypeDocument>>>;
+    }> = [];
+
+    for (const row of sessionRows) {
+      let parsedSnapshot: WorkspaceSnapshotRecord | undefined;
+      try { parsedSnapshot = JSON.parse(row.snapshot_json) as WorkspaceSnapshotRecord; } catch { continue; }
+      if (!Array.isArray(parsedSnapshot?.prototypes)) continue;
+      const boardId = boardIdBySession.get(row.session_id) ?? (typeof parsedSnapshot["boardId"] === "string" ? parsedSnapshot["boardId"] : row.session_id);
+      const fallbackNow = canonicalTimestampOr(row.updated_at, "1970-01-01T00:00:00.000Z");
+      const extractedList: Array<NonNullable<ReturnType<typeof extractSessionPrototypeDocument>>> = [];
+      for (const rawItem of parsedSnapshot.prototypes) {
+        const entry = object(rawItem);
+        if (!entry || entry["kind"] === "poster" || entry["kind"] === "scene" || entry["kind"] === "unsupported") continue;
+        const extracted = extractSessionPrototypeDocument(entry, fallbackNow);
+        if (!extracted) continue;
+        extractedList.push(extracted);
+        let placements = legacyPlacementsByArtifact.get(extracted.artifactId);
+        if (placements === undefined) {
+          placements = [];
+          legacyPlacementsByArtifact.set(extracted.artifactId, placements);
+        }
+        placements.push({ boardId, placementId: extracted.placementId, revisionId: extracted.revisionId });
+      }
+      parsedSessions.push({ row, fallbackNow, boardId, extractedList });
+    }
+
+    // Synthesize non-stored session artifacts in updated_at DESC, session_id ASC order
+    const sessionsByUpdatedDesc = parsedSessions.slice().sort((a, b) =>
+      b.row.updated_at.localeCompare(a.row.updated_at) || a.row.session_id.localeCompare(b.row.session_id),
+    );
+    const synthesized = new Map<string, SynthesizedSessionArtifact>();
+    for (const { row, fallbackNow, extractedList } of sessionsByUpdatedDesc) {
+      const actorId = row.account_id ?? "desktop:local";
+      for (const extracted of extractedList) {
+        if (storedById.has(extracted.artifactId)) continue;
+        const existing = synthesized.get(extracted.artifactId);
+        if (existing && existing.revision.revisionNumber >= extracted.revisionNumber) continue;
+        const createdAt = canonicalTimestampOr(extracted.document.createdAt, canonicalTimestampOr(row.created_at, fallbackNow));
+        const updatedAt = canonicalTimestampOr(extracted.document.updatedAt, fallbackNow);
+        const document = { ...extracted.document, createdAt, updatedAt };
+        const revision: EditableArtifactRevisionRecord = {
+          revisionId: extracted.revisionId,
+          artifactId: extracted.artifactId,
+          projectId,
+          revisionNumber: extracted.revisionNumber,
+          status: extracted.status,
+          document,
+          contentHash: "", // Lazily populated only if needed outside `list()`
+          createdBy: actorId,
+          createdAt: updatedAt,
+        };
+        const artifact: EditableArtifactRecord = {
+          artifactId: extracted.artifactId,
+          projectId,
+          kind: document.kind,
+          currentRevisionId: revision.revisionId,
+          createdBy: actorId,
+          createdAt,
+        };
+        synthesized.set(extracted.artifactId, { artifact, revision });
+      }
+    }
+
+    for (const [artifactId, entry] of synthesized) {
+      if (!combined.has(artifactId)) combined.set(artifactId, { artifact: entry.artifact, fallbackRevision: entry.revision });
+    }
+    const all = [...combined.values()].sort((left, right) => left.artifact.artifactId.localeCompare(right.artifact.artifactId));
+    return { all, nativePlacementsByArtifact, legacyPlacementsByArtifact };
+  }
+
   #legacyPlacements(projectId: string, artifactId: string): ArtifactLibraryItem["placements"] {
     const placements: ArtifactLibraryItem["placements"] = [];
     const sessions = this.database.prepare(
@@ -767,39 +907,43 @@ export class LocalNativeArtifacts {
     }
     return placements;
   }
-  #item(projectId: string, artifact: EditableArtifactRecord, fallbackRevision?: EditableArtifactRevisionRecord): ArtifactLibraryItem {
+  #item(
+    projectId: string,
+    artifact: EditableArtifactRecord,
+    fallbackRevision?: EditableArtifactRevisionRecord,
+    preindexed?: {
+      nativePlacementsByArtifact: Map<string, ArtifactLibraryItem["placements"]>;
+      legacyPlacementsByArtifact: Map<string, ArtifactLibraryItem["placements"]>;
+    },
+  ): ArtifactLibraryItem {
     const revision = fallbackRevision ?? this.#revision(projectId, artifact.artifactId, artifact.currentRevisionId);
-    const placements: ArtifactLibraryItem["placements"] = [];
+    let placements: ArtifactLibraryItem["placements"];
     if (artifact.kind === "poster" || artifact.kind === "scene") {
-      const rows = this.database.prepare(`SELECT placement.placement_id, placement.element_json, board.board_id FROM desktop_native_placement AS placement
-        JOIN desktop_session AS session ON placement.session_id = session.session_id JOIN desktop_native_board AS board ON board.session_id = session.session_id
-        WHERE session.project_id = ? AND session.archived_at IS NULL AND placement.removed = 0`).all(projectId) as unknown as Array<{ placement_id: string; element_json: string; board_id: string }>;
-      for (const row of rows) { const element = JSON.parse(row.element_json) as Placement; if (element.artifactId === artifact.artifactId) placements.push({ boardId: row.board_id, placementId: row.placement_id, revisionId: element.artifactRevisionId }); }
+      if (preindexed !== undefined) {
+        placements = preindexed.nativePlacementsByArtifact.get(artifact.artifactId) ?? [];
+      } else {
+        placements = [];
+        const rows = this.database.prepare(`SELECT placement.placement_id, placement.element_json, board.board_id FROM desktop_native_placement AS placement
+          JOIN desktop_session AS session ON placement.session_id = session.session_id JOIN desktop_native_board AS board ON board.session_id = session.session_id
+          WHERE session.project_id = ? AND session.archived_at IS NULL AND placement.removed = 0`).all(projectId) as unknown as Array<{ placement_id: string; element_json: string; board_id: string }>;
+        for (const row of rows) { const element = JSON.parse(row.element_json) as Placement; if (element.artifactId === artifact.artifactId) placements.push({ boardId: row.board_id, placementId: row.placement_id, revisionId: element.artifactRevisionId }); }
+      }
     } else {
-      placements.push(...this.#legacyPlacements(projectId, artifact.artifactId));
+      placements = preindexed !== undefined
+        ? (preindexed.legacyPlacementsByArtifact.get(artifact.artifactId) ?? [])
+        : this.#legacyPlacements(projectId, artifact.artifactId);
     }
     return { artifactId: artifact.artifactId, kind: artifact.kind, name: revision.document.name, headRevisionId: revision.revisionId, revisionNumber: revision.revisionNumber,
       createdAt: artifact.createdAt, updatedAt: revision.createdAt, documentSupport: "editable", capabilities: { read: true, place: true, fork: true, pin: true }, placements };
   }
-  #allProjectArtifacts(projectId: string): Array<{ artifact: EditableArtifactRecord; fallbackRevision?: EditableArtifactRevisionRecord }> {
-    const rows = this.database.prepare("SELECT record_json FROM desktop_native_artifact WHERE project_id = ? ORDER BY artifact_id").all(projectId) as unknown as Array<{ record_json: string }>;
-    const combined = new Map<string, { artifact: EditableArtifactRecord; fallbackRevision?: EditableArtifactRevisionRecord }>();
-    for (const row of rows) {
-      const artifact = JSON.parse(row.record_json) as EditableArtifactRecord;
-      if (!artifact.deletedAt) combined.set(artifact.artifactId, { artifact });
-    }
-    for (const [artifactId, entry] of this.#synthesizedSessionArtifacts(projectId)) {
-      if (!combined.has(artifactId)) combined.set(artifactId, { artifact: entry.artifact, fallbackRevision: entry.revision });
-    }
-    return [...combined.values()].sort((left, right) => left.artifact.artifactId.localeCompare(right.artifact.artifactId));
-  }
   list(input: ArtifactLibraryPageRequest & { sessionId: string }): ArtifactLibraryPage {
     const projectId = this.#session(input.sessionId).project_id, page = this.#page(input);
-    const all = this.#allProjectArtifacts(projectId);
+    const { all, nativePlacementsByArtifact, legacyPlacementsByArtifact } = this.#scanProjectLibraryIndex(projectId);
     const slice = all.slice(page.offset, page.offset + page.limit);
+    const preindexed = { nativePlacementsByArtifact, legacyPlacementsByArtifact };
     return {
       schemaVersion: 1,
-      items: slice.map(entry => this.#item(projectId, entry.artifact, entry.fallbackRevision)),
+      items: slice.map(entry => this.#item(projectId, entry.artifact, entry.fallbackRevision, preindexed)),
       ...(all.length > page.offset + page.limit ? { nextCursor: String(page.offset + page.limit) } : {}),
     };
   }

@@ -17,6 +17,10 @@ export const readBuiltinFont = (id: string) => readAsset(fontAssets, id);
 export const readBuiltinPhoto = (id: string) => readAsset(photoAssets, id);
 export const readBuiltinRuntime = (id: string) => readAsset(runtimeAssets, id);
 export function bytesBase64(bytes: Uint8Array): string {
+  const maybeNative = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
+  if (typeof maybeNative === 'function') return maybeNative.call(bytes);
+  const globalBuf = (globalThis as { Buffer?: { from(input: Uint8Array): { toString(enc: 'base64'): string } } }).Buffer;
+  if (globalBuf !== undefined) return globalBuf.from(bytes).toString('base64');
   let binary = '';
   for (let offset = 0; offset < bytes.length; offset += 32768) binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768));
   return btoa(binary);

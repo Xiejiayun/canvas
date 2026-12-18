@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { deflateSync } from "node:zlib";
+import { crc32, deflateSync } from "node:zlib";
 
 import type { ImageRecipeStep } from "@societas/artifacts";
 import type { ImageWorkflowBlock, WorkflowImageFormat, WorkflowImageQuality, WorkflowImageSize } from "@societas/workflow-graph";
@@ -174,18 +174,12 @@ function embeddedSourceSvgElement(source: WorkflowImageBinary, scopePrefix: stri
 }
 
 function pngChunk(type: string, data: Uint8Array): Buffer {
-  const body = Buffer.concat([Buffer.from(type, "ascii"), Buffer.from(data)]);
-  const output = Buffer.alloc(body.length + 8);
+  const output = Buffer.allocUnsafe(data.byteLength + 12);
   output.writeUInt32BE(data.byteLength, 0);
-  body.copy(output, 4);
-  let crc = 0xffffffff;
-  for (const byte of body) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++) {
-      crc = (crc & 1) !== 0 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
-    }
-  }
-  output.writeUInt32BE((crc ^ 0xffffffff) >>> 0, output.length - 4);
+  output.write(type, 4, 4, "ascii");
+  output.set(data, 8);
+  const checksum = crc32(output.subarray(4, 8 + data.byteLength)) >>> 0;
+  output.writeUInt32BE(checksum, 8 + data.byteLength);
   return output;
 }
 

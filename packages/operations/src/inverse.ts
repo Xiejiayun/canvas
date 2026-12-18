@@ -11,7 +11,15 @@ import {
 } from "@societas/board-schema";
 
 import { reject } from "./errors.js";
-import { reduce, type ReduceContext } from "./reducer.js";
+import { validateInvariants } from "./invariants.js";
+import {
+  applyOperationWithUndo,
+  assertMonotonicSequence,
+  createCopyOnWriteScope,
+  validateTouchedInvariants,
+  type ReduceContext,
+  type TouchedParents,
+} from "./reducer.js";
 
 const SUPPORTED_OPERATION_TYPES = new Set([
   "createElement",
@@ -38,6 +46,21 @@ function parentKey(element: BoardElement): ParentKey {
 
 function inverseOperationId(operationId: ID, suffix: string): ID {
   return `inverse:${operationId}:${suffix}`;
+}
+
+function clonePlainElement(el: BoardElement): BoardElement {
+  if (el.type === "unknown") {
+    return structuredClone(el);
+  }
+  const src = el as unknown as Record<string, unknown>;
+  const dst: Record<string, unknown> = {};
+  for (const key in src) {
+    if (!Object.hasOwn(src, key)) continue;
+    const val = src[key];
+    if (val === undefined) continue;
+    dst[key] = key === "transform" ? { ...(val as Record<string, unknown>) } : val;
+  }
+  return dst as unknown as BoardElement;
 }
 
 function assertSupportedOperation(operation: BoardOperation): void {
@@ -73,25 +96,55 @@ function requireElement(board: BoardDocument, elementId: ID, operationId: ID): B
   return element;
 }
 
-function prefixStates(
-  beforeBoard: BoardDocument,
-  operations: BoardOperation[],
-  context: ReduceContext,
-): BoardDocument[] {
-  const states: BoardDocument[] = [beforeBoard];
-  for (let count = 1; count <= operations.length; count += 1) {
-    states.push(reduce(beforeBoard, operations.slice(0, count), context).board);
-  }
-  return states;
+const currentOrderIndexCache = new WeakMap<BoardDocument, Map<ParentKey, Map<ID, number>>>();
+const verifiedBoardDocs = new WeakSet<BoardDocument>();
+
+export function markBoardVerified(board: BoardDocument): void {
+  verifiedBoardDocs.add(board);
 }
 
-function inverseForReparent(
+function ensureBoardVerifiedOnce(board: BoardDocument): void {
+  if (verifiedBoardDocs.has(board)) return;
+  validateInvariants(board);
+  verifiedBoardDocs.add(board);
+}
+
+function getOrderIndexMap(board: BoardDocument, key: ParentKey): Map<ID, number> {
+  let byParent = currentOrderIndexCache.get(board);
+  if (byParent === undefined) {
+    byParent = new Map<ParentKey, Map<ID, number>>();
+    currentOrderIndexCache.set(board, byParent);
+  }
+  let indexMap = byParent.get(key);
+  if (indexMap === undefined) {
+    indexMap = new Map<ID, number>();
+    const order = board.orderByParent[key];
+    if (order !== undefined) {
+      for (let i = 0; i < order.length; i += 1) {
+        indexMap.set(order[i]!, i);
+      }
+    }
+    byParent.set(key, indexMap);
+  }
+  return indexMap;
+}
+
+interface CapturedReparentRecord {
+  beforeParentIds: Map<ID, ID | undefined>;
+  affectedParentKeys: Set<ParentKey>;
+  inverseOperations: BoardOperation[];
+}
+
+function captureReparentBeforeOperation(
   operation: ReparentElementsOperation,
-  beforeOperation: BoardDocument,
-): BoardOperation[] {
+  board: BoardDocument,
+): CapturedReparentRecord {
   const seen = new Set<ID>();
   const affectedParentKeys = new Set<ParentKey>();
-  const inverseMoves = [...operation.moves].reverse().map((move) => {
+  const beforeParentIds = new Map<ID, ID | undefined>();
+  const inverseMoves = new Array<{ elementId: ID; newParentId?: ID }>(operation.moves.length);
+  for (let i = operation.moves.length - 1, outIdx = 0; i >= 0; i -= 1, outIdx += 1) {
+    const move = operation.moves[i]!;
     if (seen.has(move.elementId)) {
       reject("unsupported_inverse", "reparent inverse does not support duplicate element moves", {
         operationId: operation.operationId,
@@ -99,16 +152,17 @@ function inverseForReparent(
       });
     }
     seen.add(move.elementId);
-    const element = requireElement(beforeOperation, move.elementId, operation.operationId);
+    const element = requireElement(board, move.elementId, operation.operationId);
+    beforeParentIds.set(move.elementId, element.parentId);
     affectedParentKeys.add(parentKey(element));
     affectedParentKeys.add(move.newParentId ?? ROOT_PARENT);
-    return {
-      elementId: move.elementId,
-      ...(element.parentId === undefined ? {} : { newParentId: element.parentId }),
-    };
-  });
+    inverseMoves[outIdx] =
+      element.parentId === undefined
+        ? { elementId: move.elementId }
+        : { elementId: move.elementId, newParentId: element.parentId };
+  }
 
-  const operations: BoardOperation[] = [
+  const inverseOperations: BoardOperation[] = [
     {
       operationId: inverseOperationId(operation.operationId, "reparent"),
       schemaVersion: 1,
@@ -117,73 +171,140 @@ function inverseForReparent(
     },
   ];
   const orderedParentKeys = [...affectedParentKeys].sort();
-  orderedParentKeys.forEach((key, index) => {
-    const order = beforeOperation.orderByParent[key];
-    if (order === undefined) return;
-    operations.push({
+  for (let index = 0; index < orderedParentKeys.length; index += 1) {
+    const key = orderedParentKeys[index]!;
+    const order = board.orderByParent[key];
+    if (order === undefined) continue;
+    inverseOperations.push({
       operationId: inverseOperationId(operation.operationId, `order-${index}`),
       schemaVersion: 1,
       type: "reorderChildren",
       parentKey: key,
-      orderedChildIds: [...order],
+      orderedChildIds: order.slice(),
     });
-  });
-  return operations;
+  }
+  return { beforeParentIds, affectedParentKeys, inverseOperations };
 }
 
-function deletedEntries(
-  before: BoardDocument,
+function computeDeletedEntriesOnLiveBoard(
+  board: BoardDocument,
   elementIds: readonly ID[],
   operationId: ID,
+  baseBoardForIndexCache?: BoardDocument,
+  unmutatedOrders?: ReadonlySet<string> | undefined,
 ): RestoreElementsOperation["elements"] {
+  if (elementIds.length === 0) return [];
   const removed = new Set<ID>();
+  const ancestorContainersWithRemovals = new Set<ParentKey>();
+
+  const markAncestors = (startKey: ParentKey): void => {
+    let cursor: ParentKey = startKey;
+    while (!ancestorContainersWithRemovals.has(cursor)) {
+      ancestorContainersWithRemovals.add(cursor);
+      if (cursor === ROOT_PARENT) break;
+      const container = board.elements[cursor];
+      if (container === undefined) break;
+      cursor = parentKey(container);
+    }
+  };
+
   const collect = (id: ID): void => {
     if (removed.has(id)) return;
-    requireElement(before, id, operationId);
+    const el = requireElement(board, id, operationId);
     removed.add(id);
-    for (const child of before.orderByParent[id] ?? []) collect(child);
+    markAncestors(parentKey(el));
+    const children = board.orderByParent[id];
+    if (children !== undefined) {
+      for (let i = 0; i < children.length; i += 1) {
+        collect(children[i]!);
+      }
+    }
   };
-  elementIds.forEach(collect);
+
+  for (let i = 0; i < elementIds.length; i += 1) {
+    collect(elementIds[i]!);
+  }
+
+  // Fast path: single leaf element when parent's order has not been mutated yet -> O(1) WeakMap lookup!
+  if (
+    removed.size === 1 &&
+    baseBoardForIndexCache !== undefined &&
+    unmutatedOrders !== undefined
+  ) {
+    const onlyId = elementIds[0]!;
+    const element = requireElement(board, onlyId, operationId);
+    const pk = parentKey(element);
+    if (!unmutatedOrders.has(pk)) {
+      const idx = getOrderIndexMap(baseBoardForIndexCache, pk).get(onlyId);
+      if (idx !== undefined) {
+        return [
+          {
+            element: clonePlainElement(element),
+            expectedDeletedRevision: element.elementRevision + 1,
+            index: idx,
+          },
+        ];
+      }
+    }
+  }
+
   const entries: RestoreElementsOperation["elements"] = [];
-  // Restore parents before descendants and siblings in original order. Input
-  // delete IDs can be in any order, including both a parent and its child.
   const visit = (key: ParentKey): void => {
-    (before.orderByParent[key] ?? []).forEach((id, index) => {
-      const element = requireElement(before, id, operationId);
-      if (removed.has(id)) entries.push({
-        element: structuredClone(element),
-        expectedDeletedRevision: element.elementRevision + 1,
-        index,
-      });
-      if (before.orderByParent[id] !== undefined) visit(id);
-    });
+    const order = board.orderByParent[key];
+    if (order === undefined) return;
+    for (let index = 0; index < order.length; index += 1) {
+      const id = order[index]!;
+      const isRemoved = removed.has(id);
+      const hasRemovedDescendants = ancestorContainersWithRemovals.has(id);
+      if (!isRemoved && !hasRemovedDescendants) continue;
+      const element = requireElement(board, id, operationId);
+      if (isRemoved) {
+        entries.push({
+          element: clonePlainElement(element),
+          expectedDeletedRevision: element.elementRevision + 1,
+          index,
+        });
+      }
+      if (hasRemovedDescendants && board.orderByParent[id] !== undefined) {
+        visit(id);
+      }
+    }
   };
   visit(ROOT_PARENT);
   return entries;
 }
 
-function inverseForOperation(
+interface StepCapture {
+  inverseOps: BoardOperation[];
+  deleteEntries?: RestoreElementsOperation["elements"];
+  reparentAffectedKeys?: Set<ParentKey>;
+}
+
+function captureInverseBeforeApplying(
   operation: BoardOperation,
-  beforeOperation: BoardDocument,
-): BoardOperation[] {
+  board: BoardDocument,
+  baseBoard: BoardDocument,
+  clonedOrders: ReadonlySet<string> | undefined,
+): StepCapture {
   switch (operation.type) {
     case "createElement":
-      return [
-        {
-          operationId: inverseOperationId(operation.operationId, "delete"),
-          schemaVersion: 1,
-          type: "deleteElements",
-          elementIds: [operation.element.id],
-        },
-      ];
+      return {
+        inverseOps: [
+          {
+            operationId: inverseOperationId(operation.operationId, "delete"),
+            schemaVersion: 1,
+            type: "deleteElements",
+            elementIds: [operation.element.id],
+          },
+        ],
+      };
     case "updateElementFields": {
-      const element = requireElement(beforeOperation, operation.elementId, operation.operationId);
+      const element = requireElement(board, operation.elementId, operation.operationId);
       const elementRecord = element as unknown as JsonRecord;
       const fields: Record<string, unknown> = {};
-      for (const field of Object.keys(operation.fields)) {
-        if (!Object.prototype.hasOwnProperty.call(elementRecord, field)) {
-          // Legacy placements omitted false flags. Restore their visible
-          // semantics without an untyped delete or an undefined JSON value.
+      for (const field in operation.fields) {
+        if (!Object.hasOwn(operation.fields, field)) continue;
+        if (!Object.hasOwn(elementRecord, field)) {
           if (field === "bookmarked" || (element.type === "frame" && field === "collapsed")) {
             fields[field] = false;
             continue;
@@ -196,50 +317,61 @@ function inverseForOperation(
         }
         fields[field] = elementRecord[field];
       }
-      return [
-        {
-          operationId: inverseOperationId(operation.operationId, "fields"),
-          schemaVersion: 1,
-          type: "updateElementFields",
-          elementId: operation.elementId,
-          fields,
-        },
-      ];
+      return {
+        inverseOps: [
+          {
+            operationId: inverseOperationId(operation.operationId, "fields"),
+            schemaVersion: 1,
+            type: "updateElementFields",
+            elementId: operation.elementId,
+            fields,
+          },
+        ],
+      };
     }
     case "transformElements":
-      return [
-        {
-          operationId: inverseOperationId(operation.operationId, "transform"),
-          schemaVersion: 1,
-          type: "transformElements",
-          transforms: operation.transforms.map(({ elementId }) => ({
-            elementId,
-            transform: { ...requireElement(beforeOperation, elementId, operation.operationId).transform },
-          })),
-        },
-      ];
-    case "reparentElements":
-      return inverseForReparent(operation, beforeOperation);
+      return {
+        inverseOps: [
+          {
+            operationId: inverseOperationId(operation.operationId, "transform"),
+            schemaVersion: 1,
+            type: "transformElements",
+            transforms: operation.transforms.map(({ elementId }) => ({
+              elementId,
+              transform: { ...requireElement(board, elementId, operation.operationId).transform },
+            })),
+          },
+        ],
+      };
+    case "reparentElements": {
+      const reparent = captureReparentBeforeOperation(operation, board);
+      return {
+        inverseOps: reparent.inverseOperations,
+        reparentAffectedKeys: reparent.affectedParentKeys,
+      };
+    }
     case "reorderChildren": {
-      const order = beforeOperation.orderByParent[operation.parentKey];
+      const order = board.orderByParent[operation.parentKey];
       if (order === undefined) {
         reject("unsupported_inverse", "reorder target has no before-state order", {
           operationId: operation.operationId,
           parentKey: operation.parentKey,
         });
       }
-      return [
-        {
-          operationId: inverseOperationId(operation.operationId, "order"),
-          schemaVersion: 1,
-          type: "reorderChildren",
-          parentKey: operation.parentKey,
-          orderedChildIds: [...order],
-        },
-      ];
+      return {
+        inverseOps: [
+          {
+            operationId: inverseOperationId(operation.operationId, "order"),
+            schemaVersion: 1,
+            type: "reorderChildren",
+            parentKey: operation.parentKey,
+            orderedChildIds: order.slice(),
+          },
+        ],
+      };
     }
     case "replaceArtifactRevision": {
-      const element = requireElement(beforeOperation, operation.elementId, operation.operationId) as BoardElement & {
+      const element = requireElement(board, operation.elementId, operation.operationId) as BoardElement & {
         artifactId?: ID;
         artifactRevisionId?: ID;
       };
@@ -249,31 +381,50 @@ function inverseForOperation(
           elementId: operation.elementId,
         });
       }
-      return [
-        {
-          operationId: inverseOperationId(operation.operationId, "artifact-revision"),
-          schemaVersion: 1,
-          type: "replaceArtifactRevision",
-          elementId: operation.elementId,
-          artifactId: element.artifactId,
-          artifactRevisionId: element.artifactRevisionId,
-        },
-      ];
+      return {
+        inverseOps: [
+          {
+            operationId: inverseOperationId(operation.operationId, "artifact-revision"),
+            schemaVersion: 1,
+            type: "replaceArtifactRevision",
+            elementId: operation.elementId,
+            artifactId: element.artifactId,
+            artifactRevisionId: element.artifactRevisionId,
+          },
+        ],
+      };
     }
-    case "deleteElements":
-      return [{
-        operationId: inverseOperationId(operation.operationId, "restore"),
-        schemaVersion: 1,
-        type: "restoreElements",
-        elements: deletedEntries(beforeOperation, operation.elementIds, operation.operationId),
-      }];
+    case "deleteElements": {
+      const entries = computeDeletedEntriesOnLiveBoard(
+        board,
+        operation.elementIds,
+        operation.operationId,
+        baseBoard,
+        clonedOrders,
+      );
+      return {
+        deleteEntries: entries,
+        inverseOps: [
+          {
+            operationId: inverseOperationId(operation.operationId, "restore"),
+            schemaVersion: 1,
+            type: "restoreElements",
+            elements: entries,
+          },
+        ],
+      };
+    }
     case "restoreElements":
-      return [{
-        operationId: inverseOperationId(operation.operationId, "delete"),
-        schemaVersion: 1,
-        type: "deleteElements",
-        elementIds: operation.elements.map(({ element }) => element.id),
-      }];
+      return {
+        inverseOps: [
+          {
+            operationId: inverseOperationId(operation.operationId, "delete"),
+            schemaVersion: 1,
+            type: "deleteElements",
+            elementIds: operation.elements.map(({ element }) => element.id),
+          },
+        ],
+      };
     case "setBoardContext":
       return reject("unsupported_inverse", "operation requires a dedicated restore capability", {
         operationId: operation.operationId,
@@ -287,49 +438,133 @@ function inverseForOperation(
   }
 }
 
+function stepForwardAndCaptureInverses(
+  beforeBoard: BoardDocument,
+  operations: readonly BoardOperation[],
+  context: ReduceContext,
+): { expectedAfter: BoardDocument; inverseOperations: BoardOperation[]; captures: StepCapture[] } {
+  for (let i = 0; i < operations.length; i += 1) {
+    assertSupportedOperation(operations[i]!);
+  }
+  if (operations.length === 0) {
+    return { expectedAfter: beforeBoard, inverseOperations: [], captures: [] };
+  }
+  assertMonotonicSequence(beforeBoard, context);
+  ensureBoardVerifiedOnce(beforeBoard);
+
+  // Single Copy-on-Write scope across all operations in the transaction!
+  const scope = createCopyOnWriteScope(beforeBoard);
+  const touched: TouchedParents = { checkedElements: new Set<ID>(), reparented: false };
+  const captures = new Array<StepCapture>(operations.length);
+
+  for (let i = 0; i < operations.length; i += 1) {
+    const op = operations[i]!;
+    // Capture exact before-operation metadata before mutating `scope.board`!
+    captures[i] = captureInverseBeforeApplying(op, scope.board, beforeBoard, scope.clonedOrders);
+    touched.checkedElements.clear();
+    touched.reparented = false;
+    applyOperationWithUndo(scope, op, context, touched);
+    if (touched.checkedElements.size > 0) {
+      validateTouchedInvariants(scope.board, touched);
+    }
+  }
+
+  scope.board.boardRevision = context.acceptedBoardSequence;
+  scope.board.updatedAt = context.acceptedAt;
+  verifiedBoardDocs.add(scope.board);
+
+  const inverseOperations: BoardOperation[] = [];
+  for (let i = captures.length - 1; i >= 0; i -= 1) {
+    const inv = captures[i]!.inverseOps;
+    for (let j = 0; j < inv.length; j += 1) {
+      inverseOperations.push(inv[j]!);
+    }
+  }
+  return { expectedAfter: scope.board, inverseOperations, captures };
+}
+
 export function generateInverseOperations(
   beforeBoard: BoardDocument,
   acceptedOperations: BoardOperation[],
   acceptedContext: ReduceContext,
 ): BoardOperation[] {
-  acceptedOperations.forEach(assertSupportedOperation);
-  const states = prefixStates(beforeBoard, acceptedOperations, acceptedContext);
-  const inverseOperations: BoardOperation[] = [];
-  for (let index = acceptedOperations.length - 1; index >= 0; index -= 1) {
-    const operation = acceptedOperations[index];
-    const beforeOperation = states[index];
-    if (operation === undefined || beforeOperation === undefined) {
-      reject("unsupported_inverse", "inverse generation state is incomplete", { index });
-    }
-    inverseOperations.push(...inverseForOperation(operation, beforeOperation));
-  }
-  return inverseOperations;
+  return stepForwardAndCaptureInverses(beforeBoard, acceptedOperations, acceptedContext).inverseOperations;
 }
 
 function deepEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
-    return left.every((value, index) => deepEqual(value, right[index]));
-  }
-  if (
-    typeof left !== "object" ||
-    left === null ||
-    typeof right !== "object" ||
-    right === null
-  ) {
+  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) {
     return false;
+  }
+  const leftIsArray = Array.isArray(left);
+  const rightIsArray = Array.isArray(right);
+  if (leftIsArray || rightIsArray) {
+    if (!leftIsArray || !rightIsArray || left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+      if (!deepEqual(left[i], right[i])) return false;
+    }
+    return true;
   }
   const leftRecord = left as JsonRecord;
   const rightRecord = right as JsonRecord;
-  const leftKeys = Object.keys(leftRecord).sort();
-  const rightKeys = Object.keys(rightRecord).sort();
+  let leftCount = 0;
+  for (const key in leftRecord) {
+    if (!Object.hasOwn(leftRecord, key)) continue;
+    leftCount += 1;
+    if (!Object.hasOwn(rightRecord, key) || !deepEqual(leftRecord[key], rightRecord[key])) {
+      return false;
+    }
+  }
+  let rightCount = 0;
+  for (const key in rightRecord) {
+    if (Object.hasOwn(rightRecord, key)) rightCount += 1;
+  }
+  return leftCount === rightCount;
+}
+
+function stringArraysEqual(left: readonly string[], right: readonly string[]): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
+function transformsEqual(
+  left: BoardElement["transform"],
+  right: BoardElement["transform"],
+): boolean {
   return (
-    leftKeys.length === rightKeys.length &&
-    leftKeys.every(
-      (key, index) => key === rightKeys[index] && deepEqual(leftRecord[key], rightRecord[key]),
-    )
+    left === right ||
+    (left.x === right.x &&
+      left.y === right.y &&
+      left.scaleX === right.scaleX &&
+      left.scaleY === right.scaleY &&
+      left.rotation === right.rotation)
   );
+}
+
+const EMPTY_ORDER: readonly ID[] = [];
+
+function subtreesEqual(
+  expectedBoard: BoardDocument,
+  currentBoard: BoardDocument,
+  elementId: ID,
+): boolean {
+  const expectedEl = expectedBoard.elements[elementId];
+  const currentEl = currentBoard.elements[elementId];
+  if (expectedEl === undefined || currentEl === undefined) {
+    return expectedEl === currentEl;
+  }
+  if (!deepEqual(expectedEl, currentEl)) return false;
+  const expectedOrder = expectedBoard.orderByParent[elementId] ?? EMPTY_ORDER;
+  const currentOrder = currentBoard.orderByParent[elementId] ?? EMPTY_ORDER;
+  if (!stringArraysEqual(expectedOrder, currentOrder)) return false;
+  for (let i = 0; i < expectedOrder.length; i += 1) {
+    if (!subtreesEqual(expectedBoard, currentBoard, expectedOrder[i]!)) return false;
+  }
+  return true;
 }
 
 function conflict(message: string, detail: Record<string, unknown>): never {
@@ -350,39 +585,48 @@ function expectedElement(
   return { expected, current };
 }
 
-function subtreeSnapshot(board: BoardDocument, elementId: ID): unknown {
-  const element = board.elements[elementId];
-  if (element === undefined) return undefined;
-  const order = board.orderByParent[elementId] ?? [];
-  return {
-    element,
-    order,
-    children: order.map((childId) => subtreeSnapshot(board, childId)),
-  };
-}
-
 function assertRelativePositionUnchanged(
   expectedAfter: BoardDocument,
   currentBoard: BoardDocument,
   element: BoardElement,
   operationId: ID,
+  verifiedIdenticalOrders: Set<ParentKey>,
 ): void {
   const key = parentKey(element);
-  const expectedOrder = expectedAfter.orderByParent[key] ?? [];
-  const currentOrder = currentBoard.orderByParent[key] ?? [];
-  const expectedIndex = expectedOrder.indexOf(element.id);
-  const currentIndex = currentOrder.indexOf(element.id);
-  if (expectedIndex < 0 || currentIndex < 0) {
+  if (verifiedIdenticalOrders.has(key)) return;
+  const expectedOrder = expectedAfter.orderByParent[key] ?? EMPTY_ORDER;
+  const currentOrder = currentBoard.orderByParent[key] ?? EMPTY_ORDER;
+  if (stringArraysEqual(expectedOrder, currentOrder)) {
+    const expectedIndexMap = getOrderIndexMap(expectedAfter, key);
+    if (!expectedIndexMap.has(element.id)) {
+      conflict("created element parent order changed after acceptance", {
+        operationId,
+        elementId: element.id,
+        parentKey: key,
+      });
+    }
+    verifiedIdenticalOrders.add(key);
+    return;
+  }
+
+  const expectedIndexMap = getOrderIndexMap(expectedAfter, key);
+  const currentIndexMap = getOrderIndexMap(currentBoard, key);
+  const expectedIndex = expectedIndexMap.get(element.id);
+  const currentIndex = currentIndexMap.get(element.id);
+  if (expectedIndex === undefined || currentIndex === undefined) {
     conflict("created element parent order changed after acceptance", {
       operationId,
       elementId: element.id,
       parentKey: key,
     });
   }
-  for (const siblingId of expectedOrder) {
-    if (siblingId === element.id || !currentOrder.includes(siblingId)) continue;
-    const expectedBeforeSibling = expectedIndex < expectedOrder.indexOf(siblingId);
-    const currentBeforeSibling = currentIndex < currentOrder.indexOf(siblingId);
+  for (let idx = 0; idx < expectedOrder.length; idx += 1) {
+    const siblingId = expectedOrder[idx]!;
+    if (siblingId === element.id) continue;
+    const siblingCurrentIndex = currentIndexMap.get(siblingId);
+    if (siblingCurrentIndex === undefined) continue;
+    const expectedBeforeSibling = expectedIndex < idx;
+    const currentBeforeSibling = currentIndex < siblingCurrentIndex;
     if (expectedBeforeSibling !== currentBeforeSibling) {
       conflict("created element z-order changed after acceptance", {
         operationId,
@@ -398,10 +642,12 @@ function assertOrderEquals(
   currentBoard: BoardDocument,
   key: ParentKey,
   operationId: ID,
+  verifiedIdenticalOrders: Set<ParentKey>,
 ): void {
+  if (verifiedIdenticalOrders.has(key)) return;
   const expectedOrder = expectedAfter.orderByParent[key] ?? [];
   const currentOrder = currentBoard.orderByParent[key] ?? [];
-  if (!deepEqual(expectedOrder, currentOrder)) {
+  if (!stringArraysEqual(expectedOrder, currentOrder)) {
     conflict("parent order changed after the original transaction", {
       operationId,
       parentKey: key,
@@ -409,13 +655,15 @@ function assertOrderEquals(
       currentOrder,
     });
   }
+  verifiedIdenticalOrders.add(key);
 }
 
 function assertOperationEligible(
   operation: BoardOperation,
-  beforeOperation: BoardDocument,
   expectedAfter: BoardDocument,
   currentBoard: BoardDocument,
+  verifiedIdenticalOrders: Set<ParentKey>,
+  capture: StepCapture,
 ): void {
   switch (operation.type) {
     case "createElement": {
@@ -425,18 +673,19 @@ function assertOperationEligible(
         operation.element.id,
         operation.operationId,
       );
-      if (
-        !deepEqual(
-          subtreeSnapshot(expectedAfter, operation.element.id),
-          subtreeSnapshot(currentBoard, operation.element.id),
-        )
-      ) {
+      if (!subtreesEqual(expectedAfter, currentBoard, operation.element.id)) {
         conflict("created element or its descendants changed after acceptance", {
           operationId: operation.operationId,
           elementId: operation.element.id,
         });
       }
-      assertRelativePositionUnchanged(expectedAfter, currentBoard, expected, operation.operationId);
+      assertRelativePositionUnchanged(
+        expectedAfter,
+        currentBoard,
+        expected,
+        operation.operationId,
+        verifiedIdenticalOrders,
+      );
       break;
     }
     case "updateElementFields": {
@@ -448,7 +697,8 @@ function assertOperationEligible(
       );
       const expectedRecord = expected as unknown as JsonRecord;
       const currentRecord = current as unknown as JsonRecord;
-      for (const field of Object.keys(operation.fields)) {
+      for (const field in operation.fields) {
+        if (!Object.hasOwn(operation.fields, field)) continue;
         if (!deepEqual(expectedRecord[field], currentRecord[field])) {
           conflict("updated field changed after the original transaction", {
             operationId: operation.operationId,
@@ -460,14 +710,15 @@ function assertOperationEligible(
       break;
     }
     case "transformElements":
-      for (const transform of operation.transforms) {
+      for (let i = 0; i < operation.transforms.length; i += 1) {
+        const transform = operation.transforms[i]!;
         const { expected, current } = expectedElement(
           expectedAfter,
           currentBoard,
           transform.elementId,
           operation.operationId,
         );
-        if (!deepEqual(expected.transform, current.transform)) {
+        if (!transformsEqual(expected.transform, current.transform)) {
           conflict("element transform changed after the original transaction", {
             operationId: operation.operationId,
             elementId: transform.elementId,
@@ -476,11 +727,8 @@ function assertOperationEligible(
       }
       break;
     case "reparentElements": {
-      const affectedParentKeys = new Set<ParentKey>();
-      for (const move of operation.moves) {
-        const beforeElement = requireElement(beforeOperation, move.elementId, operation.operationId);
-        affectedParentKeys.add(parentKey(beforeElement));
-        affectedParentKeys.add(move.newParentId ?? ROOT_PARENT);
+      for (let i = 0; i < operation.moves.length; i += 1) {
+        const move = operation.moves[i]!;
         const { expected, current } = expectedElement(
           expectedAfter,
           currentBoard,
@@ -494,13 +742,19 @@ function assertOperationEligible(
           });
         }
       }
-      for (const key of affectedParentKeys) {
-        assertOrderEquals(expectedAfter, currentBoard, key, operation.operationId);
+      for (const key of capture.reparentAffectedKeys!) {
+        assertOrderEquals(expectedAfter, currentBoard, key, operation.operationId, verifiedIdenticalOrders);
       }
       break;
     }
     case "reorderChildren":
-      assertOrderEquals(expectedAfter, currentBoard, operation.parentKey, operation.operationId);
+      assertOrderEquals(
+        expectedAfter,
+        currentBoard,
+        operation.parentKey,
+        operation.operationId,
+        verifiedIdenticalOrders,
+      );
       break;
     case "replaceArtifactRevision": {
       const { expected, current } = expectedElement(
@@ -529,32 +783,66 @@ function assertOperationEligible(
       break;
     }
     case "deleteElements": {
-      const entries = deletedEntries(beforeOperation, operation.elementIds, operation.operationId);
-      const removedIds = new Set(entries.map(({ element }) => element.id));
+      const entries = capture.deleteEntries!;
+      const removedIds = entries.length > 1 ? new Set<ID>() : undefined;
+      if (removedIds !== undefined) {
+        for (let i = 0; i < entries.length; i += 1) {
+          removedIds.add(entries[i]!.element.id);
+        }
+      }
+      const onlyRemovedId = entries.length === 1 ? entries[0]!.element.id : undefined;
       const parentKeys = new Set<ParentKey>();
-      for (const { element, expectedDeletedRevision } of entries) {
-        if (currentBoard.elements[element.id] !== undefined
-          || currentBoard.deletedElementRevisions?.[element.id] !== expectedDeletedRevision) {
-          conflict("deleted element was restored or changed after acceptance", { operationId: operation.operationId, elementId: element.id });
+      for (let i = 0; i < entries.length; i += 1) {
+        const { element, expectedDeletedRevision } = entries[i]!;
+        if (
+          currentBoard.elements[element.id] !== undefined ||
+          currentBoard.deletedElementRevisions?.[element.id] !== expectedDeletedRevision
+        ) {
+          conflict("deleted element was restored or changed after acceptance", {
+            operationId: operation.operationId,
+            elementId: element.id,
+          });
         }
         const key = parentKey(element);
-        if (!removedIds.has(key)) {
+        const parentWasDeleted =
+          onlyRemovedId !== undefined ? key === onlyRemovedId : (removedIds?.has(key) ?? false);
+        if (!parentWasDeleted) {
           if (key !== ROOT_PARENT && currentBoard.elements[key] === undefined) {
-            conflict("deleted element parent is no longer available", { operationId: operation.operationId, parentKey: key });
+            conflict("deleted element parent is no longer available", {
+              operationId: operation.operationId,
+              parentKey: key,
+            });
           }
           parentKeys.add(key);
         }
       }
-      for (const key of parentKeys) assertOrderEquals(expectedAfter, currentBoard, key, operation.operationId);
+      for (const key of parentKeys) {
+        assertOrderEquals(expectedAfter, currentBoard, key, operation.operationId, verifiedIdenticalOrders);
+      }
       break;
     }
     case "restoreElements": {
-      for (const { element } of operation.elements) {
-        const { expected } = expectedElement(expectedAfter, currentBoard, element.id, operation.operationId);
-        if (!deepEqual(subtreeSnapshot(expectedAfter, element.id), subtreeSnapshot(currentBoard, element.id))) {
-          conflict("restored element or its descendants changed after acceptance", { operationId: operation.operationId, elementId: element.id });
+      for (let i = 0; i < operation.elements.length; i += 1) {
+        const { element } = operation.elements[i]!;
+        const { expected } = expectedElement(
+          expectedAfter,
+          currentBoard,
+          element.id,
+          operation.operationId,
+        );
+        if (!subtreesEqual(expectedAfter, currentBoard, element.id)) {
+          conflict("restored element or its descendants changed after acceptance", {
+            operationId: operation.operationId,
+            elementId: element.id,
+          });
         }
-        assertRelativePositionUnchanged(expectedAfter, currentBoard, expected, operation.operationId);
+        assertRelativePositionUnchanged(
+          expectedAfter,
+          currentBoard,
+          expected,
+          operation.operationId,
+          verifiedIdenticalOrders,
+        );
       }
       break;
     }
@@ -592,28 +880,29 @@ export function assertInverseEligible(
       currentBoardRevision: currentBoard.boardRevision,
     });
   }
+  const operations = originalTransaction.operations;
   const context: ReduceContext = {
     actorId: originalTransaction.actor.actorId,
     acceptedBoardSequence: originalTransaction.boardSequence,
     acceptedAt: originalTransaction.acceptedAt,
-    allowElementRestore: originalTransaction.source === "undo" || originalTransaction.source === "redo",
+    allowElementRestore:
+      originalTransaction.source === "undo" || originalTransaction.source === "redo",
   };
-  const inverseOperations = generateInverseOperations(
+  const { expectedAfter, inverseOperations, captures } = stepForwardAndCaptureInverses(
     beforeBoard,
-    originalTransaction.operations,
+    operations,
     context,
   );
-  const states = prefixStates(beforeBoard, originalTransaction.operations, context);
-  const expectedAfter = states.at(-1);
-  if (expectedAfter === undefined) {
-    reject("unsupported_inverse", "expected post-transaction state is unavailable");
+
+  const verifiedIdenticalOrders = new Set<ParentKey>();
+  for (let index = 0; index < operations.length; index += 1) {
+    assertOperationEligible(
+      operations[index]!,
+      expectedAfter,
+      currentBoard,
+      verifiedIdenticalOrders,
+      captures[index]!,
+    );
   }
-  originalTransaction.operations.forEach((operation, index) => {
-    const beforeOperation = states[index];
-    if (beforeOperation === undefined) {
-      reject("unsupported_inverse", "inverse eligibility state is incomplete", { index });
-    }
-    assertOperationEligible(operation, beforeOperation, expectedAfter, currentBoard);
-  });
   return inverseOperations;
 }

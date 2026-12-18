@@ -95,14 +95,14 @@ function cloneBoardDeep(board: BoardDocument): BoardDocument {
 // Copy-on-write view over a base BoardDocument so single-transaction `reduce()`
 // only clones touched elements and touched parent order arrays (O(touched + shallow keys)
 // instead of deep-cloning all N elements via JSON.parse(JSON.stringify(board))).
-interface MutableBoardScope {
+export interface MutableBoardScope {
   board: BoardDocument;
   clonedElements: Set<ID> | undefined;
   clonedOrders: Set<string> | undefined;
   clonedDeletedRevisions: boolean;
 }
 
-function createCopyOnWriteScope(source: BoardDocument): MutableBoardScope {
+export function createCopyOnWriteScope(source: BoardDocument): MutableBoardScope {
   return {
     board: {
       ...source,
@@ -249,9 +249,18 @@ function validateOperationBase(op: unknown): asserts op is BoardOperation {
   }
 }
 
-interface TouchedParents {
+export interface TouchedParents {
   checkedElements: Set<ID>;
   reparented: boolean;
+}
+
+export function applyOperationWithUndo(
+  scope: MutableBoardScope,
+  op: BoardOperation,
+  ctx: ReduceContext,
+  touched?: TouchedParents,
+): void {
+  applyOperation(scope, op, ctx, touched);
 }
 
 function applyOperation(
@@ -357,10 +366,14 @@ function applyOperation(
       }
       if (toDelete.size > 0) {
         const deletedRevs = ensureMutableDeletedRevisions(scope);
+        const survivingParentsToFilter = new Set<ID | typeof ROOT_PARENT>();
         for (const id of toDelete) {
           const el = board.elements[id];
           if (el === undefined) continue;
-          removeFromOrder(scope, parentKeyOf(el), id);
+          const pk = parentKeyOf(el);
+          if (pk === ROOT_PARENT || !toDelete.has(pk)) {
+            survivingParentsToFilter.add(pk);
+          }
           const deletedRevision = el.elementRevision + 1;
           if (!Number.isSafeInteger(deletedRevision)) reject("invalid_field_value", "element revision exhausted", { elementId: id });
           deletedRevs[id] = deletedRevision;
@@ -368,6 +381,16 @@ function applyOperation(
           scope.clonedOrders?.delete(id);
           delete board.elements[id];
           scope.clonedElements?.delete(id);
+        }
+        for (const pk of survivingParentsToFilter) {
+          const existing = board.orderByParent[pk];
+          if (existing === undefined) continue;
+          if (toDelete.size === 1) {
+            removeFromOrder(scope, pk, toDelete.values().next().value!);
+          } else {
+            board.orderByParent[pk] = existing.filter((childId) => !toDelete.has(childId));
+            scope.clonedOrders?.add(pk);
+          }
         }
       }
       break;
@@ -516,7 +539,7 @@ function applyOperation(
   }
 }
 
-function validateTouchedInvariants(board: BoardDocument, touched: TouchedParents): void {
+export function validateTouchedInvariants(board: BoardDocument, touched: TouchedParents): void {
   const { elements } = board;
   for (const elementId of touched.checkedElements) {
     const el = elements[elementId];
@@ -551,7 +574,7 @@ function validateTouchedInvariants(board: BoardDocument, touched: TouchedParents
   }
 }
 
-function assertMonotonicSequence(board: BoardDocument, ctx: ReduceContext): void {
+export function assertMonotonicSequence(board: BoardDocument, ctx: ReduceContext): void {
   // acceptedBoardSequence is server-derived, but a bad internal value must not
   // pollute canonical state: NaN/Infinity/fractional all pass a bare `<=` and
   // would be written straight into boardRevision. Require a safe, strictly
@@ -639,6 +662,38 @@ export function reduceInPlaceValidated(
 
 export function cloneBoardDocument(board: BoardDocument): BoardDocument {
   return cloneBoardDeep(board);
+}
+
+// Incremental prefix state builder for inverse generation and undo eligibility:
+// validates `beforeBoard` invariants once, then steps forward operation-by-operation
+// using copy-on-write scopes and O(touched) structural checks, avoiding O(K^2 + K*N)
+// full-board reductions and full-board invariant walks at every prefix step.
+export function reducePrefixStates(
+  beforeBoard: BoardDocument,
+  operations: readonly BoardOperation[],
+  ctx: ReduceContext,
+): BoardDocument[] {
+  if (operations.length === 0) return [beforeBoard];
+  assertMonotonicSequence(beforeBoard, ctx);
+  validateInvariants(beforeBoard);
+  const states: BoardDocument[] = new Array<BoardDocument>(operations.length + 1);
+  states[0] = beforeBoard;
+  const touched: TouchedParents = { checkedElements: new Set<ID>(), reparented: false };
+  let current = beforeBoard;
+  for (let i = 0; i < operations.length; i++) {
+    const scope = createCopyOnWriteScope(current);
+    touched.checkedElements.clear();
+    touched.reparented = false;
+    applyOperation(scope, operations[i]!, ctx, touched);
+    if (touched.checkedElements.size > 0) {
+      validateTouchedInvariants(scope.board, touched);
+    }
+    scope.board.boardRevision = ctx.acceptedBoardSequence;
+    scope.board.updatedAt = ctx.acceptedAt;
+    current = scope.board;
+    states[i + 1] = current;
+  }
+  return states;
 }
 
 // Apply a logical command's operations atomically onto a fresh copy. Assumes

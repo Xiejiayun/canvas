@@ -62,6 +62,12 @@ describe('Canvas codec and resource boundary', () => {
     expect(() => decodeSceneValue(encode(new Tagged(65_536, new Uint8Array(32))), 1024)).toThrow('UniDocs tags');
     expect(() => decodeSceneValue(Uint8Array.from([0x18, 1]), 1024)).toThrow();
     expect(() => decodeSceneValue(Uint8Array.from([0]), 0)).toThrow('byte limit');
+    // Reject non-canonical map key ordering: { "b": 1, "a": 2 }
+    expect(() => decodeSceneValue(Uint8Array.from([0xa2, 0x61, 0x62, 1, 0x61, 0x61, 2]), 1024)).toThrow('canonical CBOR');
+    // Reject non-canonical float64 encoding of 0.5 (should be float16 0xf9 0x38 0x00)
+    expect(() => decodeSceneValue(Uint8Array.from([0xfb, 0x3f, 0xe0, 0, 0, 0, 0, 0, 0]), 1024)).toThrow('canonical CBOR');
+    // Reject float16 encoding of integer 1.0 (should be uint 0x01)
+    expect(() => decodeSceneValue(Uint8Array.from([0xf9, 0x3c, 0x00]), 1024)).toThrow('canonical CBOR');
   });
 
   it('rejects an old unwrapped snapshot instead of silently adopting its resource semantics', () => {

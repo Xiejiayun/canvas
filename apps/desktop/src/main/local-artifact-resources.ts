@@ -19,7 +19,9 @@ function sequence(value: unknown): number {
 }
 function data(value: unknown, maximum: number): Uint8Array {
   if (!(value instanceof Uint8Array) || value.byteLength > maximum) throw new Error("Local resource bytes exceed the supported limit or are invalid.");
-  return Uint8Array.from(value);
+  const out = new Uint8Array(value.byteLength);
+  out.set(value);
+  return out;
 }
 function reference(value: unknown): ArtifactResourceRef {
   validateArtifactResourceRef(value);
@@ -53,6 +55,7 @@ interface DraftRow {
 export class LocalArtifactResources {
   readonly #database: DatabaseSync;
   readonly #directory: string | undefined;
+  #directoryVerified = false;
 
   constructor(database: DatabaseSync, directory?: string) {
     this.#database = database;
@@ -93,8 +96,11 @@ export class LocalArtifactResources {
   #path(hash: string): string {
     if (!/^sha256:[a-f0-9]{64}$/u.test(hash)) throw new Error("Invalid local resource checksum.");
     if (!this.#directory) throw new Error("Local artifact storage directory is unavailable.");
-    mkdirSync(this.#directory, { recursive: true });
-    if (lstatSync(this.#directory).isSymbolicLink()) throw new Error("Local artifact directory must not be a symbolic link.");
+    if (!this.#directoryVerified) {
+      mkdirSync(this.#directory, { recursive: true });
+      if (lstatSync(this.#directory).isSymbolicLink()) throw new Error("Local artifact directory must not be a symbolic link.");
+      this.#directoryVerified = true;
+    }
     return join(this.#directory, hash.slice(7));
   }
 
@@ -104,7 +110,9 @@ export class LocalArtifactResources {
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== size) throw new Error("Local resource file is missing or damaged.");
     const bytes = readFileSync(path);
     if (bytes.length !== size || sha256(bytes) !== hash) throw new Error("Local resource checksum does not match; the original reference was retained.");
-    return Uint8Array.from(bytes);
+    const out = new Uint8Array(bytes.byteLength);
+    out.set(bytes);
+    return out;
   }
 
   #put(hash: string, bytes: Uint8Array): void {

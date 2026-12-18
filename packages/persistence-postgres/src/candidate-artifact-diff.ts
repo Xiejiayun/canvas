@@ -22,11 +22,41 @@ export interface CandidateArtifactDiff {
   changes: CandidateArtifactObjectDiff[];
 }
 
-function canonical(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  const record = value as Record<string, unknown>;
-  return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`;
+function deepEqualJson(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left === "number" && typeof right === "number") {
+    if (!Number.isFinite(left) && !Number.isFinite(right)) return true;
+    return left === right;
+  }
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") {
+    return false;
+  }
+  const leftIsArray = Array.isArray(left);
+  const rightIsArray = Array.isArray(right);
+  if (leftIsArray || rightIsArray) {
+    if (!leftIsArray || !rightIsArray || left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+      const a = left[i] === undefined ? null : left[i];
+      const b = right[i] === undefined ? null : right[i];
+      if (!deepEqualJson(a, b)) return false;
+    }
+    return true;
+  }
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  let leftCount = 0;
+  for (const key in leftRecord) {
+    if (!Object.hasOwn(leftRecord, key)) continue;
+    leftCount += 1;
+    if (!Object.hasOwn(rightRecord, key) || !deepEqualJson(leftRecord[key], rightRecord[key])) {
+      return false;
+    }
+  }
+  let rightCount = 0;
+  for (const key in rightRecord) {
+    if (Object.hasOwn(rightRecord, key)) rightCount += 1;
+  }
+  return leftCount === rightCount;
 }
 
 function changedFields(
@@ -34,9 +64,20 @@ function changedFields(
   after: Record<string, unknown>,
   ignored: ReadonlySet<string>,
 ): string[] {
-  return [...new Set([...Object.keys(before), ...Object.keys(after)])]
-    .filter((field) => !ignored.has(field) && canonical(before[field]) !== canonical(after[field]))
-    .sort();
+  const diff: string[] = [];
+  for (const field in before) {
+    if (!Object.hasOwn(before, field) || ignored.has(field)) continue;
+    if (!Object.hasOwn(after, field) || !deepEqualJson(before[field], after[field])) {
+      diff.push(field);
+    }
+  }
+  for (const field in after) {
+    if (!Object.hasOwn(after, field) || ignored.has(field)) continue;
+    if (!Object.hasOwn(before, field)) {
+      diff.push(field);
+    }
+  }
+  return diff.sort();
 }
 
 function objectChanges(
@@ -128,13 +169,23 @@ function documentDiff(
   }
   if (base.kind === "poster" && proposed.kind === "poster") {
     const layerChanges = objectChanges(base.content.scene.elements, proposed.content.scene.elements, "node");
-    changes.push(...objectChanges(base.content.scene.pages, proposed.content.scene.pages, "page"));
+    const pageChanges = objectChanges(base.content.scene.pages, proposed.content.scene.pages, "page");
+    changes.push(...pageChanges);
     changes.push(...layerChanges);
-    return { changes, changedPageIds: [...new Set([...Object.keys(base.content.scene.pages), ...Object.keys(proposed.content.scene.pages)])].filter(pageId => {
-      const before = base.content.scene.pages[pageId], after = proposed.content.scene.pages[pageId];
-      return canonical(before) !== canonical(after) || layerChanges.some(change => (before === undefined ? [] : pageElementIds(base.content.scene, pageId)).includes(change.objectId)
-        || (after === undefined ? [] : pageElementIds(proposed.content.scene, pageId)).includes(change.objectId));
-    }) };
+    const directlyChangedPages = new Set(pageChanges.map(c => c.objectId));
+    const changedLayerIds = layerChanges.length === 0 ? undefined : new Set(layerChanges.map(c => c.objectId));
+    const allPageIds = [...new Set([...Object.keys(base.content.scene.pages), ...Object.keys(proposed.content.scene.pages)])];
+    const changedPageIds = allPageIds.filter(pageId => {
+      if (directlyChangedPages.has(pageId)) return true;
+      if (changedLayerIds === undefined) return false;
+      const before = base.content.scene.pages[pageId];
+      if (before !== undefined && pageElementIds(base.content.scene, pageId).some(id => changedLayerIds.has(id))) {
+        return true;
+      }
+      const after = proposed.content.scene.pages[pageId];
+      return after !== undefined && pageElementIds(proposed.content.scene, pageId).some(id => changedLayerIds.has(id));
+    });
+    return { changes, changedPageIds };
   }
   return { changedPageIds: [], changes };
 }
