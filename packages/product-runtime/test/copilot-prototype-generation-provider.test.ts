@@ -2021,9 +2021,9 @@ test("HTML Copilot sends real image evidence and warns when submitted source cha
   await assertCleaned(sdk);
 });
 
-function htmlReviewRecoveryFixture() {
+function htmlReviewRecoveryFixture(preset: "web" | "mobile" = "web") {
   const sdk = mockSdk();
-  const fixture = htmlAppResponse();
+  const fixture = htmlAppResponse(preset);
   sdk.tasks = [
     { label: "Plan the booking App", kind: "analyze" },
     { label: "Build the booking page", kind: "analyze" },
@@ -2041,6 +2041,119 @@ function htmlReviewRecoveryFixture() {
   const completeReview = () => sdk.invoke("complete_canvas_task", { taskId: "task-3", summary: "Checked the current desktop and mobile booking flow." }) as Promise<{ resultType: string; textResultForLlm: string }>;
   return { sdk, fixture, saveSource, inspect, completeReview };
 }
+
+function rejectCopilotReview(sdk: ReturnType<typeof mockSdk>, statusCode: number) {
+  sdk.emit({ id: "denied", timestamp: input.now, parentId: null, type: "session.error", data: {
+    errorType: "authorization", statusCode, message: "private-provider-response",
+  } });
+}
+
+test("HTML Copilot resumes a review 401 in a fresh session from the last confirmed checkpoint", async () => {
+  const first = htmlReviewRecoveryFixture("mobile");
+  const second = htmlReviewRecoveryFixture("mobile");
+  const snapshots: PrototypeGenerationProgress[] = [];
+  const checkpoints: PrototypeGenerationCheckpoint[] = [];
+  let tokenReads = 0;
+  first.sdk.onSend = async prompt => {
+    assert.match(prompt, /Task kind: review/);
+    first.fixture.name = "Saved mobile candidate";
+    await first.saveSource();
+    assert.equal((await first.sdk.invoke("validate_canvas_artifact", { path: "artifact.json" }) as { resultType: string }).resultType, "success");
+    assert.equal((await first.inspect(1280)).resultType, "success");
+    rejectCopilotReview(first.sdk, 401);
+    return undefined;
+  };
+  second.sdk.automateDesign = false;
+  second.sdk.onTask = async () => assert.fail("Completed work must not run twice");
+  second.sdk.onSend = async prompt => {
+    if (prompt.includes("Task kind: review")) {
+      assert.match(prompt, /Resume the interrupted generation/);
+      assert.equal((await second.inspect(390)).resultType, "success");
+      assert.equal((await second.completeReview()).resultType, "failure", "The first session's screenshot is not current evidence");
+      assert.equal((await second.inspect(1280)).resultType, "success");
+      assert.equal((await second.completeReview()).resultType, "success");
+    } else {
+      assert.match(prompt, /Task kind: artifact/);
+      assert.equal((await second.sdk.invoke("submit_canvas_artifact_file", { path: "artifact.json" }) as { resultType: string }).resultType, "success");
+    }
+    return undefined;
+  };
+  const result = await new CopilotPrototypeGenerationProvider({
+    ...options(first.sdk), htmlAppInspector: htmlInspectorFixture(),
+    tokenProvider: async () => {
+      if (++tokenReads === 2) await assertCleaned(first.sdk);
+      return `test-credential-${tokenReads}`;
+    },
+    createClient: configuration => (tokenReads === 1 ? first.sdk : second.sdk).createClient(configuration),
+  }).generate({ ...input, kind: "mobile", onProgress: progress => snapshots.push(progress), onCheckpoint: async checkpoint => { checkpoints.push(checkpoint); } });
+  assert.equal(tokenReads, 2);
+  assert.equal(second.sdk.clientOptions?.gitHubToken, "test-credential-2");
+  assert.equal(second.sdk.prompts.length, 2);
+  assert.equal(result.document.name, "Saved mobile candidate");
+  assert.deepEqual(result.progress?.steps.map(step => step.status), ["complete", "complete", "complete", "complete"]);
+  assert.deepEqual(result.progress?.pages?.map(page => page.status), ["complete"]);
+  assert.ok(snapshots.every(progress => progress.steps.every(step => step.status !== "failed")));
+  assert.deepEqual(checkpoints.filter(checkpoint => checkpoint.completedDocument).map(checkpoint => checkpoint.completedDocument), [result.document]);
+  await assertCleaned(second.sdk);
+});
+
+for (const scenario of ["persistent 401", "403", "no durable checkpoint"] as const) test(`HTML Copilot stops on ${scenario} without skipping review`, async () => {
+  const { sdk } = htmlReviewRecoveryFixture();
+  const snapshots: PrototypeGenerationProgress[] = [];
+  const status = scenario === "403" ? 403 : 401;
+  const checkpoints: PrototypeGenerationCheckpoint[] = [];
+  sdk.onSend = async prompt => {
+    assert.match(prompt, /Task kind: review/);
+    assert.ok(sdk.calls.filter(call => call === "create").length <= 2);
+    await sdk.invoke("validate_canvas_artifact", { path: "artifact.json" });
+    rejectCopilotReview(sdk, status);
+    return undefined;
+  };
+  await assert.rejects(new CopilotPrototypeGenerationProvider({ ...options(sdk), htmlAppInspector: htmlInspectorFixture() }).generate({
+    ...input, kind: "web", onProgress: progress => snapshots.push(progress),
+    ...(scenario === "no durable checkpoint" ? {} : { onCheckpoint: async (checkpoint: PrototypeGenerationCheckpoint) => { checkpoints.push(checkpoint); } }),
+  }), (error: unknown) => {
+    const failure = generationFailureDetails(error);
+    assert.equal(failure.code, status === 401 ? "generation_provider_authentication_failed" : "generation_session_failed");
+    assert.equal(failure.diagnostic?.httpStatus, status);
+    assert.equal(failure.diagnostic?.taskKind, "review");
+    assert.equal(failure.diagnostic?.operation, "session_event");
+    assert.doesNotMatch(JSON.stringify(failure), /private-provider-response/);
+    return true;
+  });
+  assert.equal(sdk.calls.filter(call => call === "create").length, scenario === "persistent 401" ? 2 : 1);
+  assert.deepEqual(snapshots.at(-1)?.steps.map(step => step.status), ["complete", "complete", "failed", "pending"]);
+  assert.ok(checkpoints.every(checkpoint => checkpoint.completedDocument === undefined));
+  await assertCleaned(sdk);
+});
+
+test("HTML Copilot stops if the account cannot be revalidated after a review send returns 401", async () => {
+  const { sdk } = htmlReviewRecoveryFixture();
+  let tokenReads = 0;
+  let saved: PrototypeGenerationCheckpoint | undefined;
+  const snapshots: PrototypeGenerationProgress[] = [];
+  sdk.onSend = async () => { throw Object.assign(new Error("private-upstream"), { statusCode: 401 }); };
+  const provider = new CopilotPrototypeGenerationProvider({
+    ...options(sdk), htmlAppInspector: htmlInspectorFixture(),
+    tokenProvider: async () => {
+      if (++tokenReads > 1) throw new Error("private-account-changed");
+      return "test-credential";
+    },
+  });
+  await assert.rejects(provider.generate({ ...input, kind: "web", onProgress: progress => snapshots.push(progress), onCheckpoint: async checkpoint => { saved = checkpoint; } }), (error: unknown) => {
+    const failure = generationFailureDetails(error);
+    assert.equal(failure.code, "generation_provider_authentication_failed");
+    assert.equal(failure.diagnostic?.operation, "token_read");
+    assert.doesNotMatch(JSON.stringify(failure), /private-/);
+    return true;
+  });
+  assert.equal(tokenReads, 2);
+  assert.equal(sdk.calls.filter(call => call === "create").length, 1);
+  assert.equal(saved?.document?.kind, "html");
+  assert.equal(saved?.completedDocument, undefined);
+  assert.deepEqual(snapshots.at(-1)?.steps.map(step => step.status), ["complete", "complete", "failed", "pending"]);
+  await assertCleaned(sdk);
+});
 
 test("HTML Copilot completes generation after a failed inspection recovers within the same review turn", async () => {
   const { sdk, inspect, completeReview } = htmlReviewRecoveryFixture();
