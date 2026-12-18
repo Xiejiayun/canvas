@@ -17,8 +17,6 @@ import type {
 
 type JsonRecord = Record<string, unknown>;
 
-const CLONE_SHALLOW_RECORD = true;
-
 function clonePlain<T>(value: T): T {
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) {
@@ -34,24 +32,6 @@ function clonePlain<T>(value: T): T {
     if (Object.hasOwn(src, key)) dst[key] = clonePlain(src[key]);
   }
   return dst as T;
-}
-
-function cloneOutboxEvent(event: OutboxEvent): OutboxEvent {
-  if (!CLONE_SHALLOW_RECORD) return clonePlain(event);
-  return {
-    eventId: event.eventId,
-    sequence: event.sequence,
-    eventType: event.eventType,
-    tenantId: event.tenantId,
-    projectId: event.projectId,
-    ...(event.boardId === undefined ? {} : { boardId: event.boardId }),
-    actorId: event.actorId,
-    correlationId: event.correlationId,
-    causationId: event.causationId,
-    payload: clonePlain(event.payload),
-    createdAt: event.createdAt,
-    ...(event.publishedAt === undefined ? {} : { publishedAt: event.publishedAt }),
-  };
 }
 
 const clone = clonePlain;
@@ -385,7 +365,7 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
     // JavaScript Map preserves insertion order, and outbox sequence is strictly monotonic on insertion!
     for (const event of this.#pendingOutbox.values()) {
       if (event.sequence > afterSequence) {
-        out.push(cloneOutboxEvent(event));
+        out.push(clone(event));
       }
     }
     return out;
@@ -397,7 +377,7 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
     if (count <= 0) return [];
     const out = new Array<OutboxEvent>(count);
     for (let i = 0; i < count; i += 1) {
-      out[i] = cloneOutboxEvent(this.#outboxBySequence[start + i]!);
+      out[i] = clone(this.#outboxBySequence[start + i]!);
     }
     return out;
   }
