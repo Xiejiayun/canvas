@@ -30,6 +30,7 @@ import {
   prototypeGenerationSchema,
   generationResumeCheckpoint,
   completedCheckpointResult,
+  type PrototypeGenerationCheckpoint,
   type PrototypeGenerationInput,
   type PrototypeGenerationProvider,
   type PrototypeGenerationProgress,
@@ -117,13 +118,17 @@ function waitFor<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T
 async function sendCopilotTurn(session: CopilotSdkSession, prompt: string, signal: AbortSignal, diagnostics: ReturnType<typeof copilotDiagnostics>, attachments?: Parameters<CopilotSdkSession["send"]>[0]["attachments"]): Promise<AssistantMessageEvent | undefined> {
   signal.throwIfAborted();
   diagnostics.details.operation = "session_send";
+  const sessionFailure = (error: unknown, operation: "session_event" | "session_send") => {
+    const metadata = generationErrorMetadata(error);
+    return diagnostics.failure(metadata.httpStatus === 401 ? "generation_provider_authentication_failed" : "generation_session_failed", undefined, { ...metadata, operation });
+  };
   let finish!: (outcome: GenerationFailure | undefined) => void;
   const outcome = new Promise<GenerationFailure | undefined>((resolveOutcome) => { finish = resolveOutcome; });
   let lastAssistantMessage: AssistantMessageEvent | undefined;
   const unsubscribe = session.on((event) => {
     if (event.type === "assistant.message") lastAssistantMessage = event;
     else if (event.type === "session.idle" && event.data.mode !== "autopilot") finish(undefined);
-    else if (event.type === "session.error") finish(diagnostics.failure("generation_session_failed", undefined, { ...generationErrorMetadata(event.data), operation: "session_event" }));
+    else if (event.type === "session.error") finish(sessionFailure(event.data, "session_event"));
   });
   try {
     return await waitFor(async () => {
@@ -133,6 +138,9 @@ async function sendCopilotTurn(session: CopilotSdkSession, prompt: string, signa
       ]);
       return lastAssistantMessage;
     }, signal);
+  } catch (error) {
+    if (signal.aborted || error instanceof GenerationFailure) throw error;
+    throw sessionFailure(error, "session_send");
   } finally {
     unsubscribe();
   }
@@ -588,12 +596,12 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
     }
     const signal = input.signal ?? this.#options.signal;
     if (signal?.aborted) throw diagnostics.failure("generation_cancelled");
-    const resumed = generationResumeCheckpoint(input, this.id);
-    const completed = completedCheckpointResult(resumed);
+    const initialCheckpoint = generationResumeCheckpoint(input, this.id);
+    const completed = completedCheckpointResult(initialCheckpoint);
     if (completed !== undefined) return completed;
     let latestProgress: PrototypeGenerationProgress | undefined;
-    try {
-    return await withCopilot({ ...this.#options, timeoutMs: undefined, ...(signal === undefined ? {} : { signal }) }, async (context) => {
+    let reviewRetry: { failure: GenerationFailure; checkpoint: PrototypeGenerationCheckpoint } | undefined;
+    const runSession = (resumed: PrototypeGenerationCheckpoint | undefined) => withCopilot({ ...this.#options, timeoutMs: undefined, ...(signal === undefined ? {} : { signal }) }, async (context) => {
       diagnostics.details.stage = "workspace";
       const shell = await (this.#options.createShellTools ?? resolveCopilotShellTools)({ directory: context.directory, signal: context.signal, ...(input.onInteraction === undefined ? {} : { onInteraction: input.onInteraction }) });
       const shellAvailable = shell.backend !== "none";
@@ -626,6 +634,7 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
       if (designBrief !== undefined) input = { ...input, purpose: designBrief.purpose };
       let savedCandidate = resumed?.document;
       let savedPreview = resumed?.progress.pagePreview;
+      let confirmedCheckpoint: PrototypeGenerationCheckpoint | undefined;
       let checkpointFailure: GenerationFailure | undefined;
       let pendingCheckpoints = 0;
       const qualityReview = this.#options.htmlAppInspector !== undefined && (progressivePages || input.artifactEdit?.document.kind === "html")
@@ -648,11 +657,13 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
         try {
           await shell.beforeWorkspaceAccess();
           const workspaceFiles = await readWorkspaceCheckpoint(context.directory);
-          await input.onCheckpoint(structuredClone({ version: 1, providerId: this.id, prototypeId: input.prototypeId,
+          const checkpoint = structuredClone<PrototypeGenerationCheckpoint>({ version: 1, providerId: this.id, prototypeId: input.prototypeId,
             tasks: tasks.map((task, index) => ({ ...task, ...progress.steps[index]!, ...(taskSummaries.has(progress.steps[index]!.id) ? { summary: taskSummaries.get(progress.steps[index]!.id)! } : {}) })),
             progress: { ...progress, ...(savedPreview === undefined ? {} : { pagePreview: savedPreview }) }, workspaceFiles,
             ...(designBrief === undefined ? {} : { designBrief }), ...(pageContentPlan === undefined ? {} : { pagePlan: pageContentPlan }),
-            ...(savedCandidate === undefined ? {} : { document: savedCandidate }), ...(completedDocument === undefined ? {} : { completedDocument }) }));
+            ...(savedCandidate === undefined ? {} : { document: savedCandidate }), ...(completedDocument === undefined ? {} : { completedDocument }) });
+          await input.onCheckpoint(checkpoint);
+          confirmedCheckpoint = checkpoint;
         } catch {
           checkpointFailure = diagnostics.failure("generation_provider_failed", "finalization");
           throw checkpointFailure;
@@ -1197,6 +1208,12 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
         await saveCheckpoint(document);
         return { document, providerId: this.id, progress: structuredClone(progress), ...(designBrief === undefined ? {} : { designBrief }), ...(pageContentPlan === undefined ? {} : { pagePlan: pageContentPlan }) };
       } catch (error) {
+        if (reviewRetry === undefined && error instanceof GenerationFailure && error.code === "generation_provider_authentication_failed"
+          && error.diagnostic?.httpStatus === 401 && error.diagnostic.stage === "task" && error.diagnostic.taskKind === "review"
+          && !taskCompleted && !context.signal.aborted && pendingCheckpoints === 0 && checkpointFailure === undefined && confirmedCheckpoint?.document?.kind === "html") {
+          reviewRetry = { failure: error, checkpoint: confirmedCheckpoint };
+          throw error;
+        }
         const stepIndex = (error instanceof GenerationFailure ? error.diagnostic?.stepIndex : undefined) ?? diagnostics.details.stepIndex;
         const failed = progress.steps[(stepIndex ?? 0) - 1] ?? progress.steps.find((step) => step.status === "active") ?? progress.steps.at(-1);
         if (failed !== undefined) failed.status = "failed";
@@ -1214,6 +1231,12 @@ export class CopilotPrototypeGenerationProvider implements PrototypeGenerationPr
         finally { diagnostics.details.stage = previousStage; }
       }
     }, diagnostics);
+    try {
+      return await runSession(initialCheckpoint).catch((error: unknown) => {
+        if (reviewRetry === undefined || error !== reviewRetry.failure) throw error;
+        if (signal?.aborted) throw diagnostics.failure("generation_cancelled");
+        return runSession(generationResumeCheckpoint({ ...input, resumeCheckpoint: reviewRetry.checkpoint }, this.id));
+      });
     } catch (error) {
       if (latestProgress !== undefined && !latestProgress.steps.some((step) => step.status === "failed")) {
         const stepIndex = (error instanceof GenerationFailure ? error.diagnostic?.stepIndex : undefined) ?? diagnostics.details.stepIndex;
