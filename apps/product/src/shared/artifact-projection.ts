@@ -41,7 +41,10 @@ function number(value: unknown, fallback = 0): number {
 }
 
 function nonEmpty(value: string | undefined): string | undefined {
-  return value !== undefined && value.trim().length > 0 ? value : undefined;
+  if (value === undefined || value.length === 0) return undefined;
+  const first = value.charCodeAt(0);
+  if (first > 32 && first < 0x85) return value;
+  return value.trim().length > 0 ? value : undefined;
 }
 
 function ancestorDepth(nodesById: ReadonlyMap<string, { id: string; parentId?: string }>, node: { id: string; parentId?: string }): number {
@@ -78,82 +81,108 @@ function sortUiNodes(nodes: UiNode[]): UiNode[] {
   });
 }
 
+const EMPTY_STRING_ARRAY: readonly string[] = [];
+
+function buildChildrenByParent(nodes: readonly UiNode[]): Map<string, string[]> {
+  const childrenByParent = new Map<string, string[]>();
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i]!;
+    if (node.parentId === undefined) continue;
+    let bucket = childrenByParent.get(node.parentId);
+    if (bucket === undefined) {
+      bucket = [];
+      childrenByParent.set(node.parentId, bucket);
+    }
+    bucket.push(node.id);
+  }
+  return childrenByParent;
+}
+
+function resolveValidChildIds(
+  node: UiNode,
+  childrenByParent: ReadonlyMap<string, readonly string[]>,
+  nodesById: ReadonlyMap<string, UiNode>,
+): string[] {
+  const direct = childrenByParent.get(node.id) ?? EMPTY_STRING_ARRAY;
+  if (node.childIds === undefined) {
+    return direct.length === 0 ? [] : direct.slice();
+  }
+  if (direct.length === 0) return [];
+  const valid: string[] = [];
+  for (let i = 0; i < node.childIds.length; i += 1) {
+    const childId = node.childIds[i]!;
+    if (nodesById.get(childId)?.parentId === node.id) {
+      valid.push(childId);
+    }
+  }
+  return valid;
+}
+
 function serializeUiNode(
   node: UiNode,
-  siblingNodes: readonly UiNode[],
-  options: { parentId?: string; singleSurface?: boolean; responsive?: boolean },
+  childrenByParent: ReadonlyMap<string, readonly string[]>,
+  nodesById: ReadonlyMap<string, UiNode>,
+  parentId: string | undefined,
+  singleSurface: boolean,
+  responsive: boolean,
 ): Record<string, unknown> {
-  const { parentId, singleSurface = false } = options;
-  const base = {
+  const out: Record<string, unknown> = {
     id: node.id,
     x: singleSurface ? Math.max(-10_000, Math.min(10_000, node.x)) : node.x,
     y: singleSurface ? Math.max(-10_000, Math.min(10_000, node.y)) : node.y,
     width: singleSurface ? Math.max(0, Math.min(10_000, node.width)) : Math.max(0, node.width),
     height: singleSurface ? Math.max(0, Math.min(10_000, node.height)) : Math.max(0, node.height),
-    ...(parentId === undefined ? {} : { parentId }),
-    ...(node.presentation === undefined ? {} : { presentation: structuredClone(node.presentation) }),
-    ...(node.visibleWhen === undefined ? {} : { visibleWhen: structuredClone(node.visibleWhen) }),
   };
+  if (parentId !== undefined) out["parentId"] = parentId;
+  if (node.presentation !== undefined) out["presentation"] = { ...node.presentation };
+  if (node.visibleWhen !== undefined) out["visibleWhen"] = { ...node.visibleWhen };
+
   if (node.kind === "shape" && singleSurface) {
-    const childIds = (node.childIds ?? siblingNodes.filter((item) => item.parentId === node.id).map((item) => item.id))
-      .filter((childId) => siblingNodes.some((item) => item.id === childId && item.parentId === node.id));
+    const childIds = resolveValidChildIds(node, childrenByParent, nodesById);
     if (childIds.length === 0) {
-      const presentation = {
+      out["presentation"] = {
         background: nonEmpty(node.fill) ?? "#e8e3f8",
         color: nonEmpty(node.color) ?? "#1f2430",
         radius: node.borderRadius ?? node.presentation?.radius ?? 14,
         align: node.presentation?.align ?? ("center" as const),
         ...node.presentation,
       };
-      return {
-        ...base,
-        presentation: structuredClone(presentation),
-        type: "text",
-        text: nonEmpty(node.text) ?? nonEmpty(node.label) ?? "Editable shape",
-        fontSize: node.fontSize && node.fontSize > 0 ? node.fontSize : 16,
-        ...(node.colorAuthored === false ? {} : { color: nonEmpty(node.color) ?? "#1f2430" }),
-      };
+      out["type"] = "text";
+      out["text"] = nonEmpty(node.text) ?? nonEmpty(node.label) ?? "Editable shape";
+      out["fontSize"] = node.fontSize && node.fontSize > 0 ? node.fontSize : 16;
+      if (node.colorAuthored !== false) out["color"] = nonEmpty(node.color) ?? "#1f2430";
+      return out;
     }
   }
   if (node.kind === "container" || node.kind === "shape") {
-    const presentation = node.kind === "shape"
-      ? {
-          background: nonEmpty(node.fill) ?? "#e8e3f8",
-          color: nonEmpty(node.color) ?? "#1f2430",
-          ...(node.borderRadius === undefined ? {} : { radius: node.borderRadius }),
-          ...node.presentation,
-        }
-      : node.presentation;
-    const layout = node.layout ?? (options.responsive ? "vertical" : "free");
-    const childIds = (node.childIds ?? siblingNodes.filter((item) => item.parentId === node.id).map((item) => item.id))
-      .filter((childId) => siblingNodes.some((item) => item.id === childId && item.parentId === node.id));
-    return {
-      ...base,
-      ...(presentation === undefined ? {} : { presentation: structuredClone(presentation) }),
-      type: "container",
-      layout,
-      childIds,
-      ...(node.fillAuthored === false ? {} : { fill: nonEmpty(node.fill) ?? "#ffffff" }),
-      ...(node.gap === undefined ? {} : { gap: node.gap }),
-      ...(node.padding === undefined ? {} : { padding: node.padding }),
-    };
+    if (node.kind === "shape") {
+      out["presentation"] = {
+        background: nonEmpty(node.fill) ?? "#e8e3f8",
+        color: nonEmpty(node.color) ?? "#1f2430",
+        ...(node.borderRadius === undefined ? {} : { radius: node.borderRadius }),
+        ...node.presentation,
+      };
+    }
+    out["type"] = "container";
+    out["layout"] = node.layout ?? (responsive ? "vertical" : "free");
+    out["childIds"] = resolveValidChildIds(node, childrenByParent, nodesById);
+    if (node.fillAuthored !== false) out["fill"] = nonEmpty(node.fill) ?? "#ffffff";
+    if (node.gap !== undefined) out["gap"] = node.gap;
+    if (node.padding !== undefined) out["padding"] = node.padding;
+    return out;
   }
   if (node.kind === "text") {
-    return {
-      ...base,
-      type: "text",
-      text: nonEmpty(node.text) ?? nonEmpty(node.label) ?? "Text",
-      fontSize: node.fontSize && node.fontSize > 0 ? node.fontSize : 17,
-      ...(node.colorAuthored === false ? {} : { color: nonEmpty(node.color) ?? "#1f2933" }),
-    };
+    out["type"] = "text";
+    out["text"] = nonEmpty(node.text) ?? nonEmpty(node.label) ?? "Text";
+    out["fontSize"] = node.fontSize && node.fontSize > 0 ? node.fontSize : 17;
+    if (node.colorAuthored !== false) out["color"] = nonEmpty(node.color) ?? "#1f2933";
+    return out;
   }
   if (node.kind === "image") {
-    return {
-      ...base,
-      type: "image",
-      alt: nonEmpty(node.alt) ?? nonEmpty(node.label) ?? "Image",
-      ...(nonEmpty(node.assetId) === undefined ? {} : { assetId: node.assetId }),
-    };
+    out["type"] = "image";
+    out["alt"] = nonEmpty(node.alt) ?? nonEmpty(node.label) ?? "Image";
+    if (nonEmpty(node.assetId) !== undefined) out["assetId"] = node.assetId;
+    return out;
   }
   if (node.controlType === "input") {
     const label = nonEmpty(node.inputLabel)?.slice(0, 2000);
@@ -161,46 +190,39 @@ function serializeUiNode(
     const fieldName = nonEmpty(node.fieldName);
     const formId = nonEmpty(node.formId);
     const inputType = node.inputType;
-    const selectOptions = inputType === "select"
-      ? (() => {
-          const seen = new Set<string>();
-          const sanitized = (node.options ?? []).flatMap((option, index) => {
-            const optLabel = nonEmpty(option.label)?.slice(0, 256);
-            if (optLabel === undefined) return [];
-            let optValue = (option.value ?? "").slice(0, 256);
-            if (seen.has(optValue)) optValue = `${optValue.slice(0, 240)}-${index + 1}`;
-            seen.add(optValue);
-            return [{ value: optValue, label: optLabel }];
-          }).slice(0, 100);
-          return sanitized.length > 0 ? sanitized : [{ value: "option-1", label: "Option 1" }];
-        })()
-      : undefined;
-    return {
-      ...base,
-      type: "input",
-      placeholder: nonEmpty(node.text) ?? nonEmpty(node.label) ?? "Input",
-      ...(label === undefined ? {} : { label }),
-      ...(inputType === undefined ? {} : { inputType }),
-      ...(fieldName === undefined ? {} : { fieldName }),
-      ...(formId === undefined ? {} : { formId }),
-      ...(node.required === undefined ? {} : { required: node.required }),
-      ...(helpText === undefined ? {} : { helpText }),
-      ...(selectOptions === undefined ? {} : { options: selectOptions }),
-    };
+    out["type"] = "input";
+    out["placeholder"] = nonEmpty(node.text) ?? nonEmpty(node.label) ?? "Input";
+    if (label !== undefined) out["label"] = label;
+    if (inputType !== undefined) out["inputType"] = inputType;
+    if (fieldName !== undefined) out["fieldName"] = fieldName;
+    if (formId !== undefined) out["formId"] = formId;
+    if (node.required !== undefined) out["required"] = node.required;
+    if (helpText !== undefined) out["helpText"] = helpText;
+    if (inputType === "select") {
+      const seen = new Set<string>();
+      const sanitized = (node.options ?? []).flatMap((option, index) => {
+        const optLabel = nonEmpty(option.label)?.slice(0, 256);
+        if (optLabel === undefined) return [];
+        let optValue = (option.value ?? "").slice(0, 256);
+        if (seen.has(optValue)) optValue = `${optValue.slice(0, 240)}-${index + 1}`;
+        seen.add(optValue);
+        return [{ value: optValue, label: optLabel }];
+      }).slice(0, 100);
+      out["options"] = sanitized.length > 0 ? sanitized : [{ value: "option-1", label: "Option 1" }];
+    }
+    return out;
   }
   const navigateToPageId = singleSurface ? undefined : nonEmpty(node.targetPageId);
   const action = singleSurface && node.action?.type === "submit"
     ? undefined
     : node.action === undefined
       ? undefined
-      : structuredClone(node.action);
-  return {
-    ...base,
-    type: "button",
-    label: nonEmpty(node.text) ?? nonEmpty(node.label) ?? "Button",
-    ...(action === undefined ? {} : { action }),
-    ...(navigateToPageId === undefined || action !== undefined ? {} : { navigateToPageId }),
-  };
+      : { ...node.action };
+  out["type"] = "button";
+  out["label"] = nonEmpty(node.text) ?? nonEmpty(node.label) ?? "Button";
+  if (action !== undefined) out["action"] = action;
+  else if (navigateToPageId !== undefined) out["navigateToPageId"] = navigateToPageId;
+  return out;
 }
 
 function uiNodeFromArtifact(value: Record<string, unknown>, experience?: UiExperience, options?: { singleSurface?: boolean }): UiNode {
@@ -360,42 +382,65 @@ export function artifactDocument(prototype: Prototype, timestamp: string): Artif
   if (prototype.kind === "mobile" || prototype.kind === "web") {
     const deviceFrame = prototype.deviceFrame === undefined ? {} : { deviceFrame: prototype.deviceFrame };
     if (prototype.html !== undefined) return { ...sourceFiles, ...deviceFrame, schemaVersion: 1, kind: "html", prototypeId: prototype.artifactId, name: nonEmpty(prototype.title) ?? "Untitled App", preset: prototype.kind, defaultViewport: prototype.defaultViewport ?? { width: prototype.pages[0]?.width ?? 390, height: prototype.pages[0]?.height ?? 844 }, entrypoint: prototype.html.entrypoint, files: structuredClone(prototype.html.files), ...(prototype.html.purpose === undefined ? {} : { purpose: prototype.html.purpose }), createdAt, updatedAt };
-    const pages = Object.fromEntries(prototype.pages.map((page) => {
-      const rootIds = page.rootNodeIds?.filter((rootId) => page.nodes.some((node) => node.id === rootId)) ?? page.nodes.filter((node) => node.parentId === undefined).map((node) => node.id);
-      const containerRoot = page.nodes.find((node) => rootIds.includes(node.id) && (node.kind === "container" || node.kind === "shape"))
+    const pages: Record<string, { id: string; name: string; width: number; height: number; state?: ArtifactUiPage["state"]; rootNodeIds?: string[]; nodes: Record<string, Record<string, unknown>> }> = {};
+    const responsive = prototype.experience?.layout === "responsive";
+    for (let pIdx = 0; pIdx < prototype.pages.length; pIdx += 1) {
+      const page = prototype.pages[pIdx]!;
+      const nodesById = new Map<string, UiNode>();
+      for (let i = 0; i < page.nodes.length; i += 1) {
+        const node = page.nodes[i]!;
+        nodesById.set(node.id, node);
+      }
+      const childrenByParent = buildChildrenByParent(page.nodes);
+      const rootIds = page.rootNodeIds !== undefined
+        ? page.rootNodeIds.filter((rootId) => nodesById.has(rootId))
+        : page.nodes.filter((node) => node.parentId === undefined).map((node) => node.id);
+      const rootIdSet = new Set(rootIds);
+      const containerRoot = page.nodes.find((node) => rootIdSet.has(node.id) && (node.kind === "container" || node.kind === "shape"))
         ?? page.nodes.find((node) => node.kind === "container" || node.kind === "shape");
       const effectiveRootIds = rootIds.length > 0
-        ? [...rootIds]
+        ? rootIds.slice()
         : containerRoot === undefined
           ? page.nodes.map((node) => node.id)
           : [containerRoot.id];
-      const nodes = Object.fromEntries(page.nodes.map((node) => {
+      const effectiveRootSet = new Set(effectiveRootIds);
+      const nodes: Record<string, Record<string, unknown>> = {};
+      const containerRootDirectChildren: string[] = [];
+      for (let i = 0; i < page.nodes.length; i += 1) {
+        const node = page.nodes[i]!;
         let parentId = node.parentId;
         if (parentId !== undefined) {
-          const parent = page.nodes.find((candidate) => candidate.id === parentId);
+          const parent = nodesById.get(parentId);
           if (parent === undefined || (parent.kind !== "container" && parent.kind !== "shape")) {
             parentId = undefined;
           }
         }
-        if (parentId === undefined && !effectiveRootIds.includes(node.id)) {
+        if (parentId === undefined && !effectiveRootSet.has(node.id)) {
           if (containerRoot !== undefined && containerRoot.id !== node.id) {
             parentId = containerRoot.id;
           } else {
             effectiveRootIds.push(node.id);
+            effectiveRootSet.add(node.id);
           }
         }
-        return [node.id, serializeUiNode(node, page.nodes, { parentId, singleSurface: false, responsive: prototype.experience?.layout === "responsive" })];
-      }));
+        if (containerRoot !== undefined && parentId === containerRoot.id) {
+          containerRootDirectChildren.push(node.id);
+        }
+        nodes[node.id] = serializeUiNode(node, childrenByParent, nodesById, parentId, false, responsive);
+      }
       if (containerRoot !== undefined && nodes[containerRoot.id]?.["type"] === "container") {
         const containerRecord = nodes[containerRoot.id]!;
-        const directChildren = Object.values(nodes)
-          .filter((candidate) => candidate["parentId"] === containerRoot.id)
-          .map((candidate) => String(candidate["id"]));
         const existingChildIds = Array.isArray(containerRecord["childIds"]) ? (containerRecord["childIds"] as string[]) : [];
-        containerRecord["childIds"] = [...new Set([...existingChildIds, ...directChildren])];
+        if (containerRootDirectChildren.length > 0) {
+          const mergedSet = new Set(existingChildIds);
+          for (let i = 0; i < containerRootDirectChildren.length; i += 1) {
+            mergedSet.add(containerRootDirectChildren[i]!);
+          }
+          containerRecord["childIds"] = [...mergedSet];
+        }
       }
-      return [page.id, { id: page.id, name: nonEmpty(page.name) ?? "Screen", width: page.width, height: page.height, ...(page.state === undefined ? {} : { state: page.state }), rootNodeIds: effectiveRootIds, nodes }];
-    }));
+      pages[page.id] = { id: page.id, name: nonEmpty(page.name) ?? "Screen", width: page.width, height: page.height, ...(page.state === undefined ? {} : { state: page.state }), rootNodeIds: effectiveRootIds, nodes };
+    }
     const experience = prototype.experience === undefined
       ? undefined
       : {
@@ -427,25 +472,46 @@ export function artifactDocument(prototype: Prototype, timestamp: string): Artif
   if (!hasAuthoredBlankNodes && !hasCustomBlankDimensions) {
     return { ...sourceFiles, schemaVersion: 1, kind: "blank", prototypeId: prototype.artifactId, name: nonEmpty(prototype.title) ?? "Blank canvas", createdAt, updatedAt };
   }
-  const validContainerIds = new Set(
-    prototype.nodes
-      .filter((node) => node.kind === "container" || (node.kind === "shape" && prototype.nodes.some((candidate) => candidate.parentId === node.id)))
-      .map((node) => node.id),
-  );
-  const blankNodes = Object.fromEntries(prototype.nodes.map((node) => {
+  const blankNodesById = new Map<string, UiNode>();
+  for (let i = 0; i < prototype.nodes.length; i += 1) {
+    const node = prototype.nodes[i]!;
+    blankNodesById.set(node.id, node);
+  }
+  const blankChildrenByParent = buildChildrenByParent(prototype.nodes);
+  const validContainerIds = new Set<string>();
+  for (let i = 0; i < prototype.nodes.length; i += 1) {
+    const node = prototype.nodes[i]!;
+    if (node.kind === "container" || (node.kind === "shape" && blankChildrenByParent.has(node.id))) {
+      validContainerIds.add(node.id);
+    }
+  }
+  const blankNodes: Record<string, Record<string, unknown>> = {};
+  const directChildrenByContainer = new Map<string, string[]>();
+  for (let i = 0; i < prototype.nodes.length; i += 1) {
+    const node = prototype.nodes[i]!;
     const parentId = node.parentId !== undefined && validContainerIds.has(node.parentId) ? node.parentId : undefined;
-    return [node.id, serializeUiNode(node, prototype.nodes, { parentId, singleSurface: true })];
-  }));
-  for (const record of Object.values(blankNodes)) {
-    if (record["type"] === "container") {
-      const containerId = String(record["id"]);
-      const directChildren = Object.values(blankNodes)
-        .filter((candidate) => candidate["parentId"] === containerId)
-        .map((candidate) => String(candidate["id"]));
+    if (parentId !== undefined) {
+      let bucket = directChildrenByContainer.get(parentId);
+      if (bucket === undefined) {
+        bucket = [];
+        directChildrenByContainer.set(parentId, bucket);
+      }
+      bucket.push(node.id);
+    }
+    blankNodes[node.id] = serializeUiNode(node, blankChildrenByParent, blankNodesById, parentId, true, false);
+  }
+  for (const containerId of validContainerIds) {
+    const record = blankNodes[containerId];
+    if (record?.["type"] === "container") {
+      const directChildren = directChildrenByContainer.get(containerId) ?? EMPTY_STRING_ARRAY;
       const existingChildIds = Array.isArray(record["childIds"])
         ? (record["childIds"] as string[]).filter((id) => blankNodes[id]?.["parentId"] === containerId)
         : [];
-      record["childIds"] = [...new Set([...existingChildIds, ...directChildren])];
+      const merged = new Set(existingChildIds);
+      for (let i = 0; i < directChildren.length; i += 1) {
+        merged.add(directChildren[i]!);
+      }
+      record["childIds"] = [...merged];
     }
   }
   const clampedWidth = Math.max(1, Math.min(10_000, prototype.width || 720));

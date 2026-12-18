@@ -46,7 +46,22 @@ export const INSPECTION_DOM_SCRIPT = `(() => {
       || element.getAttribute('title')?.trim() || (element.tagName === 'INPUT' && ['submit','button','reset'].includes(element.type) ? element.value : '')
       || (element.matches('button,a,[role="button"]') ? (element.textContent?.trim() || element.querySelector('img[alt]')?.getAttribute('alt') || element.querySelector('svg title')?.textContent) : '');
   };
+  let hasBottomDockCache;
+  const hasBottomDock = () => {
+    if (hasBottomDockCache !== undefined) return hasBottomDockCache;
+    const minTop = innerHeight * .55;
+    for (const candidate of document.body ? document.body.querySelectorAll(':not(option):not(optgroup)') : []) {
+      const pos = getComputedStyle(candidate).position;
+      if ((pos === 'fixed' || pos === 'sticky') && candidate.getBoundingClientRect().top > minTop) {
+        hasBottomDockCache = true;
+        return true;
+      }
+    }
+    hasBottomDockCache = false;
+    return false;
+  };
   const coveredByBottomDock = element => {
+    if (!hasBottomDock()) return false;
     const r = element.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
     if (r.top < 0 || r.bottom > innerHeight || x < 0 || x >= innerWidth || y < 0 || y >= innerHeight) return false;
     const hit = document.elementFromPoint(x,y);

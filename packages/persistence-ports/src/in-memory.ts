@@ -17,36 +17,54 @@ import type {
 
 type JsonRecord = Record<string, unknown>;
 
-function clone<T>(value: T): T {
-  return structuredClone(value);
+function clonePlain<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    const len = value.length;
+    if (len === 0) return [] as unknown as T;
+    const out = new Array<unknown>(len);
+    for (let i = 0; i < len; i += 1) out[i] = clonePlain(value[i]);
+    return out as unknown as T;
+  }
+  const src = value as Record<string, unknown>;
+  const dst: Record<string, unknown> = {};
+  for (const key in src) {
+    if (Object.hasOwn(src, key)) dst[key] = clonePlain(src[key]);
+  }
+  return dst as T;
 }
+
+const clone = clonePlain;
 
 function deepEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
-      return false;
-    }
-    return left.every((value, index) => deepEqual(value, right[index]));
-  }
-  if (
-    typeof left !== "object" ||
-    left === null ||
-    typeof right !== "object" ||
-    right === null
-  ) {
+  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) {
     return false;
+  }
+  const leftIsArr = Array.isArray(left);
+  const rightIsArr = Array.isArray(right);
+  if (leftIsArr || rightIsArr) {
+    if (!leftIsArr || !rightIsArr || left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+      if (!deepEqual(left[i], right[i])) return false;
+    }
+    return true;
   }
   const leftRecord = left as JsonRecord;
   const rightRecord = right as JsonRecord;
-  const leftKeys = Object.keys(leftRecord).sort();
-  const rightKeys = Object.keys(rightRecord).sort();
-  return (
-    leftKeys.length === rightKeys.length &&
-    leftKeys.every(
-      (key, index) => key === rightKeys[index] && deepEqual(leftRecord[key], rightRecord[key]),
-    )
-  );
+  let leftCount = 0;
+  for (const key in leftRecord) {
+    if (!Object.hasOwn(leftRecord, key)) continue;
+    leftCount += 1;
+    if (!Object.hasOwn(rightRecord, key) || !deepEqual(leftRecord[key], rightRecord[key])) {
+      return false;
+    }
+  }
+  let rightCount = 0;
+  for (const key in rightRecord) {
+    if (Object.hasOwn(rightRecord, key)) rightCount += 1;
+  }
+  return leftCount === rightCount;
 }
 
 function requireNonEmpty(value: string, field: string): void {
@@ -132,25 +150,54 @@ function draftOf(event: OutboxEvent): OutboxEventDraft {
 }
 
 function scopeKey(scope: IdempotencyScope, idempotencyKey: string): string {
-  const parts = [
-    scope.tenantId,
-    scope.actorId,
-    scope.operation,
-    scope.boardId ?? "",
-    idempotencyKey,
-  ];
-  return parts.map((part) => `${part.length}:${part}`).join("|");
+  const b = scope.boardId ?? "";
+  return `${scope.tenantId.length}:${scope.tenantId}|${scope.actorId.length}:${scope.actorId}|${scope.operation.length}:${scope.operation}|${b.length}:${b}|${idempotencyKey.length}:${idempotencyKey}`;
 }
 
 function conflict(message: string, detail: Record<string, unknown>): never {
   rejectPersistence("conflicting_record", message, detail);
 }
 
+function snapshotPrecedes(candidate: BoardSnapshotRecord, current: BoardSnapshotRecord): boolean {
+  if (candidate.boardSequence !== current.boardSequence) {
+    return candidate.boardSequence > current.boardSequence;
+  }
+  return candidate.snapshotId < current.snapshotId;
+}
+
+function upperBoundOutboxSequence(events: readonly OutboxEvent[], afterSequence: number): number {
+  let lo = 0;
+  let hi = events.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (events[mid]!.sequence <= afterSequence) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function upperBoundTxSequence(txs: readonly BoardTransaction[], afterBoardSequence: number): number {
+  let lo = 0;
+  let hi = txs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (txs[mid]!.boardSequence <= afterBoardSequence) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 export class InMemoryPersistenceAdapter implements PersistencePort {
   readonly #snapshots = new Map<ID, BoardSnapshotRecord>();
+  readonly #latestSnapshotByBoard = new Map<ID, BoardSnapshotRecord>();
+  readonly #snapshotByBoardSeq = new Map<string, BoardSnapshotRecord>();
   readonly #transactions = new Map<ID, BoardTransaction>();
+  readonly #txByBoardSeq = new Map<string, BoardTransaction>();
+  readonly #txListByBoard = new Map<ID, BoardTransaction[]>();
   readonly #idempotencyRecords = new Map<string, IdempotencyRecord>();
   readonly #outboxEvents = new Map<ID, OutboxEvent>();
+  readonly #outboxBySequence: OutboxEvent[] = [];
+  readonly #pendingOutbox = new Map<ID, OutboxEvent>();
   #outboxSequence = 0;
 
   constructor(initialSnapshots: readonly BoardSnapshotRecord[] = []) {
@@ -158,39 +205,65 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
       const snapshot = clone(input);
       validateSnapshot(snapshot);
       const existing = this.#snapshots.get(snapshot.snapshotId);
-      if (existing !== undefined && !deepEqual(existing, snapshot)) {
+      if (existing !== undefined) {
+        if (deepEqual(existing, snapshot)) continue;
         conflict("snapshotId already refers to a different seeded record", {
           snapshotId: snapshot.snapshotId,
         });
       }
-      const sequenceConflict = [...this.#snapshots.values()].find(
-        (candidate) =>
-          candidate.boardId === snapshot.boardId &&
-          candidate.boardSequence === snapshot.boardSequence &&
-          candidate.snapshotId !== snapshot.snapshotId,
-      );
-      if (sequenceConflict !== undefined) {
+      const seqKey = `${snapshot.boardId.length}:${snapshot.boardId}|${snapshot.boardSequence}`;
+      const sequenceConflict = this.#snapshotByBoardSeq.get(seqKey);
+      if (sequenceConflict !== undefined && sequenceConflict.snapshotId !== snapshot.snapshotId) {
         conflict("seeded boardSequence already has a different snapshot", {
           boardId: snapshot.boardId,
           boardSequence: snapshot.boardSequence,
         });
       }
-      this.#snapshots.set(snapshot.snapshotId, snapshot);
+      this.#indexSnapshot(snapshot, seqKey);
     }
   }
 
+  #indexSnapshot(snapshot: BoardSnapshotRecord, seqKey: string): void {
+    this.#snapshots.set(snapshot.snapshotId, snapshot);
+    this.#snapshotByBoardSeq.set(seqKey, snapshot);
+    const currentLatest = this.#latestSnapshotByBoard.get(snapshot.boardId);
+    if (currentLatest === undefined || snapshotPrecedes(snapshot, currentLatest)) {
+      this.#latestSnapshotByBoard.set(snapshot.boardId, snapshot);
+    }
+  }
+
+  #indexTransaction(transaction: BoardTransaction, seqKey: string): void {
+    this.#transactions.set(transaction.transactionId, transaction);
+    this.#txByBoardSeq.set(seqKey, transaction);
+    let list = this.#txListByBoard.get(transaction.boardId);
+    if (list === undefined) {
+      list = [transaction];
+      this.#txListByBoard.set(transaction.boardId, list);
+      return;
+    }
+    const last = list[list.length - 1];
+    if (
+      last === undefined ||
+      last.boardSequence < transaction.boardSequence ||
+      (last.boardSequence === transaction.boardSequence && last.transactionId <= transaction.transactionId)
+    ) {
+      list.push(transaction);
+      return;
+    }
+    list.push(transaction);
+    list.sort((left, right) =>
+      left.boardSequence !== right.boardSequence
+        ? left.boardSequence - right.boardSequence
+        : left.transactionId < right.transactionId
+          ? -1
+          : left.transactionId > right.transactionId
+            ? 1
+            : 0,
+    );
+  }
+
   #latestBoardSnapshot(boardId: ID): BoardSnapshotRecord | undefined {
-    return [...this.#snapshots.values()]
-      .filter((snapshot) => snapshot.boardId === boardId)
-      .sort((left, right) =>
-        left.boardSequence !== right.boardSequence
-          ? right.boardSequence - left.boardSequence
-          : left.snapshotId < right.snapshotId
-            ? -1
-            : left.snapshotId > right.snapshotId
-              ? 1
-              : 0,
-      )[0];
+    return this.#latestSnapshotByBoard.get(boardId);
   }
 
   async getLatestBoardSnapshot(boardId: ID): Promise<BoardSnapshotRecord | undefined> {
@@ -213,18 +286,14 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
         snapshotId: stored.snapshotId,
       });
     }
-    const sequenceConflict = [...this.#snapshots.values()].find(
-      (candidate) =>
-        candidate.boardId === stored.boardId &&
-        candidate.boardSequence === stored.boardSequence,
-    );
-    if (sequenceConflict !== undefined) {
+    const seqKey = `${stored.boardId.length}:${stored.boardId}|${stored.boardSequence}`;
+    if (this.#snapshotByBoardSeq.has(seqKey)) {
       conflict("boardSequence already has a different snapshot", {
         boardId: stored.boardId,
         boardSequence: stored.boardSequence,
       });
     }
-    this.#snapshots.set(stored.snapshotId, stored);
+    this.#indexSnapshot(stored, seqKey);
   }
 
   async getBoardTransaction(transactionId: ID): Promise<BoardTransaction | undefined> {
@@ -236,21 +305,16 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
     boardId: ID,
     afterBoardSequence = -1,
   ): Promise<BoardTransaction[]> {
-    return [...this.#transactions.values()]
-      .filter(
-        (transaction) =>
-          transaction.boardId === boardId && transaction.boardSequence > afterBoardSequence,
-      )
-      .sort((left, right) =>
-        left.boardSequence !== right.boardSequence
-          ? left.boardSequence - right.boardSequence
-          : left.transactionId < right.transactionId
-            ? -1
-            : left.transactionId > right.transactionId
-              ? 1
-              : 0,
-      )
-      .map(clone);
+    const list = this.#txListByBoard.get(boardId);
+    if (list === undefined || list.length === 0) return [];
+    const start = upperBoundTxSequence(list, afterBoardSequence);
+    const count = list.length - start;
+    if (count <= 0) return [];
+    const out = new Array<BoardTransaction>(count);
+    for (let i = 0; i < count; i += 1) {
+      out[i] = clone(list[start + i]!);
+    }
+    return out;
   }
 
   async getIdempotencyRecord(
@@ -287,40 +351,35 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
         eventId: stored.eventId,
       });
     }
-    const persisted = { ...stored, sequence: this.#outboxSequence + 1 };
+    const persisted: OutboxEvent = { ...stored, sequence: this.#outboxSequence + 1 };
     this.#outboxEvents.set(stored.eventId, persisted);
+    this.#outboxBySequence.push(persisted);
+    this.#pendingOutbox.set(stored.eventId, persisted);
     this.#outboxSequence = persisted.sequence;
     return clone(persisted);
   }
 
   async listPendingOutboxEvents(afterSequence = -1): Promise<OutboxEvent[]> {
-    return [...this.#outboxEvents.values()]
-      .filter((event) => event.publishedAt === undefined && event.sequence > afterSequence)
-      .sort((left, right) =>
-        left.sequence !== right.sequence
-          ? left.sequence - right.sequence
-          : left.eventId < right.eventId
-            ? -1
-            : left.eventId > right.eventId
-              ? 1
-              : 0,
-      )
-      .map(clone);
+    if (this.#pendingOutbox.size === 0) return [];
+    const out: OutboxEvent[] = [];
+    // JavaScript Map preserves insertion order, and outbox sequence is strictly monotonic on insertion!
+    for (const event of this.#pendingOutbox.values()) {
+      if (event.sequence > afterSequence) {
+        out.push(clone(event));
+      }
+    }
+    return out;
   }
 
   async listOutboxEventsAfter(afterSequence = -1): Promise<OutboxEvent[]> {
-    return [...this.#outboxEvents.values()]
-      .filter((event) => event.sequence > afterSequence)
-      .sort((left, right) =>
-        left.sequence !== right.sequence
-          ? left.sequence - right.sequence
-          : left.eventId < right.eventId
-            ? -1
-            : left.eventId > right.eventId
-              ? 1
-              : 0,
-      )
-      .map(clone);
+    const start = upperBoundOutboxSequence(this.#outboxBySequence, afterSequence);
+    const count = this.#outboxBySequence.length - start;
+    if (count <= 0) return [];
+    const out = new Array<OutboxEvent>(count);
+    for (let i = 0; i < count; i += 1) {
+      out[i] = clone(this.#outboxBySequence[start + i]!);
+    }
+    return out;
   }
 
   async markOutboxEventPublished(eventId: ID, publishedAt: ISODateTime): Promise<void> {
@@ -334,7 +393,10 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
       if (existing.publishedAt === publishedAt) return;
       conflict("outbox event was already published at a different time", { eventId });
     }
-    this.#outboxEvents.set(eventId, { ...existing, publishedAt });
+    const updated: OutboxEvent = { ...existing, publishedAt };
+    this.#outboxEvents.set(eventId, updated);
+    this.#outboxBySequence[existing.sequence - 1] = updated;
+    this.#pendingOutbox.delete(eventId);
   }
 
   async commitBoardTransaction(input: CommitBoardTransactionInput): Promise<void> {
@@ -362,13 +424,12 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
     const existingTransaction = this.#transactions.get(transaction.transactionId);
     const existingIdempotency = this.#idempotencyRecords.get(idempotencyStorageKey);
     const existingOutbox = this.#outboxEvents.get(outboxEvent.eventId);
-    const existingRecords = [
-      existingSnapshot,
-      existingTransaction,
-      existingIdempotency,
-      existingOutbox,
-    ];
-    if (existingRecords.some((record) => record !== undefined)) {
+    if (
+      existingSnapshot !== undefined ||
+      existingTransaction !== undefined ||
+      existingIdempotency !== undefined ||
+      existingOutbox !== undefined
+    ) {
       if (
         existingSnapshot !== undefined &&
         existingTransaction !== undefined &&
@@ -393,12 +454,8 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
       });
     }
 
-    const sequenceTransaction = [...this.#transactions.values()].find(
-      (candidate) =>
-        candidate.boardId === transaction.boardId &&
-        candidate.boardSequence === transaction.boardSequence,
-    );
-    if (sequenceTransaction !== undefined) {
+    const seqKey = `${transaction.boardId.length}:${transaction.boardId}|${transaction.boardSequence}`;
+    if (this.#txByBoardSeq.has(seqKey)) {
       conflict("boardSequence already has a different transaction", {
         boardId: transaction.boardId,
         boardSequence: transaction.boardSequence,
@@ -416,11 +473,13 @@ export class InMemoryPersistenceAdapter implements PersistencePort {
       });
     }
 
-    this.#snapshots.set(snapshot.snapshotId, snapshot);
-    this.#transactions.set(transaction.transactionId, transaction);
+    this.#indexSnapshot(snapshot, seqKey);
+    this.#indexTransaction(transaction, seqKey);
     this.#idempotencyRecords.set(idempotencyStorageKey, idempotencyRecord);
-    const persistedOutbox = { ...outboxEvent, sequence: this.#outboxSequence + 1 };
+    const persistedOutbox: OutboxEvent = { ...outboxEvent, sequence: this.#outboxSequence + 1 };
     this.#outboxEvents.set(outboxEvent.eventId, persistedOutbox);
+    this.#outboxBySequence.push(persistedOutbox);
+    this.#pendingOutbox.set(outboxEvent.eventId, persistedOutbox);
     this.#outboxSequence = persistedOutbox.sequence;
   }
 }

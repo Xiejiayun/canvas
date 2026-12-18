@@ -113,11 +113,26 @@ export class OutboxRelayProjectionPump {
       ? this.#boardReadModels.values().next().value ?? this.#emptyBoardReadModel
       : this.#boardReadModels.get(selectedBoardId);
     if (boardReadModel === undefined) throw new Error(`Unknown board: ${boardId}`);
+    const rawEntries = new Map(this.#boardReadModels);
+    const collectedEventIds = this.#collectedEventIds.slice();
+    let lazyBoardReadModels: Map<string, BoardReadModel> | undefined;
+    let lazySelectedReadModel: BoardReadModel | undefined;
     return withCursor(
       {
-        collectedEventIds: [...this.#collectedEventIds],
-        boardReadModel: cloneBoardReadModel(boardReadModel),
-        boardReadModels: new Map([...this.#boardReadModels].map(([id, model]) => [id, cloneBoardReadModel(model)])),
+        collectedEventIds,
+        get boardReadModel(): BoardReadModel {
+          lazySelectedReadModel ??= cloneBoardReadModel(boardReadModel);
+          return lazySelectedReadModel;
+        },
+        get boardReadModels(): Map<string, BoardReadModel> {
+          if (lazyBoardReadModels === undefined) {
+            lazyBoardReadModels = new Map<string, BoardReadModel>();
+            for (const [id, model] of rawEntries) {
+              lazyBoardReadModels.set(id, cloneBoardReadModel(model));
+            }
+          }
+          return lazyBoardReadModels;
+        },
         lineageStore: {
           getLineage: (originalTransactionId) =>
             this.#lineageStore.getLineage(originalTransactionId),

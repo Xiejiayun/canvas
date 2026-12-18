@@ -65,12 +65,35 @@ export type ApplyCommandResult =
   | { status: "accepted"; transaction: BoardTransaction }
   | { status: "conflict"; rejection: BoardCommandConflict };
 
+function cloneJsonCompatible<T>(value: T): T {
+  if (value === null || typeof value !== "object") {
+    if (typeof value === "number" && !Number.isFinite(value)) return null as unknown as T;
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const out = new Array<unknown>(value.length);
+    for (let i = 0; i < value.length; i += 1) {
+      const item = value[i];
+      out[i] = item === undefined ? null : cloneJsonCompatible(item);
+    }
+    return out as unknown as T;
+  }
+  const src = value as Record<string, unknown>;
+  const dst: Record<string, unknown> = {};
+  for (const key in src) {
+    if (!Object.hasOwn(src, key)) continue;
+    const child = src[key];
+    if (child !== undefined) dst[key] = cloneJsonCompatible(child);
+  }
+  return dst as T;
+}
+
 function clone<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
+  return cloneJsonCompatible(value);
 }
 
 function toJsonValue(value: unknown): JsonValue {
-  return JSON.parse(JSON.stringify(value)) as JsonValue;
+  return cloneJsonCompatible(value) as JsonValue;
 }
 
 function idempotencyScope(

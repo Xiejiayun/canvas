@@ -6,12 +6,24 @@ import { HtmlAppFrame } from "./HtmlAppFrame";
 import { htmlDesignPreviewDocument } from "./html-design-pages";
 import "./html-app.css";
 
-const documentCache = new WeakMap<UiPrototype, { document?: ReturnType<typeof htmlDesignPreviewDocument>; error?: string }>();
+type PreviewCacheEntry = { document?: ReturnType<typeof htmlDesignPreviewDocument>; error?: string };
 
-function cachedPreviewDocument(prototype: UiPrototype) {
-  const hit = documentCache.get(prototype);
-  if (hit !== undefined) return hit;
-  let computed: { document?: ReturnType<typeof htmlDesignPreviewDocument>; error?: string };
+const documentCache = new WeakMap<UiPrototype, PreviewCacheEntry>();
+const htmlBundleCache = new WeakMap<NonNullable<UiPrototype["html"]>, Map<string, PreviewCacheEntry>>();
+
+function cachedPreviewDocument(prototype: UiPrototype): PreviewCacheEntry {
+  const directHit = documentCache.get(prototype);
+  if (directHit !== undefined) return directHit;
+  const htmlBundle = prototype.html;
+  if (htmlBundle !== undefined) {
+    const byPage = htmlBundleCache.get(htmlBundle);
+    const bundleHit = byPage?.get(prototype.activePageId);
+    if (bundleHit !== undefined) {
+      documentCache.set(prototype, bundleHit);
+      return bundleHit;
+    }
+  }
+  let computed: PreviewCacheEntry;
   try {
     const document = prototypeDocumentForContext(prototype);
     if (document.kind !== "html") throw new Error("Expected an HTML App.");
@@ -20,6 +32,14 @@ function cachedPreviewDocument(prototype: UiPrototype) {
     computed = { error: error instanceof Error ? error.message : "This App cannot be rendered." };
   }
   documentCache.set(prototype, computed);
+  if (htmlBundle !== undefined) {
+    let byPage = htmlBundleCache.get(htmlBundle);
+    if (byPage === undefined) {
+      byPage = new Map<string, PreviewCacheEntry>();
+      htmlBundleCache.set(htmlBundle, byPage);
+    }
+    byPage.set(prototype.activePageId, computed);
+  }
   return computed;
 }
 

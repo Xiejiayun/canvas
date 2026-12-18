@@ -199,24 +199,59 @@ export function sketchDependents(document: SceneDocument, ids: readonly string[]
  * schema validation, constraint solving, extrusion/revolve, CSG, component
  * expansion, and assembly solving.
  */
-type EvaluableSceneDocument =
-  | PrototypeDocument | SketchDocument | RevolveDocument | ConstraintDocument
-  | BooleanDocument | ComponentDocument | AssemblyDocument | MechanismDocument | SpaceDocument;
+const sceneGeometryCache = new WeakMap<object, { snapshot: unknown; evaluation: SceneGeometryEvaluation }>();
 
-const sceneGeometryCache = new WeakMap<object, { fingerprint: string; evaluation: SceneGeometryEvaluation }>();
-
-function geometryFingerprint(document: EvaluableSceneDocument): string | null {
+function structuralEqualPlain(a: unknown, b: unknown, seen: Set<object>): boolean {
+  if (Object.is(a, b) && (a === null || typeof a !== 'object')) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (seen.has(a)) return false;
+  seen.add(a);
   try {
-    return JSON.stringify(document, (_key, value: unknown) => {
-      if (typeof value === 'number') {
-        if (Number.isNaN(value)) return '__NaN__';
-        if (value === Infinity) return '__Inf__';
-        if (value === -Infinity) return '__-Inf__';
+    const aArr = Array.isArray(a);
+    const bArr = Array.isArray(b);
+    if (aArr || bArr) {
+      if (!aArr || !bArr || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) {
+        if (!structuralEqualPlain(a[i], b[i], seen)) return false;
       }
-      return value;
-    });
-  } catch {
-    return null;
+      return true;
+    }
+    const aObj = a as Record<string, unknown>;
+    const bObj = b as Record<string, unknown>;
+    let aCount = 0;
+    for (const key in aObj) {
+      if (!Object.hasOwn(aObj, key)) continue;
+      aCount++;
+      if (!Object.hasOwn(bObj, key) || !structuralEqualPlain(aObj[key], bObj[key], seen)) return false;
+    }
+    let bCount = 0;
+    for (const key in bObj) {
+      if (Object.hasOwn(bObj, key)) bCount++;
+    }
+    return aCount === bCount;
+  } finally {
+    seen.delete(a);
+  }
+}
+
+function clonePlainForSnapshot(value: unknown, seen: Set<object>): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (seen.has(value)) throw new Error('cycle');
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const out = new Array<unknown>(value.length);
+      for (let i = 0; i < value.length; i++) out[i] = clonePlainForSnapshot(value[i], seen);
+      return out;
+    }
+    const src = value as Record<string, unknown>;
+    const dst: Record<string, unknown> = {};
+    for (const key in src) {
+      if (Object.hasOwn(src, key)) dst[key] = clonePlainForSnapshot(src[key], seen);
+    }
+    return dst;
+  } finally {
+    seen.delete(value);
   }
 }
 
@@ -227,14 +262,14 @@ export function evaluateSceneGeometry(document: PrototypeDocument | SketchDocume
   // Custom boolean budgets (e.g. mesh-export shared accounting) must run fresh so their counters are charged accurately.
   if (booleanBudget === undefined && document && typeof document === 'object') {
     const cached = sceneGeometryCache.get(document);
-    const fingerprint = geometryFingerprint(document);
-    if (cached && fingerprint !== null && cached.fingerprint === fingerprint) {
+    if (cached !== undefined && structuralEqualPlain(document, cached.snapshot, new Set())) {
       return cached.evaluation;
     }
     const evaluation = evaluateSceneGeometryInternal(document, undefined, false);
-    const postFingerprint = geometryFingerprint(document);
-    if (fingerprint !== null && postFingerprint === fingerprint) {
-      sceneGeometryCache.set(document, { fingerprint, evaluation });
+    try {
+      sceneGeometryCache.set(document, { snapshot: clonePlainForSnapshot(document, new Set()), evaluation });
+    } catch {
+      // Ignore non-plain / cyclic test inputs
     }
     return evaluation;
   }

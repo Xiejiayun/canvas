@@ -13,8 +13,10 @@ export function validateInvariants(board: BoardDocument): void {
   const { elements, orderByParent } = board;
   const deletedRevisions = board.deletedElementRevisions;
   if (deletedRevisions !== undefined) {
-    for (const [elementId, revision] of Object.entries(deletedRevisions)) {
-      if (Object.hasOwn(elements, elementId) || !Number.isSafeInteger(revision) || revision < 2) {
+    for (const elementId in deletedRevisions) {
+      if (!Object.hasOwn(deletedRevisions, elementId)) continue;
+      const revision = deletedRevisions[elementId];
+      if (Object.hasOwn(elements, elementId) || !Number.isSafeInteger(revision) || revision! < 2) {
         reject("invariant_violation", "deleted element revisions must be valid and absent from live elements", { elementId });
       }
     }
@@ -23,7 +25,9 @@ export function validateInvariants(board: BoardDocument): void {
   // 1. Every ordered child ID exists and appears exactly once across all orders.
   //    Map each ordered child ID -> its owning parentKey for O(1) lookup in step 2.
   const orderedParentById = new Map<ID, string>();
-  for (const [parentKey, order] of Object.entries(orderByParent)) {
+  for (const parentKey in orderByParent) {
+    if (!Object.hasOwn(orderByParent, parentKey)) continue;
+    const order = orderByParent[parentKey]!;
     for (let i = 0; i < order.length; i++) {
       const childId = order[i]!;
       if (elements[childId] === undefined) {
@@ -43,9 +47,12 @@ export function validateInvariants(board: BoardDocument): void {
 
   // 2. Every element appears exactly once in some parent order, and parentId
   //    matches the order it lives in. Only container types own children.
-  const allElements = Object.values(elements);
-  for (let i = 0; i < allElements.length; i++) {
-    const el = allElements[i]!;
+  // 3. No non-root order key may reference an element that is itself a container
+  //    child forming a cycle.
+  let hasNestedElements = false;
+  for (const elementId in elements) {
+    if (!Object.hasOwn(elements, elementId)) continue;
+    const el = elements[elementId]!;
     const orderedParent = orderedParentById.get(el.id);
     if (orderedParent === undefined) {
       reject("invariant_violation", "element missing from any parent order", {
@@ -60,6 +67,7 @@ export function validateInvariants(board: BoardDocument): void {
       });
     }
     if (el.parentId !== undefined) {
+      hasNestedElements = true;
       const parent = elements[el.parentId];
       if (parent === undefined) {
         reject("invariant_violation", "parent element does not exist", {
@@ -77,12 +85,12 @@ export function validateInvariants(board: BoardDocument): void {
     }
   }
 
-  // 3. No non-root order key may reference an element that is itself a container
-  //    child forming a cycle. Memoized O(N) walk: any node proven to reach root
-  //    is marked verified so subsequent chains terminate immediately.
+  if (!hasNestedElements) return;
+
   const verified = new Set<ID>();
-  for (let i = 0; i < allElements.length; i++) {
-    const el = allElements[i]!;
+  for (const elementId in elements) {
+    if (!Object.hasOwn(elements, elementId)) continue;
+    const el = elements[elementId]!;
     if (el.parentId === undefined) {
       verified.add(el.id);
       continue;

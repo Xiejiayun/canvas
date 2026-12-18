@@ -10,14 +10,28 @@ import { inspectNativeContent } from './native-content-inspection.js';
 
 export type NativeBrowserResult = { ok: true; base64: string; mediaType: string; fontSetHash?: string; pageCount?: number; widthPx?: number; heightPx?: number; contentInspection?: NativeContentInspection; report?: import('@societas/editable-artifact-contracts').MeshExportReport }
   | { ok: false; code: string; message: string; details?: unknown };
-const base64 = (bytes: Uint8Array) => { let value = ''; for (let at = 0; at < bytes.length; at += 32768) value += String.fromCharCode(...bytes.subarray(at, at + 32768)); return btoa(value); };
+const base64 = (bytes: Uint8Array) => {
+  const maybeNative = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
+  if (typeof maybeNative === 'function') return maybeNative.call(bytes);
+  let value = '';
+  for (let at = 0; at < bytes.length; at += 32768) value += String.fromCharCode(...bytes.subarray(at, at + 32768));
+  return btoa(value);
+};
+const decodeBase64 = (b64: string): Uint8Array => {
+  const maybeFrom = (Uint8Array as Uint8ArrayConstructor & { fromBase64?: (input: string) => Uint8Array }).fromBase64;
+  if (typeof maybeFrom === 'function') return maybeFrom(b64);
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+};
 async function digest(value: unknown): Promise<string> {
   return 'sha256:' + [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonicalNativeExportJson(value))))].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 async function render(input: NativeRenderRequest): Promise<NativeBrowserResult> {
   try {
     const saved = input.document as unknown as NativeArtifactDocument;
-    const resources = new Map(input.resources.map(item => [item.reference.hash, { reference: item.reference, bytes: Uint8Array.from(atob(item.base64), value => value.charCodeAt(0)) }]));
+    const resources = new Map(input.resources.map(item => [item.reference.hash, { reference: item.reference, bytes: decodeBase64(item.base64) }]));
     const read = async (reference: ArtifactResourceRef) => {
       const resource = resources.get(reference.hash);
       if (!resource || canonicalNativeExportJson(resource.reference) !== canonicalNativeExportJson(reference)) throw new Error('Renderer resource is outside the fixed manifest.');

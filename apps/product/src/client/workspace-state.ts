@@ -826,8 +826,11 @@ function reconcileWorkspace(state: WorkspaceState, snapshot: WorkspaceSnapshot, 
   const deletedIds = new Set([...bases.keys()].filter((id) => !current.has(id)));
   const incoming = new Map(snapshot.prototypes.map((prototype) => [prototype.id, prototype]));
   const recoveredIds = new Set(snapshot.prototypes.flatMap((prototype) => prototype.generationPlaceholderId === undefined ? [] : [prototype.generationPlaceholderId]));
+  const busySet = state.busyGenerationIds.length === 0 ? undefined : new Set(state.busyGenerationIds);
+  const pendingSaveSet = state.pendingSavePrototypeIds.length === 0 ? undefined : new Set(state.pendingSavePrototypeIds);
+  const saveErrorSet = state.saveErrorPrototypeIds.length === 0 ? undefined : new Set(state.saveErrorPrototypeIds);
   const preserved = new Map(state.prototypes.filter((prototype) => {
-    if (state.busyGenerationIds.includes(prototype.id)) return true;
+    if (busySet?.has(prototype.id) === true) return true;
     if (recoveredIds.has(prototype.id)) return false;
     if (prototype.generationRecovery !== undefined) return true;
     return prototype.status === "failed"
@@ -836,9 +839,9 @@ function reconcileWorkspace(state: WorkspaceState, snapshot: WorkspaceSnapshot, 
       || (basePrototypes !== undefined && (
         !bases.has(prototype.id)
         || !prototypesEqualIgnoring(prototype, bases.get(prototype.id), WORKSPACE_CONTENT_IGNORED_KEYS)
-        || state.pendingSavePrototypeIds.includes(prototype.id)
+        || pendingSaveSet?.has(prototype.id) === true
         || state.saveInFlight?.prototypeId === prototype.id
-        || state.saveErrorPrototypeIds.includes(prototype.id)
+        || saveErrorSet?.has(prototype.id) === true
       ));
   }).map((prototype) => [prototype.id, prototype]));
   // The response may predate a generation or edit completed while the request was running.
@@ -851,6 +854,10 @@ function reconcileWorkspace(state: WorkspaceState, snapshot: WorkspaceSnapshot, 
     ...[...preserved.values()].filter((prototype) => !incoming.has(prototype.id)),
   ].sort((left, right) => (currentOrder.get(left.id) ?? current.size) - (currentOrder.get(right.id) ?? current.size)));
   const selectedId = state.selection.prototypeId;
+  const existingConversationIds = new Set(state.conversations.map((entry) => entry.id));
+  const mergedConversations = snapshot.conversations.some((entry) => !existingConversationIds.has(entry.id))
+    ? [...state.conversations, ...snapshot.conversations.filter((entry) => !existingConversationIds.has(entry.id))]
+    : state.conversations;
   return withComputedSyncStatus({
     ...state,
     projectId: snapshot.projectId,
@@ -860,7 +867,7 @@ function reconcileWorkspace(state: WorkspaceState, snapshot: WorkspaceSnapshot, 
     projectName: snapshot.projectName,
     prototypes,
     frames: structuredClone(snapshot.frames ?? []),
-    conversations: [...state.conversations, ...snapshot.conversations.filter((entry) => !state.conversations.some((current) => current.id === entry.id))],
+    conversations: mergedConversations,
     selection: selectedId !== undefined && prototypes.some((prototype) => prototype.id === selectedId)
       ? state.selection
       : prototypes[0] === undefined ? { nodeIds: [] } : { prototypeId: prototypes[0].id, nodeIds: [] },
@@ -889,7 +896,16 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       if (state.stage !== "entry") return state;
       const snapshot = action.snapshot as WorkspaceSnapshot;
       const prototypes = placeWorkspacePrototypes(snapshot.prototypes);
-      const selected = prototypes.reduce<Prototype | undefined>((best, prototype) => best === undefined || countSelectableObjects([prototype]) > countSelectableObjects([best]) ? prototype : best, undefined);
+      let selected: Prototype | undefined;
+      let bestSelectableCount = -1;
+      for (let i = 0; i < prototypes.length; i += 1) {
+        const candidate = prototypes[i]!;
+        const count = countSelectableObjects([candidate]);
+        if (selected === undefined || count > bestSelectableCount) {
+          selected = candidate;
+          bestSelectableCount = count;
+        }
+      }
       return withComputedSyncStatus({
         ...state,
         sessionId: nextClientId("workspace-session"),

@@ -8,7 +8,7 @@ import { LocalNativeUserReviews } from "./local-native-user-reviews.js";
 import { DesktopGenerationJournal, desktopGenerationActorId, type DesktopGenerationRecord, type DesktopGenerationScope } from "./desktop-generation-journal.js";
 import type { PosterContentAdmission } from "@societas/poster-core";
 import type { ArtifactPlacementMutation } from "@societas/editable-artifact-contracts";
-import { mergeLocalSnapshots } from "../shared/local-snapshot-merge.js";
+import { localSnapshotEquals, mergeLocalSnapshots } from "../shared/local-snapshot-merge.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -295,7 +295,7 @@ export class LocalSessionStore {
       const current = this.read(input.sessionId);
       if (current === undefined || this.#activeAccountId !== undefined && current.accountId !== this.#activeAccountId) throw new Error("The original Canvas is unavailable for this account.");
       const snapshot = mergeLocalSnapshots(validSnapshot(input.baseSnapshot), validSnapshot(input.snapshot), current.snapshot);
-      if (JSON.stringify(snapshot) !== JSON.stringify(current.snapshot)) this.#saveInTransaction({ sessionId: current.sessionId, snapshot, expectedAccountId: input.expectedAccountId, expectedLocalRevision: current.localRevision });
+      if (!localSnapshotEquals(snapshot, current.snapshot)) this.#saveInTransaction({ sessionId: current.sessionId, snapshot, expectedAccountId: input.expectedAccountId, expectedLocalRevision: current.localRevision });
       const saved = this.read(current.sessionId)!;
       this.#database.exec("COMMIT");
       return saved;

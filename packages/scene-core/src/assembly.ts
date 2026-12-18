@@ -52,20 +52,59 @@ function drivers(document: AssemblySource): Map<string, [string, MechanismJoint]
   return result;
 }
 
-const assemblyCache = new WeakMap<object, { fingerprint: string; evaluation: AssemblyEvaluation }>();
+const assemblyCache = new WeakMap<object, { snapshot: unknown; evaluation: AssemblyEvaluation }>();
 
-function assemblyFingerprint(document: AssemblySource): string | null {
+function structuralEqualAssembly(a: unknown, b: unknown, seen: Set<object>): boolean {
+  if (Object.is(a, b) && (a === null || typeof a !== 'object')) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (seen.has(a)) return false;
+  seen.add(a);
   try {
-    return JSON.stringify(document, (_key, value: unknown) => {
-      if (typeof value === 'number') {
-        if (Number.isNaN(value)) return '__NaN__';
-        if (value === Infinity) return '__Inf__';
-        if (value === -Infinity) return '__-Inf__';
+    const aArr = Array.isArray(a);
+    const bArr = Array.isArray(b);
+    if (aArr || bArr) {
+      if (!aArr || !bArr || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) {
+        if (!structuralEqualAssembly(a[i], b[i], seen)) return false;
       }
-      return value;
-    });
-  } catch {
-    return null;
+      return true;
+    }
+    const aObj = a as Record<string, unknown>;
+    const bObj = b as Record<string, unknown>;
+    let aCount = 0;
+    for (const key in aObj) {
+      if (!Object.hasOwn(aObj, key)) continue;
+      aCount++;
+      if (!Object.hasOwn(bObj, key) || !structuralEqualAssembly(aObj[key], bObj[key], seen)) return false;
+    }
+    let bCount = 0;
+    for (const key in bObj) {
+      if (Object.hasOwn(bObj, key)) bCount++;
+    }
+    return aCount === bCount;
+  } finally {
+    seen.delete(a);
+  }
+}
+
+function cloneAssemblySnapshot(value: unknown, seen: Set<object>): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (seen.has(value)) throw new Error('cycle');
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const out = new Array<unknown>(value.length);
+      for (let i = 0; i < value.length; i++) out[i] = cloneAssemblySnapshot(value[i], seen);
+      return out;
+    }
+    const src = value as Record<string, unknown>;
+    const dst: Record<string, unknown> = {};
+    for (const key in src) {
+      if (Object.hasOwn(src, key)) dst[key] = cloneAssemblySnapshot(src[key], seen);
+    }
+    return dst;
+  } finally {
+    seen.delete(value);
   }
 }
 
@@ -73,14 +112,14 @@ function assemblyFingerprint(document: AssemblySource): string | null {
 export function evaluateAssembly(document: AssemblySource, skipSchemaValidation = false): AssemblyEvaluation {
   if (!skipSchemaValidation && document && typeof document === 'object') {
     const cached = assemblyCache.get(document);
-    const fingerprint = assemblyFingerprint(document);
-    if (cached && fingerprint !== null && cached.fingerprint === fingerprint) {
+    if (cached !== undefined && structuralEqualAssembly(document, cached.snapshot, new Set())) {
       return cached.evaluation;
     }
     const evaluation = evaluateAssemblyUncached(document, false);
-    const postFingerprint = assemblyFingerprint(document);
-    if (fingerprint !== null && postFingerprint === fingerprint) {
-      assemblyCache.set(document, { fingerprint, evaluation });
+    try {
+      assemblyCache.set(document, { snapshot: cloneAssemblySnapshot(document, new Set()), evaluation });
+    } catch {
+      // Ignore cyclic/non-plain test mutations
     }
     return evaluation;
   }

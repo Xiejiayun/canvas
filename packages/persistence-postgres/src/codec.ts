@@ -30,117 +30,150 @@ function codecFail(field: string, reason: string): never {
   throw new PostgresCodecError(`${field} ${reason}`, field);
 }
 
-export function validateStoredJson(value: unknown, field: string): JsonValue {
-  return checkStoredJson(value, field, new Set());
+function formatJsonPath(rootField: string, path: readonly (string | number)[]): string {
+  let out = rootField;
+  for (let i = 0; i < path.length; i += 1) {
+    const seg = path[i]!;
+    out += typeof seg === "number" ? `[${seg}]` : `.${seg}`;
+  }
+  return out;
 }
 
-function checkStoredJson(value: unknown, field: string, seen: Set<object>): JsonValue {
-  if (value === null) return null;
+export function validateStoredJson(value: unknown, field: string): JsonValue {
+  const path: (string | number)[] = [];
+  checkStoredJson(value, field, path, new Set());
+  return value as JsonValue;
+}
+
+function checkStoredJson(
+  value: unknown,
+  rootField: string,
+  path: (string | number)[],
+  seen: Set<object>,
+): void {
+  if (value === null) return;
   const kind = typeof value;
-  if (kind === "boolean" || kind === "string") return value as JsonValue;
+  if (kind === "boolean" || kind === "string") return;
   if (kind === "number") {
     if (!Number.isFinite(value as number)) {
-      codecFail(field, "is not a finite JSON number");
+      codecFail(formatJsonPath(rootField, path), "is not a finite JSON number");
     }
-    return value as JsonValue;
+    return;
   }
   if (kind !== "object") {
-    codecFail(field, `is not JSON-serializable (${kind})`);
+    codecFail(formatJsonPath(rootField, path), `is not JSON-serializable (${kind})`);
   }
   const object = value as object;
   if (seen.has(object)) {
-    codecFail(field, "contains a circular reference");
+    codecFail(formatJsonPath(rootField, path), "contains a circular reference");
   }
   seen.add(object);
   try {
     if (Array.isArray(object)) {
-      const out: JsonValue[] = [];
       for (let index = 0; index < object.length; index += 1) {
         if (!(index in object)) {
-          codecFail(`${field}[${index}]`, "is a sparse array hole");
+          path.push(index);
+          codecFail(formatJsonPath(rootField, path), "is a sparse array hole");
         }
-        out.push(checkStoredJson(object[index], `${field}[${index}]`, seen));
+        path.push(index);
+        checkStoredJson(object[index], rootField, path, seen);
+        path.pop();
       }
-      return out;
+      return;
     }
     const proto = Object.getPrototypeOf(object);
     if (proto !== null && proto !== Object.prototype) {
-      codecFail(field, `is not a plain JSON object (${object.constructor?.name ?? "unknown"})`);
+      codecFail(
+        formatJsonPath(rootField, path),
+        `is not a plain JSON object (${object.constructor?.name ?? "unknown"})`,
+      );
     }
     if (Object.getOwnPropertySymbols(object).length > 0) {
-      codecFail(field, "has symbol-keyed properties");
+      codecFail(formatJsonPath(rootField, path), "has symbol-keyed properties");
     }
     const source = object as Record<string, unknown>;
-    const out: { [key: string]: JsonValue } = {};
-    for (const key of Object.keys(source)) {
+    for (const key in source) {
+      if (!Object.hasOwn(source, key)) continue;
       const child = source[key];
+      path.push(key);
       if (child === undefined) {
-        codecFail(`${field}.${key}`, "is undefined");
+        codecFail(formatJsonPath(rootField, path), "is undefined");
       }
-      out[key] = checkStoredJson(child, `${field}.${key}`, seen);
+      checkStoredJson(child, rootField, path, seen);
+      path.pop();
     }
-    return out;
   } finally {
     seen.delete(object);
   }
 }
 
 export function assertJsonCompatible(value: unknown, field: string): JsonValue {
-  return checkJson(value, field, new Set());
+  const path: (string | number)[] = [];
+  checkJsonInPlace(value, field, path, new Set());
+  return value as JsonValue;
 }
 
-function checkJson(value: unknown, field: string, seen: Set<object>): JsonValue {
-  if (value === null) return null;
+function checkJsonInPlace(
+  value: unknown,
+  rootField: string,
+  path: (string | number)[],
+  seen: Set<object>,
+): void {
+  if (value === null) return;
   const kind = typeof value;
-  if (kind === "boolean" || kind === "string") return value as JsonValue;
+  if (kind === "boolean" || kind === "string") return;
   if (kind === "number") {
     if (!Number.isFinite(value as number)) {
-      rejectPersistence("invalid_record", `${field} must be a finite JSON number`);
+      rejectPersistence("invalid_record", `${formatJsonPath(rootField, path)} must be a finite JSON number`);
     }
-    return value as JsonValue;
+    return;
   }
   if (kind !== "object") {
-    return rejectPersistence(
+    rejectPersistence(
       "invalid_record",
-      `${field} is not JSON-serializable (${kind})`,
+      `${formatJsonPath(rootField, path)} is not JSON-serializable (${kind})`,
     );
   }
   const object = value as object;
   if (seen.has(object)) {
-    return rejectPersistence("invalid_record", `${field} contains a circular reference`);
+    rejectPersistence("invalid_record", `${formatJsonPath(rootField, path)} contains a circular reference`);
   }
   seen.add(object);
   try {
     if (Array.isArray(object)) {
-      const out: JsonValue[] = [];
-      for (let index = 0; index < object.length; index += 1) {
+      const len = object.length;
+      for (let index = 0; index < len; index += 1) {
         if (!(index in object)) {
-          rejectPersistence("invalid_record", `${field}[${index}] is a sparse array hole`);
+          path.push(index);
+          rejectPersistence("invalid_record", `${formatJsonPath(rootField, path)} is a sparse array hole`);
         }
-        out.push(checkJson(object[index], `${field}[${index}]`, seen));
+        path.push(index);
+        checkJsonInPlace(object[index], rootField, path, seen);
+        path.pop();
       }
-      return out;
+      return;
     }
     const proto = Object.getPrototypeOf(object);
     if (proto !== null && proto !== Object.prototype) {
-      return rejectPersistence(
+      rejectPersistence(
         "invalid_record",
-        `${field} is not a plain JSON object (${object.constructor?.name ?? "unknown"})`,
+        `${formatJsonPath(rootField, path)} is not a plain JSON object (${object.constructor?.name ?? "unknown"})`,
       );
     }
     if (Object.getOwnPropertySymbols(object).length > 0) {
-      rejectPersistence("invalid_record", `${field} has symbol-keyed properties`);
+      rejectPersistence("invalid_record", `${formatJsonPath(rootField, path)} has symbol-keyed properties`);
     }
     const source = object as Record<string, unknown>;
-    const out: { [key: string]: JsonValue } = {};
-    for (const key of Object.keys(source)) {
+    for (const key in source) {
+      if (!Object.hasOwn(source, key)) continue;
       const child = source[key];
+      path.push(key);
       if (child === undefined) {
-        rejectPersistence("invalid_record", `${field}.${key} must not be undefined`);
+        rejectPersistence("invalid_record", `${formatJsonPath(rootField, path)} must not be undefined`);
       }
-      out[key] = checkJson(child, `${field}.${key}`, seen);
+      checkJsonInPlace(child, rootField, path, seen);
+      path.pop();
     }
-    return out;
   } finally {
     seen.delete(object);
   }

@@ -201,20 +201,49 @@ export function measureScene(doc: SceneDocument): SceneBudget {
 }
 function measureSceneWithEvaluation(doc: SceneDocument, evaluation?: SceneGeometryEvaluation, snapshotBytes?: number): SceneBudget {
   let triangles = 0, lights = 0, shadowLights = 0;
-  for (const [id, node] of Object.entries(doc.scene.nodes)) {
+  let assetMetaCache: Map<string, Map<number, number>> | undefined;
+  for (const id in doc.scene.nodes) {
+    if (!Object.hasOwn(doc.scene.nodes, id)) continue;
+    const node = doc.scene.nodes[id]!;
     if (!isNodeVisible(doc, id)) continue;
     if (node.kind === 'primitive') triangles += primitiveTriangleCount(node.geometry);
-    if (node.kind === 'parametric-box') triangles += 12;
-    if (node.kind === 'extrusion' || node.kind === 'revolve' || node.kind === 'boolean') { const geometry = evaluation!.geometries[id]!; if (geometry.type === 'mesh') triangles += geometry.indices.length / 3; }
-    if (node.kind === 'component-instance') triangles += componentTriangleCount(doc, id, evaluation);
-    if (node.kind === 'light') { lights++; if (node.light.castShadow) shadowLights++; }
-    if (node.kind === 'asset-node') {
+    else if (node.kind === 'parametric-box') triangles += 12;
+    else if (node.kind === 'extrusion' || node.kind === 'revolve' || node.kind === 'boolean') { const geometry = evaluation!.geometries[id]!; if (geometry.type === 'mesh') triangles += geometry.indices.length / 3; }
+    else if (node.kind === 'component-instance') triangles += componentTriangleCount(doc, id, evaluation);
+    else if (node.kind === 'light') { lights++; if (node.light.castShadow) shadowLights++; }
+    else if (node.kind === 'asset-node') {
       const instance = doc.scene.nodes[node.instanceId];
-      if (instance?.kind === 'asset-instance') triangles += doc.scene.assets[instance.assetId]!.metadata.nodes.find(n => n.nodeIndex === node.sourceNodeIndex)!.triangleCount;
+      if (instance?.kind === 'asset-instance') {
+        assetMetaCache ??= new Map();
+        let byNodeIdx = assetMetaCache.get(instance.assetId);
+        if (byNodeIdx === undefined) {
+          byNodeIdx = new Map();
+          for (const m of doc.scene.assets[instance.assetId]!.metadata.nodes) {
+            byNodeIdx.set(m.nodeIndex, m.triangleCount);
+          }
+          assetMetaCache.set(instance.assetId, byNodeIdx);
+        }
+        triangles += byNodeIdx.get(node.sourceNodeIndex)!;
+      }
     }
   }
-  const uniqueAssets = new Map(Object.values(doc.scene.assets).map(a => [a.sha256, a]));
-  return { nodes: Object.keys(doc.scene.nodes).length, triangles, lights, shadowLights, assetBytes: [...uniqueAssets.values()].reduce((n, a) => n + a.byteLength, 0), textureBytes: [...uniqueAssets.values()].reduce((n, a) => n + a.metadata.textureBytes, 0), snapshotBytes: snapshotBytes ?? encodedSceneByteLength(doc, false) };
+  const uniqueAssets = new Map<string, SceneDocument['scene']['assets'][string]>();
+  for (const aid in doc.scene.assets) {
+    if (Object.hasOwn(doc.scene.assets, aid)) {
+      const a = doc.scene.assets[aid]!;
+      uniqueAssets.set(a.sha256, a);
+    }
+  }
+  let assetBytes = 0, textureBytes = 0;
+  for (const a of uniqueAssets.values()) {
+    assetBytes += a.byteLength;
+    textureBytes += a.metadata.textureBytes;
+  }
+  let nodeCount = 0;
+  for (const id in doc.scene.nodes) {
+    if (Object.hasOwn(doc.scene.nodes, id)) nodeCount++;
+  }
+  return { nodes: nodeCount, triangles, lights, shadowLights, assetBytes, textureBytes, snapshotBytes: snapshotBytes ?? encodedSceneByteLength(doc, false) };
 }
 export function validateDocument(value: unknown): SceneDocument { return validateDocumentGeometry(value).document; }
 /** One trusted validation path; callers may share a budget, never supply derived geometry. */
@@ -235,7 +264,23 @@ export function validateDocumentGeometryWithBudget(value: unknown, booleanBudget
     const node = nodes[id]; if (!node) throw new SceneError('missing_parent', `Node ${id} does not exist`);
     visiting.add(id); if (node.parentId !== null) visit(node.parentId); visiting.delete(id); visited.add(id);
   };
-  for (const [id, node] of Object.entries(nodes)) {
+
+  // Pre-build per-asset source node index maps and per-instance asset-node source indices
+  const assetMetaById = new Map<string, Map<number, SceneDocument['scene']['assets'][string]['metadata']['nodes'][number]>>();
+  for (const assetId in assets) {
+    if (!Object.hasOwn(assets, assetId)) continue;
+    const asset = assets[assetId]!;
+    const metaMap = new Map<number, typeof asset.metadata.nodes[number]>();
+    for (const meta of asset.metadata.nodes) {
+      if (!metaMap.has(meta.nodeIndex)) metaMap.set(meta.nodeIndex, meta);
+    }
+    assetMetaById.set(assetId, metaMap);
+  }
+  const assetNodeSourceIndicesByInstance = new Map<string, number[]>();
+
+  for (const id in nodes) {
+    if (!Object.hasOwn(nodes, id)) continue;
+    const node = nodes[id]!;
     if (retired.has(id)) throw new SceneError('retired_identity', `Node ${id} was retired and cannot be reused`);
     visit(id); validateTransform(node.transform, `$.scene.nodes.${id}.transform`);
     if (node.kind === 'primitive' || node.kind === 'parametric-box' || node.kind === 'extrusion' || node.kind === 'revolve' || node.kind === 'boolean') {
@@ -246,37 +291,54 @@ export function validateDocumentGeometryWithBudget(value: unknown, booleanBudget
     if (node.kind === 'asset-node') {
       const instance = nodes[node.instanceId];
       if (instance?.kind !== 'asset-instance') throw new SceneError('invalid_asset_mapping', `Node ${id} has no asset instance`);
-      const meta = assets[instance.assetId]?.metadata.nodes.find(n => n.nodeIndex === node.sourceNodeIndex);
+      const meta = assetMetaById.get(instance.assetId)?.get(node.sourceNodeIndex);
       if (!meta) throw new SceneError('invalid_asset_mapping', `Node ${id} references missing source node`);
       const parent = node.parentId === null ? undefined : nodes[node.parentId];
       if (meta.parentNodeIndex === null ? node.parentId !== node.instanceId : parent?.kind !== 'asset-node' || parent.instanceId !== node.instanceId || parent.sourceNodeIndex !== meta.parentNodeIndex) throw new SceneError('invalid_asset_hierarchy', 'Imported node hierarchy cannot be rearranged');
+      let list = assetNodeSourceIndicesByInstance.get(node.instanceId);
+      if (list === undefined) {
+        list = [];
+        assetNodeSourceIndicesByInstance.set(node.instanceId, list);
+      }
+      list.push(node.sourceNodeIndex);
     }
     if (node.parentId !== null && nodes[node.parentId]?.kind === 'asset-node' && node.kind !== 'asset-node') throw new SceneError('invalid_asset_hierarchy', 'Ordinary nodes cannot be inserted inside imported geometry');
   }
-  for (const [assetId, asset] of Object.entries(assets)) {
+  for (const assetId in assets) {
+    if (!Object.hasOwn(assets, assetId)) continue;
+    const asset = assets[assetId]!;
     if (asset.blob !== null) {
       validateArtifactResourceRef(asset.blob);
       if (asset.blob.mediaType !== asset.contentType || asset.blob.sizeBytes !== asset.byteLength) throw new SceneError('invalid_asset', 'Resource media type and size must match the Scene asset');
       if (asset.blob.hash !== `sha256:${asset.sha256}`) throw new SceneError('invalid_asset', 'Resource hash must match the raw GLB checksum');
     }
     const seen = new Set<number>();
+    let triSum = 0;
     for (const meta of asset.metadata.nodes) {
       if (seen.has(meta.nodeIndex)) throw new SceneError('invalid_asset_mapping', 'Duplicate source node index');
       seen.add(meta.nodeIndex); validateTransform(meta.transform);
       if (meta.bounds && meta.bounds.min.some((n, i) => n > meta.bounds!.max[i]!)) throw new SceneError('invalid_asset_bounds', 'Inverted asset bounds');
+      triSum += meta.triangleCount;
     }
-    if (asset.metadata.nodes.reduce((n, m) => n + m.triangleCount, 0) !== asset.metadata.triangleCount) throw new SceneError('invalid_asset_budget', 'Asset triangle count does not match source nodes');
+    if (triSum !== asset.metadata.triangleCount) throw new SceneError('invalid_asset_budget', 'Asset triangle count does not match source nodes');
+    const metaMap = assetMetaById.get(assetId)!;
     for (const meta of asset.metadata.nodes) {
       const ancestors = new Set([meta.nodeIndex]); let parent = meta.parentNodeIndex;
       while (parent !== null) {
         if (ancestors.has(parent)) throw new SceneError('hierarchy_cycle', 'Asset source hierarchy contains a cycle');
-        ancestors.add(parent); const p = asset.metadata.nodes.find(m => m.nodeIndex === parent);
+        ancestors.add(parent); const p = metaMap.get(parent);
         if (!p) throw new SceneError('invalid_asset_mapping', 'Asset metadata references missing parent'); parent = p.parentNodeIndex;
       }
     }
-    for (const [instanceId, instance] of Object.entries(nodes)) if (instance.kind === 'asset-instance' && instance.assetId === assetId) {
-      const mapped = Object.values(nodes).filter(n => n.kind === 'asset-node' && n.instanceId === instanceId).map(n => (n as SceneNode & { sourceNodeIndex: number }).sourceNodeIndex);
-      if (new Set(mapped).size !== seen.size || mapped.length !== seen.size || mapped.some(i => !seen.has(i))) throw new SceneError('invalid_asset_mapping', 'Every imported source node must have exactly one stable document node');
+    for (const instanceId in nodes) {
+      if (!Object.hasOwn(nodes, instanceId)) continue;
+      const instance = nodes[instanceId]!;
+      if (instance.kind === 'asset-instance' && instance.assetId === assetId) {
+        const mapped = assetNodeSourceIndicesByInstance.get(instanceId) ?? [];
+        if (mapped.length !== seen.size || new Set(mapped).size !== seen.size || mapped.some(i => !seen.has(i))) {
+          throw new SceneError('invalid_asset_mapping', 'Every imported source node must have exactly one stable document node');
+        }
+      }
     }
   }
   for (const view of Object.values(doc.scene.views)) if (view.projection === 'perspective' && view.position.every((n, i) => n === view.target[i])) throw new SceneError('invalid_camera', 'Camera position and target must differ');
