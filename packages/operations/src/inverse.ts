@@ -784,13 +784,6 @@ function assertOperationEligible(
     }
     case "deleteElements": {
       const entries = capture.deleteEntries!;
-      const removedIds = entries.length > 1 ? new Set<ID>() : undefined;
-      if (removedIds !== undefined) {
-        for (let i = 0; i < entries.length; i += 1) {
-          removedIds.add(entries[i]!.element.id);
-        }
-      }
-      const onlyRemovedId = entries.length === 1 ? entries[0]!.element.id : undefined;
       const parentKeys = new Set<ParentKey>();
       for (let i = 0; i < entries.length; i += 1) {
         const { element, expectedDeletedRevision } = entries[i]!;
@@ -804,17 +797,15 @@ function assertOperationEligible(
           });
         }
         const key = parentKey(element);
-        const parentWasDeleted =
-          onlyRemovedId !== undefined ? key === onlyRemovedId : (removedIds?.has(key) ?? false);
-        if (!parentWasDeleted) {
-          if (key !== ROOT_PARENT && currentBoard.elements[key] === undefined) {
-            conflict("deleted element parent is no longer available", {
-              operationId: operation.operationId,
-              parentKey: key,
-            });
-          }
-          parentKeys.add(key);
+        const parentDeletedInTransaction = key !== ROOT_PARENT && expectedAfter.deletedElementRevisions?.[key] !== undefined;
+        if (parentDeletedInTransaction) continue;
+        if (key !== ROOT_PARENT && currentBoard.elements[key] === undefined) {
+          conflict("deleted element parent is no longer available", {
+            operationId: operation.operationId,
+            parentKey: key,
+          });
         }
+        parentKeys.add(key);
       }
       for (const key of parentKeys) {
         assertOrderEquals(expectedAfter, currentBoard, key, operation.operationId, verifiedIdenticalOrders);

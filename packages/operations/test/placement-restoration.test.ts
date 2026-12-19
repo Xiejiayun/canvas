@@ -69,6 +69,31 @@ test("place, undo, redo, and another undo keep placement revisions monotonic", (
   rejected(() => assertInverseEligible(placed, undo, removedAgain), "undo_conflict");
 });
 
+test("redo restores a frame and its children removed by separate steps of the same undo", () => {
+  const before = base();
+  const placement = transaction(before, [
+    createOp(frameInput("group"), "frame", 0),
+    createOp(pin("first", "r1"), "group"),
+    createOp(pin("second", "r2"), "group"),
+  ]);
+  const placed = replay(before, [placement]);
+  const undo = transaction(placed, assertInverseEligible(before, placement, placed), "undo");
+  const removed = replay(placed, [undo]);
+  assert.deepEqual(removed.orderByParent, before.orderByParent);
+  const redo = transaction(removed, assertInverseEligible(placed, undo, removed), "redo");
+  const restored = replay(removed, [redo]);
+  assert.deepEqual(restored.orderByParent, placed.orderByParent);
+  for (const elementId of ["group", "first", "second"]) {
+    assert.equal(restored.elements[elementId]?.elementRevision, 3);
+    assert.equal(restored.elements[elementId]?.parentId, placed.elements[elementId]?.parentId);
+  }
+  assert.deepEqual(replay(before, [placement, undo, redo]), restored);
+  const undoAgain = transaction(restored, assertInverseEligible(removed, redo, restored), "undo");
+  const removedAgain = replay(restored, [undoAgain]);
+  assert.deepEqual(removedAgain.orderByParent, before.orderByParent);
+  rejected(() => assertInverseEligible(placed, undo, removedAgain), "undo_conflict");
+});
+
 test("deleted IDs cannot be reused or restored through an ordinary client command", () => {
   const before = base();
   const deletion = transaction(before, [remove("a")]);
