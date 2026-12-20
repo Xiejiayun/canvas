@@ -56,7 +56,7 @@
       "path": "src/editor.tsx",
       "originalPath": "provenance/upstream/src/editor.tsx.source",
       "sourceSha256": "89cc761f348a2c940a9b4f93cff454efe97f6d4b3bca7ff4b4a9d667fc3e4729",
-      "adaptedSha256": "eae74b52ff0c8bb5fc0ac88889aa752d0ea072a82ab13e18b436d8870452e9d8"
+      "adaptedSha256": "4ab521b3bdde8d8c0053d0e5df733c801fb15206ec7ba93fd3fbea12e4f7b6f3"
     },
     {
       "sourcePath": "packages/view-scene/src/examples.ts",
@@ -154,7 +154,7 @@
       "path": "src/session.ts",
       "originalPath": "provenance/upstream/src/session.ts.source",
       "sourceSha256": "8ff425f5e156d6ba8dd66ef595b5ec5e18ec132f7524dc24674b5790f509ac7f",
-      "adaptedSha256": "ab3ff262984a7ef7f2cdd18ec11f3b755e3783b004b3b4a665d1115e49ce7e21"
+      "adaptedSha256": "127ab8becccd2312393b6f28fcc1740ab8ac4fd5397220e584718fd102d7e099"
     },
     {
       "sourcePath": "packages/view-scene/src/sketch-panel.tsx",
@@ -371,7 +371,7 @@
       "path": "test/canvas-session.test.ts",
       "originalPath": "provenance/upstream/test/session.test.ts.source",
       "sourceSha256": "3b46eecf87bdfe8fafb6659a43fecb1192effee3b97ec54bec3d794e1a41d8fa",
-      "adaptedSha256": "6b9c4b1004e4d174bf58ef8457865be3d75ad193386e30a11057ec300b8bcf58"
+      "adaptedSha256": "6f4c468ddaa49ac8137a2b761527d3cb82ec540762f9975e878ed94ebb880541"
     },
     {
       "sourcePath": "tests/e2e/viewport-incremental-probe.mjs",

@@ -168,7 +168,10 @@ export async function runModelingChecks(page, output) {
     await button('导出当前内容').click(); await button('二进制 STL · 毫米 / Z 向上').click(); await page.locator('.error-banner').waitFor();
     assert.match(await page.locator('.error-banner').textContent(), /intersect|touch|Boolean|相交|接触/);
     assert.equal(await page.evaluate(() => globalThis.sceneBrowserTest.downloads.length), rejectedCount);
-    await button('关闭').click();
+    assert.equal(await button('重新选择缺失模型').count(), 0);
+    await button('关闭错误提示').click();
+    await page.locator('.error-banner').waitFor({state: 'detached'});
+    assert.equal(await page.getByTestId('scene-editor').isVisible(), true);
     for (const [label, report] of [['GLB · 仅几何与材质', 'GLB'], ['原生 ZIP · 完整场景', null]]) {
       await button('导出当前内容').click(); const count = await page.evaluate(() => globalThis.sceneBrowserTest.downloads.length);
       await button(label).click(); await page.waitForFunction(count => globalThis.sceneBrowserTest.downloads.length === count + 1, count, {timeout: 60000});

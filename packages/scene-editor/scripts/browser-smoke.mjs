@@ -49,7 +49,11 @@ try {
   await page.getByTestId('reopen-editor').click(); await ready(); assert.equal(await page.evaluate(() => globalThis.sceneBrowserTest.resourceReads()), reads);
   await page.getByRole('button', {name: '保存', exact: true}).click(); await page.getByRole('alert').filter({hasText: 'test upload offline'}).waitFor();
   assert.equal(await page.getByTestId('scene-editor').getAttribute('data-dirty'), 'true');
-  await page.getByRole('button', {name: '关闭', exact: true}).click(); await page.evaluate(() => {globalThis.sceneBrowserTest.setOnline(true); globalThis.sceneBrowserTest.setReadsOffline(false);});
+  assert.equal(await page.getByRole('button', {name: '重新选择缺失模型', exact: true}).count(), 0);
+  await page.getByRole('button', {name: '关闭错误提示', exact: true}).click();
+  await page.locator('.error-banner').waitFor({state: 'detached'});
+  assert.equal(await page.getByTestId('scene-editor').isVisible(), true);
+  await page.evaluate(() => {globalThis.sceneBrowserTest.setOnline(true); globalThis.sceneBrowserTest.setReadsOffline(false);});
   await page.getByRole('button', {name: '保存', exact: true}).click(); await page.waitForFunction(() => Object.values(globalThis.sceneBrowserTest.value().content.scene.assets).every(asset => asset.blob !== null) && Object.keys(globalThis.sceneBrowserTest.value().content.scene.assets).length === 1);
   assert.equal(await page.getByTestId('scene-editor').getAttribute('data-dirty'), 'false');
   await page.evaluate(() => globalThis.sceneBrowserTest.setReadsOffline(true));

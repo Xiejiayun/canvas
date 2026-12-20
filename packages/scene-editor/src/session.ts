@@ -25,7 +25,7 @@ export class SceneSession {
   private journal: SceneOperation[][] = [];
   private saved: SceneDocument;
   private pending = new Map<string, Uint8Array>();
-  private bytes = new Map<string, Uint8Array>();
+  private bytes = new Map<string, Uint8Array | null>();
   private verifiedAssets = new Set<string>();
   private backupTimer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
@@ -83,7 +83,8 @@ export class SceneSession {
     if (this.state.document.version === 10) return;
     this.replace(migrateToSpace(this.state.document));
   }
-  private editable(): void {this.assertSupportedContract(); if (this.state.readOnly || this.state.saving || this.state.restoring || this.draftUnread) throw new Error('当前文档为只读、正在保存或草稿尚未恢复');}
+  private get writeBlocked(): boolean {return this.state.readOnly || this.state.saving || this.state.restoring || this.draftUnread;}
+  private editable(): void {this.assertSupportedContract(); if (this.writeBlocked) throw new Error('当前文档为只读、正在保存或草稿尚未恢复');}
   private unchangedForReplacement(start: EditorState): void {
     this.editable();
     if (this.state.revision !== start.revision || this.state.contextRevision !== start.contextRevision || this.state.remote !== start.remote || this.pendingInput) throw new Error('读取期间场景已发生变化；当前内容已保留，请重新导入或恢复草稿');
@@ -227,6 +228,12 @@ export class SceneSession {
     encodeDraft(applyOperations(this.state.document, [result.operation]).document, new Map([...this.pending, [hash, bytes]]));
     this.apply([result.operation]); this.pending.set(hash, bytes.slice()); this.bytes.set(hash, bytes.slice()); this.select([result.instanceId]); this.scheduleBackup();
   }
+  get canRecoverAsset(): boolean {
+    return !this.writeBlocked && Object.values(this.state.document.scene.assets).some(asset => {
+      const cached = this.bytes.get(asset.sha256);
+      return cached === null || (cached === undefined && !asset.blob);
+    });
+  }
   async recoverAsset(file: File): Promise<void> {
     this.editable(); const start = this.state;
     if (file.size > SCENE_LIMITS.glbBytes) throw new Error('模型超过 8 MiB 导入上限');
@@ -243,14 +250,21 @@ export class SceneSession {
     let bytes = this.bytes.get(hash);
     if (!bytes) {
       if (!asset.blob) throw new Error('未提交模型的本地字节缺失，请重新选择原文件并核对 SHA-256');
-      bytes = Uint8Array.from(await this.host.resolveResource({...asset.blob}));
-      if (bytes.length !== asset.byteLength || await digest(bytes) !== hash) throw new Error('模型大小或哈希校验失败');
+      try {
+        bytes = Uint8Array.from(await this.host.resolveResource({...asset.blob}));
+        if (bytes.length !== asset.byteLength || await digest(bytes) !== hash) throw new Error('模型大小或哈希校验失败');
+      } catch (error) {
+        if (!this.disposed && !this.bytes.has(hash)) this.bytes.set(hash, null);
+        throw error;
+      }
     }
     for (const candidate of matching) {
       const identity = JSON.stringify([hash, candidate.byteLength, candidate.contentType, candidate.metadata]);
       if (!this.verifiedAssets.has(identity)) {await verifyAssetBytes(candidate, bytes); this.live(); this.verifiedAssets.add(identity);}
     }
-    this.live(); this.bytes.set(hash, bytes.slice()); return bytes.slice();
+    this.live(); const recovered = this.bytes.get(hash) === null; this.bytes.set(hash, bytes.slice());
+    if (recovered && this.state.error) this.update({});
+    return bytes.slice();
   }
   async save(): Promise<void> {
     this.editable(); if (this.pendingInput) throw new Error('请先完成输入或变换操作，再保存');
