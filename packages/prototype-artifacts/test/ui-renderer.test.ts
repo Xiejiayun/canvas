@@ -329,6 +329,45 @@ test("ui-renderer uses light validation without pulling heavy HTML AST parsers a
   }
 });
 
+test("long mobile pages start at the top on navigation and restore a visible trigger on Back", { timeout: 60_000 }, async () => {
+  const prototype = createUiReferencePrototype({ scenario: "work-items", preset: "mobile", prototypeId: "review", now: NOW });
+  const executable = executablePath();
+  const browser = await chromium.launch({ headless: true, ...(executable === undefined ? {} : { executablePath: executable }) });
+  try {
+    const viewport = { width: 320, height: 360 };
+    for (const embedded of [false, true]) {
+      const page = await browser.newPage({ viewport });
+      await page.setContent(renderUiPrototypeHtml(prototype, { embedded }));
+      const trigger = page.getByRole("button", { name: "Review accessibility checks", exact: true });
+      await trigger.focus();
+      assert.ok(await page.evaluate<number>("window.scrollY") > 0);
+      await page.keyboard.press("Enter");
+      assert.equal(await page.locator("#prototype-page:focus").getAttribute("data-page-id"), "review:accessibility-detail");
+      const detail = await page.locator("#prototype-page").boundingBox();
+      assert.ok(detail && Math.abs(detail.y) <= 1, "Start at the content, not below a tall review toolbar");
+      const heading = await page.getByRole("heading", { name: "Review accessibility checks", exact: true }).boundingBox();
+      assert.ok(heading && heading.y >= 0 && heading.y + heading.height <= viewport.height);
+
+      if (!embedded) {
+        await page.getByRole("button", { name: "Back", exact: true }).click();
+        assert.equal(await page.locator("#prototype-page :focus").textContent(), "Review accessibility checks");
+        const restored = await trigger.boundingBox();
+        assert.ok(restored && restored.y >= 0 && restored.y + restored.height <= viewport.height);
+        await page.keyboard.press("Enter");
+        await page.getByRole("button", { name: "Reset prototype", exact: true }).click();
+      } else {
+        await page.getByRole("button", { name: "Back to work queue", exact: true }).click();
+      }
+      assert.equal(await page.locator("#prototype-page:focus").getAttribute("data-page-id"), "review:queue");
+      const queue = await page.locator("#prototype-page").boundingBox();
+      assert.ok(queue && Math.abs(queue.y) <= 1);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test("interactive mountUiPrototype propagates ancestor visibleWhen in fixed layout, orders containers by depth, and validates/submits forms", { timeout: 60_000 }, async () => {
   const document = fixedConditionalDocument();
   const executable = executablePath();
