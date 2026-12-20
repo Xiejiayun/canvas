@@ -6,7 +6,7 @@ export function mountUiPrototype(root, prototype, options = {}) {
   const responsive = prototype.experience?.layout === "responsive";
   const initialState = prototype.experience?.initialState || {};
   const state = Object.assign(Object.create(null), initialState);
-  const errors = Object.create(null);
+  const errors = new Map();
   const history = [];
   const fields = prototype.pageOrder.flatMap(pageId => Object.values(prototype.pages[pageId].nodes).filter(node => node.type === "input").map(node => ({node, pageId})));
   let activePageId = options.initialPageId || prototype.experience?.flows?.[0]?.entryPageId || prototype.pageOrder[0];
@@ -137,9 +137,9 @@ export function mountUiPrototype(root, prototype, options = {}) {
   function reset(formId) {
     clearSubmission();
     if (formId) {
-      for (const {node} of fields.filter(field => field.node.formId === formId)) { delete errors[node.id]; state[fieldKey(node)] = initialState[fieldKey(node)] || ""; }
+      for (const {node} of fields.filter(field => field.node.formId === formId)) { errors.delete(node); state[fieldKey(node)] = initialState[fieldKey(node)] || ""; }
     } else {
-      for (const key of Object.keys(errors)) delete errors[key];
+      errors.clear();
       for (const key of Object.keys(state)) delete state[key];
       Object.assign(state, initialState); history.length = 0; activePageId = entryPageId;
       failNext = false; const failure = toolbar.querySelector("input[type=checkbox]"); if (failure) failure.checked = false;
@@ -162,9 +162,9 @@ export function mountUiPrototype(root, prototype, options = {}) {
     const formFields = fields.filter(field => field.node.formId === action.formId);
     let firstInvalid;
     for (const field of formFields) {
-      if (!visibleInPage(field.node, prototype.pages[field.pageId])) { delete errors[field.node.id]; continue; }
+      if (!visibleInPage(field.node, prototype.pages[field.pageId])) { errors.delete(field.node); continue; }
       const error = invalidReason(field.node);
-      if (error) { errors[field.node.id] = error; firstInvalid ||= field; } else delete errors[field.node.id];
+      if (error) { errors.set(field.node, error); firstInvalid ||= field; } else errors.delete(field.node);
     }
     if (firstInvalid) {
       if (activePageId !== firstInvalid.pageId) { rememberPage(); activePageId = firstInvalid.pageId; }
@@ -227,9 +227,10 @@ export function mountUiPrototype(root, prototype, options = {}) {
       const describedBy = [];
       item.append(label, input);
       if (node.helpText) { const help = element("span", "deliverable-help", node.helpText); help.id = id + "-help"; describedBy.push(help.id); item.append(help); }
-      const error = element("span", "deliverable-error", errors[node.id] || ""); error.id = id + "-error"; error.hidden = !errors[node.id]; item.append(error); describedBy.push(error.id);
-      input.setAttribute("aria-describedby", describedBy.join(" ")); input.setAttribute("aria-invalid", String(Boolean(errors[node.id])));
-      input.addEventListener("input", () => { state[fieldKey(node)] = input.value; delete errors[node.id]; input.setAttribute("aria-invalid", "false"); error.hidden = true; refreshVisibility(); });
+      const message = errors.get(node);
+      const error = element("span", "deliverable-error", message || ""); error.id = id + "-error"; error.hidden = !message; item.append(error); describedBy.push(error.id);
+      input.setAttribute("aria-describedby", describedBy.join(" ")); input.setAttribute("aria-invalid", String(Boolean(message)));
+      input.addEventListener("input", () => { state[fieldKey(node)] = input.value; errors.delete(node); input.setAttribute("aria-invalid", "false"); error.hidden = true; refreshVisibility(); });
       input.addEventListener("change", () => { state[fieldKey(node)] = input.value; refreshVisibility(); });
       input.addEventListener("keydown", event => {
         if (event.key !== "Enter" || event.isComposing || node.inputType === "select" || !node.formId) return;

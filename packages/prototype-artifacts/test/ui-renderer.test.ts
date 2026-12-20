@@ -368,6 +368,46 @@ test("long mobile pages start at the top on navigation and restore a visible tri
   }
 });
 
+test("validation errors stay with their field when pages reuse a node id", { timeout: 60_000 }, async () => {
+  const prototype = createUiReferencePrototype({ scenario: "work-items", preset: "mobile", prototypeId: "review", now: NOW });
+  for (const pageId of ["review:accessibility-detail", "review:handoff-detail"]) {
+    const nodes = prototype.pages[pageId]!.nodes;
+    const note = nodes[`${pageId}:note`]!;
+    const parent = nodes[note.parentId!];
+    assert.ok(parent?.type === "container");
+    parent.childIds = parent.childIds.map(id => id === note.id ? "note" : id);
+    delete nodes[note.id];
+    nodes["note"] = { ...note, id: "note" };
+  }
+  const executable = executablePath();
+  const browser = await chromium.launch({ headless: true, ...(executable === undefined ? {} : { executablePath: executable }) });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(renderUiPrototypeHtml(prototype));
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const review = page.getByLabel("Accessibility review note (required)", { exact: true });
+    const handoff = page.getByLabel("Handoff note (required)", { exact: true });
+    await button("Review accessibility checks").click();
+    await button("Save accessibility review").click();
+    assert.equal(await review.getAttribute("aria-invalid"), "true");
+    await button("Back to work queue").click();
+    await button("Resolve support handoff").click();
+    assert.equal(await handoff.getAttribute("aria-invalid"), "false");
+    assert.equal(await page.locator(".deliverable-error:visible").count(), 0);
+    await handoff.fill("Handoff only.");
+    await button("Back to work queue").click();
+    await button("Review accessibility checks").click();
+    assert.equal(await review.inputValue(), "");
+    assert.equal(await review.getAttribute("aria-invalid"), "true");
+    assert.equal(await page.locator("#field-note-error").textContent(), "Accessibility review note is required.");
+    await button("Reset prototype").click();
+    await button("Review accessibility checks").click();
+    assert.equal(await review.getAttribute("aria-invalid"), "false");
+  } finally {
+    await browser.close();
+  }
+});
+
 test("navigation cancels a pending simulation without losing input or affecting the next form", { timeout: 60_000 }, async () => {
   const prototype = createUiReferencePrototype({ scenario: "work-items", preset: "mobile", prototypeId: "review", now: NOW });
   const executable = executablePath();
