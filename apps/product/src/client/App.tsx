@@ -72,7 +72,7 @@ const DRAFT_AUTOSAVE_DELAY_MS = 600;
 const MAX_CACHED_DESKTOP_BASES = 32;
 const MAX_CACHED_NATIVE_EDIT_ATTEMPTS = 32;
 const MAX_CACHED_ATTEMPTS = 32;
-const MAX_CACHED_PREVIEW_ADAPTERS = 48;
+const MAX_CACHED_PREVIEWS = 48;
 
 function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
   if (map.has(key)) map.delete(key);
@@ -260,8 +260,8 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     previewCache.current.clear();
     previewAdapters.current.clear();
   }, [webProjectId, usesWebCanvases]);
-  const loadSessionPreview = useCallback(async (sessionId: string): Promise<WorkspaceSnapshot | undefined> => {
-    const cacheKey = `${isCanvasDesktop() ? "desktop" : webProjectId}:${sessionId}`;
+  const loadSessionPreview = useCallback(async (sessionId: string, revisionKey: string): Promise<WorkspaceSnapshot | undefined> => {
+    const cacheKey = JSON.stringify([isCanvasDesktop() ? "desktop" : webProjectId, revisionKey]);
     const existing = previewInFlight.current.get(cacheKey);
     if (existing !== undefined) return existing;
     const cached = previewCache.current.get(cacheKey);
@@ -281,10 +281,11 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
         return normalizeWorkspaceSnapshot(record.snapshot);
       }
       if (usesWebCanvases) {
-        let previewAdapter = previewAdapters.current.get(cacheKey);
+        const adapterKey = JSON.stringify([webProjectId, sessionId]);
+        let previewAdapter = previewAdapters.current.get(adapterKey);
         if (previewAdapter === undefined) {
           previewAdapter = createHttpProductAdapter({ projectId: webProjectId, boardId: sessionId });
-          setBoundedMapEntry(previewAdapters.current, cacheKey, previewAdapter, MAX_CACHED_PREVIEW_ADAPTERS);
+          setBoundedMapEntry(previewAdapters.current, adapterKey, previewAdapter, MAX_CACHED_PREVIEWS);
         }
         const snapshot = await previewAdapter.loadWorkspace();
         if (snapshot !== undefined && (snapshot.projectId !== webProjectId || snapshot.boardId !== sessionId)) throw new Error("预览响应属于另一画布。");
@@ -292,12 +293,8 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       }
       return undefined;
     })().then((snapshot) => {
-      if (snapshot !== undefined) {
-        if (previewCache.current.size >= 48) {
-          const oldest = previewCache.current.keys().next().value;
-          if (oldest !== undefined) previewCache.current.delete(oldest);
-        }
-        previewCache.current.set(cacheKey, { snapshot, storedAt: Date.now() });
+      if (snapshot !== undefined && previewInFlight.current.get(cacheKey) === operation) {
+        setBoundedMapEntry(previewCache.current, cacheKey, { snapshot, storedAt: Date.now() }, MAX_CACHED_PREVIEWS);
       }
       return snapshot;
     }).finally(() => {

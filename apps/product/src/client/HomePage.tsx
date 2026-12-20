@@ -36,7 +36,7 @@ export interface HomePageProps {
   sessionsLoading?: boolean;
   sessionsMessage?: string;
   onReloadSessions?(): void;
-  loadSessionPreview?(sessionId: string): Promise<WorkspaceSnapshot | undefined>;
+  loadSessionPreview?(sessionId: string, revisionKey: string): Promise<WorkspaceSnapshot | undefined>;
   nativeThumbnailSource?: HomeNativeThumbnailResolver;
   openingSession?: boolean;
   preparingSubmission?: boolean;
@@ -236,7 +236,7 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
         }
         previewInFlightCount.current += 1;
         try {
-          const snapshot = await loadSessionPreview(sessionId);
+          const snapshot = await loadSessionPreview(sessionId, key);
           if (previewCache.current.size >= PREVIEW_CACHE_MAX_ENTRIES) {
             const oldestKey = previewCache.current.keys().next().value;
             if (oldestKey !== undefined) previewCache.current.delete(oldestKey);
