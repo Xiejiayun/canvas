@@ -237,6 +237,13 @@ test("legacy generation bootstrap remains an explicit Deploy Canvas manual input
   assert.equal(deploy.jobs.deploy.steps.filter((step) => step.env?.BOOTSTRAP_GENERATION_DRAIN).length, 2);
 });
 
+test("root verification scripts can import the product runtime's Copilot SDK version", async () => {
+  const { CopilotClient } = await import("@github/copilot-sdk");
+  assert.equal(typeof CopilotClient, "function");
+  const runtime = JSON.parse(read("packages/product-runtime/package.json"));
+  assert.equal(JSON.parse(read("package.json")).devDependencies["@github/copilot-sdk"], runtime.dependencies["@github/copilot-sdk"]);
+});
+
 test("workspace verification is performed once and retains database, browser and performance coverage", () => {
   const scripts = Object.values(ci.jobs).map(runText).join("\n");
   for (const command of ["version:check", "lint", "typecheck", "test", "build"]) {
