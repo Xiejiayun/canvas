@@ -25,7 +25,7 @@ import { createCopilotLiveRenderer } from "./copilot-live-workspace.js";
 import { withBoardScope } from "../apps/product/src/client/canvas-sessions.js";
 
 const root = resolve(process.cwd());
-const replaySource = process.env.CANVAS_HTML_TEST_REPLAY_SOURCE;
+const replaySource = process.argv.includes("--replay") ? resolve(root, "scripts/test-support/html-app-replay.json") : process.env.CANVAS_HTML_TEST_REPLAY_SOURCE;
 const output = resolve(root, replaySource ? "output/html-apps/preflight" : "output/html-apps/product");
 const runtimeRequire = createRequire(resolve(root, "packages/product-runtime/package.json"));
 const { Pool } = runtimeRequire("pg");
@@ -147,17 +147,16 @@ async function main() {
     page.on("request", request => { const url = new URL(request.url()); if (url.pathname.startsWith("/api/")) browserRequests.push({ at: new Date().toISOString(), method: request.method(), path: url.pathname + url.search }); });
     page.on("response", response => { const url = new URL(response.url()); if (url.pathname.startsWith("/api/")) browserRequests.push({ at: new Date().toISOString(), method: response.request().method(), path: url.pathname + url.search, status: response.status() }); });
     page.on("requestfailed", request => { const url = new URL(request.url()); if (url.pathname.startsWith("/api/")) browserRequests.push({ at: new Date().toISOString(), method: request.method(), path: url.pathname + url.search, failure: request.failure()?.errorText }); });
-    const modelSettingsResponse = page.waitForResponse(response => new URL(response.url()).pathname === "/api/account/model-connection" && response.request().method() === "GET", { timeout: 30_000 });
-    const initialWorkspaceResponse = page.waitForResponse(response => new URL(response.url()).pathname === `/api/projects/${config.projectId}/workspace` && response.request().method() === "GET", { timeout: 30_000 });
-    await page.goto(`http://127.0.0.1:${address.port}`);
-    const settings = await modelSettingsResponse;
+    const [settings, catalog] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === "/api/account/model-connection" && response.request().method() === "GET", { timeout: 30_000 }),
+      page.waitForResponse(response => new URL(response.url()).pathname === `/api/projects/${encodeURIComponent(config.projectId)}/canvases` && response.request().method() === "GET", { timeout: 30_000 }),
+      page.goto(`http://127.0.0.1:${address.port}`),
+    ]);
     assert.equal(settings.status(), 200, "Selected-model metadata must load before submitting the home composer");
     assert.equal((await settings.json() as { connection: { model: string } }).connection.model, model);
-    const initialWorkspace = await initialWorkspaceResponse;
-    assert.equal(initialWorkspace.status(), 200, "Initial workspace must load before editing the home composer");
-    await initialWorkspace.finished();
-    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-    await checkpoint("home loaded selected-model metadata");
+    assert.equal(catalog.status(), 200, "Home must load the canvas catalog before creation");
+    assert.ok(Array.isArray((await catalog.json()).canvases));
+    await checkpoint("home loaded canvas catalog and selected-model metadata");
     await page.getByRole("textbox", { name: "Creation prompt" }).fill(prompt);
     await page.getByRole("button", { name: "Create session", exact: true }).click();
     await until(async () => {
@@ -176,15 +175,22 @@ async function main() {
     assert.ok(canvasId, "New App must use the actual independent Canvas-session flow");
     const original = observations[0]!.document;
     await until(async () => (await artifacts.getArtifact(original.prototypeId)) !== undefined, "generation committed to PostgreSQL");
-    let artifact = await artifacts.getArtifact(original.prototypeId); assert.ok(artifact);
-    let revision = await artifacts.getRevision(artifact.currentRevisionId); assert.ok(revision && revision.document.kind === "html");
-    const originalRevision = revision;
+    const currentHtmlRevision = async () => {
+      const head = await artifacts.getArtifact(original.prototypeId);
+      const current = head === undefined ? undefined : await artifacts.getRevision(head.currentRevisionId);
+      assert.ok(current?.document.kind === "html");
+      return { ...current, document: current.document };
+    };
+    const originalRevision = await currentHtmlRevision();
+    assert.equal(originalRevision.status, "draft");
     const canvasList = await fetch(`${backend}/api/projects/${config.projectId}/canvases`);
     assert.equal(canvasList.status, 200);
     assert.ok((await canvasList.json() as { canvases: Array<{ canvasId: string }> }).canvases.some(canvas => canvas.canvasId === canvasId));
-    await checked("browser creation persisted native HTML source in an independent Canvas", { canvasId, artifactId: artifact.artifactId, revisionId: revision.revisionId, files: original.files.map(file => file.path) });
-    const canvasApp = page.frameLocator(".html-app-canvas > iframe").frameLocator("#canvas-html-app");
-    const observeAppFrame = async (selector: string) => {
+    await checked("browser creation persisted native HTML source in an independent Canvas", { canvasId, artifactId: originalRevision.artifactId, revisionId: originalRevision.revisionId, files: original.files.map(file => file.path) });
+    const selector = ".html-app-canvas > iframe";
+    const canvasApp = page.frameLocator(selector).frameLocator("#canvas-html-app");
+    const observeAppFrame = async () => {
+      await page.locator('.html-app-canvas[data-app-state="ready"]').waitFor();
       const frameElement = page.locator(selector);
       await page.frameLocator(selector).locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor();
       const outer = await (await frameElement.elementHandle())?.contentFrame();
@@ -193,9 +199,9 @@ async function main() {
         await frameElement.evaluate(element => { const iframe = element as HTMLIFrameElement; const source = iframe.srcdoc; iframe.srcdoc = source; });
         await checked("browser observation reloaded unchanged srcdoc after DOM attachment", { selector });
       }
-      await page.frameLocator(selector).frameLocator("#canvas-html-app").locator("body").waitFor();
+      await canvasApp.locator("body").waitFor();
     };
-    await observeAppFrame(".html-app-canvas > iframe");
+    await observeAppFrame();
     await canvasApp.getByRole("heading", { level: 1, name: "Atlas Tasks", exact: true }).waitFor();
     const activate = page.getByRole("button", { name: `Interact with ${original.name}`, exact: true });
     if (await activate.count()) await activate.click();
@@ -208,7 +214,7 @@ async function main() {
       element.addEventListener("click", event => { (element as HTMLElement).dataset.acceptanceTrustedClick = String(event.isTrusted); }, { once: true });
       return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
     });
-    const viewport = await page.locator(".html-app-canvas > iframe").evaluate(element => {
+    const viewport = await page.locator(selector).evaluate(element => {
       const frame = element as HTMLIFrameElement, bounds = frame.getBoundingClientRect();
       return { x: bounds.x, y: bounds.y, scaleX: bounds.width / frame.offsetWidth, scaleY: bounds.height / frame.offsetHeight, left: frame.clientLeft, top: frame.clientTop };
     });
@@ -218,6 +224,13 @@ async function main() {
     await until(async () => Number((await canvasCounter.innerText()).trim()) === initialTaskCount + 1, "generated App interaction on Canvas");
     assert.equal(await canvasButton.getAttribute("data-acceptance-trusted-click"), "true", "Canvas App must receive a real trusted pointer click");
     await checked("generated native App runs its interaction on the actual Canvas", { pointer, trustedClick: true, before: initialTaskCount, after: initialTaskCount + 1 });
+    await page.locator('summary[aria-label="More canvas actions"]').click();
+    await page.getByRole("button", { name: "Keep draft", exact: true }).click();
+    await until(async () => (await currentHtmlRevision()).status === "kept", "HTML App Keep persisted");
+    const kept = await currentHtmlRevision();
+    assert.deepEqual(kept.document.files, originalRevision.document.files);
+    await page.locator(".prototype-frame.kept").waitFor();
+    await checked("HTML App Keep retained generated source", { revisionId: kept.revisionId });
     await page.getByRole("button", { name: "Edit App", exact: true }).click();
     const appEditor = page.locator('[aria-label="App editor"]');
     await appEditor.getByRole("button", { name: "Source", exact: true }).click();
@@ -226,18 +239,17 @@ async function main() {
     await source.fill(`${original.files.find(file => file.path === original.entrypoint)!.content}\n<!-- source editor acceptance -->\n`);
     const editedSource = await source.inputValue();
     await page.getByRole("button", { name: "Save source", exact: true }).click();
-    await until(async () => { const current = await artifacts.getArtifact(original.prototypeId); if (!current || current.currentRevisionId === originalRevision.revisionId) return false; const value = await artifacts.getRevision(current.currentRevisionId); return value?.document.kind === "html" && value.document.files.some(file => file.path === original.entrypoint && file.content === editedSource); }, "source editor durable save");
-    artifact = (await artifacts.getArtifact(original.prototypeId))!; revision = (await artifacts.getRevision(artifact.currentRevisionId))!;
-    await checked("source edit saved exact bytes", { revisionId: revision.revisionId });
+    await until(async () => {
+      const current = await currentHtmlRevision();
+      return current.revisionId !== kept.revisionId && current.document.files.some(file => file.path === original.entrypoint && file.content === editedSource);
+    }, "source editor durable save");
+    const sourceRevision = await currentHtmlRevision();
+    assert.equal(sourceRevision.status, "kept");
+    await checked("source edit saved exact bytes on the kept App", { revisionId: sourceRevision.revisionId });
     await until(async () => await appEditor.locator('[role="status"]').innerText() === "App source saved", "source save reconciled into client state");
     await page.screenshot({ path: join(output, "source-editor.png") });
     await page.getByRole("button", { name: "Close App editor", exact: true }).click();
-    await page.locator('summary[aria-label="More canvas actions"]').click();
-    await page.getByRole("button", { name: "Keep draft", exact: true }).click();
-    await until(async () => { const head = await artifacts.getArtifact(original.prototypeId); return head !== undefined && (await artifacts.getRevision(head.currentRevisionId))?.status === "kept"; }, "HTML App Keep persisted");
-    artifact = (await artifacts.getArtifact(original.prototypeId))!; revision = (await artifacts.getRevision(artifact.currentRevisionId))!;
     await page.locator(".prototype-frame.kept").waitFor();
-    await checked("HTML App Keep retained edited source", { revisionId: revision.revisionId });
     await page.reload();
     await page.getByRole("button", { name: "Edit App", exact: true }).click();
     await appEditor.getByRole("button", { name: "Source", exact: true }).click();
@@ -245,28 +257,21 @@ async function main() {
     assert.equal(await page.getByRole("textbox", { name: `Source for ${original.entrypoint}`, exact: true }).inputValue(), editedSource);
     await checked("browser reload retained edited source");
     await appEditor.getByRole("button", { name: "Content", exact: true }).click();
-    await appEditor.getByRole("combobox", { name: "Content page", exact: true }).selectOption(original.entrypoint);
-    const editorApp = page.frameLocator('iframe[title="Editable App content"]').frameLocator("#canvas-html-app");
     const selectHeading = async (name: string) => {
-      await observeAppFrame('iframe[title="Editable App content"]');
-      const heading = editorApp.getByRole("heading", { level: 1, name, exact: true });
+      await observeAppFrame();
+      await appEditor.getByRole("combobox", { name: "Page content", exact: true }).waitFor();
+      const heading = canvasApp.getByRole("heading", { level: 1, name, exact: true });
       await heading.scrollIntoViewIfNeeded();
       const bounds = await heading.evaluate(element => {
         const rect = element.getBoundingClientRect();
         return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
       });
-      const frame = await page.locator('iframe[title="Editable App content"]').evaluate(element => {
+      const frame = await page.locator(selector).evaluate(element => {
         const iframe = element as HTMLIFrameElement, rect = iframe.getBoundingClientRect();
         return { x: rect.x, y: rect.y, scaleX: rect.width / iframe.offsetWidth, scaleY: rect.height / iframe.offsetHeight, left: iframe.clientLeft, top: iframe.clientTop };
       });
       await page.mouse.click(frame.x + (frame.left + bounds.x) * frame.scaleX, frame.y + (frame.top + bounds.y) * frame.scaleY);
       await until(async () => await appEditor.getByRole("textbox", { name: "Text content", exact: true }).inputValue() === name, "visible heading selected in App editor");
-    };
-    const currentHtmlRevision = async () => {
-      const head = await artifacts.getArtifact(original.prototypeId);
-      const current = head === undefined ? undefined : await artifacts.getRevision(head.currentRevisionId);
-      assert.ok(current?.document.kind === "html");
-      return { ...current, document: current.document };
     };
     await selectHeading("Atlas Tasks");
     const headingTarget = await appEditor.getByRole("combobox", { name: "Page content", exact: true }).inputValue();
@@ -287,31 +292,46 @@ async function main() {
     await until(async () => {
       const current = await currentHtmlRevision();
       const entry = current.document.files.find(file => file.path === original.entrypoint)?.content ?? "";
-      return current.revisionId !== revision.revisionId && entry.includes("Atlas Tasks Edited") && entry.includes("#123456");
+      return current.revisionId !== sourceRevision.revisionId && entry.includes("Atlas Tasks Edited") && entry.includes("#123456");
     }, "visible App text and style edit committed to PostgreSQL");
     const visuallyEdited = await currentHtmlRevision();
     const visuallyEditedSource = visuallyEdited.document.files.find(file => file.path === original.entrypoint)!.content;
     assert.match(visuallyEditedSource, /source editor acceptance/u);
     assert.deepEqual(visuallyEdited.document.files.filter(file => file.path !== original.entrypoint), original.files.filter(file => file.path !== original.entrypoint), "Content editing must preserve companion source files");
     await until(async () => await appEditor.getByRole("button", { name: "Save changes", exact: true }).isDisabled(), "visible edit reconciled into client state");
-    await observeAppFrame(".html-app-canvas > iframe");
+    await observeAppFrame();
     await canvasApp.getByRole("heading", { level: 1, name: "Atlas Tasks Edited", exact: true }).waitFor();
     assert.equal(await canvasApp.getByRole("heading", { level: 1, name: "Atlas Tasks Edited", exact: true }).evaluate(element => getComputedStyle(element).color), "rgb(18, 52, 86)");
     await page.screenshot({ path: join(output, "content-editor.png") });
     await checked("visible heading and style edited through App editor and saved", { revisionId: visuallyEdited.revisionId, text: "Atlas Tasks Edited", color: "rgb(18, 52, 86)", companionFilesPreserved: true });
     await page.getByRole("button", { name: "Close App editor", exact: true }).click();
+    const verifyPlacement = async (expected: typeof sourceRevision) => {
+      const path = withBoardScope(`/api/projects/${config.projectId}/workspace`, canvasId);
+      await until(async () => {
+        const response = await fetch(`${backend}${path}`);
+        assert.equal(response.status, 200);
+        const workspace = await response.json() as { prototypes: Array<{ artifactHeadRevisionId: string; revision: PrototypeArtifactRevisionRecord }> };
+        const placement = workspace.prototypes.find(item => item.revision.artifactId === original.prototypeId);
+        if (placement?.revision.revisionId !== expected.revisionId) return false;
+        assert.equal(placement.artifactHeadRevisionId, visuallyEdited.revisionId);
+        assert.deepEqual(placement.revision.document, expected.document);
+        return true;
+      }, `Canvas pinned the expected PostgreSQL revision ${expected.revisionId}`);
+      assert.equal((await currentHtmlRevision()).revisionId, visuallyEdited.revisionId);
+      await page.locator(".prototype-chrome").getByText(new RegExp(`^web · v${expected.revisionNumber}\\b`, "u")).waitFor();
+      await observeAppFrame();
+    };
     await page.getByRole("button", { name: "Undo", exact: true }).click();
-    await observeAppFrame(".html-app-canvas > iframe");
+    await verifyPlacement(sourceRevision);
     await canvasApp.getByRole("heading", { level: 1, name: "Atlas Tasks", exact: true }).waitFor();
-    await until(async () => (await currentHtmlRevision()).document.files.some(file => file.path === original.entrypoint && file.content === editedSource), "Undo restored exact source in PostgreSQL");
-    await checked("visible content edit Undo restored source and Canvas heading");
+    await page.screenshot({ path: join(output, "content-editor-undo.png") });
+    await checked("Undo pinned the original source and left the edited head intact");
     await page.getByRole("button", { name: "Redo", exact: true }).click();
-    await observeAppFrame(".html-app-canvas > iframe");
+    await verifyPlacement(visuallyEdited);
     await canvasApp.getByRole("heading", { level: 1, name: "Atlas Tasks Edited", exact: true }).waitFor();
-    await until(async () => (await currentHtmlRevision()).document.files.some(file => file.path === original.entrypoint && file.content === visuallyEditedSource), "Redo restored edited source in PostgreSQL");
-    await checked("visible content edit Redo restored exact edited source");
+    await checked("Redo pinned the exact edited source again");
     await page.reload();
-    await observeAppFrame(".html-app-canvas > iframe");
+    await observeAppFrame();
     await canvasApp.getByRole("heading", { level: 1, name: "Atlas Tasks Edited", exact: true }).waitFor();
     assert.equal(await canvasApp.getByRole("heading", { level: 1, name: "Atlas Tasks Edited", exact: true }).evaluate(element => getComputedStyle(element).color), "rgb(18, 52, 86)");
     await checked("browser reload retained visible content and styling");
@@ -334,7 +354,7 @@ async function main() {
       return current.revisionId !== beforeInvalidStyle.revisionId && current.document.files.some(file => file.path === original.entrypoint && file.content.includes("#f5e9d4"));
     }, "style-only content edit committed to PostgreSQL after invalid color was corrected");
     await until(async () => await appEditor.getByRole("button", { name: "Save changes", exact: true }).isDisabled(), "style-only save reconciled into client state");
-    await observeAppFrame(".html-app-canvas > iframe");
+    await observeAppFrame();
     assert.equal(await canvasApp.getByRole("heading", { level: 1, name: "Atlas Tasks Edited", exact: true }).evaluate(element => getComputedStyle(element).backgroundColor), "rgb(245, 233, 212)");
     await checked("style-only editing enables Save and invalid styles block persistence");
     await selectHeading("Atlas Tasks Edited");
@@ -365,10 +385,11 @@ async function main() {
       return entry.includes("Atlas Tasks") && !entry.includes("Atlas Tasks Edited") && entry.includes("#123456");
     }, "content editor restored heading before AI edit");
     await until(async () => await appEditor.getByRole("button", { name: "Save changes", exact: true }).isDisabled(), "restored heading reconciled into client state");
-    await observeAppFrame(".html-app-canvas > iframe");
+    await observeAppFrame();
     await canvasApp.getByRole("heading", { level: 1, name: "Atlas Tasks", exact: true }).waitFor();
-    artifact = (await artifacts.getArtifact(original.prototypeId))!; revision = await currentHtmlRevision();
+    const beforeAi = (await currentHtmlRevision()).revisionId;
     await page.getByRole("button", { name: "Close App editor", exact: true }).click();
+    await page.locator('summary[aria-label="Generation options"]').click();
     await page.getByRole("combobox", { name: "Prompt scope", exact: true }).selectOption("prototype");
     await page.locator(".canvas-chatbox textarea").fill("Edit this existing HTML App. Change its main h1 text to Atlas Workspace and add a visible sentence AI edit verified beneath that heading. Preserve the add-task button behavior, task-count ID, all source filenames, styling and responsive layout. Keep the source editor acceptance comment. No questions or research. Return the edited native HTML source.");
     await page.locator(".canvas-chatbox button[type=submit]").click();
@@ -381,18 +402,16 @@ async function main() {
     }, "queued App edit candidate", 120_000);
     await candidate.getByRole("button", { name: "Preview", exact: true }).click();
     await candidate.getByRole("button", { name: "Apply", exact: true }).click({ timeout: 30_000 });
-    const beforeAi = revision.revisionId;
-    await until(async () => (await artifacts.getArtifact(original.prototypeId))?.currentRevisionId !== beforeAi, "AI candidate apply");
-    artifact = (await artifacts.getArtifact(original.prototypeId))!; revision = (await artifacts.getRevision(artifact.currentRevisionId))!;
-    assert.equal(revision.document.kind, "html");
+    await until(async () => (await currentHtmlRevision()).revisionId !== beforeAi, "AI candidate apply");
+    const revision = await currentHtmlRevision();
     assert.match(JSON.stringify(revision.document.files), /AI edit verified/u);
     assert.match(JSON.stringify(revision.document.files), /source editor acceptance/u);
     await candidate.locator(".candidate-applied").waitFor();
-    await observeAppFrame(".html-app-canvas > iframe");
+    await observeAppFrame();
     await canvasApp.getByRole("heading", { level: 1, name: "Atlas Workspace", exact: true }).waitFor();
     await checked(`${replaySource ? "replayed" : "real AI"} source edit previewed and applied`, { revisionId: revision.revisionId });
     await page.screenshot({ path: join(output, "canvas-after-ai.png") });
-    const revisionPath = `/api/projects/${config.projectId}/artifacts/${artifact.artifactId}/revisions/${revision.revisionId}`;
+    const revisionPath = `/api/projects/${config.projectId}/artifacts/${revision.artifactId}/revisions/${revision.revisionId}`;
     for (const format of ["html", "zip", "png", "pdf"] as const) {
       const response = await fetch(`${backend}${withBoardScope(`${revisionPath}/export.${format}`, canvasId)}`); assert.equal(response.status, 200, await response.clone().text());
       const bytes = Buffer.from(await response.arrayBuffer()); await writeFile(join(output, `export.${format}`), bytes);
@@ -425,7 +444,7 @@ async function main() {
     const recovered = await captured.workspaceHandler({ method: "GET", path: withBoardScope(revisionPath, canvasId) }, owner);
     assert.equal(recovered.statusCode, 200); assert.deepEqual((recovered.body as { revision: PrototypeArtifactRevisionRecord }).revision.document, beforeRestart);
     await checked("runtime restart retained exact HTML source");
-    const restore = await captured.workspaceHandler({ method: "POST", path: withBoardScope(`/api/projects/${config.projectId}/artifacts/${artifact.artifactId}/revisions/${originalRevision.revisionId}/restore`, canvasId), body: { expectedCurrentRevisionId: revision.revisionId } }, owner);
+    const restore = await captured.workspaceHandler({ method: "POST", path: withBoardScope(`/api/projects/${config.projectId}/artifacts/${revision.artifactId}/revisions/${originalRevision.revisionId}/restore`, canvasId), body: { expectedCurrentRevisionId: revision.revisionId } }, owner);
     assert.equal(restore.statusCode, 200, JSON.stringify(restore.body));
     const restored = await artifacts.getRevision((await artifacts.getArtifact(original.prototypeId))!.currentRevisionId);
     assert.deepEqual(restored?.document, originalRevision.document); await checked("history restore recovered original source");
