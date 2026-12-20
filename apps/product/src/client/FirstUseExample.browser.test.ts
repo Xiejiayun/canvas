@@ -16,6 +16,10 @@ interface TestRoute {
   continue(): Promise<void>;
   abort(error?: string): Promise<void>;
 }
+function runFeedbackState(status: HTMLElement) {
+  const bounds = status.getBoundingClientRect();
+  return { visible: bounds.height > 0 && bounds.top >= 0 && bounds.bottom <= window.innerHeight + 1, focus: document.activeElement?.id };
+}
 // Controlled empty adapter: all product UI and sandbox modules below are real.
 const fixture = `import React from 'react'; import {createRoot} from 'react-dom/client'; import {App} from '/src/client/App.tsx'; import {createLlmProductAdapter} from '/src/client/product-adapter.ts'; import '/src/client/styles.css';
   window.mutations=[];window.pageIdentity=crypto.randomUUID();
@@ -98,10 +102,13 @@ try {
   await frame.locator('body').evaluate(() => window.addEventListener('keydown', event => { if (event.key === 'Escape') event.preventDefault(); }, { once: true }));
   await page.keyboard.press('Escape');
   // A subsequent real interaction proves the page-owned Escape did not dismiss.
+  await frame.locator('#run-button').evaluate((button: HTMLElement) => button.scrollIntoView({ block: 'end' }));
   await frame.getByRole('button', { name: '体验开始跑步', exact: false }).click();
   assert.match(await frame.getByRole('status').textContent(), /没有启动真实运动记录/);
+  assert.deepEqual(await frame.getByRole('status').evaluate(runFeedbackState), { visible: true, focus: 'run-button' });
   await frame.getByRole('button', { name: '结束本次体验', exact: false }).click();
   assert.match(await frame.getByRole('status').textContent(), /体验已结束，没有保存运动记录/);
+  assert.deepEqual(await frame.getByRole('status').evaluate(runFeedbackState), { visible: true, focus: 'run-button' });
   await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
   await page.waitForFunction(() => document.activeElement?.classList.contains('home-example-entry'));
   assert.equal(await prompt.inputValue(), '保留我的原始需求，不要替换成示例');
@@ -136,6 +143,14 @@ try {
     const downloadedRange = downloadedFrame.getByLabel('每周距离目标'); await downloadedRange.focus(); await downloadedRange.press('End');
     await downloadedFrame.getByRole('button', { name: '应用目标', exact: false }).click();
     assert.equal(await downloadedFrame.locator('#weekly-goal').textContent(), '40');
+    await downloadedPage.setViewportSize({ width: 320, height: 568 });
+    const runButton = downloadedFrame.getByRole('button', { name: '体验开始跑步' });
+    await runButton.focus();
+    await downloadedPage.keyboard.press('Enter');
+    await downloadedFrame.locator('#run-button').evaluate((button: HTMLElement) => button.scrollIntoView({ block: 'end' }));
+    await downloadedPage.keyboard.press('Space');
+    assert.match(await downloadedFrame.getByRole('status').textContent(), /体验已结束，没有保存运动记录/);
+    assert.deepEqual(await downloadedFrame.getByRole('status').evaluate(runFeedbackState), { visible: true, focus: 'run-button' });
     assert.deepEqual(downloadedErrors, []); assert.deepEqual(downloadedRequests, []);
   } finally { await downloadedPage.close(); }
   await page.evaluate('window.restoreExampleDownload=URL.createObjectURL;URL.createObjectURL=()=>{throw new Error("Controlled example download failure")}');
