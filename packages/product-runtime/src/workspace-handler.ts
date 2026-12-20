@@ -76,6 +76,7 @@ export interface WorkspacePlacementReadResult {
 
 export interface WorkspaceReadPort {
   getLatestBoardSnapshot(boardId: ID): Promise<BoardSnapshotRecord | undefined>;
+  generationRuns?: Pick<GenerationRunStore, "list">;
   readArtifactPlacement?(projectId: string, artifactId: string, revisionId: string): Promise<WorkspacePlacementReadResult | undefined>;
   readArtifactPlacementsBatch?(projectId: string, requests: ReadonlyArray<WorkspacePlacementReadRequest>): Promise<Array<WorkspacePlacementReadResult | undefined>>;
 }
@@ -566,7 +567,7 @@ export async function buildWorkspaceProjection(
     board: snapshot.document,
     prototypes,
     frames,
-    generations: (await productPort(port)?.generationRuns?.list({ tenantId, projectId, boardId }) ?? []).map(run => generationRunView(run, actorId)),
+    generations: (await port.generationRuns?.list({ tenantId, projectId, boardId }) ?? []).map(run => generationRunView(run, actorId)),
     conversation: [],
   };
 }
