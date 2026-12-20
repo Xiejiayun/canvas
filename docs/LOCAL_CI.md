@@ -1,9 +1,15 @@
 # Local Canvas CI
 
-The GitHub application CI and existing-app release workflows are disabled.
-Run the required checks locally and retain their
-evidence with the pull request and release. A local receipt is evidence from a
-trusted operator's machine, not a hosted CI attestation.
+[Hosted CI](../.github/workflows/ci.yml) runs on pull requests and on explicit
+dispatch, including dispatch by [release preparation](../.github/workflows/prepare-canvas-release.yml)
+after a push to `main`. It runs selected PostgreSQL contracts, not the full
+local PostgreSQL and root E2E stages. See the [release flow](../README.md#release-flow)
+before merging: a current verified release can deploy automatically.
+
+[Local publication](LOCAL_RELEASE.md) requires the nine stages below and a
+verified receipt for the exact clean commit. Keep the receipt and hashed logs
+with the release evidence. Neither hosted CI nor a local receipt substitutes
+for the other.
 
 ## Toolchain
 

@@ -204,8 +204,10 @@ undo / redo 补偿角色，41 增加原生资源 / 草稿清单，42 接入 Post
 
 ## 发布事实与尚待核对项
 
-`94952ee` 已将 GitHub 应用 CI 与既有应用发布工作流停用，阶段 merge 不自动上线。
-沿用现有显式 `local_release plan / build / deploy`，不新增重复的发布门禁。
+以下是当时的发布记录：`94952ee` 阶段曾停用 GitHub 应用 CI 与既有应用发布工作流，
+采用显式 `local_release plan / build / deploy`。这不是当前的触发规则。
+按[当前发布流程](../README.md#release-flow)，合入 `main` 可能触发自动部署；
+准备本地发布前应先核对该提交的工作流和线上版本。
 
 只读检查时生产版本为 `1.1.7`，健康和就绪检查正常；当前两张镜像 tag 对应
 `eae0e086e81e72c63b7822231c46427c69796cfa`。该 SHA 暂未在本地 / GitHub 仓库

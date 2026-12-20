@@ -47,8 +47,9 @@ PTY for stdin, as required by Azure CLI, while preserving parseable output.
 
 ## Local release validation
 
-The GitHub application CI and existing-app release workflows are disabled.
-[Local CI](LOCAL_CI.md) is the source validation gate;
+The [hosted release](../README.md#release-flow) can deploy after a merge to
+`main`. Check its status before starting a separate local rollout. For
+[local publication](LOCAL_RELEASE.md), [local CI](LOCAL_CI.md) is the source validation gate;
 its receipt must match the clean publication commit. Container image builds,
 smoke checks, vulnerability scans, and Azure deployment have separate evidence.
 Only digest-pinned images built from the validated source may be deployed.
@@ -64,9 +65,10 @@ An older image does not have the local control server. Automatic deployment fail
 closed in that case. The local release path does not offer a bypass. A first
 installation requires a separately reviewed maintenance procedure: a maintainer
 must pause generation traffic and establish that existing requests have finished.
-The legacy process cannot enforce this pause. Historical GitHub workflow
-definitions contain an explicit bootstrap input; they remain disabled and are
-not the current release path.
+The legacy process cannot enforce this pause. Only the manual
+[Deploy Canvas](../.github/workflows/deploy-canvas.yml) dispatch exposes
+`bootstrap_generation_drain` for this reviewed first rollout. It defaults to
+false and release preparation does not opt in.
 
 `ECONNREFUSED` at `127.0.0.1:3001` means the local drain listener is unavailable;
 it does not mean Azure exec failed. Check the serving revision to establish
