@@ -4,9 +4,9 @@
  */
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { Pool } from "pg";
 import { createServer, type ViteDevServer } from "vite";
 import { chromium, type Browser, type Page } from "playwright";
 import { createProductServer, type ProductApiHandlers } from "../apps/product/src/server/app.js";
@@ -17,7 +17,6 @@ import type { HtmlPrototypeDocument } from "../packages/prototype-artifacts/src/
 import { startTestPostgres } from "./test-support/postgres.js";
 
 const root = resolve(process.cwd()), output = resolve(process.env.CANVAS_APP_REVIEW_OUTPUT ?? "output/app-saved-review/real-app");
-const { Pool } = createRequire(resolve(root, "packages/product-runtime/package.json"))("pg") as typeof import("../packages/product-runtime/node_modules/pg/lib/index.js");
 const owner: ProductRequestIdentity = { actorId: "google:app-review-owner", email: "app-review-owner@example.invalid", displayName: "App review owner", authMethod: "google" };
 const editor: ProductRequestIdentity = { actorId: "google:app-review-editor", email: "app-review-editor@example.invalid", displayName: "Second reviewer", authMethod: "google" };
 const now = "2026-11-05T00:00:00.000Z";

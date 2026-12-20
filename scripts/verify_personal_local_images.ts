@@ -50,6 +50,7 @@ async function main() {
     const configuration = await api<{ models: unknown[]; capabilities: { imageGeneration: { enabled: boolean } } }>("GET", `${project}/workflow-models`);
     assert.deepEqual(configuration.models, []); assert.equal(configuration.capabilities.imageGeneration.enabled, false);
     const block = createWorkflowBlock("image", "local-image", 0); block.label = "Local reference";
+    assert.equal(block.kind, "image");
     await api("POST", `${project}/workflows`, { idempotencyKey: "local-image-browser", blocks: [block], edges: [] });
     const entry = resolve(output, "entry.tsx"), workspaceAccess = { projectId: access.projectId, actor: owner, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
     await writeFile(entry, `import React from'react';import{createRoot}from'react-dom/client';import{App}from'/src/client/App.tsx';import'@fontsource-variable/inter';import'/src/client/styles.css';createRoot(document.getElementById('root')).render(<App authUser={${JSON.stringify(owner)}} initialWorkspaceAccess={${JSON.stringify(workspaceAccess)}}/>);`);

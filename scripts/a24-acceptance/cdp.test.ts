@@ -38,9 +38,14 @@ test("CDP dynamic ports keep concurrent browser instances isolated", { timeout: 
     await second.evaluate("window.instanceOwner = 'second'");
     assert.equal(await first.evaluate("window.instanceOwner"), "first");
     assert.equal(await second.evaluate("window.instanceOwner"), "second");
+    const owner = await first.send<{ result: { value: string } }>("Runtime.evaluate", { expression: "window.instanceOwner" }, first.pageSessionId);
+    assert.equal(owner.result.value, "first");
+    const screenshot = await first.captureScreenshot();
+    assert.deepEqual(screenshot.subarray(0, 8), Buffer.from("89504e470d0a1a0a", "hex"));
     const closing = first.close();
     await assert.rejects(first.launch(), /already launched or awaiting cleanup/u);
     await Promise.all([closing, first.close()]);
+    await assert.rejects(first.captureScreenshot(), /CDP page not connected/u);
     assert.equal(existsSync(profileDirectory(first)), false);
     assert.equal(await second.evaluate("window.instanceOwner"), "second");
   } finally { await Promise.all([first.close(), second.close()]); }

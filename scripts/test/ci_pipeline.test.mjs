@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { parse } from "yaml";
 import { createReleaseManifest, releaseArtifactName, resolveVerifiedCiRun, validateCiRun, validateReleaseManifest } from "../canvas_release.mjs";
@@ -249,6 +250,29 @@ test("root verification scripts can import the browser runner's Playwright versi
   assert.equal(typeof chromium.launch, "function");
   const runner = JSON.parse(read("apps/browser-runner/package.json"));
   assert.equal(JSON.parse(read("package.json")).devDependencies.playwright, runner.dependencies.playwright);
+});
+
+test("root verification scripts use the product runtime's PostgreSQL client and types", async () => {
+  const { Pool } = await import("pg");
+  assert.equal(typeof Pool, "function");
+  const runtime = JSON.parse(read("packages/product-runtime/package.json"));
+  const { devDependencies } = JSON.parse(read("package.json"));
+  assert.equal(devDependencies.pg, runtime.dependencies.pg);
+  assert.equal(devDependencies["@types/pg"], runtime.devDependencies["@types/pg"]);
+});
+
+test("root typecheck covers TypeScript acceptance scripts and workspace packages", async () => {
+  const { typecheck } = JSON.parse(read("package.json")).scripts;
+  assert.match(typecheck, /\btsc -p scripts\/tsconfig\.json\b/u);
+  assert.match(typecheck, /pnpm --recursive --if-present run typecheck/u);
+  const { default: ts } = await import("typescript");
+  const directory = fileURLToPath(new URL("../", import.meta.url));
+  const config = ts.parseJsonConfigFileContent(JSON.parse(read("scripts/tsconfig.json")), ts.sys, directory);
+  assert.deepEqual(config.errors, []);
+  assert.equal(config.options.strict, true);
+  assert.equal(config.options.noEmit, true);
+  const scripts = ts.sys.readDirectory(directory, [".ts"], ["**/node_modules/**"], ["**/*.ts"]);
+  assert.deepEqual(config.fileNames.sort(), scripts.sort());
 });
 
 test("workspace verification is performed once and retains database, browser and performance coverage", () => {

@@ -18,7 +18,7 @@ import { ARTIFACT_CLIENT_CAPABILITIES, type NativeArtifactDocument } from "../pa
 import { nativeGenerationFixture } from "./test-support/native-generation.js";
 import { validateNativeGeneration } from "../packages/product-runtime/src/native-artifact-generation.js";
 import { NativeExportRenderError } from "../packages/product-runtime/src/native-export-renderer.js";
-import type { Browser, Page } from "playwright";
+import type { Browser, Page, Response as PlaywrightResponse } from "playwright";
 
 const root = resolve(process.cwd());
 const output = resolve(root, "output/playwright/generation-recovery");
@@ -26,7 +26,7 @@ const identity: ProductRequestIdentity = { actorId: "google:recovery-acceptance"
 const prompt = "为独立咖啡品牌设计一个网站，展示品牌故事、产品系列和门店信息。";
 const detachedPrompt = "Design a coffee shop website while the progress stream is disconnected.";
 
-function document(prototypeId: string, now: string): HtmlPrototypeDocument {
+function recoveryDocument(prototypeId: string, now: string): HtmlPrototypeDocument {
   const page = (title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><link rel="stylesheet" href="style.css"></head><body><nav>COMMON GROUND · COFFEE</nav><main><small>INDEPENDENT COFFEE, SHARED MOMENTS</small><h1>${title}</h1><p>${body}</p><a href="index.html">Our story</a><span>Our stores are coming next.</span></main></body></html>`;
   return { schemaVersion: 1, kind: "html", purpose: "design", prototypeId, name: "Common Ground Coffee", preset: "web", defaultViewport: { width: 1100, height: 720 }, entrypoint: "index.html", createdAt: now, updatedAt: now, files: [
     { path: "index.html", content: page("Good coffee. Familiar faces.", "Small batches, thoughtful sourcing and a place to slow down. This original page survives the server crash unchanged.") },
@@ -51,7 +51,7 @@ async function serve() {
       input.onProgress?.({ steps: [{ id: "home", label: "Build page", status: "active" }], sources: [] });
       await disconnected;
       input.signal?.throwIfAborted();
-      return { providerId: "recovery-acceptance", document: document(input.prototypeId, input.now), progress: { steps: [{ id: "home", label: "Build page", status: "complete" }], sources: [] } };
+      return { providerId: "recovery-acceptance", document: recoveryDocument(input.prototypeId, input.now), progress: { steps: [{ id: "home", label: "Build page", status: "complete" }], sources: [] } };
     }
     const saved = input.resumeCheckpoint;
     if (saved !== undefined) {
@@ -65,7 +65,7 @@ async function serve() {
       process.send?.({ type: "resumed", preservedHome: complete.files.find(file => file.path === "index.html")?.content });
       return { document: complete, progress, providerId: "recovery-acceptance" };
     }
-    const partial = document(input.prototypeId, input.now);
+    const partial = recoveryDocument(input.prototypeId, input.now);
     const checkpoint: PrototypeGenerationCheckpoint = {
       version: 1, providerId: "recovery-acceptance", prototypeId: input.prototypeId, document: partial,
       tasks: [{ id: "home", label: "Create the brand story", kind: "artifact", status: "complete", summary: "Brand story and shared styles saved." }, { id: "stores", label: "Create store information", kind: "artifact", status: "active" }],
@@ -186,7 +186,7 @@ async function acceptance() {
     await page.locator(".prototype-frame iframe").first().waitFor({ timeout: 30_000 });
     assert.equal(await page.getByRole("button", { name: "Resume generation", exact: true }).count(), 0);
     await page.screenshot({ path: resolve(output, "04-completed-reloaded.png") });
-    assert.deepEqual(errors, []);
+    assert.deepEqual([...errors], []);
     check("Completed artifact survives another reload with no duplicate or recovery action");
     await page.goto(homeUrl.href);
     await page.locator(".home-recent-card .recent-card-meta").getByText("1 个作品", { exact: true }).waitFor({ timeout: 30_000 });
@@ -195,7 +195,7 @@ async function acceptance() {
     check("Home discovers the interrupted task, updates its expired lease, and replaces attention with a completed artifact count");
     for (const kind of ["poster", "scene"] as const) {
       const editsBeforeRequest = nativeEdits;
-      const failed = await fetch(`${backend}/api/projects/${encodeURIComponent(access.projectId)}/generations?boardId=${canvasId}`, { method: "POST",
+      const failed: Response = await fetch(`${backend}/api/projects/${encodeURIComponent(access.projectId)}/generations?boardId=${canvasId}`, { method: "POST",
         headers: { "content-type": "application/json", "x-canvas-artifact-capabilities": JSON.stringify(ARTIFACT_CLIENT_CAPABILITIES) },
         body: JSON.stringify({ idempotencyKey: `manual-${kind}`, intent: `Create an editable ${kind} for manual continuation`, kind, scope: "project", anchor: { x: 1400, y: kind === "poster" ? 0 : 900 } }) });
       assert.equal(failed.status, 502, await failed.text());
@@ -207,7 +207,7 @@ async function acceptance() {
       await open.waitFor({ timeout: 30_000 });
       const beforeTakeover = nativeEdits;
       assert.equal(beforeTakeover - editsBeforeRequest, kind === "poster" ? 3 : 2, "controlled render rejection uses the initial generation plus two Poster repairs or one Scene repair");
-      const takeover = page.waitForResponse(response => response.url().includes("/takeover") && response.request().method() === "POST");
+      const takeover: Promise<PlaywrightResponse> = page.waitForResponse(response => response.url().includes("/takeover") && response.request().method() === "POST");
       await open.click();
       const takeoverResponse = await takeover; assert.equal(takeoverResponse.status(), 201);
       const receipt = await takeoverResponse.json() as { drafts: { revision: { document: NativeArtifactDocument } }[] };
@@ -223,7 +223,7 @@ async function acceptance() {
       await input.fill(name);
       if (kind === "poster") await page.locator(".canvas-poster-editor").focus();
       else await page.getByRole("button", { name: "聚焦选中 F", exact: true }).click();
-      const saved = page.waitForResponse(response => response.url().includes("/artifact-mutations") && response.request().method() === "POST");
+      const saved: Promise<PlaywrightResponse> = page.waitForResponse(response => response.url().includes("/artifact-mutations") && response.request().method() === "POST");
       await page.locator(".native-artifact-host__toolbar").getByRole("button", { name: "保存版本", exact: true }).click();
       const savedResponse = await saved;
       assert.equal(savedResponse.status(), 200);

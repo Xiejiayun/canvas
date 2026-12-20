@@ -636,7 +636,7 @@ async function main() {
       await page.goto(variantUrl.href, { waitUntil: "domcontentloaded" });
       if (kind === "poster") await openPoster(created.placement!.id); else await openScene(created.placement!.id);
       await closeEditor();
-      const callsBefore = modelHttp.calls.length;
+      const callsBefore: number = modelHttp.calls.length;
       await page.getByLabel("Generation options", { exact: true }).click();
       await page.getByRole("button", { name: "2 variants", exact: true }).click();
       // Workspace projection reads placements before the generation catalogue.

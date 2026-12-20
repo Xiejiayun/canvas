@@ -3,10 +3,8 @@
  * Authored sample behavior is not evidence of live generation quality.
  */
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { resolve } from "node:path";
-
-const { chromium } = createRequire(new URL("../../apps/browser-runner/package.json", import.meta.url))("playwright");
+import { chromium } from "playwright";
 
 export async function verifyFirstUseExample(origin: string, output: string) {
   const executablePath = process.env["A26_CHROMIUM_PATH"] || process.env["BROWSER_EXECUTABLE_PATH"];
@@ -36,7 +34,9 @@ export async function verifyFirstUseExample(origin: string, output: string) {
     await app.getByRole("button", { name: "应用目标" }).click();
     assert.equal(await app.locator("#weekly-goal").textContent(), "40");
     await app.getByRole("button", { name: "体验开始跑步" }).click();
-    assert.match(await app.getByRole("status").textContent(), /没有启动真实运动记录/u);
+    const statusText = await app.getByRole("status").textContent();
+    assert.ok(statusText);
+    assert.match(statusText, /没有启动真实运动记录/u);
     await page.screenshot({ path: resolve(output, "00-first-use-interaction.png") });
     await page.keyboard.press("Escape"); await dialog.waitFor({ state: "detached" });
     await page.waitForFunction(() => document.activeElement?.classList.contains("home-example-entry"));

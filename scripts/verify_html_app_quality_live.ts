@@ -115,7 +115,7 @@ async function main() {
           try {
             await page.setContent(html); await page.locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor({ timeout: 30_000 });
             const app = page.frameLocator("#canvas-html-app");
-            await app.locator("body").evaluate(async () => { await document.fonts.ready; await Promise.allSettled([...document.images].map(image => image.decode())); });
+            await app.locator("body").evaluate(async () => { await window.document.fonts.ready; await Promise.allSettled([...window.document.images].map(image => image.decode())); });
             const overflow = await app.locator("html").evaluate(element => element.scrollWidth - element.clientWidth);
             assert.ok(overflow <= 2, `${scenario.id} overflows at ${width}px by ${overflow}px`);
             await page.screenshot({ path: join(directory, `final-${width}.png`), animations: "disabled" });

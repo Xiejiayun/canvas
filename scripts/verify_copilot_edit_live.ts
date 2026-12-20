@@ -6,14 +6,14 @@ import { startTestPostgres } from "./test-support/postgres.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { Pool } from "pg";
 import { createServer, type ViteDevServer } from "vite";
 import { createProductServer, type ApiHandler, type ProductApiHandlers } from "../apps/product/src/server/app.js";
 import type { ProductAuthService } from "../apps/product/src/server/google-auth.js";
-import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type PostgresRuntimeHttpFactory, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
+import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type PostgresRuntimeHttpFactory, type PostgresRuntimePool, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
 import { createPgSqlClient, PostgresPersistenceAdapter, PostgresPrototypeArtifactStore } from "../packages/persistence-postgres/src/index.js";
 import { CopilotPrototypeGenerationProvider } from "../packages/product-runtime/src/copilot-prototype-generation-provider.js";
 import type { DiagramPrototypeDocument } from "../packages/prototype-artifacts/src/index.js";
@@ -21,8 +21,6 @@ import { CdpBrowser } from "./a24-acceptance/cdp.js";
 import { createCopilotLiveRenderer } from "./copilot-live-workspace.js";
 
 const root = resolve(process.cwd());
-const requireRuntime = createRequire(resolve(root, "packages/product-runtime/package.json"));
-const { Pool } = requireRuntime("pg");
 const run = promisify(execFile);
 const model = process.env.CANVAS_COPILOT_TEST_MODEL ?? "gpt-5.4-mini";
 const output = resolve(process.env.CANVAS_COPILOT_EDIT_OUTPUT ?? "output/playwright/copilot-edit-live");
@@ -41,7 +39,7 @@ async function main() {
   const container = await startTestPostgres();
   const pool = new Pool({ connectionString: container.getConnectionUri() });
   const renderer = await createCopilotLiveRenderer();
-  let runtime: ProductRuntime | undefined;
+  let runtime: ProductRuntime<PostgresRuntimePool> | undefined;
   let app: Awaited<ReturnType<typeof createProductServer>> | undefined;
   let vite: ViteDevServer | undefined;
   let browser: CdpBrowser | undefined;
@@ -54,8 +52,7 @@ async function main() {
   const report: Record<string, unknown> = { status: "running", account: account.login, model, authentication: "isolated Google identity and selected-account metadata fixtures; OAuth not exercised", database: "real PostgreSQL", initialArtifact: "authored fixture", inference: "real Copilot for selection rename and full artifact node/edge addition" };
   const checkpoint = async (stage: string) => { Object.assign(report, { stage, checkpointAt: new Date().toISOString(), editResults, tasks }); await writeFile(resolve(output, "result.json"), JSON.stringify(report, null, 2)); };
   async function screenshot(name: string) {
-    const result = await browser!.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }, screenshotSession);
-    await writeFile(resolve(output, name), Buffer.from(result.data as string, "base64"));
+    await writeFile(resolve(output, name), await browser!.captureScreenshot());
   }
   async function waitFor(expression: string, timeoutMs = 20_000) {
     const deadline = Date.now() + timeoutMs;
@@ -122,9 +119,7 @@ async function main() {
     const address = vite.httpServer!.address(); assert.ok(address !== null && typeof address !== "string");
     browser = new CdpBrowser({ headless: true, viewport: { width: 1600, height: 1080 } });
     await browser.launch();
-    const targets = await browser.send("Target.getTargets");
-    const page = targets.targetInfos.find((target: { type: string }) => target.type === "page");
-    screenshotSession = (await browser.send("Target.attachToTarget", { targetId: page.targetId, flatten: true })).sessionId;
+    screenshotSession = browser.pageSessionId;
     await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: "window.__acceptanceErrors=[];addEventListener('error',event=>window.__acceptanceErrors.push(String(event.message)));addEventListener('unhandledrejection',event=>window.__acceptanceErrors.push(String(event.reason)));" }, screenshotSession);
     await browser.navigate(`http://127.0.0.1:${address.port}/copilot-edit?view=canvas`);
     await waitFor("document.querySelectorAll('.diagram-node').length === 3");

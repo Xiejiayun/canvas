@@ -7,15 +7,15 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
+import { Pool } from "pg";
 import { createServer, type ViteDevServer } from "vite";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type FrameLocator, type Page } from "playwright";
 import { createProductServer, type ApiHandler } from "../apps/product/src/server/app.js";
 import type { ProductAuthService } from "../apps/product/src/server/google-auth.js";
-import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type PostgresRuntimeHttpFactory, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
+import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type PostgresRuntimeHttpFactory, type PostgresRuntimePool, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
 import { createPgSqlClient, PostgresPrototypeArtifactStore } from "../packages/persistence-postgres/src/index.js";
 import { CopilotPrototypeGenerationProvider } from "../packages/product-runtime/src/copilot-prototype-generation-provider.js";
 import { HttpHtmlAppInspector } from "../packages/product-runtime/src/html-app-inspector.js";
@@ -27,8 +27,6 @@ import { withBoardScope } from "../apps/product/src/client/canvas-sessions.js";
 const root = resolve(process.cwd());
 const replaySource = process.argv.includes("--replay") ? resolve(root, "scripts/test-support/html-app-replay.json") : process.env.CANVAS_HTML_TEST_REPLAY_SOURCE;
 const output = resolve(root, replaySource ? "output/html-apps/preflight" : "output/html-apps/product");
-const runtimeRequire = createRequire(resolve(root, "packages/product-runtime/package.json"));
-const { Pool } = runtimeRequire("pg");
 // Keep the browser and runner on the Chromium version supported by this Playwright install.
 const chromiumPath = process.env.A26_CHROMIUM_PATH ?? chromium.executablePath();
 process.env.A26_CHROMIUM_PATH = chromiumPath;
@@ -69,7 +67,7 @@ async function main() {
   const pool = new Pool({ connectionString: container.getConnectionUri() });
   const artifacts = new PostgresPrototypeArtifactStore(createPgSqlClient(pool));
   const renderer = await createCopilotLiveRenderer();
-  let runtime: ProductRuntime | undefined, vite: ViteDevServer | undefined, browser: Browser | undefined;
+  let runtime: ProductRuntime<PostgresRuntimePool> | undefined, vite: ViteDevServer | undefined, browser: Browser | undefined;
   let captured!: Parameters<PostgresRuntimeHttpFactory["build"]>[0];
   let backend = "", backendPort = 0;
   const observations: Array<{ edit: boolean; document: HtmlPrototypeDocument; progress: unknown }> = [];
@@ -413,7 +411,7 @@ async function main() {
     await page.screenshot({ path: join(output, "canvas-after-ai.png") });
     const revisionPath = `/api/projects/${config.projectId}/artifacts/${revision.artifactId}/revisions/${revision.revisionId}`;
     for (const format of ["html", "zip", "png", "pdf"] as const) {
-      const response = await fetch(`${backend}${withBoardScope(`${revisionPath}/export.${format}`, canvasId)}`); assert.equal(response.status, 200, await response.clone().text());
+      const response: Response = await fetch(`${backend}${withBoardScope(`${revisionPath}/export.${format}`, canvasId)}`); assert.equal(response.status, 200, await response.clone().text());
       const bytes = Buffer.from(await response.arrayBuffer()); await writeFile(join(output, `export.${format}`), bytes);
       assert.equal(response.headers.get("x-canvas-content-hash"), `sha256:${createHash("sha256").update(bytes).digest("hex")}`);
       if (format === "zip") for (const [path, content] of zipEntries(bytes)) {
@@ -424,10 +422,10 @@ async function main() {
     }
     await new Promise<void>(done => staticServer.listen(0, "127.0.0.1", done)); const staticAddress = staticServer.address(); assert.ok(staticAddress && typeof staticAddress === "object");
     for (const format of ["html", "zip"] as const) {
-      const standalone = await browser.newPage(); await standalone.goto(`http://127.0.0.1:${staticAddress.port}/${format === "html" ? "export.html" : `source/${revision.document.entrypoint}`}`);
+      const standalone: Page = await browser.newPage(); await standalone.goto(`http://127.0.0.1:${staticAddress.port}/${format === "html" ? "export.html" : `source/${revision.document.entrypoint}`}`);
       for (const width of [1440, 390]) {
         await standalone.setViewportSize({ width, height: 900 });
-        const surface = format === "html" ? standalone.frameLocator("#canvas-html-app") : standalone;
+        const surface: Page | FrameLocator = format === "html" ? standalone.frameLocator("#canvas-html-app") : standalone;
         await surface.getByRole("heading", { level: 1, name: "Atlas Workspace", exact: true }).waitFor();
         const counter = surface.locator("#task-count"); const previous = Number((await counter.innerText()).trim());
         await surface.locator("#add-task").click();
