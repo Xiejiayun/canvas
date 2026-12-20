@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { createServer, type ViteDevServer } from "vite";
-import type { Browser } from "../apps/browser-runner/node_modules/playwright/index.js";
+import { chromium, type Browser } from "playwright";
 import { createProductServer, type ApiHandler } from "../apps/product/src/server/app.js";
 import type { ProductAuthService } from "../apps/product/src/server/google-auth.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type PostgresRuntimeHttpFactory, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
@@ -29,7 +29,6 @@ const replaySource = process.env.CANVAS_HTML_TEST_REPLAY_SOURCE;
 const output = resolve(root, replaySource ? "output/html-apps/preflight" : "output/html-apps/product");
 const runtimeRequire = createRequire(resolve(root, "packages/product-runtime/package.json"));
 const { Pool } = runtimeRequire("pg");
-const { chromium } = createRequire(resolve(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
 // Keep the browser and runner on the Chromium version supported by this Playwright install.
 const chromiumPath = process.env.A26_CHROMIUM_PATH ?? chromium.executablePath();
 process.env.A26_CHROMIUM_PATH = chromiumPath;

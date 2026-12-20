@@ -3,10 +3,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
 import { CopilotClient } from "../packages/product-runtime/node_modules/@github/copilot-sdk/dist/index.js";
-import type { Browser, Frame, Page } from "../apps/browser-runner/node_modules/playwright/index.js";
+import type { Browser, Frame, Page } from "playwright";
 import { CopilotPrototypeGenerationProvider } from "../packages/product-runtime/src/copilot-prototype-generation-provider.js";
 import { nativeToolName } from "../packages/product-runtime/src/copilot-tool-policy.js";
 import { HttpHtmlAppInspector, type HtmlAppInspection, type HtmlAppInspectionProbe } from "../packages/product-runtime/src/html-app-inspector.js";
@@ -305,7 +304,7 @@ async function main() {
       await json(join(output, "preflight.json"), { at: new Date().toISOString(), account, renderer: inspection.rendererVersion, catalogAssets: Object.keys(HTML_DESIGN_MEDIA_ASSETS).length, catalogSha256: hash(HTML_DESIGN_MEDIA_CATALOG), realModelCalls: 0, productionChanged: false });
       console.log("PREFLIGHT PASS: authenticated account and real Chromium inspection; no model call"); return;
     }
-    const { chromium } = createRequire(join(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
+    const { chromium } = await import("playwright");
     const browser = await chromium.launch({ headless: true, executablePath: resolveChromium() });
     try {
       if (!verifyExisting) { await writeFile(join(output, "asset-catalog.txt"), HTML_DESIGN_MEDIA_CATALOG); await writeFile(join(output, "asset-guidance.txt"), HTML_DESIGN_MEDIA_GUIDANCE); }

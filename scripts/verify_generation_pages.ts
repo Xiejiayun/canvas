@@ -4,7 +4,6 @@
  * pnpm exec tsx scripts/verify_generation_pages.ts
  */
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createServer, type ViteDevServer } from "vite";
@@ -12,12 +11,11 @@ import { createProductServer, type ApiHandler, type ProductApiHandlers } from ".
 import type { ProductAuthService, ProductRequestIdentity } from "../apps/product/src/server/google-auth.js";
 import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "../packages/prototype-artifacts/src/index.js";
 import type { PrototypeGenerationInput, PrototypeGenerationProgress, PrototypeGenerationProvider, PrototypeGenerationResult } from "../packages/product-runtime/src/prototype-generation-provider.js";
-import type { Browser, Frame, Locator, Page } from "../apps/browser-runner/node_modules/playwright/index.js";
+import { chromium, type Browser, type Frame, type Locator, type Page } from "playwright";
 import { createCopilotLiveWorkspace } from "./copilot-live-workspace.js";
 
 const root = resolve(process.cwd());
 const output = resolve(root, process.env.CANVAS_GENERATION_PAGES_OUTPUT ?? "output/playwright/generation-pages");
-const { chromium } = createRequire(resolve(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
 const identity: ProductRequestIdentity = { actorId: "generation-pages-browser", email: "pages@example.invalid", displayName: "Page generation acceptance", authMethod: "google" };
 const access = { projectId: "project-demo", actor: identity, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
 const assertions: Array<{ scenario: string; name: string; evidence?: unknown }> = [];

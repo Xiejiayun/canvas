@@ -3,10 +3,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
 import { CopilotClient } from "@github/copilot-sdk";
-import type { Browser } from "../apps/browser-runner/node_modules/playwright/index.js";
+import type { Browser } from "playwright";
 import { CopilotPrototypeGenerationProvider } from "../packages/product-runtime/src/copilot-prototype-generation-provider.js";
 import { nativeToolName } from "../packages/product-runtime/src/copilot-tool-policy.js";
 import { HttpHtmlAppInspector, type HtmlAppInspection } from "../packages/product-runtime/src/html-app-inspector.js";
@@ -164,7 +163,7 @@ async function main() {
   const account = verifyExisting ? previousSummary?.account : execFileSync("gh", ["api", "user", "--jq", ".login"], { encoding: "utf8", windowsHide: true, env: { ...process.env, GH_TOKEN: token }, stdio: ["ignore", "pipe", "ignore"] }).trim();
   const local = await createCopilotLiveRenderer();
   const inspector = new HttpHtmlAppInspector({ baseUrl: local.configuration.baseUrl, tokenFile: "acceptance-memory-token", readToken: async () => local.configuration.token, timeoutMs: 90_000 });
-  const { chromium } = createRequire(join(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
+  const { chromium } = await import("playwright");
   const browser = await chromium.launch({ headless: true, executablePath: resolveChromium() });
   try {
     if (preflight) {

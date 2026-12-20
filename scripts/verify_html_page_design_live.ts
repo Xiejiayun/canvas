@@ -3,10 +3,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
 import { CopilotClient } from "@github/copilot-sdk";
-import type { Browser, Page } from "../apps/browser-runner/node_modules/playwright/index.js";
+import type { Browser, Page } from "playwright";
 import { CopilotPrototypeGenerationProvider } from "../packages/product-runtime/src/copilot-prototype-generation-provider.js";
 import { nativeToolName } from "../packages/product-runtime/src/copilot-tool-policy.js";
 import { HttpHtmlAppInspector, type HtmlAppInspection } from "../packages/product-runtime/src/html-app-inspector.js";
@@ -167,7 +166,8 @@ async function main() {
   const save = () => json(join(output, "summary.json"), summary); await save();
   const token = verifyExisting ? "" : process.env.CANVAS_COPILOT_TEST_TOKEN?.trim() || execFileSync("gh", ["auth", "token", "--hostname", "github.com"], { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }).trim();
   const inspector = new HttpHtmlAppInspector({ baseUrl: rendererUrl, tokenFile: join(root, "output/html-app-quality/runtime/inspector-token"), timeoutMs: 90_000 });
-  const { chromium } = createRequire(join(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js"); const browser = await chromium.launch({ headless: true });
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ headless: true });
   try {
     const design = reuseDesign || verifyExisting ? JSON.parse(await readFile(join(output, "design/generation-result.json"), "utf8")) as PrototypeGenerationResult : await generate("design", token, inspector);
     if (previous) assert.equal(hash(JSON.stringify(design.document)), previous.designSourceSha256, "Reverification must retain the original real-model design source");

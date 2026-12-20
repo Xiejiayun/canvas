@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Page, Browser, Frame } from "../apps/browser-runner/node_modules/playwright/index.js";
+import { chromium, type Browser, type Frame, type Page } from "playwright";
 import { createUiReferencePrototype, evaluateUiPrototype, renderUiPrototypeHtml, type PrototypeArtifactRevisionRecord, type UiPrototypeDocument } from "../packages/prototype-artifacts/src/index.js";
 import { buildUiDeliverable, buildUiRenderDocument } from "../packages/product-runtime/src/ui-deliverable.js";
 import { PlaywrightUiRenderer } from "../apps/browser-runner/src/ui-renderer.js";
@@ -16,7 +16,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUTPUT = path.resolve(ROOT, "output/web-mobile-prototypes");
 const RUN_ID = new Date().toISOString().replaceAll(/[^\dTZ]/g, "");
 const browserRequire = createRequire(path.join(ROOT, "apps/browser-runner/package.json"));
-const { chromium } = browserRequire("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
 const SOURCE_FILES = [
   "pnpm-lock.yaml", "apps/browser-runner/package.json", "packages/prototype-artifacts/src/index.ts",
   "scripts/verify_web_mobile_prototypes.ts", "packages/prototype-artifacts/src/contracts.ts", "packages/prototype-artifacts/src/validation.ts",

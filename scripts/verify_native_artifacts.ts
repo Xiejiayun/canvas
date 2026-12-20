@@ -5,10 +5,9 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { createServer, type ViteDevServer } from "vite";
-import type { Browser } from "../apps/browser-runner/node_modules/playwright/index.js";
+import { chromium, type Browser } from "playwright";
 import { createProductServer, type ProductApiHandlers } from "../apps/product/src/server/app.js";
 import type { ProductAuthService } from "../apps/product/src/server/google-auth.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
@@ -27,7 +26,6 @@ import type { SubmissionRecoveryRecord } from "../apps/product/src/client/submis
 import type { CreateTaskInput } from "../apps/product/src/client/lifecycle-api.js";
 
 const root = resolve(process.cwd());
-const { chromium } = createRequire(resolve(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
 const output = resolve(process.env.CANVAS_NATIVE_OUTPUT ?? "output/playwright/native-artifacts");
 const owner: ProductRequestIdentity = { actorId: "google:native-browser-owner", email: "native-browser@example.invalid", displayName: "Native acceptance", authMethod: "google" };
 const now = "2026-10-30T00:00:00.000Z";

@@ -4,7 +4,6 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { resolve, join } from "node:path";
 import { CopilotPrototypeGenerationProvider } from "../packages/product-runtime/src/copilot-prototype-generation-provider.js";
 import { HttpHtmlAppInspector } from "../packages/product-runtime/src/html-app-inspector.js";
@@ -54,7 +53,7 @@ async function main() {
       return response;
     },
     ...(local === undefined ? {} : { readToken: async () => local.configuration.token }) });
-  const { chromium } = createRequire(resolve(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
+  const { chromium } = await import("playwright");
   const browser = await chromium.launch({ headless: true });
   try {
     for (const scenario of scenarios) {
