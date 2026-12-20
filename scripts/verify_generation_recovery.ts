@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import { fork, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { createServer, type ViteDevServer } from "vite";
 import { createProductServer, type ApiHandler } from "../apps/product/src/server/app.js";
@@ -19,7 +18,7 @@ import { ARTIFACT_CLIENT_CAPABILITIES, type NativeArtifactDocument } from "../pa
 import { nativeGenerationFixture } from "./test-support/native-generation.js";
 import { validateNativeGeneration } from "../packages/product-runtime/src/native-artifact-generation.js";
 import { NativeExportRenderError } from "../packages/product-runtime/src/native-export-renderer.js";
-import type { Browser, Page } from "../apps/browser-runner/node_modules/playwright/index.js";
+import type { Browser, Page } from "playwright";
 
 const root = resolve(process.cwd());
 const output = resolve(root, "output/playwright/generation-recovery");
@@ -99,7 +98,7 @@ async function serve() {
 }
 
 async function acceptance() {
-  const { chromium } = createRequire(resolve(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
+  const { chromium } = await import("playwright");
   await mkdir(output, { recursive: true });
   const database = await startTestPostgres();
   let child: ChildProcess | undefined, vite: ViteDevServer | undefined, browser: Browser | undefined, page: Page | undefined;

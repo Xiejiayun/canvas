@@ -2,11 +2,10 @@
  * are controlled fixtures; no model is connected or required for local edits. */
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createServer, type ViteDevServer } from "vite";
-import type { Browser } from "../apps/browser-runner/node_modules/playwright/index.js";
+import { chromium, type Browser } from "playwright";
 import { createProductServer, type ProductApiHandlers } from "../apps/product/src/server/app.js";
 import type { ProductAuthService } from "../apps/product/src/server/google-auth.js";
 import { createPostgresRuntimeComposition, materializeLocalImageRecipe, parseProductRuntimeConfig, ProductRuntime, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
@@ -15,7 +14,6 @@ import { createWorkflowBlock } from "../apps/product/src/client/workflow-editor.
 import { startTestPostgres } from "./test-support/postgres.js";
 
 const root = resolve(process.cwd()), output = resolve(process.env.CANVAS_LOCAL_IMAGE_OUTPUT ?? "output/personal-local-images/real-app");
-const { chromium } = createRequire(resolve(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
 const owner: ProductRequestIdentity = { actorId: "google:local-image-owner", email: "local-image-owner@example.invalid", displayName: "Local image owner", authMethod: "google" };
 async function until<T>(read: () => Promise<T>, matches: (value: T) => boolean, message: string, timeout = 30_000): Promise<T> {
   const deadline = Date.now() + timeout;

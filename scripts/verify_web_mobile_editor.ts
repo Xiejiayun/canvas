@@ -3,17 +3,14 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { FrameLocator, Page } from "../apps/browser-runner/node_modules/playwright/index.js";
+import { chromium, type FrameLocator, type Page } from "playwright";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUTPUT = path.join(ROOT, "output/web-mobile-prototypes/editor");
 const ORIGIN = process.argv[2] ?? "http://127.0.0.1:5187";
 assert.ok(["127.0.0.1", "localhost"].includes(new URL(ORIGIN).hostname), "This acceptance harness only operates a local sample app");
-const requireBrowser = createRequire(path.join(ROOT, "apps/browser-runner/package.json"));
-const { chromium } = requireBrowser("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
 const SOURCES = ["scripts/verify_web_mobile_editor.ts", "apps/product/src/client/App.tsx", "apps/product/src/client/WorkspaceShell.tsx", "apps/product/src/client/PrototypeDesignReview.tsx", "apps/product/src/client/prototype-design-review.css", "apps/product/src/client/model.ts", "apps/product/src/client/product-adapter.ts", "apps/product/src/client/preview-html.ts", "apps/product/src/client/InfiniteCanvas.tsx", "apps/product/src/client/workspace-state.ts", "apps/product/src/client/workspace.css", "apps/product/src/client/canvas-search.ts", "packages/prototype-artifacts/src/contracts.ts", "packages/prototype-artifacts/src/validation.ts", "packages/prototype-artifacts/src/ui-presentation.ts", "packages/prototype-artifacts/src/ui-quality.ts", "packages/prototype-artifacts/src/ui-renderer.ts", "packages/prototype-artifacts/src/ui-renderer-runtime.ts", "packages/prototype-artifacts/src/ui-renderer-css.ts", "packages/prototype-artifacts/src/ui-reference-prototypes.ts"];
 const hash = (bytes: string | Buffer): string => createHash("sha256").update(bytes).digest("hex");
 const relative = (filename: string): string => path.relative(ROOT, filename).replaceAll("\\", "/");

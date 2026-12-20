@@ -7,11 +7,10 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createServer, type ViteDevServer } from "vite";
-import type { Browser } from "../apps/browser-runner/node_modules/playwright/index.js";
+import { chromium, type Browser } from "playwright";
 import { createProductServer, type ProductApiHandlers } from "../apps/product/src/server/app.js";
 import type { ProductAuthService } from "../apps/product/src/server/google-auth.js";
 import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
@@ -21,7 +20,6 @@ import { startTestPostgres } from "./test-support/postgres.js";
 
 const root = resolve(process.cwd());
 const output = resolve(process.env.CANVAS_WORKFLOW_OUTPUT ?? "output/playwright/personal-workflow-models");
-const { chromium } = createRequire(resolve(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
 const owner: ProductRequestIdentity = { actorId: "google:workflow-browser", email: "workflow-browser@example.invalid", displayName: "Workflow acceptance", authMethod: "google" };
 const releaseTask = "核验键盘导航", taskOwner = "林";
 function latch() { let release!: () => void; const promise = new Promise<void>(done => { release = done; }); return { promise, release }; }

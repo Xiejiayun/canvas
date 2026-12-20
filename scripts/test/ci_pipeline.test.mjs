@@ -244,6 +244,13 @@ test("root verification scripts can import the product runtime's Copilot SDK ver
   assert.equal(JSON.parse(read("package.json")).devDependencies["@github/copilot-sdk"], runtime.dependencies["@github/copilot-sdk"]);
 });
 
+test("root verification scripts can import the browser runner's Playwright version", async () => {
+  const { chromium } = await import("playwright");
+  assert.equal(typeof chromium.launch, "function");
+  const runner = JSON.parse(read("apps/browser-runner/package.json"));
+  assert.equal(JSON.parse(read("package.json")).devDependencies.playwright, runner.dependencies.playwright);
+});
+
 test("workspace verification is performed once and retains database, browser and performance coverage", () => {
   const scripts = Object.values(ci.jobs).map(runText).join("\n");
   for (const command of ["version:check", "lint", "typecheck", "test", "build"]) {

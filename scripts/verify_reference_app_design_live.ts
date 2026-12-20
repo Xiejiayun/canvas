@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { resolve, join } from "node:path";
 import { CopilotPrototypeGenerationProvider } from "../packages/product-runtime/src/copilot-prototype-generation-provider.js";
 import { HttpHtmlAppInspector } from "../packages/product-runtime/src/html-app-inspector.js";
@@ -61,7 +60,7 @@ async function main() {
     assert.equal(result.document.files.filter(file => file.path.startsWith("canvas-assets/images/")).length, 2, "Both actual photo assets must survive in canonical source");
     await writeFile(join(output, "document.json"), JSON.stringify(result.document, null, 2));
     const html = renderHtmlPrototypeHtml(result.document); await writeFile(join(output, "app.html"), html);
-    const { chromium } = createRequire(join(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
+    const { chromium } = await import("playwright");
     const browser = await chromium.launch({ headless: true });
     try {
       for (const width of [390, 320, 1280]) {

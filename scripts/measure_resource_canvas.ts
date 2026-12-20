@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { cpus, platform, release, totalmem } from "node:os";
 import { dirname, extname, resolve, sep } from "node:path";
 import { build } from "vite";
-import type { Browser, Page } from "../apps/browser-runner/node_modules/playwright/index.js";
+import { chromium, type Browser, type Page } from "playwright";
 
 interface RawMeasurement { label: string; frames: number[]; durationMs: number; longTasks: Array<{ duration: number }> }
 interface BenchmarkWindow extends Window {
@@ -20,7 +20,6 @@ interface BenchmarkWindow extends Window {
 }
 
 const root = resolve(process.cwd()), output = resolve(process.env.CANVAS_PERFORMANCE_OUTPUT ?? "output/performance/resource-canvas");
-const { chromium } = createRequire(resolve(root, "apps/browser-runner/package.json"))("playwright") as typeof import("../apps/browser-runner/node_modules/playwright/index.js");
 const productRequire = createRequire(resolve(root, "apps/product/package.json"));
 const code = String.raw`
 import React,{useReducer}from'react';import{createRoot}from'react-dom/client';
