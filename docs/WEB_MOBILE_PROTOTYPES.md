@@ -15,6 +15,8 @@ Use **Design review** in the canvas toolbar to inspect the audience, primary tas
 
 **Preview** runs the current version in a sandbox. For node-based Web and Mobile prototypes, both Preview and the interactive HTML downloaded from Design review open on the page selected in the editor. Use **Review screen** to visit other pages. The review toolbar can also reset local state or fail the next simulated submission. These controls help review loading, empty, error and success cases; they are separate from the app's task navigation.
 
+With a Mobile device frame, **Screen** follows navigation inside the prototype. Choosing a screen uses the running simulation, so changing screens does not clear form entries. Switching to another frame or back to **Fit** opens the current screen in a fresh simulation. These preview choices do not change the page saved in the editor.
+
 **Download interactive HTML** in Design review retains the current local version and its interactions. Signed-in server workspaces continue to use the existing durable revision/export paths, including the React ZIP. Unsaved browser samples display **Canvas unsaved**. They do not claim a server save; downloaded HTML is the way to retain a standalone browser sample. Desktop session files use their existing persistence path.
 
 ## Supported semantics

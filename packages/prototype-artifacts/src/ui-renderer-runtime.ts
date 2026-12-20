@@ -3,6 +3,7 @@ export const UI_PROTOTYPE_RUNTIME_SOURCE = String.raw`
 export function mountUiPrototype(root, prototype, options = {}) {
   const doc = root.ownerDocument;
   const win = doc.defaultView;
+  const previewHost = options.syncPreviewScreen === true && win.parent !== win ? win.parent : undefined;
   const responsive = prototype.experience?.layout === "responsive";
   const initialState = prototype.experience?.initialState || {};
   const state = Object.assign(Object.create(null), initialState);
@@ -104,7 +105,7 @@ export function mountUiPrototype(root, prototype, options = {}) {
   const pageElement = element("main", "deliverable-page"); pageElement.id = "prototype-page"; pageElement.tabIndex = -1;
   scaleBox.append(pageElement); stage.append(scaleBox); root.append(skip, toolbar, stage);
   function focusPageStart() {
-    pageElement.focus({ preventScroll: true });
+    if (!previewHost || doc.hasFocus()) pageElement.focus({ preventScroll: true });
     stage.scrollTo(0, 0);
     win.scrollTo(0, win.scrollY + pageElement.getBoundingClientRect().top);
   }
@@ -281,6 +282,7 @@ export function mountUiPrototype(root, prototype, options = {}) {
   }
   function render() {
     const page = prototype.pages[activePageId];
+    const screenChanged = pageElement.dataset.pageId !== page.id;
     pageElement.replaceChildren(); pageElement.dataset.pageId = page.id; pageElement.dataset.pageState = page.state || "normal"; pageElement.setAttribute("aria-label", page.name);
     pageElement.setAttribute("aria-busy", String(pending || page.state === "loading"));
     subtitle.textContent = (prototype.experience?.platform || prototype.preset) + " · Browser simulation · " + (responsive ? "Responsive layout" : "Fixed artboard") + " · " + page.name;
@@ -304,6 +306,12 @@ export function mountUiPrototype(root, prototype, options = {}) {
     const nodes = responsive ? page.rootNodeIds.map(id => page.nodes[id]) : Object.values(page.nodes).sort((left, right) => rank[left.type] - rank[right.type] || (left.type === "container" && right.type === "container" ? ancestorDepth(left, page) - ancestorDepth(right, page) || right.width * right.height - left.width * left.height || left.id.localeCompare(right.id) : left.id.localeCompare(right.id)));
     for (const node of nodes) pageElement.append(nodeElement(node, page, heading));
     fitPage();
+    if (screenChanged) previewHost?.postMessage({ type: "canvas-ui-preview-screen", pageId: page.id }, "*");
+  }
+  function selectPreviewScreen(event) {
+    if (event.source !== previewHost || event.data?.type !== "canvas-ui-preview-select") return;
+    const pageId = event.data.pageId;
+    if (pageId !== activePageId && prototype.pageOrder.includes(pageId)) navigate(pageId);
   }
   function requestPreviewClose(event) {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || win.parent === win) return;
@@ -311,8 +319,12 @@ export function mountUiPrototype(root, prototype, options = {}) {
     if (event.target?.tagName === "INPUT" && event.target.type === "search" && event.target.value !== "") return;
     win.parent.postMessage({ type: "canvas-ui-preview-close" }, "*");
   }
+  if (previewHost) win.addEventListener("message", selectPreviewScreen);
   win.addEventListener("resize", fitPage); doc.addEventListener("keydown", requestPreviewClose); render();
-  return () => { clearSubmission(); win.removeEventListener("resize", fitPage); doc.removeEventListener("keydown", requestPreviewClose); root.replaceChildren(); };
+  return () => {
+    clearSubmission(); win.removeEventListener("resize", fitPage); doc.removeEventListener("keydown", requestPreviewClose);
+    win.removeEventListener("message", selectPreviewScreen); root.replaceChildren();
+  };
 }
 `;
 
