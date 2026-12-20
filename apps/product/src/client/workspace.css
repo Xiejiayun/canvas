@@ -695,6 +695,11 @@
 .history-downloads { display: flex; flex-wrap: wrap; gap: 6px; }
 .history-downloads a { display: inline-flex; min-height: 30px; align-items: center; gap: 5px; padding: 0 9px; border: 1px solid var(--ui-input-border, #cfd6ce); border-radius: var(--ui-radius-sm, 8px); background: var(--ui-bg, #ffffff); color: var(--ui-ink-secondary, #434d46); font-size: var(--ui-text-sm, 12px); font-weight: 560; text-decoration: none; }
 .history-downloads a:hover { border-color: var(--ui-line-strong, #c7d0c7); background: var(--ui-surface-hover, #eff3ee); color: var(--ui-accent, #1f3a2e); }
+.historical-placement-notice { position: absolute; z-index: 20; top: 16px; left: 50%; display: flex; width: max-content; max-width: calc(100% - 24px); align-items: center; gap: 12px; padding: 8px 12px; border: 1px solid var(--ui-line, #e3e7e1); border-radius: var(--ui-radius, 12px); background: var(--ui-bg, #ffffff); color: var(--ui-ink-secondary, #434d46); box-shadow: var(--ui-shadow-md, 0 2px 6px rgb(22 28 24 / 5%), 0 10px 28px rgb(22 28 24 / 9%)); font-size: var(--ui-text-sm, 12px); transform: translateX(-50%); }
+.historical-placement-notice button { flex-shrink: 0; }
+.board-history-drawer button, .historical-placement-notice button { display: inline-flex; min-height: 32px; align-items: center; justify-content: center; gap: 5px; padding: 0 10px; border: 1px solid var(--ui-input-border, #cfd6ce); border-radius: var(--ui-radius-sm, 8px); background: var(--ui-bg, #ffffff); color: var(--ui-ink, #161c18); font: inherit; font-size: var(--ui-text-sm, 12px); font-weight: 560; cursor: pointer; }
+.board-history-drawer button:hover:not(:disabled), .historical-placement-notice button:hover:not(:disabled) { border-color: var(--ui-line-strong, #c7d0c7); background: var(--ui-surface-hover, #eff3ee); color: var(--ui-accent, #1f3a2e); }
+.board-history-drawer button:disabled, .historical-placement-notice button:disabled { opacity: .5; cursor: not-allowed; }
 .artifact-history-drawer > footer { display: grid; gap: 4px; padding: 11px 16px; border-top: 1px solid var(--ui-line, #e3e7e1); background: var(--ui-surface-subtle, #f9faf8); }
 .artifact-history-drawer > footer span { color: var(--ui-muted, #636d66); font-size: var(--ui-text-xs, 11px); }
 .artifact-history-drawer > footer p { margin: 0; color: var(--ui-warning-fg, #92530a); font-size: var(--ui-text-sm, 12px); }
@@ -1051,6 +1056,7 @@
   .shared-preview-meta p { display: none; }
   .shared-view-account > span, .shared-view-account > small { display: none; }
   .canvas-presence-tray { top: 10px; right: 10px; }
+  .canvas-workspace:has(> .historical-placement-notice) .canvas-presence-tray { top: 88px; }
   .presence-members button small, .presence-agent-jobs { display: none; }
   .canvas-skill-shell .selection-hud { display: none; }
   .canvas-skill-shell .selection-hud kbd { display: none; }

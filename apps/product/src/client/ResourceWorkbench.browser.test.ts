@@ -14,7 +14,7 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
   let boardRevision = 1;
   let placements: Placement[] = ["A", "B", "C"].map((id, index) => ({ id, artifactId: "X", artifactRevisionId: id === "B" ? "r2" : "r1", elementRevision: 1, transform: { x: index * 370, y: 0 }, width: 320, height: 240 }));
   const artifacts = new Map([["X", { name: "Shared resource", head: "r2" }]]);
-  const writes: Array<Record<string, unknown>> = [];
+  const placementWrites: Array<Record<string, unknown>> = [];
   const transactions: Array<{ id: string; expected: string; before: Placement[]; after: Placement[]; nextAction: "undo" | "redo"; sequence: number; operation: string }> = [];
   const capabilities = { read: true, place: true, fork: true, pin: true };
   const resource = (id: string) => ({ artifactId: id, kind: "blank", name: artifacts.get(id)!.name, headRevisionId: artifacts.get(id)!.head, revisionNumber: Number(artifacts.get(id)!.head.slice(1)), createdAt, updatedAt: createdAt, documentSupport: "editable", capabilities, placements: placements.filter((item) => item.artifactId === id).map((item) => ({ boardId: "board", placementId: item.id, revisionId: item.artifactRevisionId })) });
@@ -43,7 +43,6 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
     if (request.method !== "POST") { reply({}); return; }
     const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const body = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
-    writes.push(structuredClone(body));
     if (url.pathname.includes("/board-history/")) {
       const item = transactions.find((candidate) => candidate.id === body["originalTransactionId"])!;
       const action = url.pathname.endsWith("/undo") ? "undo" : "redo";
@@ -52,6 +51,7 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
       reply({ boardId: "board", originalTransactionId: item.id, action, replayed: false, transaction: { transactionId: item.expected } }); return;
     }
     if (!url.pathname.endsWith("/placement-mutations")) { reply({}); return; }
+    placementWrites.push(structuredClone(body));
     const before = structuredClone(placements), operation = String(body["operation"]);
     const source = body["source"] as { artifactId: string; revisionId: string } | undefined, target = body["target"] as { placementId: string; artifactId: string; revisionId: string; elementRevision: number } | undefined;
     let placed: Placement | undefined;
@@ -87,6 +87,31 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
     const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     await page.getByRole("button", { name: "Project resources", exact: true }).waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+    const output = resolve(root, "../../output/resource-workbench"); mkdirSync(output, { recursive: true });
+    const notice = page.locator(".historical-placement-notice");
+    const fork = notice.getByRole("button", { name: "Fork to edit", exact: true });
+    await page.evaluate("window.dispatch({type:'selectPrototype',prototypeId:'A'})");
+    await fork.waitFor();
+    for (const viewport of [{ width: 1600, height: 1000 }, { width: 320, height: 568 }]) {
+      await page.setViewportSize(viewport);
+      await fork.click({ trial: true });
+      await page.screenshot({ path: resolve(output, `historical-${viewport.width}.png`) });
+      const layout = await notice.evaluate((element: HTMLElement) => {
+        const bounds = element.getBoundingClientRect();
+        const canvas = document.querySelector(".canvas-workspace")!.getBoundingClientRect();
+        const tray = document.querySelector(".canvas-presence-tray")?.getBoundingClientRect();
+        return {
+          position: getComputedStyle(element).position,
+          insideCanvas: bounds.left >= canvas.left && bounds.right <= canvas.right && bounds.top >= canvas.top && bounds.bottom <= canvas.bottom,
+          clearOfPresence: !tray || bounds.right <= tray.left || bounds.bottom <= tray.top,
+          fits: element.scrollWidth <= element.clientWidth,
+        };
+      });
+      expect(layout).toEqual({ position: "absolute", insideCanvas: true, clearOfPresence: true, fits: true });
+    }
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await page.evaluate("window.dispatch({type:'selectPrototype'})");
+    await notice.waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "Project resources", exact: true }).click();
     const panel = page.getByRole("complementary", { name: "Project resource library" });
     await panel.getByRole("button", { name: "Place v2", exact: true }).click();
@@ -122,7 +147,7 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
     await page.mouse.down();
     await page.mouse.move(bounds.x + bounds.width / 2 + 100, bounds.y + bounds.height / 2 + 60, { steps: 8 });
     await page.mouse.up();
-    await expect.poll(() => writes.find((item) => item["operation"] === "update")).toMatchObject({ target: { placementId: "B" } });
+    await expect.poll(() => placementWrites.find((item) => item["operation"] === "update")).toMatchObject({ target: { placementId: "B" } });
     expect(placements.find((item) => item.id === "B")?.transform).not.toEqual(original.transform);
     expect(placements.find((item) => item.id === "A")?.transform).toEqual({ x: 0, y: 0 });
     await page.getByRole("button", { name: "Project resources", exact: true }).click();
@@ -136,13 +161,21 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
     await expect.poll(() => artifacts.get("X")?.head).toBe("r3");
     await expect.poll(() => placements.find((item) => item.id === "B")?.artifactRevisionId).toBe("r3");
     expect(placements.find((item) => item.id === "A")?.artifactRevisionId).toBe("r1");
-    const output = resolve(root, "../../output/resource-workbench"); mkdirSync(output, { recursive: true });
     await page.screenshot({ path: resolve(output, "desktop.png"), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: resolve(output, "mobile.png"), fullPage: true });
     const dimensions = await panel.evaluate((element: HTMLElement) => ({ width: element.getBoundingClientRect().width, right: element.getBoundingClientRect().right, scroll: element.scrollHeight, height: element.clientHeight }));
     expect(dimensions.right).toBeLessThanOrEqual(391);
     expect(dimensions.width).toBeGreaterThan(280);
+    await expect.poll(() => page.evaluate("window.currentState.boardRevision")).toBe(boardRevision);
+    await panel.getByRole("button", { name: "Close resource library", exact: true }).click();
+    await page.evaluate("window.dispatch({type:'selectPrototype',prototypeId:'A'})");
+    await expect.poll(() => fork.isEnabled()).toBe(true);
+    const beforeFork = placementWrites.length;
+    await fork.press("Enter");
+    await expect.poll(() => placements.length).toBe(6);
+    await notice.waitFor({ state: "hidden" });
+    expect(placementWrites.slice(beforeFork)).toMatchObject([{ operation: "fork", source: { artifactId: "X", revisionId: "r1" } }]);
     expect(errors).toEqual([]);
   } finally { await browser.close(); await vite.close(); }
 }, 90_000);
