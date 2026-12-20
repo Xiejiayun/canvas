@@ -10,6 +10,7 @@ export const MAX_THUMBNAIL_ENTRIES = 100;
 export const MAX_THUMBNAIL_CACHE_BYTES = 64 * 1024 * 1024;
 export const MAX_IN_MEMORY_THUMBNAIL_STATES = 64;
 const MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024;
+const THUMBNAIL_INDEX_KEY = 0;
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 
 export interface ThumbnailCacheEntry {
@@ -21,6 +22,14 @@ export interface ThumbnailCacheEntry {
 interface StoredThumbnailMetadata {
   size: number;
   createdAt: number;
+}
+
+function isThumbnailIndex(value: unknown): value is Map<string, StoredThumbnailMetadata> {
+  if (!(value instanceof Map) || value.size > MAX_THUMBNAIL_ENTRIES) return false;
+  for (const [key, entry] of value) {
+    if (typeof key !== "string" || !Number.isSafeInteger(entry?.size) || entry.size < 0 || !Number.isFinite(entry.createdAt)) return false;
+  }
+  return true;
 }
 
 interface StoredThumbnailRecord {
@@ -123,14 +132,9 @@ function loadStoreMetadata(
 export function createNativeThumbnailStore(): NativeThumbnailStore {
   let connection: Promise<IDBDatabase> | undefined;
   let database: IDBDatabase | undefined, disposed = false;
-  let metadata: Map<string, StoredThumbnailMetadata> | undefined;
+  let needsScan = true;
   let writeChain: Promise<void> = Promise.resolve();
-  let writeEpoch = 0;
   const closed = () => new Error("预览缓存已关闭。");
-  const resetMetadata = () => {
-    metadata = undefined;
-    writeEpoch++;
-  };
   const open = () => disposed ? Promise.reject(closed()) : connection ??= new Promise<IDBDatabase>((resolve, reject) => {
     if (globalThis.indexedDB === undefined) { reject(new Error("本机预览缓存不可用。")); return; }
     const request = indexedDB.open("canvas-native-thumbnails", 1);
@@ -150,12 +154,10 @@ export function createNativeThumbnailStore(): NativeThumbnailStore {
   return {
     dispose() {
       disposed = true;
-      resetMetadata();
       database?.close();
       database = undefined;
     },
     async read(key) {
-      const epoch = writeEpoch;
       const db = await open();
       return new Promise((resolve, reject) => {
         const request = db.transaction("previews", "readonly").objectStore("previews").get(key);
@@ -164,17 +166,6 @@ export function createNativeThumbnailStore(): NativeThumbnailStore {
           const blob = record?.blob;
           try {
             if (blob !== undefined) verifyPng(blob);
-            if (metadata !== undefined && epoch === writeEpoch) {
-              if (blob === undefined) {
-                metadata.delete(key);
-              } else {
-                const existing = metadata.get(key);
-                const createdAt = typeof record?.createdAt === "number" ? record.createdAt : existing?.createdAt;
-                if (createdAt !== undefined) {
-                  metadata.set(key, { size: blob.size, createdAt });
-                }
-              }
-            }
             resolve(blob);
           } catch (reason) {
             reject(reason);
@@ -188,19 +179,17 @@ export function createNativeThumbnailStore(): NativeThumbnailStore {
       return serialWrite(async () => {
         const db = await open();
         if (disposed) throw closed();
-        writeEpoch++;
         try {
           await new Promise<void>((resolve, reject) => {
             const transaction = db.transaction("previews", "readwrite");
             const store = transaction.objectStore("previews");
-            let workingMetadata: Map<string, StoredThumbnailMetadata> | undefined;
             let settled = false;
             const fail = (reason: unknown) => {
               if (settled) return;
               settled = true;
-              resetMetadata();
               reject(reason);
             };
+            const failRequest = (error: DOMException | null) => fail(error ?? transaction.error ?? new Error("无法保存本机预览缓存。"));
             const applyPutAndEvict = (index: Map<string, StoredThumbnailMetadata>) => {
               if (settled) return;
               if (disposed) {
@@ -210,7 +199,7 @@ export function createNativeThumbnailStore(): NativeThumbnailStore {
               }
               const createdAt = Date.now();
               const putRequest = store.put({ key, blob, createdAt });
-              attachRequestError(putRequest, error => fail(error ?? transaction.error ?? new Error("无法保存本机预览缓存。")));
+              attachRequestError(putRequest, failRequest);
               if (settled) return;
 
               // Delete and re-insert so Map order reflects write recency when Date.now() ties.
@@ -225,37 +214,37 @@ export function createNativeThumbnailStore(): NativeThumbnailStore {
 
               for (const evictKey of selectThumbnailKeysToEvict(entries)) {
                 const deleteRequest = store.delete(evictKey);
-                attachRequestError(deleteRequest, error => fail(error ?? transaction.error ?? new Error("无法保存本机预览缓存。")));
+                attachRequestError(deleteRequest, failRequest);
                 if (settled) return;
                 index.delete(evictKey);
               }
-              workingMetadata = index;
+              attachRequestError(store.put({ key: THUMBNAIL_INDEX_KEY, index }), failRequest);
             };
 
             transaction.oncomplete = () => {
               if (settled) return;
               settled = true;
-              if (!disposed && workingMetadata !== undefined) {
-                metadata = workingMetadata;
-              }
               resolve();
             };
             transaction.onerror = () => fail(transaction.error ?? new Error("无法保存本机预览缓存。"));
             transaction.onabort = () => fail(transaction.error ?? new Error("本机预览缓存写入已取消。"));
 
-            if (metadata !== undefined) {
-              applyPutAndEvict(new Map(metadata));
+            const scan = () => loadStoreMetadata(store, applyPutAndEvict, fail);
+            if (needsScan) {
+              scan();
               return;
             }
-            // Populate metadata once inside the active readwrite transaction so put/delete stay atomic.
-            loadStoreMetadata(
-              store,
-              applyPutAndEvict,
-              reason => fail(reason ?? transaction.error ?? new Error("无法保存本机预览缓存。")),
-            );
+            const request = store.get(THUMBNAIL_INDEX_KEY);
+            request.onsuccess = () => {
+              const index: unknown = request.result?.index;
+              if (isThumbnailIndex(index)) applyPutAndEvict(index);
+              else scan();
+            };
+            attachRequestError(request, failRequest);
           });
+          needsScan = false;
         } catch (reason) {
-          resetMetadata();
+          needsScan = true;
           throw reason;
         }
       });
