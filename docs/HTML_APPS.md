@@ -18,9 +18,9 @@ When attaching multiple images, each confirmed image stays in the composer if a 
 
 An Image workflow result connected to App instructions now supplies the real image as a page asset. Large workflow images must fit the portable App image budget; oversize images are rejected before model generation with a resize/compression instruction.
 
-Select the App, then choose **Edit App** in the Canvas toolbar. **Content** lets you choose a page, click its text in the edit preview or select it from **Page content**, and change the text, color, background, font size, alignment and bold formatting. Choose **Save changes** to update the Canvas. **Reset edits** discards unsaved changes. Undo/Redo, draft saves, Keep/history, reload and exports all use the edited original source.
+Select the App, then choose **Edit App** in the Canvas toolbar. In **Content**, click text directly in the App or select it from **Page content** to change the text, color, background, font size, alignment and bold formatting. Choose **Save changes** to update the Canvas. **Reset edits** discards unsaved changes. Undo and Redo change the revision displayed on the Canvas without overwriting the latest saved revision.
 
-The editor uses the Canvas area directly, alongside the assistant, without a popup or backdrop. Content preview and text properties have separate space, and Save/Reset stay visible at the bottom. **Back to canvas** exits editing; switching between the Canvas and Workflow views retains the draft. On narrow screens the preview and properties stack vertically. The edit preview pauses App scripts and navigation so clicks select content. **Preview** in the editor header runs the saved App normally. Text created at runtime by JavaScript can be changed through **Source** or **Ask Canvas**. Text with inline markup is edited in separate text runs so links, emphasis and other child elements remain intact. Content editing does not convert the App into a node graph.
+In the inline editor, tabs and navigation remain interactive so you can reach text on other pages. **Preview** in the editor header toggles an embedded preview. **Back to canvas** exits editing; switching between the Canvas and Workflow views retains the draft. Text created at runtime by JavaScript can be changed through **Source** or **Ask Canvas**. Text with inline markup is edited in separate text runs so links, emphasis and other child elements remain intact. Content editing does not convert the App into a node graph.
 
 **Source** retains the full file editor: choose a file, edit it, then select **Save source**. **Settings** contains device frames, Canvas viewport controls and downloads. Desktop/Mobile controls change the viewport; they do not rewrite responsive CSS. For AI changes, select the entire prototype and describe the change.
 
@@ -91,6 +91,17 @@ The App source runs directly as HTML/CSS/JavaScript. React/JSX components such a
 
 ## Verification
 
+For a local preflight without a model call, follow the [local CI setup](LOCAL_CI.md) for Chromium and PostgreSQL, then run:
+
+```powershell
+pnpm --filter @societas/browser-runner build
+pnpm exec tsx scripts/verify_html_apps.ts --replay
+```
+
+Replay uses the authored Atlas Tasks fixture in `scripts/test-support/html-app-replay.json` and a scripted edit, but runs the real product, browser and isolated PostgreSQL database. It checks Keep, inline and source edits, Undo/Redo, candidate Preview/Apply, exports and restart recovery. Inspect `output/html-apps/preflight/result.json` and the screenshots. To replay a compatible Atlas source document instead, set `CANVAS_HTML_TEST_REPLAY_SOURCE` to its JSON path and omit `--replay`. Neither replay verifies model quality or OAuth.
+
+Additional checks, including opt-in live model runs:
+
 ```powershell
 pnpm verify
 pnpm test:postgres
@@ -100,7 +111,7 @@ pnpm exec tsx scripts/verify_html_app_quality_live.ts
 pnpm --filter @societas/desktop test:html-inspector
 ```
 
-`verify_html_apps.ts` is opt-in: it uses the current authorized GitHub credential in process memory to run real Copilot generation and editing, launches isolated PostgreSQL and real product/browser services, and writes evidence under `output/html-apps/product/`. Google identity and selected-model metadata are explicitly local fixtures. It checks source editing, queued AI Preview/Apply, save/reload, reopened HTML/ZIP interactions at desktop/mobile widths, PNG/PDF, process restart and history restoration. Inspect `result.json` and the screenshots; the existence of the script is not a passing acceptance result.
+Without `--replay` or `CANVAS_HTML_TEST_REPLAY_SOURCE`, `verify_html_apps.ts` uses the current authorized GitHub credential in process memory to run real Copilot generation and editing. It writes evidence under `output/html-apps/product/`. Google identity and selected-model metadata are explicitly local fixtures. Inspect `result.json` and the screenshots; the existence of the script is not a passing acceptance result.
 
 `verify_app_user_reviews.ts` is included in `test:e2e`. It exercises the real App,
 HTTP routes and isolated PostgreSQL with controlled owner/editor identities and
