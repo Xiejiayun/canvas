@@ -38,15 +38,18 @@ describe("immutable native thumbnail cache", () => {
   });
   it("rebuilds an unreadable cached image from the saved source when explicitly retried", async () => {
     const { store, blobs } = memory(), render = vi.fn(async () => png), queue = new NativeThumbnailQueue(scope, port, store, render);
+    const revoke = vi.spyOn(URL, "revokeObjectURL");
     blobs.set(nativeThumbnailKey(scope, native())!, new Blob([png], { type: "image/png" }));
     try {
       queue.request(native()); await vi.waitFor(() => expect(queue.get(queue.key(native())!).status).toBe("ready"));
       expect(render).not.toHaveBeenCalled();
+      const damagedUrl = queue.get(queue.key(native())!).url;
       queue.rejectImage(native()); expect(queue.get(queue.key(native())!).status).toBe("error");
+      expect(revoke).toHaveBeenCalledExactlyOnceWith(damagedUrl);
       expect(queue.get(queue.key(native())!).url).toBeUndefined();
       queue.retry(native()); await vi.waitFor(() => expect(queue.get(queue.key(native())!).status).toBe("ready"));
       expect(render).toHaveBeenCalledOnce(); expect(store.read).toHaveBeenCalledOnce(); expect(store.write).toHaveBeenCalledOnce();
-    } finally { queue.dispose(); }
+    } finally { queue.dispose(); revoke.mockRestore(); }
   });
   it("serializes renders across two different desktop session queues", async () => {
     let active = 0, maximum = 0;
