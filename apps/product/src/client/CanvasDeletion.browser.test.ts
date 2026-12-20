@@ -12,7 +12,7 @@ const access = { projectId: "project-1", actor, role: "owner", capabilities: { r
 const fixture = `import React from'react';import{createRoot}from'react-dom/client';import{App}from'/src/client/App.tsx';import'/src/client/styles.css';
   createRoot(document.getElementById('root')).render(React.createElement(App,{authUser:${JSON.stringify(actor)},initialWorkspaceAccess:${JSON.stringify(access)}}));`;
 
-describe("canvas deletion through App and the HTTP session client", () => {
+describe("canvas library through App and the HTTP session client", () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const cacheRoot = resolve(root, "node_modules/.cache/canvas-deletion-tests");
   let cleanupCache: (() => void) | undefined;
@@ -107,6 +107,46 @@ describe("canvas deletion through App and the HTTP session client", () => {
     await vite?.close();
     cleanupCache?.();
   }, 30_000);
+
+  it("loads a refreshed canvas cover without waiting for the previous revision", async () => {
+    const canvas = { canvasId: "example-1", projectId: "project-1", title: "Canvas version 1", intent: "Design my service", prototypeCount: 1, createdAt: now, updatedAt: now };
+    canvases.clear();
+    canvases.set(canvas.canvasId, canvas);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    let releasePrevious!: () => void;
+    const previous = new Promise<void>(resolve => { releasePrevious = resolve; });
+    let reads = 0;
+    try {
+      await page.clock.setFixedTime(new Date(now));
+      await page.route("**/api/projects/project-1/workspace*", async (route: { fulfill(options: { json: unknown }): Promise<void> }) => {
+        const snapshot = canvases.get(canvas.canvasId)!;
+        const version = ++reads;
+        if (version === 1) await previous;
+        const client = { id: "client", type: "service", label: version === 1 ? "OldPreview" : "FreshPreview", x: 40, y: 40, width: 160, height: 80 };
+        const revision = { revisionId: `revision-${version}`, revisionNumber: version, status: "draft", document: {
+          schemaVersion: 1, kind: "diagram", prototypeId: "diagram", name: "Services", diagramType: "architecture", nodeOrder: ["client"], nodes: { client }, edgeOrder: [], edges: {}, createdAt: now, updatedAt: snapshot.updatedAt,
+        } };
+        await route.fulfill({ json: { boardId: snapshot.canvasId, board: { boardRevision: version, contextRevisionId: "context-1" }, canvas: snapshot,
+          prototypes: [{ elementId: "element-A", transform: { x: 42, y: 84 }, width: 600, height: 300, revision }], frames: [], generations: [] } });
+      });
+      await page.goto(url);
+      await expect.poll(() => reads, { timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS }).toBe(1);
+      const updatedAt = "2026-09-16T08:01:00.000Z";
+      canvases.set(canvas.canvasId, { ...canvas, title: "Canvas version 2", updatedAt });
+      await page.clock.setFixedTime(new Date(updatedAt));
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      const card = page.locator('.home-recent-card[title="Canvas version 2"]');
+      await card.waitFor();
+      await expect.poll(() => reads, { timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS }).toBe(2);
+      const cover = () => card.locator("img").evaluate((image: HTMLImageElement) => decodeURIComponent(image.src));
+      expect(await cover()).toContain("FreshPreview");
+      const oldResponse = page.waitForResponse("**/api/projects/project-1/workspace*");
+      releasePrevious();
+      await (await oldResponse).finished();
+      expect(await cover()).toContain("FreshPreview");
+      expect(reads).toBe(2);
+    } finally { releasePrevious(); await page.close(); }
+  }, 60_000);
 
   it.each(["empty", "failed"])("removes the current %s canvas and keeps the home clear after reload", async mode => {
     failedGeneration = mode === "failed";
