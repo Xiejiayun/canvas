@@ -15,7 +15,7 @@ function nodeHtml(node: UiNode): string {
   return `<div class="node ${node.kind}${node.kind === "container" && node.parentId === undefined ? " root" : ""}" style="${style}">${content}</div>`;
 }
 
-export function prototypePreviewHtml(prototype: Prototype): string {
+export function prototypePreviewHtml(prototype: Prototype, mobilePreview?: { embedded: boolean; initialPageId?: string }): string {
   if (prototype.kind === "diagram") {
     return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}"><style>html,body{margin:0;background:#efeee9;display:grid;place-items:center;min-height:100%;font-family:Inter,Arial,sans-serif}svg{max-width:96vw;max-height:94vh;box-shadow:0 24px 70px #17202b22;border-radius:18px}</style></head><body>${diagramToSvg(prototype)}</body></html>`;
   }
@@ -25,11 +25,10 @@ export function prototypePreviewHtml(prototype: Prototype): string {
   const document = prototypeDocumentForContext(prototype);
   if (document.kind === "html") return renderHtmlPrototypeHtml(document);
   if (document.kind !== "ui") throw new Error("Expected a UI prototype.");
-  const initialPageId = (prototype.kind === "mobile" || prototype.kind === "web") && document.pages[prototype.activePageId] !== undefined
-    ? prototype.activePageId
-    : undefined;
+  const selected = mobilePreview?.initialPageId ?? (prototype.kind === "mobile" || prototype.kind === "web" ? prototype.activePageId : undefined);
   return renderUiPrototypeHtml(document, {
     sourceRevisionId: prototype.artifactRevisionId,
-    ...(initialPageId === undefined ? {} : { initialPageId }),
+    initialPageId: selected !== undefined && document.pages[selected] !== undefined ? selected : undefined,
+    ...(mobilePreview === undefined ? {} : { embedded: mobilePreview.embedded, syncPreviewScreen: true }),
   });
 }

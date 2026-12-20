@@ -1054,6 +1054,7 @@ export function PreviewModal({ prototype, nativePort, onClose, onSelectPage, onE
   const device = getDeviceFrame(deviceId);
   const [previewWidth, setPreviewWidth] = useState<number | "fit">(htmlApp && prototype.kind === "mobile" ? prototype.defaultViewport?.width ?? 390 : "fit");
   const [pagePath, setPagePath] = useState(htmlApp ? htmlDesignPagePath(prototype.html, prototype.activePageId) : uiApp ? prototype.activePageId : undefined);
+  const [reportedScreen, setReportedScreen] = useState<{ key: string; pageId: string }>();
   const [asyncPreview, setAsyncPreview] = useState<{ key: string; srcDoc?: string; error?: string }>();
   type PreviewResult = { document?: ReturnType<typeof htmlDesignPreviewDocument>; srcDoc?: string; error?: string };
   const syncResult = useMemo<PreviewResult | undefined>(() => {
@@ -1075,23 +1076,15 @@ export function PreviewModal({ prototype, nativePort, onClose, onSelectPage, onE
     let active = true;
     void (async () => {
       try {
-        if (uiApp && device !== undefined) {
-          const { renderUiPrototypeHtml } = await import("@societas/prototype-artifacts");
-          const document = prototypeDocumentForContext(prototype);
-          if (document.kind !== "ui") throw new Error("Expected a UI prototype.");
-          const srcDoc = renderUiPrototypeHtml(document, { embedded: true, initialPageId: pagePath });
-          if (active) setAsyncPreview({ key: asyncPreviewKey, srcDoc });
-          return;
-        }
         const { prototypePreviewHtml } = await import("./preview-html");
-        const srcDoc = prototypePreviewHtml(prototype);
+        const srcDoc = prototypePreviewHtml(prototype, mobileApp ? { embedded: device !== undefined, initialPageId: pagePath } : undefined);
         if (active) setAsyncPreview({ key: asyncPreviewKey, srcDoc });
       } catch (error) {
         if (active) setAsyncPreview({ key: asyncPreviewKey, error: error instanceof Error ? error.message : "This prototype cannot be previewed." });
       }
     })();
     return () => { active = false; };
-  }, [asyncPreviewKey, device, pagePath, prototype, uiApp]);
+  }, [asyncPreviewKey, device, mobileApp, pagePath, prototype]);
   const result: PreviewResult = syncResult ?? (asyncPreview !== undefined && asyncPreview.key === asyncPreviewKey ? { srcDoc: asyncPreview.srcDoc, error: asyncPreview.error } : {});
   useEffect(() => {
     const previousFocus = document.activeElement;
@@ -1100,17 +1093,28 @@ export function PreviewModal({ prototype, nativePort, onClose, onSelectPage, onE
     return () => { if (current?.open && typeof current.close === "function") current.close(); if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus(); };
   }, []);
   useEffect(() => {
-    const closeFromPreview = (event: MessageEvent) => {
-      if (frame.current?.contentWindow !== null && event.source === frame.current?.contentWindow && event.data?.type === "canvas-ui-preview-close") onClose();
+    const receivePreviewMessage = (event: MessageEvent) => {
+      const source = frame.current?.contentWindow;
+      if (!source || event.source !== source) return;
+      if (event.data?.type === "canvas-ui-preview-close") onClose();
+      if (event.data?.type === "canvas-ui-preview-screen" && asyncPreviewKey !== undefined && prototype.kind === "mobile"
+        && prototype.pages.some(page => page.id === event.data.pageId)) {
+        setReportedScreen({ key: asyncPreviewKey, pageId: event.data.pageId });
+      }
     };
-    window.addEventListener("message", closeFromPreview);
-    return () => window.removeEventListener("message", closeFromPreview);
-  }, [onClose]);
+    window.addEventListener("message", receivePreviewMessage);
+    return () => window.removeEventListener("message", receivePreviewMessage);
+  }, [asyncPreviewKey, onClose, prototype]);
   const previewSize = device === undefined ? { width: previewWidth === "fit" ? "100%" : previewWidth, height: "100%", ...(responsiveUi && previewWidth !== "fit" ? { flex: "none", marginInline: "auto" } : {}) } : { width: device.width, height: device.height };
   const previewLoading = asyncPreviewKey !== undefined && result.srcDoc === undefined && result.error === undefined;
   const previewFrame = result.document === undefined ? <iframe ref={frame} title={`${prototype.title} preview`} sandbox="allow-scripts" referrerPolicy="no-referrer" style={previewSize} srcDoc={result.srcDoc} />
     : <HtmlAppFrame document={result.document} title={`${prototype.title} preview`} style={previewSize} onEscape={onClose} />;
-  const selectWidth = (width: number | "fit") => { setDeviceId(undefined); setPreviewWidth(width); };
+  const screenId = reportedScreen?.key === asyncPreviewKey ? reportedScreen?.pageId : undefined;
+  const selectDevice = (id: string | undefined) => {
+    if (id !== deviceId && screenId !== undefined) setPagePath(screenId);
+    setDeviceId(id);
+  };
+  const selectWidth = (width: number | "fit") => { selectDevice(undefined); setPreviewWidth(width); };
   return <dialog ref={dialog} className="preview-dialog" aria-label={`${prototype.title} preview`} onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <div className={`preview-modal${supportsViewportSwitch ? " html-app-preview" : ""}`}>
       <header>
@@ -1120,8 +1124,13 @@ export function PreviewModal({ prototype, nativePort, onClose, onSelectPage, onE
         </div>
         <div className="preview-header-controls">
           {htmlApp && prototype.html.purpose === "design" ? <><HtmlDesignPagePicker html={prototype.html} selected={pagePath} onChange={(path) => { setPagePath(path); onSelectPage?.(path); }} />{onEditPage === undefined ? null : <button className="html-design-edit-page" type="button" onClick={() => onEditPage(htmlDesignPagePath(prototype.html, pagePath))}>Edit page</button>}</> : null}
-          {uiApp && !htmlApp && device !== undefined ? <label className="html-design-page-picker">Screen<select aria-label="Preview screen" value={pagePath} onChange={(event) => setPagePath(event.target.value)}>{prototype.pages.map((page) => <option key={page.id} value={page.id}>{page.name}</option>)}</select></label> : null}
-          {mobileApp ? <DeviceFramePicker compact label="Preview device" value={deviceId} onChange={setDeviceId} /> : null}
+          {uiApp && !htmlApp && device !== undefined ? <label className="html-design-page-picker">Screen
+            <select aria-label="Preview screen" disabled={screenId === undefined} value={screenId ?? pagePath}
+              onChange={(event) => frame.current?.contentWindow?.postMessage({ type: "canvas-ui-preview-select", pageId: event.target.value }, "*")}>
+              {prototype.pages.map((page) => <option key={page.id} value={page.id}>{page.name}</option>)}
+            </select>
+          </label> : null}
+          {mobileApp ? <DeviceFramePicker compact label="Preview device" value={deviceId} onChange={selectDevice} /> : null}
           {supportsViewportSwitch ? <div className="html-preview-viewport" aria-label="Preview viewport"><button type="button" aria-pressed={device === undefined && previewWidth === "fit"} onClick={() => selectWidth("fit")}>Fit</button><button type="button" aria-pressed={device === undefined && previewWidth === 1440} onClick={() => selectWidth(1440)}>Desktop</button><button type="button" aria-pressed={device === undefined && previewWidth === 390} onClick={() => selectWidth(390)}>Mobile</button></div> : null}
           <button type="button" className="preview-close" onClick={onClose} aria-label="Close preview"><X size={16} /></button>
         </div>

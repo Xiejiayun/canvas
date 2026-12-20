@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { createBlankPrototype, createWebPrototype } from "./model";
+import { createBlankPrototype, createMobilePrototype, createWebPrototype } from "./model";
 import { prototypePreviewHtml } from "./preview-html";
 
 describe("prototype preview HTML", () => {
@@ -82,6 +82,17 @@ describe("prototype preview HTML", () => {
     expect(value).not.toContain("<button");
     expect(value).toContain("Badge");
     expect(value).toContain("Action");
+  });
+
+  it("only connects the screen picker for interactive mobile previews, not the downloaded HTML", () => {
+    const prototype = createMobilePrototype("mobile", "Work items", { x: 0, y: 0 });
+    const initialPageId = prototype.pages[1]!.id;
+    const preview = prototypePreviewHtml(prototype, { embedded: true, initialPageId });
+    expect(preview).toContain('"syncPreviewScreen":true');
+    expect(preview).toContain(`"initialPageId":${JSON.stringify(initialPageId)}`);
+    const download = prototypePreviewHtml(prototype);
+    expect(download).not.toContain('"syncPreviewScreen":true');
+    expect(download).toContain(`"initialPageId":${JSON.stringify(prototype.activePageId)}`);
   });
 
   it("passes activePageId as initialPageId when previewing multi-page UI prototypes", () => {

@@ -16,6 +16,7 @@ export interface UiPrototypeHtmlOptions {
   /** Render only the app surface without preview controls. */
   embedded?: boolean;
   initialPageId?: string;
+  syncPreviewScreen?: boolean;
 }
 
 function escapeHtml(value: string): string {
@@ -126,6 +127,7 @@ export function renderUiPrototypeHtml(document: UiPrototypeDocument, options: Ui
   const title = escapeHtml(options.title ?? document.name);
   const metadata = [options.builderVersion === undefined ? "" : `<meta name="canvas:builder" content="${escapeHtml(options.builderVersion)}">`, options.sourceRevisionId === undefined ? "" : `<meta name="canvas:source-revision" content="${escapeHtml(options.sourceRevisionId)}">`].join("");
   const csp = `default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; base-uri 'none'; form-action 'none'${print ? "" : "; script-src 'unsafe-inline'"}`;
-  const content = print ? printPages(document, pageIds) : `<div id="prototype-root"></div><script>(()=>{const prototype=${scriptJson(document)};${UI_PROTOTYPE_SCRIPT}\nmountUiPrototype(document.getElementById("prototype-root"),prototype,${scriptJson({ embedded: options.embedded ?? false, initialPageId: options.initialPageId })});})();</script>`;
+  const runtimeOptions = { embedded: options.embedded ?? false, initialPageId: options.initialPageId, syncPreviewScreen: options.syncPreviewScreen };
+  const content = print ? printPages(document, pageIds) : `<div id="prototype-root"></div><script>(()=>{const prototype=${scriptJson(document)};${UI_PROTOTYPE_SCRIPT}\nmountUiPrototype(document.getElementById("prototype-root"),prototype,${scriptJson(runtimeOptions)});})();</script>`;
   return `<!doctype html>\n<html lang="${escapeHtml(document.experience?.language ?? "en")}"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"><meta name="color-scheme" content="light"><meta http-equiv="Content-Security-Policy" content="${escapeHtml(csp)}">${metadata}<title>${title}</title><style>${UI_PROTOTYPE_CSS}</style></head><body${print ? ' class="canvas-render-body"' : ""}>${content}</body></html>\n`;
 }
