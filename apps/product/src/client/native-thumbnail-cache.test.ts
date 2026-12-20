@@ -98,6 +98,42 @@ describe("immutable native thumbnail cache", () => {
       await vi.waitFor(() => expect(invalid.get(invalid.key(native())!)).toMatchObject({ status: "error" }));
     } finally { queue.dispose(); invalid.dispose(); }
   });
+  it("keeps active previews over capacity until their last placement unsubscribes", async () => {
+    const { store, blobs } = memory();
+    const queue = new NativeThumbnailQueue(scope, port, store, vi.fn(), { maxStates: 2 });
+    const first = native("r1"), second = native("r2"), third = native("r3");
+    const firstKey = queue.key(first)!, secondKey = queue.key(second)!, thirdKey = queue.key(third)!;
+    const keys = [firstKey, secondKey, thirdKey];
+    const releaseFirst = queue.subscribe(vi.fn(), firstKey), releaseCopy = queue.subscribe(vi.fn(), firstKey);
+    const releaseSecond = queue.subscribe(vi.fn(), secondKey), releaseThird = queue.subscribe(vi.fn(), thirdKey);
+    const revoke = vi.spyOn(URL, "revokeObjectURL");
+    try {
+      for (const key of keys) blobs.set(key, new Blob([png], { type: "image/png" }));
+      for (const card of [first, second, third]) queue.request(card);
+      await vi.waitFor(() => expect(queue.get(thirdKey).status).toBe("ready"));
+      expect(keys.map(key => queue.get(key).status)).toEqual(["ready", "ready", "ready"]);
+      const firstUrl = queue.get(firstKey).url;
+      releaseFirst();
+      expect(queue.get(firstKey).status).toBe("ready");
+      expect(revoke).not.toHaveBeenCalled();
+      releaseCopy();
+      expect(queue.get(firstKey).status).toBe("idle");
+      expect(revoke).toHaveBeenCalledExactlyOnceWith(firstUrl);
+      releaseSecond();
+      const releaseAgain = queue.subscribe(vi.fn(), secondKey);
+      releaseSecond();
+      releaseThird();
+      queue.request(first);
+      await vi.waitFor(() => expect(queue.get(firstKey).status).toBe("ready"));
+      expect(queue.get(secondKey).status).toBe("ready");
+      expect(queue.get(thirdKey).status).toBe("idle");
+      expect(store.read).toHaveBeenCalledTimes(4);
+      releaseAgain();
+      queue.dispose();
+      expect(new Set(revoke.mock.calls.map(([url]) => url)).size).toBe(4);
+      expect(revoke).toHaveBeenCalledTimes(4);
+    } finally { queue.dispose(); revoke.mockRestore(); }
+  });
   it("notifies only keyed subscribers for the updated thumbnail key", async () => {
     const { store, blobs } = memory(), render = vi.fn(async () => png);
     const first = native("r1", "A"), second = native("r2", "B");

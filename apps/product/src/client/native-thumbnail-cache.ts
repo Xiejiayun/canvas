@@ -281,6 +281,7 @@ export function withNativeRenderTurn<T>(run: () => Promise<T>): Promise<T> {
 }
 export class NativeThumbnailQueue {
   private readonly states = new Map<string, NativeThumbnailState>();
+  private readonly inactiveKeys = new Set<string>();
   private readonly queued = new Map<string, NativePrototype>();
   private readonly listeners = new Set<() => void>();
   private readonly keyListeners = new Map<string, Set<() => void>>();
@@ -303,43 +304,42 @@ export class NativeThumbnailQueue {
       this.listeners.add(listener);
       return () => { this.listeners.delete(listener); };
     }
-    let bucket = this.keyListeners.get(key);
-    if (bucket === undefined) {
-      bucket = new Set();
-      this.keyListeners.set(key, bucket);
-    }
+    const bucket = this.keyListeners.get(key) ?? new Set<() => void>();
+    this.keyListeners.set(key, bucket);
+    this.inactiveKeys.delete(key);
     bucket.add(listener);
     return () => {
-      bucket!.delete(listener);
-      if (bucket!.size === 0) this.keyListeners.delete(key);
+      if (!bucket.delete(listener) || bucket.size !== 0) return;
+      this.keyListeners.delete(key);
+      if (!this.states.has(key)) return;
+      this.inactiveKeys.add(key);
+      if (this.trimInactive()) for (const notify of this.listeners) notify();
     };
   };
+  private trimInactive(): boolean {
+    const maxStates = this.options.maxStates ?? MAX_IN_MEMORY_THUMBNAIL_STATES;
+    if (this.states.size <= maxStates || this.inactiveKeys.size === 0) return false;
+    for (const key of this.inactiveKeys) {
+      const url = this.states.get(key)?.url;
+      if (url !== undefined) URL.revokeObjectURL(url);
+      this.inactiveKeys.delete(key);
+      this.states.delete(key);
+      if (this.states.size <= maxStates) break;
+    }
+    return true;
+  }
   private set(key: string, state: NativeThumbnailState): void {
     if (this.disposed) return;
     const previous = this.states.get(key);
     if (previous?.url !== undefined && previous.url !== state.url) {
       URL.revokeObjectURL(previous.url);
     }
-    if (this.states.has(key)) this.states.delete(key);
     this.states.set(key, state);
-    const maxStates = this.options.maxStates ?? MAX_IN_MEMORY_THUMBNAIL_STATES;
-    if (this.states.size > maxStates) {
-      for (const [candidateKey, candidateState] of this.states) {
-        if (this.states.size <= maxStates) break;
-        if (candidateKey === key) continue;
-        if (this.keyListeners.has(candidateKey)) continue;
-        if (candidateState.url !== undefined) URL.revokeObjectURL(candidateState.url);
-        this.states.delete(candidateKey);
-      }
-      while (this.states.size > maxStates) {
-        const oldest = this.states.entries().next();
-        if (oldest.done) break;
-        const [evictKey, evictedState] = oldest.value;
-        if (evictKey === key) break;
-        if (evictedState.url !== undefined) URL.revokeObjectURL(evictedState.url);
-        this.states.delete(evictKey);
-      }
+    if (!this.keyListeners.has(key)) {
+      this.inactiveKeys.delete(key);
+      this.inactiveKeys.add(key);
     }
+    this.trimInactive();
     for (const listener of this.listeners) listener();
     const keyed = this.keyListeners.get(key);
     if (keyed !== undefined) {
@@ -393,5 +393,5 @@ export class NativeThumbnailQueue {
       else this.set(key, { status: "error", message: reason instanceof Error ? reason.message : String(reason) });
     }).finally(() => { this.active = undefined; this.drain(); });
   }
-  dispose(): void { if (this.disposed) return; this.disposed = true; this.active?.abort(); for (const state of this.states.values()) if (state.url) URL.revokeObjectURL(state.url); this.states.clear(); this.listeners.clear(); this.keyListeners.clear(); this.queued.clear(); if (this.options.ownsStore !== false) this.store.dispose(); }
+  dispose(): void { if (this.disposed) return; this.disposed = true; this.active?.abort(); for (const state of this.states.values()) if (state.url) URL.revokeObjectURL(state.url); this.states.clear(); this.inactiveKeys.clear(); this.listeners.clear(); this.keyListeners.clear(); this.queued.clear(); if (this.options.ownsStore !== false) this.store.dispose(); }
 }
