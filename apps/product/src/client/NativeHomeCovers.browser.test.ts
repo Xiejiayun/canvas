@@ -35,7 +35,7 @@ it("renders native Home covers from saved resources with lazy loading, isolated 
       window.poisonSceneCache=()=>new Promise((resolve,reject)=>{const request=indexedDB.open('canvas-native-thumbnails',1);request.onerror=()=>reject(request.error);request.onsuccess=()=>{const db=request.result,tx=db.transaction('previews','readwrite');tx.objectStore('previews').put({key:nativeThumbnailKey({actorId:'actor-a',projectId:'home-project'},prototype('scene')),blob:new Blob([new Uint8Array([137,80,78,71,13,10,26,10,0])],{type:'image/png'}),createdAt:Date.now()});tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error)}});
       return React.createElement(HomePage,{state:{...state,projectId:identity.project},dispatch,sessions:recent,loadSessionPreview:snapshot,nativeThumbnailSource,authUser:{actorId:identity.actor,email:'fixture@example.invalid',displayName:'Cover review',authMethod:'development'},onCreate:event=>event.preventDefault(),onOpenSession:id=>window.opened.push(id)})}
     window.disposeOpeningCache=async()=>{const store=createNativeThumbnailStore(),reading=store.read('pending').then(()=>false,()=>true);store.dispose();const rejected=await reading;return{rejected,closedReadRejected:await store.read('closed').then(()=>false,()=>true)}};
-    const homeRoot=createRoot(document.getElementById('root'));window.unmountHome=()=>homeRoot.unmount();homeRoot.render(React.createElement(Test));`;
+    const homeRoot=createRoot(document.getElementById('root'));window.unmountHome=()=>homeRoot.unmount();homeRoot.render(React.createElement(React.StrictMode,null,React.createElement(Test)));`;
   const cacheRoot = resolve(root, "node_modules/.cache/native-home-covers");
   const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
   const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
@@ -59,6 +59,7 @@ it("renders native Home covers from saved resources with lazy loading, isolated 
     };
     const pixels = async (target: ReturnType<typeof card>) => createHash("sha256").update(await target.locator(".recent-card-native-cover img").screenshot()).digest("hex");
     await page.goto(url); await rendered(poster, "poster-r1"); await rendered(scene, "scene-r1");
+    expect(await page.getByText("下次打开将重新生成预览", { exact: true }).count()).toBe(0);
     expect(await mixed.locator(".recent-card-preview-diagram img").count()).toBe(1);
     expect(await page.evaluate("window.previewRequests.includes('hidden')")).toBe(false);
     await page.getByRole("button", { name: /^全部画布/ }).click();
