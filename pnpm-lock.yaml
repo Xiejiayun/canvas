@@ -32,6 +32,9 @@ importers:
       '@eslint/js':
         specifier: 9.39.4
         version: 9.39.4
+      '@github/copilot-sdk':
+        specifier: 1.0.13
+        version: 1.0.13
       '@types/node':
         specifier: 26.1.1
         version: 26.1.1
