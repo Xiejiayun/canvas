@@ -571,15 +571,18 @@ function conflict(message: string, detail: Record<string, unknown>): never {
   reject("undo_conflict", message, detail);
 }
 
-function expectedElement(
+function liveUndoTarget(
   expectedAfter: BoardDocument,
   currentBoard: BoardDocument,
   elementId: ID,
   operationId: ID,
-): { expected: BoardElement; current: BoardElement } {
+): { expected: BoardElement; current: BoardElement } | undefined {
   const expected = expectedAfter.elements[elementId];
   const current = currentBoard.elements[elementId];
   if (expected === undefined || current === undefined) {
+    const deletedRevision = expectedAfter.deletedElementRevisions?.[elementId];
+    if (expected === undefined && current === undefined && deletedRevision !== undefined
+      && currentBoard.deletedElementRevisions?.[elementId] === deletedRevision) return undefined;
     conflict("undo target is missing or was deleted by later work", { operationId, elementId });
   }
   return { expected, current };
@@ -667,12 +670,8 @@ function assertOperationEligible(
 ): void {
   switch (operation.type) {
     case "createElement": {
-      const { expected } = expectedElement(
-        expectedAfter,
-        currentBoard,
-        operation.element.id,
-        operation.operationId,
-      );
+      const target = liveUndoTarget(expectedAfter, currentBoard, operation.element.id, operation.operationId);
+      if (target === undefined) break;
       if (!subtreesEqual(expectedAfter, currentBoard, operation.element.id)) {
         conflict("created element or its descendants changed after acceptance", {
           operationId: operation.operationId,
@@ -682,21 +681,17 @@ function assertOperationEligible(
       assertRelativePositionUnchanged(
         expectedAfter,
         currentBoard,
-        expected,
+        target.expected,
         operation.operationId,
         verifiedIdenticalOrders,
       );
       break;
     }
     case "updateElementFields": {
-      const { expected, current } = expectedElement(
-        expectedAfter,
-        currentBoard,
-        operation.elementId,
-        operation.operationId,
-      );
-      const expectedRecord = expected as unknown as JsonRecord;
-      const currentRecord = current as unknown as JsonRecord;
+      const target = liveUndoTarget(expectedAfter, currentBoard, operation.elementId, operation.operationId);
+      if (target === undefined) break;
+      const expectedRecord = target.expected as unknown as JsonRecord;
+      const currentRecord = target.current as unknown as JsonRecord;
       for (const field in operation.fields) {
         if (!Object.hasOwn(operation.fields, field)) continue;
         if (!deepEqual(expectedRecord[field], currentRecord[field])) {
@@ -712,13 +707,9 @@ function assertOperationEligible(
     case "transformElements":
       for (let i = 0; i < operation.transforms.length; i += 1) {
         const transform = operation.transforms[i]!;
-        const { expected, current } = expectedElement(
-          expectedAfter,
-          currentBoard,
-          transform.elementId,
-          operation.operationId,
-        );
-        if (!transformsEqual(expected.transform, current.transform)) {
+        const target = liveUndoTarget(expectedAfter, currentBoard, transform.elementId, operation.operationId);
+        if (target === undefined) continue;
+        if (!transformsEqual(target.expected.transform, target.current.transform)) {
           conflict("element transform changed after the original transaction", {
             operationId: operation.operationId,
             elementId: transform.elementId,
@@ -729,13 +720,9 @@ function assertOperationEligible(
     case "reparentElements": {
       for (let i = 0; i < operation.moves.length; i += 1) {
         const move = operation.moves[i]!;
-        const { expected, current } = expectedElement(
-          expectedAfter,
-          currentBoard,
-          move.elementId,
-          operation.operationId,
-        );
-        if (expected.parentId !== current.parentId) {
+        const target = liveUndoTarget(expectedAfter, currentBoard, move.elementId, operation.operationId);
+        if (target === undefined) continue;
+        if (target.expected.parentId !== target.current.parentId) {
           conflict("element parent changed after the original transaction", {
             operationId: operation.operationId,
             elementId: move.elementId,
@@ -757,17 +744,13 @@ function assertOperationEligible(
       );
       break;
     case "replaceArtifactRevision": {
-      const { expected, current } = expectedElement(
-        expectedAfter,
-        currentBoard,
-        operation.elementId,
-        operation.operationId,
-      );
-      const expectedArtifact = expected as BoardElement & {
+      const target = liveUndoTarget(expectedAfter, currentBoard, operation.elementId, operation.operationId);
+      if (target === undefined) break;
+      const expectedArtifact = target.expected as BoardElement & {
         artifactId?: ID;
         artifactRevisionId?: ID;
       };
-      const currentArtifact = current as BoardElement & {
+      const currentArtifact = target.current as BoardElement & {
         artifactId?: ID;
         artifactRevisionId?: ID;
       };
@@ -815,12 +798,8 @@ function assertOperationEligible(
     case "restoreElements": {
       for (let i = 0; i < operation.elements.length; i += 1) {
         const { element } = operation.elements[i]!;
-        const { expected } = expectedElement(
-          expectedAfter,
-          currentBoard,
-          element.id,
-          operation.operationId,
-        );
+        const target = liveUndoTarget(expectedAfter, currentBoard, element.id, operation.operationId);
+        if (target === undefined) continue;
         if (!subtreesEqual(expectedAfter, currentBoard, element.id)) {
           conflict("restored element or its descendants changed after acceptance", {
             operationId: operation.operationId,
@@ -830,7 +809,7 @@ function assertOperationEligible(
         assertRelativePositionUnchanged(
           expectedAfter,
           currentBoard,
-          expected,
+          target.expected,
           operation.operationId,
           verifiedIdenticalOrders,
         );

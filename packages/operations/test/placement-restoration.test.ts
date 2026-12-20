@@ -94,6 +94,65 @@ test("redo restores a frame and its children removed by separate steps of the sa
   rejected(() => assertInverseEligible(placed, undo, removedAgain), "undo_conflict");
 });
 
+test("redo restores a placement edited in the transaction that created it", () => {
+  const before = base();
+  const placement = transaction(before, [
+    createOp(pin("d", "r1"), "frame"),
+    { operationId: "bookmark", schemaVersion: 1, type: "updateElementFields", elementId: "d", fields: { bookmarked: true } },
+    { operationId: "revision", schemaVersion: 1, type: "replaceArtifactRevision", elementId: "d", artifactId: "poster-resource", artifactRevisionId: "r2" },
+    { operationId: "move", schemaVersion: 1, type: "transformElements", transforms: [
+      { elementId: "d", transform: { ...before.elements["b"]!.transform, x: 100 } },
+      { elementId: "b", transform: { ...before.elements["b"]!.transform, x: 200 } },
+    ] },
+    { operationId: "reparent", schemaVersion: 1, type: "reparentElements", moves: [{ elementId: "d", index: 1 }] },
+  ]);
+  const placed = replay(before, [placement]);
+  const undo = transaction(placed, assertInverseEligible(before, placement, placed), "undo");
+  const removed = replay(placed, [undo]);
+  assert.equal(removed.elements["d"], undefined);
+  assert.deepEqual(removed.orderByParent, before.orderByParent);
+  const redo = transaction(removed, assertInverseEligible(placed, undo, removed), "redo");
+  const restored = replay(removed, [redo]);
+  assert.deepEqual(restored.orderByParent, placed.orderByParent);
+  assert.deepEqual(restored.elements["d"], { ...placed.elements["d"], elementRevision: 15 });
+  assert.deepEqual(restored.elements["b"]?.transform, placed.elements["b"]?.transform);
+  assert.deepEqual(replay(before, [placement, undo, redo]), restored);
+
+  const changedSibling = reduce(removed, [{ operationId: "later", schemaVersion: 1, type: "transformElements",
+    transforms: [{ elementId: "b", transform: { ...before.elements["b"]!.transform, x: 300 } }] }], ctx(4)).board;
+  rejected(() => assertInverseEligible(placed, undo, changedSibling), "undo_conflict");
+  const removedAgain = replay(restored, [transaction(restored, assertInverseEligible(removed, redo, restored), "undo")]);
+  rejected(() => assertInverseEligible(placed, undo, removedAgain), "undo_conflict");
+});
+
+test("undo restores a child edited before its parent was deleted, but not one deleted later", () => {
+  const before = base();
+  const edit: BoardOperation = { operationId: "edit", schemaVersion: 1, type: "updateElementFields", elementId: "a", fields: { opacity: 0.5 } };
+  const deletion = transaction(before, [edit, remove("frame")]);
+  const removed = replay(before, [deletion]);
+  const restored = replay(removed, [transaction(removed, assertInverseEligible(before, deletion, removed), "undo")]);
+  assert.deepEqual(restored.orderByParent, before.orderByParent);
+  assert.equal(restored.elements["a"]?.opacity, before.elements["a"]?.opacity);
+
+  const editOnly = transaction(before, [edit]);
+  const edited = replay(before, [editOnly]);
+  const deletedLater = replay(edited, [transaction(edited, [remove("frame")])]);
+  rejected(() => assertInverseEligible(before, editOnly, deletedLater), "undo_conflict");
+});
+
+test("a temporary placement created and removed in one transaction stays deleted across undo and redo", () => {
+  const before = base();
+  const edit = transaction(before, [createOp(pin("temporary", "r1")), remove("temporary")]);
+  const edited = replay(before, [edit]);
+  const undo = transaction(edited, assertInverseEligible(before, edit, edited), "undo");
+  const undone = replay(edited, [undo]);
+  const redo = transaction(undone, assertInverseEligible(edited, undo, undone), "redo");
+  const redone = replay(undone, [redo]);
+  assert.deepEqual(redone.elements, before.elements);
+  assert.deepEqual(redone.orderByParent, before.orderByParent);
+  assert.equal(redone.deletedElementRevisions?.["temporary"], 6);
+});
+
 test("deleted IDs cannot be reused or restored through an ordinary client command", () => {
   const before = base();
   const deletion = transaction(before, [remove("a")]);
