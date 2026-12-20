@@ -134,6 +134,11 @@ test("rejects disabled Google login, development auth, and malformed access poli
 });
 
 test("appends the 404 routing hint only when both Product /health and /ready return HTTP 404", async () => {
+  let time = 0;
+  const clock = {
+    now: () => time,
+    sleep: async (milliseconds) => { time += milliseconds; },
+  };
   const hint = "(hint: both /health and /ready returned HTTP 404; check custom domain binding, DNS/ingress routing, and active revision traffic weights)";
   await assert.rejects(
     verifyAzureDeployment({
@@ -142,6 +147,7 @@ test("appends the 404 routing hint only when both Product /health and /ready ret
       timeoutMs: 1,
       requestTimeoutMs: 100,
     }, {
+      ...clock,
       log() {},
       fetchImpl: async (url) => url.startsWith("https://product.example")
         ? Response.json({ error: "not_found" }, { status: 404 })
@@ -163,6 +169,7 @@ test("appends the 404 routing hint only when both Product /health and /ready ret
       timeoutMs: 1,
       requestTimeoutMs: 100,
     }, {
+      ...clock,
       log() {},
       fetchImpl: async (url) => {
         if (url === "https://product.example/health") return Response.json({ error: "not_found" }, { status: 404 });
