@@ -389,6 +389,8 @@ test("navigation cancels a pending simulation without losing input or affecting 
       await page.clock.pauseAt(new Date(await page.evaluate<number>("Date.now()") + 1000));
       await button("Save accessibility review").click();
       assert.equal(await screen.getAttribute("aria-busy"), "true");
+      assert.ok(await decision.isDisabled());
+      assert.ok(await note.isDisabled());
       await button("Back to work queue").click();
       await button("Resolve support handoff").click();
       assert.equal(await screen.getAttribute("aria-busy"), "false");
@@ -400,6 +402,8 @@ test("navigation cancels a pending simulation without losing input or affecting 
 
       await button("Back to work queue").click();
       await button("Review accessibility checks").click();
+      assert.ok(await decision.isEnabled());
+      assert.ok(await note.isEditable());
       assert.equal(await decision.inputValue(), "accepted");
       assert.equal(await note.inputValue(), "Reviewed.");
       await button("Save accessibility review").click();
@@ -421,6 +425,7 @@ test("interactive mountUiPrototype propagates ancestor visibleWhen in fixed layo
   try {
     const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
     page.on("pageerror", (error) => errors.push(error.message));
+    await page.clock.install();
     await page.setContent(renderUiPrototypeHtml(document));
     await page.locator('.deliverable-page[data-page-id="form-page"]').waitFor();
 
@@ -473,7 +478,18 @@ test("interactive mountUiPrototype propagates ancestor visibleWhen in fixed layo
       "email-preview-box": true,
       "email-preview-badge": true,
     });
+    await page.getByLabel("Fail next submission").check();
+    await page.clock.pauseAt(new Date(await page.evaluate<number>("Date.now()") + 1000));
     await page.locator('[data-node-id="submit-btn"]').click();
+    assert.ok(await page.locator('[data-node-id="toggle-yes"]').isDisabled());
+    assert.ok(await page.locator("#field-email-input").isDisabled());
+    assert.ok(await page.getByRole("button", { name: "Reset prototype" }).isEnabled());
+    await page.clock.runFor(500);
+    assert.equal(await page.locator(".deliverable-feedback").getAttribute("data-status"), "error");
+    assert.ok(await page.locator('[data-node-id="toggle-yes"]').isEnabled());
+    assert.ok(await page.locator("#field-email-input").isEditable());
+    await page.locator('[data-node-id="submit-btn"]').click();
+    await page.clock.runFor(500);
     await page.locator('.deliverable-page[data-page-id="done-page"]').waitFor();
     assert.match((await page.locator('[data-node-id="done-title"]').textContent()) ?? "", /Submission complete/u);
 

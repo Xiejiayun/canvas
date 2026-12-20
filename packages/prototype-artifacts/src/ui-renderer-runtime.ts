@@ -201,7 +201,7 @@ export function mountUiPrototype(root, prototype, options = {}) {
     let item;
     if (node.type === "button") {
       item = node.action?.type === "submit" ? element("button", "", node.label) : button(node.label, () => perform(node));
-      item.disabled = pending && node.action?.type === "submit";
+      item.disabled = pending && (node.action?.type === "submit" || node.action?.type === "set-state");
       if (node.action?.type === "submit") {
         item.type = "submit"; item.setAttribute("form", "form-" + node.action.formId); item.dataset.formId = node.action.formId; item.setAttribute("aria-busy", String(pending));
         // Preview intentionally omits sandbox allow-forms. Intercept activation before native submission.
@@ -220,6 +220,7 @@ export function mountUiPrototype(root, prototype, options = {}) {
         for (const option of node.options || []) { const choice = element("option", "", option.label); choice.value = option.value; input.append(choice); }
       } else { input.type = node.inputType || "text"; input.placeholder = node.placeholder; }
       input.required = node.required === true;
+      input.disabled = pending;
       if (node.inputType === "email") input.autocomplete = "email";
       if (node.inputType === "tel") input.autocomplete = "tel";
       input.value = fieldValue(node);
