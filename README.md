@@ -313,9 +313,9 @@ flowchart LR
 
 Run commands from the repository root. Install the Playwright browsers above
 before running browser tests. PostgreSQL integration tests require Docker or the
-isolated native PostgreSQL setup in [local CI](docs/LOCAL_CI.md). The GitHub
-application CI and existing-app release workflows are disabled; local CI is the
-required validation path.
+isolated native PostgreSQL setup in [local CI](docs/LOCAL_CI.md). GitHub Actions
+checks pull requests. The complete local gate also runs both full PostgreSQL
+suites and root E2E; a green PR is not a local publication receipt.
 
 | Command | Checks or output |
 | --- | --- |
@@ -327,7 +327,7 @@ required validation path.
 | `pnpm verify` | Version check, lint, typecheck, tests, and build in sequence. |
 | `pnpm test:postgres` | PostgreSQL persistence and runtime integration contracts. |
 | `pnpm performance:canvas` | Renderer performance acceptance and evidence. |
-| `pnpm test:e2e` | Browser session persistence, interrupted generation recovery, and page generation. |
+| `pnpm test:e2e` | Scene modeling, browser sessions, generation recovery, native artifacts, personal workflows, reviews, local images, and desktop recovery. |
 | `pnpm ci:local` | All required local stages, with source-bound receipt and logs. |
 | `pnpm ci:verify` | Verify a clean, unchanged commit and its successful local CI evidence. |
 
@@ -356,10 +356,29 @@ version in the Home footer and in the `canvas-version` meta tag.
 
 ### Release flow
 
+**Merging to `main` can start a production rollout**, including for docs-only
+changes. Check the runs separately:
+
+1. [CI](.github/workflows/ci.yml) validates PRs without publishing images or
+   deploying. Its `verify` job requires all six validation and image jobs.
+2. On a push to `main`, [Prepare Canvas release](.github/workflows/prepare-canvas-release.yml)
+   prepares or reuses a release commit. An unchanged version gets a patch bump;
+   a higher version is retained and a downgrade is rejected. Preparation
+   dispatches CI with the exact prepared SHA, which can differ from the merge SHA.
+3. After that CI run succeeds, preparation dispatches [Deploy Canvas](.github/workflows/deploy-canvas.yml)
+   only if the release is still current. Deployment rechecks `main` and uses
+   the verified image digests. Superseded releases can be skipped. Check the
+   deployment summary and serving version, not just the CI or preparation result.
+
+### Local publication
+
+Coordinate with the hosted release before publishing manually. For the separate
+[local publication procedure](docs/LOCAL_RELEASE.md):
+
 1. Select a release version higher than both repository and production versions.
    Investigate an unknown production source before replacing it.
-2. Commit the intended changes and run `pnpm ci:local`. Attach the actual results
-   to the pull request targeting `main`; GitHub Actions is not used.
+2. Commit the intended changes and run `pnpm ci:local` and `pnpm ci:verify`.
+   Retain the receipt and logs and report the actual results with the PR.
 3. Validate the exact source selected for publication. A merge that changes the
    commit invalidates the previous receipt and requires a new complete local run.
 4. Build and verify Product and Browser Runner images from that source, recording
@@ -376,19 +395,17 @@ Select the version explicitly before the final local CI run:
 | Milestone | `pnpm version:major` | `1.4.2` → `2.0.0` |
 
 Commit all three version manifests together. Reuse an unchanged source's version
-for validation and deployment retries; a rollback restores the old version.
-The legacy GitHub workflow definitions remain as historical reference and their
-contract tests remain regression coverage. Do not enable or dispatch them.
-Desktop release tags
-must match the product version: `desktop-v<version>` for Windows and
+for validation and deployment retries. Desktop release tags must match the
+product version: `desktop-v<version>` for Windows and
 `desktop-mac-v<version>` for macOS.
 
 ### Deployment checklist
 
 1. Confirm the intended version and run the release checks. Version consistency
    alone does not prove that a new release incremented its version.
-2. Confirm the local CI receipt, image validation, and deployment results;
-   successful CI does not by itself establish successful deployment.
+2. Confirm the release CI run or the local publication receipt, image validation,
+   and deployment results. A failed rollout can require manual recovery; do not
+   assume the previous template or database was restored.
 3. Verify the website's displayed version, deployed commit/images, and health.
 4. Include the version, source commit, deployed revision, and verification result
    in the deployment handoff.

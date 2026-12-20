@@ -147,7 +147,7 @@ flowchart TB
   - `packages/product-runtime/src/workspace-handler.ts`（2,044 行）、`workflow-block-executor.ts`（1,722 行）、`copilot-prototype-generation-provider.ts`（1,275 行）
   - `apps/product/src/server/app.ts`（1,701 行）
 - [ARTIFACT_INTEGRATION_STATUS.zh-CN.md](ARTIFACT_INTEGRATION_STATUS.zh-CN.md) 记录：100 卡混合画布全视口平移实测约 51.7–52.8 fps，仍存在 long task，尚未达到稳定 60 fps。
-- [README.md](../README.md) 与发布记录显示：GitHub 应用 CI 与发布工作流目前停用，完整验证与镜像发布依赖本地手动执行 `pnpm ci:local` / `local_release`，且缺乏具备完整 Linux `Seccomp_filters` 能力的自动化沙箱容器验证环境。
+- [当前发布流程](../README.md#release-flow)已包含 PR 检查和双镜像验证，合入 `main` 后可自动部署。托管 CI 只运行部分 PostgreSQL 契约测试，不运行根 `test:e2e`；本地发布仍要求完整的 `pnpm ci:local` 和 `pnpm ci:verify`。
 
 **发展举措**
 1. **核心巨石模块垂直拆分**：
@@ -155,7 +155,7 @@ flowchart TB
    - 后端将 `postgres-runtime.ts` 与 `apps/product/src/server/app.ts` 改为模块化路由/服务注册；将 `workflow-block-executor.ts` 拆分为按块类型注册的独立执行器；
    - 数据库将 `migrate.ts` 拆分为独立版本化 SQL 文件与校验清单（保留历史迁移 checksum 不变）。
 2. **前端包体与 60 fps 画布体验优化**：对超大静态数据模块（如 `ui-ux-pro-max-data.ts`、`html-design-icons-data.ts`）做按需加载或数据文件外置；消除 100 卡画布平移时的 long task，补齐移动端与窄屏触控体验。
-3. **自动化沙箱 CI/CD 基础设施**：在具备完整 Linux 内核沙箱能力（Seccomp / UserNS）的受控自托管 Runner 上恢复自动化 PR 门禁、容器镜像构建与沙箱 E2E 验证，将工程师从繁重的本地手工发版中解放出来。
+3. **自动化沙箱 CI/CD 基础设施**：在具备 Linux 内核沙箱能力（Seccomp / UserNS）的受控自托管 Runner 上补充沙箱 E2E 验证，与现有 PR 检查和容器镜像构建互补。
 
 ---
 
