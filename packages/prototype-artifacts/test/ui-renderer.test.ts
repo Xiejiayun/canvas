@@ -368,6 +368,51 @@ test("long mobile pages start at the top on navigation and restore a visible tri
   }
 });
 
+test("navigation cancels a pending simulation without losing input or affecting the next form", { timeout: 60_000 }, async () => {
+  const prototype = createUiReferencePrototype({ scenario: "work-items", preset: "mobile", prototypeId: "review", now: NOW });
+  const executable = executablePath();
+  const browser = await chromium.launch({ headless: true, ...(executable === undefined ? {} : { executablePath: executable }) });
+  try {
+    for (const shouldFail of [false, true]) {
+      const page = await browser.newPage();
+      await page.clock.install();
+      await page.setContent(renderUiPrototypeHtml(prototype));
+      const screen = page.locator("#prototype-page");
+      const feedback = screen.locator(".deliverable-feedback");
+      const button = (name: string) => page.getByRole("button", { name, exact: true });
+      const decision = page.getByLabel("Accessibility decision (required)", { exact: true });
+      const note = page.getByLabel("Accessibility review note (required)", { exact: true });
+      if (shouldFail) await page.getByLabel("Fail next submission").check();
+      await button("Review accessibility checks").click();
+      await decision.selectOption("accepted");
+      await note.fill("Reviewed.");
+      await page.clock.pauseAt(new Date(await page.evaluate<number>("Date.now()") + 1000));
+      await button("Save accessibility review").click();
+      assert.equal(await screen.getAttribute("aria-busy"), "true");
+      await button("Back to work queue").click();
+      await button("Resolve support handoff").click();
+      assert.equal(await screen.getAttribute("aria-busy"), "false");
+      assert.ok(await button("Confirm support handoff").isEnabled());
+      await page.clock.runFor(600);
+      assert.equal(await screen.getAttribute("data-page-id"), "review:handoff-detail");
+      assert.equal(await feedback.textContent(), "");
+      assert.equal(await feedback.getAttribute("data-status"), "normal");
+
+      await button("Back to work queue").click();
+      await button("Review accessibility checks").click();
+      assert.equal(await decision.inputValue(), "accepted");
+      assert.equal(await note.inputValue(), "Reviewed.");
+      await button("Save accessibility review").click();
+      await page.clock.runFor(500);
+      assert.equal(await screen.getAttribute("data-page-id"), "review:accessibility-result");
+      assert.equal(await feedback.getAttribute("data-status"), "success");
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test("interactive mountUiPrototype propagates ancestor visibleWhen in fixed layout, orders containers by depth, and validates/submits forms", { timeout: 60_000 }, async () => {
   const document = fixedConditionalDocument();
   const executable = executablePath();

@@ -120,10 +120,14 @@ export function mountUiPrototype(root, prototype, options = {}) {
     const previous = history.pop();
     navigate(previous?.pageId || entryPageId, false, previous?.nodeId);
   }
+  function clearSubmission() {
+    submission++; win.clearTimeout(timer); timer = undefined;
+    pending = false; feedback = ""; feedbackStatus = "normal";
+  }
   function navigate(pageId, addHistory = true, returnFocusId) {
     if (!prototype.pages[pageId]) return;
     if (addHistory && pageId !== activePageId) rememberPage();
-    activePageId = pageId; feedback = ""; render();
+    clearSubmission(); activePageId = pageId; render();
     if (returnFocusId) focusNode(returnFocusId); else focusPageStart();
   }
   function refreshVisibility() {
@@ -131,7 +135,7 @@ export function mountUiPrototype(root, prototype, options = {}) {
     for (const item of pageElement.querySelectorAll("[data-node-id]")) item.hidden = !visible(page.nodes[item.dataset.nodeId], page);
   }
   function reset(formId) {
-    submission++; win.clearTimeout(timer); pending = false; feedback = "";
+    clearSubmission();
     if (formId) {
       for (const {node} of fields.filter(field => field.node.formId === formId)) { delete errors[node.id]; state[fieldKey(node)] = initialState[fieldKey(node)] || ""; }
     } else {
@@ -298,7 +302,7 @@ export function mountUiPrototype(root, prototype, options = {}) {
     win.parent.postMessage({ type: "canvas-ui-preview-close" }, "*");
   }
   win.addEventListener("resize", fitPage); doc.addEventListener("keydown", requestPreviewClose); render();
-  return () => { submission++; win.clearTimeout(timer); win.removeEventListener("resize", fitPage); doc.removeEventListener("keydown", requestPreviewClose); root.replaceChildren(); };
+  return () => { clearSubmission(); win.removeEventListener("resize", fitPage); doc.removeEventListener("keydown", requestPreviewClose); root.replaceChildren(); };
 }
 `;
 
