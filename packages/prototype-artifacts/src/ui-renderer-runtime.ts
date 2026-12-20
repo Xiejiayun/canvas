@@ -230,8 +230,16 @@ export function mountUiPrototype(root, prototype, options = {}) {
       const message = errors.get(node);
       const error = element("span", "deliverable-error", message || ""); error.id = id + "-error"; error.hidden = !message; item.append(error); describedBy.push(error.id);
       input.setAttribute("aria-describedby", describedBy.join(" ")); input.setAttribute("aria-invalid", String(Boolean(message)));
-      input.addEventListener("input", () => { state[fieldKey(node)] = input.value; errors.delete(node); input.setAttribute("aria-invalid", "false"); error.hidden = true; refreshVisibility(); });
-      input.addEventListener("change", () => { state[fieldKey(node)] = input.value; refreshVisibility(); });
+      function updateField() {
+        state[fieldKey(node)] = input.value;
+        if (errors.delete(node)) {
+          input.setAttribute("aria-invalid", "false");
+          error.hidden = true; error.textContent = "";
+        }
+        refreshVisibility();
+      }
+      input.addEventListener("input", updateField);
+      input.addEventListener("change", updateField);
       input.addEventListener("keydown", event => {
         if (event.key !== "Enter" || event.isComposing || node.inputType === "select" || !node.formId) return;
         event.preventDefault();
