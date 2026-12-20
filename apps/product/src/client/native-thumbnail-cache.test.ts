@@ -169,6 +169,8 @@ interface FakeThumbnailRecord {
   createdAt: number;
 }
 
+type FakeStoredRecord = FakeThumbnailRecord | { key: number; index: unknown };
+
 interface FakeRequest<T = unknown> {
   result: T;
   error: DOMException | null;
@@ -177,16 +179,16 @@ interface FakeRequest<T = unknown> {
 }
 
 interface FakeCursor {
-  key: string;
-  value: FakeThumbnailRecord;
+  key: string | number;
+  value: FakeStoredRecord;
   continue(): void;
 }
 
 interface FakeObjectStore {
-  get(key: string): FakeRequest<FakeThumbnailRecord | undefined>;
-  put(record: FakeThumbnailRecord): FakeRequest<string>;
+  get(key: string | number): FakeRequest<FakeStoredRecord | undefined>;
+  put(record: FakeStoredRecord): FakeRequest<string | number>;
   delete(key: string): FakeRequest<undefined>;
-  getAll(): FakeRequest<FakeThumbnailRecord[]>;
+  getAll(): FakeRequest<FakeStoredRecord[]>;
   openCursor?: () => FakeRequest<FakeCursor | null>;
 }
 
@@ -200,13 +202,13 @@ interface FakeTransaction {
 }
 
 function createFakeIndexedDb(options: { initialRecords?: FakeThumbnailRecord[]; supportsCursor?: boolean } = {}) {
-  const records = new Map<string, FakeThumbnailRecord>();
+  const records = new Map<string | number, FakeStoredRecord>();
   for (const record of options.initialRecords ?? []) {
     records.set(record.key, record);
   }
   const counts = { openCursor: 0, getAll: 0, put: 0, delete: 0, get: 0 };
   const deletedKeys: string[] = [];
-  let nextWriteFailure: "abort" | "error" | undefined;
+  let nextWriteFailure: { mode: "abort" | "error"; target: "preview" | "index" } | undefined;
   let closedCount = 0;
 
   const database = {
@@ -228,13 +230,13 @@ function createFakeIndexedDb(options: { initialRecords?: FakeThumbnailRecord[]; 
           const store: FakeObjectStore = {
             get(key) {
               counts.get++;
-              return schedule(() => staged.get(key));
+              return schedule(() => structuredClone(staged.get(key)));
             },
             put(record) {
               counts.put++;
               return schedule(() => {
-                if (nextWriteFailure !== undefined) {
-                  const failure = nextWriteFailure;
+                if (nextWriteFailure?.target === ("blob" in record ? "preview" : "index")) {
+                  const failure = nextWriteFailure.mode;
                   nextWriteFailure = undefined;
                   outcome = failure;
                   txError = new DOMException(
@@ -363,11 +365,12 @@ function createFakeIndexedDb(options: { initialRecords?: FakeThumbnailRecord[]; 
 
   return {
     records,
+    get previewCount() { return [...records.values()].filter(record => "blob" in record).length; },
     counts,
     deletedKeys,
     get closedCount() { return closedCount; },
-    failNextWrite(mode: "abort" | "error") {
-      nextWriteFailure = mode;
+    failNextWrite(mode: "abort" | "error", target: "preview" | "index" = "preview") {
+      nextWriteFailure = { mode, target };
     },
     indexedDB: {
       open: vi.fn(() => {
@@ -450,8 +453,9 @@ describe("createNativeThumbnailStore metadata index and eviction", () => {
 
       expect(fakeDb.counts.openCursor).toBe(1);
       expect(fakeDb.counts.getAll).toBe(0);
-      expect(fakeDb.counts.put).toBe(3);
-      expect(fakeDb.records.size).toBe(4);
+      expect(fakeDb.counts.put).toBe(6);
+      expect(fakeDb.records.size).toBe(5);
+      expect(fakeDb.previewCount).toBe(4);
       expect((await store.read("seed"))?.size).toBe(64);
       expect((await store.read("k3"))?.size).toBe(140);
     } finally {
@@ -474,10 +478,48 @@ describe("createNativeThumbnailStore metadata index and eviction", () => {
 
       expect(fakeDb.counts.openCursor).toBe(0);
       expect(fakeDb.counts.getAll).toBe(1);
-      expect(fakeDb.counts.put).toBe(3);
+      expect(fakeDb.counts.put).toBe(6);
+      expect(fakeDb.previewCount).toBe(4);
     } finally {
       store.dispose();
     }
+  });
+
+  it("evicts the actual oldest previews across alternating stores without scanning every write", async () => {
+    const fakeDb = createFakeIndexedDb({ initialRecords: Array.from({ length: MAX_THUMBNAIL_ENTRIES - 2 }, (_, index) => ({
+      key: `seed-${index}`, blob: makePngBlob(32), createdAt: index + 1,
+    })) });
+    vi.stubGlobal("indexedDB", fakeDb.indexedDB);
+    const first = createNativeThumbnailStore(), second = createNativeThumbnailStore();
+    try {
+      await first.write("first", makePngBlob());
+      await second.write("second", makePngBlob());
+      await first.write("third", makePngBlob());
+      await second.write("fourth", makePngBlob());
+      expect(fakeDb.deletedKeys).toEqual(["seed-0", "seed-1"]);
+      expect(fakeDb.previewCount).toBe(MAX_THUMBNAIL_ENTRIES);
+      expect(fakeDb.counts.openCursor).toBe(2);
+      expect(fakeDb.counts.getAll).toBe(0);
+      expect(await second.read("first")).toBeDefined();
+      expect(await first.read("fourth")).toBeDefined();
+    } finally { first.dispose(); second.dispose(); }
+  });
+
+  it("uses replacement sizes from the other store when enforcing the byte budget", async () => {
+    const block = 2 * 1024 * 1024;
+    const fakeDb = createFakeIndexedDb({ initialRecords: Array.from({ length: MAX_THUMBNAIL_CACHE_BYTES / block - 1 }, (_, index) => ({
+      key: `seed-${index}`, blob: makePngBlob(block), createdAt: index + 1,
+    })) });
+    vi.stubGlobal("indexedDB", fakeDb.indexedDB);
+    const first = createNativeThumbnailStore(), second = createNativeThumbnailStore();
+    try {
+      await first.write("replacement", makePngBlob(32));
+      await second.write("replacement", makePngBlob(block));
+      await first.write("extra", makePngBlob(32));
+      expect(fakeDb.deletedKeys).toEqual(["seed-0"]);
+      expect((await first.read("replacement"))?.size).toBe(block);
+      expect((await second.read("extra"))?.size).toBe(32);
+    } finally { first.dispose(); second.dispose(); }
   });
 
   it("deletes only the oldest keys when exceeding MAX_THUMBNAIL_ENTRIES", async () => {
@@ -498,7 +540,7 @@ describe("createNativeThumbnailStore metadata index and eviction", () => {
 
       expect(fakeDb.counts.openCursor).toBe(1);
       expect(fakeDb.deletedKeys).toEqual(["entry-000", "entry-001"]);
-      expect(fakeDb.records.size).toBe(MAX_THUMBNAIL_ENTRIES);
+      expect(fakeDb.previewCount).toBe(MAX_THUMBNAIL_ENTRIES);
       expect(fakeDb.records.has("entry-000")).toBe(false);
       expect(fakeDb.records.has("entry-001")).toBe(false);
       expect(fakeDb.records.has("entry-002")).toBe(true);
@@ -538,6 +580,24 @@ describe("createNativeThumbnailStore metadata index and eviction", () => {
     }
   });
 
+  it("rolls back the preview with its index and rebuilds malformed index data from the actual previews", async () => {
+    const fakeDb = createFakeIndexedDb();
+    vi.stubGlobal("indexedDB", fakeDb.indexedDB);
+    const store = createNativeThumbnailStore();
+    try {
+      await store.write("0", makePngBlob(32));
+      fakeDb.failNextWrite("abort", "index");
+      await expect(store.write("partial", makePngBlob(64))).rejects.toThrow();
+      expect(await store.read("partial")).toBeUndefined();
+      await store.write("after-abort", makePngBlob(64));
+      fakeDb.records.set(0, { key: 0, index: new Map([["0", null]]) });
+      await store.write("after-corruption", makePngBlob(64));
+      expect(fakeDb.counts.openCursor).toBe(3);
+      expect(fakeDb.previewCount).toBe(3);
+      expect((await store.read("0"))?.size).toBe(32);
+    } finally { store.dispose(); }
+  });
+
   it("resets metadata on aborted or errored writes so the next write resynchronizes", async () => {
     const fakeDb = createFakeIndexedDb({
       initialRecords: Array.from({ length: MAX_THUMBNAIL_ENTRIES - 2 }, (_, index) => ({
@@ -559,18 +619,18 @@ describe("createNativeThumbnailStore metadata index and eviction", () => {
     try {
       await store.write("good-1", makePngBlob(32));
       expect(fakeDb.counts.openCursor).toBe(1);
-      expect(fakeDb.records.size).toBe(MAX_THUMBNAIL_ENTRIES - 1);
+      expect(fakeDb.previewCount).toBe(MAX_THUMBNAIL_ENTRIES - 1);
 
       fakeDb.failNextWrite("abort");
       await expect(store.write("aborted-2", makePngBlob(32))).rejects.toThrow();
       expect(fakeDb.records.has("aborted-2")).toBe(false);
-      expect(fakeDb.records.size).toBe(MAX_THUMBNAIL_ENTRIES - 1);
+      expect(fakeDb.previewCount).toBe(MAX_THUMBNAIL_ENTRIES - 1);
 
       // Resynchronizing from IDB sees 99 real records, so writing good-3 does not falsely evict seed-0.
       await store.write("good-3", makePngBlob(32));
       expect(fakeDb.counts.openCursor).toBe(2);
       expect(fakeDb.deletedKeys).toEqual([]);
-      expect(fakeDb.records.size).toBe(MAX_THUMBNAIL_ENTRIES);
+      expect(fakeDb.previewCount).toBe(MAX_THUMBNAIL_ENTRIES);
       expect(fakeDb.records.has("seed-0")).toBe(true);
 
       fakeDb.failNextWrite("error");
@@ -582,7 +642,7 @@ describe("createNativeThumbnailStore metadata index and eviction", () => {
       expect(fakeDb.counts.openCursor).toBe(3);
       expect(fakeDb.records.has("seed-0")).toBe(false);
       expect(fakeDb.records.has("good-5")).toBe(true);
-      expect(fakeDb.records.size).toBe(MAX_THUMBNAIL_ENTRIES);
+      expect(fakeDb.previewCount).toBe(MAX_THUMBNAIL_ENTRIES);
     } finally {
       store.dispose();
     }
@@ -601,7 +661,7 @@ describe("createNativeThumbnailStore metadata index and eviction", () => {
 
     expect(fakeDb.counts.openCursor).toBe(1);
     expect(fakeDb.counts.getAll).toBe(0);
-    expect(fakeDb.records.size).toBe(3);
+    expect(fakeDb.previewCount).toBe(3);
 
     store.dispose();
     expect(fakeDb.closedCount).toBe(1);
