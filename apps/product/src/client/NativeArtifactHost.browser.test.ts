@@ -33,8 +33,12 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
   const revision = (artifactId: string, revisionId: string) => ({ artifactId, projectId: "project", revisionId, revisionNumber: Number(revisionId.slice(1)), status: "kept", contentHash: "a".repeat(64), createdBy: "owner", createdAt, document: documents.get(`${artifactId}:${revisionId}`) });
   const workspace = () => ({ boardId: "board", board: { boardRevision, contextRevisionId: "context" }, frames: [], prototypes: placements.map(item => ({ elementId: item.id, elementRevision: item.elementRevision, artifactHeadRevisionId: heads.get(item.artifactId), transform: item.transform, width: item.width, height: item.height, revision: revision(item.artifactId, item.artifactRevisionId) })) });
   const code = `import React,{useReducer,useState}from'react';import{createRoot}from'react-dom/client';import{WorkspaceShell}from'/src/client/WorkspaceShell.tsx';import{initialOperatorState}from'/src/client/operator-state.ts';import{createInitialWorkspaceState,workspaceReducer}from'/src/client/workspace-state.ts';import{createHttpProductAdapter,workspaceSnapshotFromBody}from'/src/client/product-adapter.ts';import{createNativeArtifactHttpPort}from'/src/client/native-artifact-api.ts';import{createBrowserNativeDraftStore}from'/src/client/native-artifact-drafts.ts';import'/src/client/styles.css';import'/src/client/home.css';
+    import {createNativeThumbnailStore,nativeThumbnailKey} from '/src/client/native-thumbnail-cache.ts';
     const adapter=createHttpProductAdapter({projectId:'project',boardId:'board'}),port=createNativeArtifactHttpPort('project','board'),store=createBrowserNativeDraftStore();window.nativeStore=store;
     const initial=createInitialWorkspaceState(workspaceSnapshotFromBody(${JSON.stringify(workspace())},'project'));initial.selection={nodeIds:[]};initial.viewport={x:90,y:100,zoom:.9};const noop=()=>{};
+    const thumbnails=createNativeThumbnailStore();
+    const sceneKey=nativeThumbnailKey({actorId:'owner',projectId:'project'},initial.prototypes.find(item=>item.id==='A'));
+    try {await thumbnails.write(sceneKey,new Blob([new Uint8Array([137,80,78,71,13,10,26,10,0])],{type:'image/png'}));} finally {thumbnails.dispose();}
     function Test(){const[state,dispatch]=useReducer(workspaceReducer,initial),[view,setView]=useState('canvas'),[mount,setMount]=useState(0),[readOnlyAccess,setReadOnlyAccess]=useState(false);window.currentState=state;window.dispatch=dispatch;window.remount=()=>setMount(value=>value+1);window.setReadOnlyAccess=setReadOnlyAccess;
     const nativeArtifacts={scope:{actorId:'owner',projectId:'project',boardId:'board'},port,store,create:noop,fromScene:async source=>{window.lastSceneToPosterSource=source;return 'P';},edit:async request=>{if(window.failNativeEdit){window.failNativeEdit=false;throw new Error("Task retention failed");}window.nativeEditRequest=request;if(window.missingNativeAcknowledgement){window.missingNativeAcknowledgement=false;return;}return {retained:true};},saved:async receipt=>{const snapshot=await adapter.loadWorkspace();dispatch({type:'workspaceReconciled',snapshot,basePrototypes:state.prototypes,expectedSessionId:state.sessionId});}};
     return React.createElement(WorkspaceShell,{key:state.sessionId+':'+mount,state,operator:initialOperatorState,nativeArtifacts,workspaceAccess:{projectId:'project',role:readOnlyAccess?'viewer':'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{read:true,edit:!readOnlyAccess,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(document.getElementById('root')).render(React.createElement(Test));`;
@@ -136,8 +140,19 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
       expect(colors.shell).not.toBe("");
       expect(colors.editor).toBe(colors.shell);
     };
+    const retryPreview = (id: string) => page.locator(`[data-prototype="${id}"]`).getByRole("button", { name: "Retry preview", exact: true });
+    await retryPreview("A").waitFor({ timeout: 60000 });
+    await retryPreview("B").waitFor();
+    await page.screenshot({ path: resolve(actionOutput, "canvas-damaged-preview.png") });
+    await retryPreview("A").click();
     await page.locator('[data-prototype="A"] .native-artifact-card__snapshot').waitFor({ timeout: 60000 });
     await page.locator('[data-prototype="B"] .native-artifact-card__snapshot').waitFor();
+    for (const id of ["A", "B"]) {
+      const preview = page.locator(`[data-prototype="${id}"] .native-artifact-card__snapshot`);
+      expect(await preview.evaluate(async (image: HTMLImageElement) => { await image.decode(); return image.naturalWidth; })).toBeGreaterThan(1);
+      expect(await retryPreview(id).count()).toBe(0);
+    }
+    expect(await page.getByTestId("scene-editor").count()).toBe(0);
     const saveBadge = page.locator(".sync-badge");
     await expect.poll(() => saveBadge.innerText()).toBe("Canvas saved");
     const r1Preview = await page.locator('[data-prototype="B"] .native-artifact-card__snapshot').getAttribute("src");

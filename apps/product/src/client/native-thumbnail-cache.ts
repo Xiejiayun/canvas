@@ -362,7 +362,6 @@ export class NativeThumbnailQueue {
   rejectImage(prototype: NativePrototype): void {
     const key = this.key(prototype); if (key === undefined || this.disposed) return;
     const state = this.get(key); if (state.status !== "ready") return;
-    if (state.url) URL.revokeObjectURL(state.url);
     this.set(key, { status: "error", message: "无法读取已保存的预览图，请重新生成预览。" });
   }
   retry(prototype: NativePrototype): void {
