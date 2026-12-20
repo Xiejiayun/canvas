@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { NativeArtifactPort } from "./native-artifact-api";
 import { createNativeThumbnailStore, NativeThumbnailQueue, type NativeThumbnailScope } from "./native-thumbnail-cache";
 import { SharedThumbnailStoreContext, ThumbnailContext } from "./native-thumbnail-context";
@@ -6,7 +6,14 @@ import { SharedThumbnailStoreContext, ThumbnailContext } from "./native-thumbnai
 /** Shares a single IndexedDB connection across all thumbnail queues inside a tree (e.g. Home grid). */
 export function SharedNativeThumbnailStoreProvider({ children }: { children: ReactNode }) {
   const [store] = useState(() => createNativeThumbnailStore());
-  useEffect(() => () => { store.dispose(); }, [store]);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      queueMicrotask(() => { if (!mounted.current) store.dispose(); });
+    };
+  }, [store]);
   return <SharedThumbnailStoreContext.Provider value={store}>{children}</SharedThumbnailStoreContext.Provider>;
 }
 
