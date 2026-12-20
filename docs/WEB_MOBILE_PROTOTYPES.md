@@ -64,6 +64,13 @@ Keep units distinct: WCAG's AA target rule is 24 CSS px with defined exceptions;
 
 ## Reproduce verification
 
+Node-based UI prototypes export a standalone React ZIP. Keep the included
+`.npmrc` when extracting it and use the `pnpm@10.33.0` version pinned in its
+`package.json` for `pnpm install --frozen-lockfile` and `pnpm build`. The
+offline verification below needs that toolchain and the exported project's
+dependencies in the local pnpm store. For a cold store, run the frozen install
+once in an extracted project with registry access before repeating the check.
+
 From the repository root:
 
 ```powershell

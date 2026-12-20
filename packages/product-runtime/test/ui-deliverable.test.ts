@@ -172,11 +172,13 @@ test("UI deliverables rebuild byte-identically with valid self-contained HTML an
     dependencies: { react: "19.2.7", "react-dom": "19.2.7" },
     devDependencies: { vite: "7.2.4" },
     name: "canvas-incident-command-workspace",
+    packageManager: "pnpm@10.33.0",
     private: true,
     scripts: { build: "vite build", dev: "vite", preview: "vite preview" },
     type: "module",
     version: "1.0.0",
   });
+  assert.match(entries.get("README.md")!.toString("utf8"), /pnpm@10\.33\.0.*pnpm install --frozen-lockfile/u);
 });
 
 test("generated React/Vite TypeScript project builds with its pinned dependency versions", { timeout: 120_000 }, async () => {
