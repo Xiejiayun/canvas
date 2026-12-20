@@ -12,6 +12,18 @@ const access = { projectId: "project-1", actor, role: "owner", capabilities: { r
 const fixture = `import React from'react';import{createRoot}from'react-dom/client';import{App}from'/src/client/App.tsx';import'/src/client/styles.css';
   createRoot(document.getElementById('root')).render(React.createElement(App,{authUser:${JSON.stringify(actor)},initialWorkspaceAccess:${JSON.stringify(access)}}));`;
 
+const firstCanvas = { canvasId: "example-1", projectId: "project-1", title: "Canvas version 1", intent: "Design my service", prototypeCount: 1, createdAt: now, updatedAt: now };
+const revisedCanvas = { ...firstCanvas, title: "Canvas version 2", updatedAt: "2026-09-16T08:01:00.000Z" };
+function diagramWorkspace(canvas: typeof firstCanvas) {
+  const version = canvas.updatedAt === now ? 1 : 2;
+  const client = { id: "client", type: "service", label: version === 1 ? "OldPreview" : "FreshPreview", x: 40, y: 40, width: 160, height: 80 };
+  const revision = { revisionId: `revision-${version}`, revisionNumber: version, status: "draft", document: {
+    schemaVersion: 1, kind: "diagram", prototypeId: "diagram", name: "Services", diagramType: "architecture", nodeOrder: ["client"], nodes: { client }, edgeOrder: [], edges: {}, createdAt: now, updatedAt: canvas.updatedAt,
+  } };
+  return { boardId: canvas.canvasId, board: { boardRevision: version, contextRevisionId: "context-1" }, canvas,
+    prototypes: [{ elementId: "element-A", transform: { x: 42, y: 84 }, width: 600, height: 300, revision }], frames: [], generations: [] };
+}
+
 describe("canvas library through App and the HTTP session client", () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const cacheRoot = resolve(root, "node_modules/.cache/canvas-deletion-tests");
@@ -20,7 +32,7 @@ describe("canvas library through App and the HTTP session client", () => {
   let browser: Awaited<ReturnType<typeof chromium.launch>>;
   let url: string;
   // This HTTP fixture persists across page reloads. PostgreSQL deletion is covered separately.
-  const canvases = new Map<string, { canvasId: string; projectId: string; title: string; intent: string; prototypeCount: number; createdAt: string; updatedAt: string }>();
+  const canvases = new Map<string, typeof firstCanvas>();
   const deleted: string[] = [];
   const workspaceReads: Array<string | null> = [];
   let canvasLists = 0;
@@ -69,6 +81,7 @@ describe("canvas library through App and the HTTP session client", () => {
               const boardId = requestedBoard ?? "default-canvas";
               const canvas = canvases.get(boardId);
               if (canvas !== undefined) {
+                if (boardId === firstCanvas.canvasId) { json(diagramWorkspace(canvas)); return; }
                 json({ boardId, board: { boardRevision: 0, contextRevisionId: "context-1" }, canvas, prototypes: [], frames: [], generations: failedGeneration && boardId === "default-canvas" ? [{ generationId: "failed-generation", prototypeId: "failed-prototype", intent: canvas.intent, createdAt: now, updatedAt: now, kind: "diagram", status: "failed", anchor: { x: 0, y: 0 }, pagePreviews: [], canResume: true, failure: { message: "Generation failed before creating a preview." } }] : [] });
                 return;
               }
@@ -109,9 +122,8 @@ describe("canvas library through App and the HTTP session client", () => {
   }, 30_000);
 
   it("loads a refreshed canvas cover without waiting for the previous revision", async () => {
-    const canvas = { canvasId: "example-1", projectId: "project-1", title: "Canvas version 1", intent: "Design my service", prototypeCount: 1, createdAt: now, updatedAt: now };
     canvases.clear();
-    canvases.set(canvas.canvasId, canvas);
+    canvases.set(firstCanvas.canvasId, firstCanvas);
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     let releasePrevious!: () => void;
     const previous = new Promise<void>(resolve => { releasePrevious = resolve; });
@@ -119,21 +131,14 @@ describe("canvas library through App and the HTTP session client", () => {
     try {
       await page.clock.setFixedTime(new Date(now));
       await page.route("**/api/projects/project-1/workspace*", async (route: { fulfill(options: { json: unknown }): Promise<void> }) => {
-        const snapshot = canvases.get(canvas.canvasId)!;
-        const version = ++reads;
-        if (version === 1) await previous;
-        const client = { id: "client", type: "service", label: version === 1 ? "OldPreview" : "FreshPreview", x: 40, y: 40, width: 160, height: 80 };
-        const revision = { revisionId: `revision-${version}`, revisionNumber: version, status: "draft", document: {
-          schemaVersion: 1, kind: "diagram", prototypeId: "diagram", name: "Services", diagramType: "architecture", nodeOrder: ["client"], nodes: { client }, edgeOrder: [], edges: {}, createdAt: now, updatedAt: snapshot.updatedAt,
-        } };
-        await route.fulfill({ json: { boardId: snapshot.canvasId, board: { boardRevision: version, contextRevisionId: "context-1" }, canvas: snapshot,
-          prototypes: [{ elementId: "element-A", transform: { x: 42, y: 84 }, width: 600, height: 300, revision }], frames: [], generations: [] } });
+        const snapshot = diagramWorkspace(canvases.get(firstCanvas.canvasId)!);
+        if (++reads === 1) await previous;
+        await route.fulfill({ json: snapshot });
       });
       await page.goto(url);
       await expect.poll(() => reads, { timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS }).toBe(1);
-      const updatedAt = "2026-09-16T08:01:00.000Z";
-      canvases.set(canvas.canvasId, { ...canvas, title: "Canvas version 2", updatedAt });
-      await page.clock.setFixedTime(new Date(updatedAt));
+      canvases.set(firstCanvas.canvasId, revisedCanvas);
+      await page.clock.setFixedTime(new Date(revisedCanvas.updatedAt));
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       const card = page.locator('.home-recent-card[title="Canvas version 2"]');
       await card.waitFor();
@@ -146,6 +151,51 @@ describe("canvas library through App and the HTTP session client", () => {
       expect(await cover()).toContain("FreshPreview");
       expect(reads).toBe(2);
     } finally { releasePrevious(); await page.close(); }
+  }, 60_000);
+
+  it.each(["directly", "after retry"])("refreshes a retained, saved canvas %s when another window updates it", async mode => {
+    canvases.clear();
+    canvases.set(firstCanvas.canvasId, firstCanvas);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await page.clock.setFixedTime(new Date(now));
+      await page.goto(`${url}?canvasId=${firstCanvas.canvasId}&view=canvas`);
+      const back = page.getByRole("button", { name: "Back to sessions", exact: true });
+      await back.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+      await back.click();
+      const card = page.locator(".home-recent-card");
+      const cover = () => card.locator("img").evaluate((image: HTMLImageElement) => decodeURIComponent(image.src));
+      expect(await cover()).toContain("OldPreview");
+      const refresh = async (time: string) => {
+        await page.clock.setFixedTime(new Date(time));
+        const listed = page.waitForResponse("**/api/projects/project-1/canvases");
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await (await listed).finished();
+      };
+      const before = workspaceReads.length;
+      await refresh("2026-09-16T08:00:30.000Z");
+      expect(await cover()).toContain("OldPreview");
+      if (mode === "after retry") {
+        await page.route("**/api/projects/project-1/workspace*", (route: { fulfill(options: { status: number; json: unknown }): Promise<void> }) =>
+          route.fulfill({ status: 503, json: { rejection: { code: "workspace_unavailable", message: "Controlled refresh failure" } } }), { times: 1 });
+      }
+      canvases.set(firstCanvas.canvasId, revisedCanvas);
+      await refresh(revisedCanvas.updatedAt);
+      await expect.poll(() => card.getAttribute("title")).toBe(revisedCanvas.title);
+      if (mode === "after retry") {
+        const warning = page.locator(".home-catalog-error");
+        await warning.getByText("Controlled refresh failure").waitFor();
+        expect(await cover()).toContain("OldPreview");
+        await warning.getByRole("button", { name: "重试" }).click();
+        await warning.waitFor({ state: "hidden" });
+      }
+      await expect.poll(cover, { timeout: 5000 }).toContain("FreshPreview");
+      await card.click();
+      await back.waitFor();
+      expect(await page.locator(".session-meta h1").textContent()).toBe(revisedCanvas.title);
+      await page.locator(".prototype-frame").getByText("FreshPreview", { exact: true }).filter({ visible: true }).first().waitFor();
+      expect(workspaceReads).toHaveLength(before + 1);
+    } finally { await page.close(); }
   }, 60_000);
 
   it.each(["empty", "failed"])("removes the current %s canvas and keeps the home clear after reload", async mode => {

@@ -414,6 +414,27 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     void reloadCanvasSessions();
     return () => { canvasListRequest.current += 1; };
   }, [usesWebCanvases, state.stage, reloadCanvasSessions]);
+  const retainedCanvas = useRef<CanvasSession | undefined>(undefined);
+  useEffect(() => {
+    const listed = state.boardId === undefined ? undefined : webSessions.find(session => session.canvasId === state.boardId);
+    const previous = retainedCanvas.current;
+    if (listed === undefined || previous?.canvasId !== listed.canvasId || previous.updatedAt === listed.updatedAt) {
+      retainedCanvas.current = listed;
+      return;
+    }
+    const current = recoveryWorkspace.current;
+    if (current.stage !== "entry" || current.syncStatus !== "saved" || current.busyGenerationIds.length > 0) return;
+    let cancelled = false;
+    void adapter.loadWorkspace().then(snapshot => {
+      const latest = recoveryWorkspace.current;
+      if (cancelled || latest.sessionId !== current.sessionId || latest.syncStatus !== "saved" || latest.busyGenerationIds.length > 0) return;
+      retainedCanvas.current = listed;
+      dispatch({ type: "workspaceReconciled", snapshot, basePrototypes: current.prototypes, expectedSessionId: current.sessionId });
+    }, (error: unknown) => {
+      if (!cancelled) setSessionsMessage(error instanceof Error ? error.message : "当前画布刷新失败，请重试。");
+    });
+    return () => { cancelled = true; };
+  }, [adapter, state.boardId, webSessions]);
   const hasRunningCanvas = webSessions.some(session => (session.generationActivity?.running ?? 0) > 0);
   useEffect(() => {
     if (!usesWebCanvases || state.stage !== "entry") return;
