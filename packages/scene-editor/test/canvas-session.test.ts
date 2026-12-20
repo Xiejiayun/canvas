@@ -155,6 +155,7 @@ describe('Canvas native Scene session', () => {
     await expect(session.save()).rejects.toThrow();
     expect(session.state.dirty).toBe(true); expect(session.state.saving).toBe(false); expect(session.captureDraft()).toEqual(draft);
     expect(Object.values(session.state.document.scene.assets)[0]!.blob).toBeNull();
+    expect(session.canRecoverAsset).toBe(false);
     expect(await session.readAsset(Object.values(session.state.document.scene.assets)[0]!.sha256)).toEqual(bytes);
     await session.save(); expect(session.state.dirty).toBe(false);
   });
@@ -194,12 +195,26 @@ describe('Canvas native Scene session', () => {
     await expect(session.importFile(file(zip, 'desk.scene.zip'))).rejects.toThrow('空白');
     session.undo(); expect(Object.keys(session.state.document.scene.nodes)).toHaveLength(0); session.redo(); expect(session.state.document).toEqual(desk);
   });
+  it('offers file recovery only for an editable scene missing model bytes', async () => {
+    const imported = await createAssetImport(bytes, 'hierarchy'), document = applyOperations(createEmptyDocument(), [imported.operation]).document;
+    expect(fixture().session.canRecoverAsset).toBe(false);
+    expect(fixture(document, {context: {...context, readOnly: true}}).session.canRecoverAsset).toBe(false);
+    const {session} = fixture(document);
+    expect(session.canRecoverAsset).toBe(true);
+    await session.recoverAsset(file());
+    expect(session.canRecoverAsset).toBe(false);
+    expect(await session.readAsset(Object.values(document.scene.assets)[0]!.sha256)).toEqual(bytes);
+  });
   it('rejects unknown asset reads and verifies the exact authorized committed resource', async () => {
     const imported = await createAssetImport(bytes, 'hierarchy'), document = applyOperations(createEmptyDocument(), [imported.operation]).document;
     const asset = Object.values(document.scene.assets)[0]!, reference: SceneResourceRef = {kind: 'canvas-resource', hash: `sha256:${asset.sha256}`, sizeBytes: bytes.length, mediaType: asset.contentType}; asset.blob = reference;
     const {session, host, resources} = fixture(document); await expect(session.readAsset('0'.repeat(64))).rejects.toThrow('没有引用'); expect(host.resolveResource).not.toHaveBeenCalled();
+    expect(session.canRecoverAsset).toBe(false);
+    await expect(session.readAsset(asset.sha256)).rejects.toThrow('offline');
+    expect(session.canRecoverAsset).toBe(true);
     resources.set(reference.hash, new Uint8Array(bytes.length)); await expect(session.readAsset(asset.sha256)).rejects.toThrow('哈希');
     resources.set(reference.hash, bytes); const result = await session.readAsset(asset.sha256); result.fill(0);
+    expect(session.canRecoverAsset).toBe(false);
     expect(await session.readAsset(asset.sha256)).toEqual(bytes); expect(host.resolveResource).toHaveBeenCalledWith(reference);
   });
   it('retains a dirty read-only draft without writing or mutating it', async () => {
