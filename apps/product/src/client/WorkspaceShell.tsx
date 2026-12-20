@@ -1788,12 +1788,13 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (view !== "canvas") return;
+      if (view !== "canvas" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       const lowerKey = event.key.toLowerCase();
       if (!WORKSPACE_SHORTCUT_KEYS.has(lowerKey)) return;
-      const target = event.target as HTMLElement | null;
+      const target = event.target instanceof Element ? event.target : null;
       const htmlEditorOpen = isHtmlPrototype(htmlEditorPrototype);
-      const isEditableTarget = Boolean(target?.matches("input,textarea,select,[contenteditable='true']") || target?.closest("[data-keyboard-owner]"));
+      const isEditableTarget = (target instanceof HTMLElement && target.isContentEditable)
+        || Boolean(target?.closest("input,textarea,select,[data-keyboard-owner]"));
       if (htmlEditorOpen) {
         if (!((event.metaKey || event.ctrlKey) && lowerKey === "k")) return;
       } else if (isEditableTarget) {

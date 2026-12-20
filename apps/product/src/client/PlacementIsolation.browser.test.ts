@@ -36,6 +36,28 @@ it("isolates duplicate resource selections and mounted HTML editing channels by 
     await page.locator('[data-prototype="A"] [data-render-object="same-node"]').click();
     await expect.poll(() => page.locator('[data-prototype="A"] .ui-node.selected').count()).toBe(1);
     expect(await page.locator('[data-prototype="B"] .ui-node.selected, [data-prototype="C"] .ui-node.selected').count()).toBe(0);
+    const selectedText = page.locator('[data-prototype="A"] .ui-node.selected [contenteditable="true"]');
+    const protectedKeys = await selectedText.evaluate(async (editable: HTMLElement) => {
+      const nested = document.createElement("strong");
+      editable.append(nested);
+      const backspace = { key: "Backspace", bubbles: true, cancelable: true };
+      const consumed = new KeyboardEvent("keydown", backspace);
+      consumed.preventDefault();
+      document.body.dispatchEvent(consumed);
+      const untouched = [
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { ...backspace, isComposing: true })),
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { ...backspace, keyCode: 229 })),
+        nested.dispatchEvent(new KeyboardEvent("keydown", backspace)),
+      ];
+      nested.remove();
+      await new Promise<void>(done => requestAnimationFrame(() => done()));
+      return untouched;
+    });
+    expect(protectedKeys).toEqual([true, true, true]);
+    expect(await selectedText.count()).toBe(1);
+    await page.locator("body").dispatchEvent("keydown", { key: "Backspace" });
+    await expect.poll(() => page.locator('[data-prototype="A"] [data-render-object="same-node"]').count()).toBe(0);
+    expect(await page.locator('[data-prototype="B"] [data-render-object="same-node"], [data-prototype="C"] [data-render-object="same-node"]').count()).toBe(2);
     await page.goto(`http://127.0.0.1:${address.port}/test?html=1`, { waitUntil: "domcontentloaded" });
     await expect.poll(() => page.locator('.html-app-canvas[data-app-state="ready"]').count(), { timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS }).toBe(3);
     await page.locator('[data-prototype="B"] .prototype-chrome').click();
