@@ -32,6 +32,8 @@ test("CDP dynamic ports keep concurrent browser instances isolated", { timeout: 
     assert.ok(first.launchArgs.includes("--remote-debugging-port=0"));
     assert.ok(second.launchArgs.includes("--remote-debugging-port=0"));
     assert.notEqual(profileDirectory(first), profileDirectory(second));
+    assert.equal(await first.evaluate("location.href"), "about:blank");
+    assert.equal(await second.evaluate("location.href"), "about:blank");
     await first.evaluate("window.instanceOwner = 'first'");
     await second.evaluate("window.instanceOwner = 'second'");
     assert.equal(await first.evaluate("window.instanceOwner"), "first");

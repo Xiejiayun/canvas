@@ -143,6 +143,7 @@ export class CdpBrowser {
       `--window-size=${this.viewport.width},${this.viewport.height}`,
     ];
     if (this.headless) args.push("--headless=new");
+    args.push("about:blank");
     this.launchArgs = [...args];
     let resolveEndpoint!: (address: string) => void;
     let rejectEndpoint!: (error: Error) => void;
