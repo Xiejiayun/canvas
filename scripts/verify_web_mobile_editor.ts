@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { Page } from "../apps/browser-runner/node_modules/playwright/index.js";
+import type { FrameLocator, Page } from "../apps/browser-runner/node_modules/playwright/index.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUTPUT = path.join(ROOT, "output/web-mobile-prototypes/editor");
@@ -44,6 +44,17 @@ async function selectObject(page: Page, title: string): Promise<void> {
   const result = page.locator(".canvas-search-results button").filter({ has: page.locator("strong").filter({ hasText: new RegExp(`^${title.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
   await result.first().click(); await page.getByRole("button", { name: "Close Canvas organizer", exact: true }).click();
   await page.getByRole("button", { name: "Design review", exact: true }).click();
+}
+
+async function verifyEditedBooking(surface: Page | FrameLocator): Promise<void> {
+  const screen = surface.getByRole("combobox", { name: "Review screen", exact: true });
+  const name = surface.getByLabel("Your full name (required)", { exact: true });
+  assert.equal(await screen.locator("option:checked").textContent(), "Contact details", "Open on the page selected in the editor");
+  await name.waitFor();
+  await screen.selectOption({ label: "Discover sessions" });
+  await surface.getByRole("heading", { name: "A calmer hour, designed around you.", exact: true }).waitFor();
+  await screen.selectOption({ label: "Contact details" });
+  await name.waitFor();
 }
 
 async function main(): Promise<void> {
@@ -118,16 +129,23 @@ createRoot(document.getElementById("root")!).render(<App initialSnapshot={snapsh
       await selectObject(page, "Full name"); await page.getByRole("textbox", { name: "Field label", exact: true }).fill("Your full name"); await capture(page, "field-label-edited");
       assert.equal(await page.locator(".sync-badge").innerText(), "Canvas unsaved");
       await page.getByRole("button", { name: "Close design review", exact: true }).click(); await page.getByRole("button", { name: "Preview", exact: true }).click();
-      const frame = page.frameLocator("dialog.preview-dialog iframe"); await frame.getByRole("heading", { name: "A calmer hour, designed around you.", exact: true }).waitFor();
-      await frame.getByRole("combobox", { name: "Review screen", exact: true }).selectOption({ label: "Contact details" }); await frame.getByLabel("Your full name (required)", { exact: true }).waitFor();
+      const frame = page.frameLocator("dialog.preview-dialog iframe");
+      await verifyEditedBooking(frame);
       await frame.getByLabel("Your full name (required)", { exact: true }).focus(); await page.keyboard.press("Escape"); await page.locator("dialog.preview-dialog").waitFor({ state: "detached" }); assert.equal(await page.evaluate(() => window.document.activeElement?.getAttribute("aria-label")), "Preview");
       await page.getByRole("button", { name: "Design review", exact: true }).click();
       const downloadEvent = page.waitForEvent("download"); await page.getByRole("button", { name: "Download interactive HTML", exact: true }).click(); const download = await downloadEvent;
       const filename = path.join(OUTPUT, "edited-service-booking.html"); await download.saveAs(filename); const bytes = await readFile(filename);
       assert.ok(bytes.includes(Buffer.from("A calmer hour, designed around you."))); assert.ok(bytes.includes(Buffer.from("Your full name")));
       downloads.push({ path: relative(filename), suggestedFilename: download.suggestedFilename(), sha256: `sha256:${hash(bytes)}`, bytes: bytes.length });
-      const exported = await context.newPage(); await exported.goto(pathToFileURL(filename).href); await exported.getByRole("heading", { name: "A calmer hour, designed around you.", exact: true }).waitFor();
-      await exported.getByRole("combobox", { name: "Review screen", exact: true }).selectOption({ label: "Contact details" }); await exported.getByLabel("Your full name (required)", { exact: true }).waitFor(); await capture(exported, "downloaded-html-edited-label"); await exported.close();
+      const exported = await context.newPage();
+      exported.on("pageerror", (error) => errors.push(error.message));
+      try {
+        await exported.goto(pathToFileURL(filename).href);
+        await verifyEditedBooking(exported);
+        await capture(exported, "downloaded-html-edited-label");
+      } finally {
+        await exported.close();
+      }
       return { editedText: "A calmer hour, designed around you.", editedFieldLabel: "Your full name", localStatus: await page.locator(".sync-badge").innerText(), downloadVerified: true };
     });
     await check("no-model-or-business-network-writes", async () => assert.deepEqual(writes, []));
