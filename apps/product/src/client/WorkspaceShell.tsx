@@ -318,7 +318,6 @@ export const CanvasChatbox = memo(function CanvasChatbox({ state, operator, proj
   useEffect(() => () => { draftState.current.mounted = false; }, []);
   const optionsRef = useRef<HTMLDetailsElement>(null);
   const targetErrorId = useId();
-  const targetError = canRouteNativeEdit ? undefined : scopedPromptTargetError(state);
   useEffect(() => {
     const closeOptions = (event: PointerEvent) => {
       const options = optionsRef.current;
@@ -355,6 +354,10 @@ export const CanvasChatbox = memo(function CanvasChatbox({ state, operator, proj
     });
   }, [references, state.prototypes]);
   const resolvedReferences = useMemo(() => resolvedReferenceEntries.map((entry) => entry.reference), [resolvedReferenceEntries]);
+  const targetError = !canRouteNativeEdit ? scopedPromptTargetError(state)
+    : images.length > 0 || resolvedReferences.length > 0
+      ? "Poster and 3D edits accept text only. Remove images and @ references, or choose Canvas to create a new artifact."
+      : undefined;
   const suggestions = query === undefined || resolvedReferences.length >= MAX_ARTIFACT_REFERENCE_PINS ? [] : referenceable.filter((prototype) =>
     prototype.title.toLowerCase().includes(query)
     && !resolvedReferences.some((reference) => reference.boardElementId === prototype.boardElementId),
@@ -688,7 +691,13 @@ const AgentActivity = memo(function AgentActivity({ operator, mutationDisabled =
 export const CanvasAssistant = memo(function CanvasAssistant({ submissionRecovery, generationImageUpload, generationInteractions = [], onGenerationInteractionResponse, onResumeGeneration, onTakeOverGeneration, onEditNativePrototype, state, operator, projectContext, workspaceAccess, dispatch, onPrompt, onGenerateVariants, variantGenerationMessage, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact, inputRef, onClose }: Pick<WorkspaceShellProps, "submissionRecovery" | "generationImageUpload" | "generationInteractions" | "onGenerationInteractionResponse" | "onResumeGeneration" | "onTakeOverGeneration" | "state" | "operator" | "projectContext" | "workspaceAccess" | "dispatch" | "onPrompt" | "onGenerateVariants" | "variantGenerationMessage" | "onPreviewCandidate" | "onApplyCandidate" | "onRetryAgentTask" | "onCancelAgentTask" | "onInspectAgentArtifact"> & { inputRef: RefObject<HTMLTextAreaElement | null>; onClose?(): void; onEditNativePrototype?: NativeArtifactWorkspace["edit"] }) {
   const activeId = state.busyGenerationIds.at(-1);
   const latestPrototype = state.prototypes.at(-1);
-  const selectedSourcePrototype = currentPrototype(state) ?? latestPrototype;
+  const selected = currentPrototype(state);
+  const selectedSourcePrototype = selected ?? latestPrototype;
+  const emptyPromptHint = state.promptScope === "prototype" && isNativePrototype(selected)
+    ? "Describe your changes in text. To create with images or @ references, choose Canvas in options."
+    : isHtmlPrototype(selectedSourcePrototype)
+      ? "Choose Prototype in options and describe what to change in this App."
+      : "Describe what you’d like to make, or attach a reference image to get started.";
   const activeGeneration = state.prototypes.find((prototype) => prototype.id === activeId) ?? (latestPrototype?.status === "failed" && latestPrototype.generationRecovery === undefined ? latestPrototype : undefined);
   const recoveredGenerations = state.prototypes.filter((prototype) => prototype.generationRecovery !== undefined && !state.busyGenerationIds.includes(prototype.id));
   const messages = state.conversations.slice(-8);
@@ -715,7 +724,7 @@ export const CanvasAssistant = memo(function CanvasAssistant({ submissionRecover
         <CanvasFocusMark size={36} />
         {workspaceAccess?.capabilities.edit !== true
           ? <><strong>View this canvas</strong><p>You can explore the saved work. Editing requires workspace access.</p></>
-          : <><strong>Build with Canvas</strong><p>{isHtmlPrototype(selectedSourcePrototype) ? "Choose Prototype in options and describe what to change in this App." : "Describe what you’d like to make, or attach a reference image to get started."}</p></>}
+          : <><strong>Build with Canvas</strong><p>{emptyPromptHint}</p></>}
       </div> : <>
         <div className="assistant-day"><time dateTime={activityAt} title={activityDate === undefined ? undefined : UI_DATE_TIME_FORMATTER.format(activityDate)}>{activityDay}</time></div>
         {messages.map((message) => message.role === "user"

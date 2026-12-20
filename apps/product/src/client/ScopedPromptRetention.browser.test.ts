@@ -7,9 +7,10 @@ import { expect, it } from "vitest";
 import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 import { initialPosterScene } from "@societas/poster-core";
 import { createDeskDocument } from "@societas/scene-core";
+import type { NativeEditRequest } from "./native-edit-request";
 import type { PromptSubmission } from "./WorkspaceShell";
 
-interface ScopeFixtureWindow { setScenario(name: string): void; submissions: PromptSubmission[] }
+interface ScopeFixtureWindow { setScenario(name: string): void; submissions: PromptSubmission[]; nativeEdits: NativeEditRequest[] }
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 
 it("retains requirements and images across unavailable targets, then submits only after target recovery", async () => {
@@ -39,6 +40,10 @@ const reference={...diagram,id:'reference',title:'Reference',boardElementId:'ref
 const initial=createInitialWorkspaceState({projectName:'Target recovery',intent:'Target recovery',prototypes:[],conversations:[]});
 function stateFor(name){const state=structuredClone(initial);
 let selected=name.startsWith('mobile-')?mobile:name.startsWith('diagram-')?diagram:(name==='blank'||name.startsWith('blank-'))?blank:(name==='html'||name.startsWith('html-'))?html:name==='poster'?poster:name==='scene'?scene:name==='unsupported'?unsupported:web;
+if(name==='saved-poster'||name==='saved-scene'){
+  const native=name==='saved-poster'?poster:scene;
+  selected={...native,boardElementId:native.id,artifactHeadRevisionId:native.artifactRevisionId};
+}
 selected=structuredClone(selected);state.prototypes=[selected,reference];state.selection={prototypeId:selected.id,nodeIds:[]};state.promptScope='prototype';
 if(name.startsWith('missing-')){state.selection={nodeIds:[]};state.promptScope=name.slice(8);}
 if(name==='unselected-page'){state.selection={nodeIds:[]};state.promptScope='page';}
@@ -49,10 +54,11 @@ if(name.endsWith('-selection')||name==='stale-selection'||name==='empty-selectio
 if(name==='missing-page'){state.prototypes=[{...web,pages:[],activePageId:'removed'},reference];state.selection={prototypeId:web.id,nodeIds:[]};}
 if(name==='canvas'||name==='generate-here'){state.promptScope=name;state.selection={nodeIds:[]};}
 return state;}
-window.submissions=[];
+window.submissions=[];window.nativeEdits=[];
 function Fixture(){const[state,setState]=useState(()=>stateFor('missing-prototype')),inputRef=useRef(null);window.setScenario=name=>setState(stateFor(name));
 return React.createElement('main',{className:'canvas-skill-shell assistant-open',style:{width:'100%',maxWidth:400,height:'100dvh'}},React.createElement(CanvasAssistant,{state,operator:initialOperatorState,
 workspaceAccess:{role:'owner',capabilities:{edit:true}},dispatch:action=>setState(current=>workspaceReducer(current,action)),onPrompt:value=>{window.submissions.push(value);return {retained:true};},
+onEditNativePrototype:async request=>{window.nativeEdits.push(request);return {retained:true};},
 onGenerateVariants:()=>{},onPreviewCandidate:()=>{},onApplyCandidate:()=>{},onRetryAgentTask:()=>{},onCancelAgentTask:()=>{},onInspectAgentArtifact:()=>{},inputRef}));}
 createRoot(document.getElementById('root')).render(React.createElement(Fixture));`;
   const vite = await startWarmBrowserViteServer({ root: product, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
@@ -88,6 +94,7 @@ createRoot(document.getElementById('root')).render(React.createElement(Fixture))
       ["generating", "finish generating"], ["historical", "Fork this historical revision"],
       ["poster", "native editor"], ["scene", "native editor"], ["unsupported", "compatible editor"],
       ["html-page", "whole App scope"], ["html-selection", "whole App scope"],
+      ["saved-poster", "text only"], ["saved-scene", "text only"],
     ];
     for (const [name, reason] of invalid) {
       await page.evaluate((name: string) => (window as unknown as ScopeFixtureWindow).setScenario(name), name); await settle();
@@ -103,6 +110,7 @@ createRoot(document.getElementById('root')).render(React.createElement(Fixture))
       expect(await page.evaluate(() => (window as unknown as ScopeFixtureWindow).submissions), name).toEqual([]);
       cases.push({ name, status: "passed", reason: await message.innerText(), retainedText: true, retainedImage: true, retainedReference: true });
     }
+    expect(await page.evaluate(() => (window as unknown as ScopeFixtureWindow).nativeEdits)).toEqual([]);
     await page.screenshot({ path: resolve(output, "unavailable-target.png") });
     // Selecting an existing target must enable exactly the same draft without
     // changing its scope or converting it to a creation request.
@@ -115,6 +123,30 @@ createRoot(document.getElementById('root')).render(React.createElement(Fixture))
     expect(submissions).toHaveLength(1); expect(submissions[0]).toMatchObject({ prompt: draft, artifactReferences: [{ boardElementId: "reference-element", artifactRevisionId: "reference-r1" }], referenceImages: [{ name: "reference.png", mediaType: "image/png", base64: png.toString("base64") }] });
     expect(await prompt.inputValue()).toBe(""); expect(await image.count()).toBe(0); expect(await page.getByLabel("Pinned artifact references").count()).toBe(0);
     cases.push({ name: "existing-target-recovery", status: "passed" });
+    await page.evaluate(() => (window as unknown as ScopeFixtureWindow).setScenario("saved-poster")); await settle();
+    expect(await page.locator(".assistant-empty").innerText()).toContain("Describe your changes in text");
+    await prompt.fill("@Ref"); await page.getByRole("option", { name: /@Reference/ }).click();
+    expect(await send.isDisabled()).toBe(true);
+    await page.getByRole("button", { name: "Remove Reference", exact: true }).click();
+    await prompt.fill("Change the poster title"); expect(await message.count()).toBe(0);
+    await prompt.press("Enter"); await settle();
+    expect(await page.evaluate(() => (window as unknown as ScopeFixtureWindow).nativeEdits)).toMatchObject([
+      { revisionId: "poster-r1", scope: "document", goal: "Change the poster title" },
+    ]);
+    expect(await prompt.inputValue()).toBe("");
+    cases.push({ name: "text-only-native-edit-after-unpinning", status: "passed" });
+    await page.evaluate(() => (window as unknown as ScopeFixtureWindow).setScenario("saved-scene")); await settle();
+    await prompt.fill("Create from this image");
+    await page.locator('.generation-image-attachments input[type="file"]').setInputFiles({ name: "reference.png", mimeType: "image/png", buffer: png });
+    await image.waitFor(); expect(await send.isDisabled()).toBe(true);
+    await page.getByLabel("Generation options", { exact: true }).click();
+    await page.getByLabel("Prompt scope", { exact: true }).selectOption("canvas");
+    expect(await page.locator(".assistant-empty").innerText()).toContain("attach a reference image");
+    expect(await message.count()).toBe(0); expect(await send.isEnabled()).toBe(true);
+    await send.click(); await settle();
+    expect(await page.evaluate(() => (window as unknown as ScopeFixtureWindow).submissions.at(-1))).toMatchObject({ prompt: "Create from this image", referenceImages: [{ name: "reference.png" }] });
+    expect(await page.evaluate(() => (window as unknown as ScopeFixtureWindow).nativeEdits)).toHaveLength(1);
+    cases.push({ name: "native-edit-image-retained-when-switching-to-canvas", status: "passed" });
     // Cover each supported scope and both other intentional submission paths.
     for (const name of ["web", "web-page", "mobile-page", "mobile-selection", "diagram-selection", "html", "canvas", "generate-here"]) {
       await page.evaluate((name: string) => { const fixture = window as unknown as ScopeFixtureWindow; fixture.setScenario(name); fixture.submissions = []; }, name); await settle();
