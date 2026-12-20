@@ -155,8 +155,6 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
   // A catalog refresh can observe completion before the open workspace does.
   const currentPreviewReady = useMemo(() => state.prototypes.every(prototype => prototype.status === "draft" || prototype.status === "kept"), [state.prototypes]);
   const availableSessions = useMemo<HomeSession[]>(() => sessions ?? (hasSession && state.projectId !== undefined ? [{ sessionId: currentSessionId ?? state.projectId, title: state.projectName, updatedAt: state.history.at(-1)?.createdAt ?? "", prototypeCount: state.prototypes.length }] : []), [sessions, hasSession, state.projectId, currentSessionId, state.projectName, state.history, state.prototypes.length]);
-  const availableSessionsRef = useRef(availableSessions);
-  useLayoutEffect(() => { availableSessionsRef.current = availableSessions; }, [availableSessions]);
   const sessionPreviewKeys = useMemo(() => {
     const keys = new Map<string, string>();
     for (let i = 0; i < availableSessions.length; i += 1) {
@@ -165,6 +163,8 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
     }
     return keys;
   }, [availableSessions]);
+  const previewKeysRef = useRef(sessionPreviewKeys);
+  useLayoutEffect(() => { previewKeysRef.current = sessionPreviewKeys; }, [sessionPreviewKeys]);
   const currentCategoryCounts = useMemo(() => canvasCategoryCounts(state.prototypes), [state.prototypes]);
   const workspaceIdentity = useMemo(
     () => state.projectId === undefined ? undefined : { projectId: state.projectId, boardId: state.boardId },
@@ -213,9 +213,8 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
   }, [menuOpen]);
 
   const loadPreview = useCallback((sessionId: string) => {
-    const summary = availableSessionsRef.current.find(session => session.sessionId === sessionId);
-    if (summary === undefined || loadSessionPreview === undefined) return Promise.resolve(undefined);
-    const key = previewKey(summary);
+    const key = previewKeysRef.current.get(sessionId);
+    if (key === undefined || loadSessionPreview === undefined) return Promise.resolve(undefined);
     const cached = previewCache.current.get(key);
     if (cached !== undefined) {
       if (Date.now() - cached.storedAt < PREVIEW_CACHE_TTL_MS) {
@@ -275,25 +274,15 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
     if (session.categoryCounts !== undefined) return session.categoryCounts;
     return metadata[sessionPreviewKeys.get(session.sessionId) ?? previewKey(session)];
   }, [currentSessionId, currentPreviewReady, state.prototypes.length, currentCategoryCounts, metadata, sessionPreviewKeys]);
-  useEffect(() => {
-    if (category === "all" || loadSessionPreview === undefined) return;
-    let cancelled = false;
-    const pending = availableSessions.filter(session => categoryCountsFor(session) === undefined);
-    if (pending.length === 0) return;
-    const worker = async () => { while (!cancelled) { const session = pending.shift(); if (session === undefined) return; await loadPreview(session.sessionId); } };
-    void Promise.all([worker(), worker(), worker()]);
-    return () => { cancelled = true; };
-  }, [category, availableSessions, categoryCountsFor, loadPreview, loadSessionPreview]);
-
   const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const overview = view === "home" && category === "all" && !normalizedQuery;
-  const { matching, visible, loadingCategories, unavailableCategories, failedPreviews, favoriteCount, shortcuts, recentShortcuts } = useMemo(() => {
+  const { matching, visible, pendingCategories, unavailableCategories, failedPreviews, favoriteCount, shortcuts, recentShortcuts } = useMemo(() => {
     const nextMatching: HomeSession[] = [];
-    const nextUnknown: HomeSession[] = [];
+    const pending: HomeSession[] = [];
     const nextFailed: HomeSession[] = [];
     const nextShortcuts: HomeSession[] = [];
-    let nextLoadingCategories = false;
+    let unavailable = false;
     let nextFavoriteCount = 0;
     for (let i = 0; i < availableSessions.length; i += 1) {
       const session = availableSessions[i]!;
@@ -302,31 +291,48 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
         nextFavoriteCount += 1;
         if (nextShortcuts.length < RECENT_LIMIT) nextShortcuts.push(session);
       }
+      if (view === "favorites" && !isFav) continue;
+      if (normalizedQuery && !session.title.toLocaleLowerCase().includes(normalizedQuery)) continue;
+      if (category !== "all") {
+        const counts = categoryCountsFor(session);
+        if (counts == null) {
+          if (counts === undefined && loadSessionPreview !== undefined) pending.push(session);
+          else unavailable = true;
+          if (counts === null) nextFailed.push(session);
+          continue;
+        }
+        if (counts[category] === 0) continue;
+      }
       const key = sessionPreviewKeys.get(session.sessionId) ?? previewKey(session);
-      if (metadata[key] === null) nextFailed.push(session);
-      const counts = category === "all" ? undefined : categoryCountsFor(session);
-      if (category !== "all" && counts == null) {
-        nextUnknown.push(session);
-        if (loadSessionPreview !== undefined && metadata[key] === undefined) nextLoadingCategories = true;
-      }
-      if ((view !== "favorites" || isFav)
-        && (!normalizedQuery || session.title.toLocaleLowerCase().includes(normalizedQuery))
-        && (category === "all" || (counts?.[category] ?? 0) > 0)) {
-        nextMatching.push(session);
-      }
+      if ((!overview || nextMatching.length < RECENT_LIMIT) && metadata[key] === null) nextFailed.push(session);
+      nextMatching.push(session);
     }
     return {
       matching: nextMatching,
       visible: overview ? nextMatching.slice(0, RECENT_LIMIT) : nextMatching,
-      unknownCategories: nextUnknown,
-      loadingCategories: nextLoadingCategories,
-      unavailableCategories: nextUnknown.length > 0 && !nextLoadingCategories,
+      pendingCategories: pending,
+      unavailableCategories: unavailable,
       failedPreviews: nextFailed,
       favoriteCount: nextFavoriteCount,
       shortcuts: nextShortcuts,
       recentShortcuts: nextShortcuts.length > 0 ? nextShortcuts : availableSessions.slice(0, RECENT_LIMIT),
     };
   }, [availableSessions, category, categoryCountsFor, favoriteSet, loadSessionPreview, metadata, normalizedQuery, overview, sessionPreviewKeys, view]);
+  const loadingCategories = pendingCategories.length > 0;
+  useEffect(() => {
+    if (pendingCategories.length === 0) return;
+    let cancelled = false;
+    let nextIndex = 0;
+    const worker = async () => {
+      while (!cancelled) {
+        const session = pendingCategories[nextIndex++];
+        if (session === undefined) return;
+        await loadPreview(session.sessionId);
+      }
+    };
+    void Promise.all([worker(), worker(), worker()]);
+    return () => { cancelled = true; };
+  }, [pendingCategories, loadPreview]);
   const closeMenu = () => {
     setMenuOpen(false);
     window.requestAnimationFrame(() => menuButton.current?.focus());
@@ -466,7 +472,7 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
         </div>
         {sessionsMessage === undefined ? null : <div className="home-catalog-error" role="alert"><span>{sessionsMessage}</span>{onReloadSessions === undefined ? null : <button type="button" onClick={onReloadSessions}>重试</button>}</div>}
         {openingSession ? <p className="home-loading" role="status"><LoaderCircle size={15} className="home-spinner" aria-hidden="true" />正在打开画布…</p> : sessionsLoading || loadingCategories ? <p className="home-loading" role="status"><LoaderCircle size={15} className="home-spinner" aria-hidden="true" />{sessionsLoading ? "正在加载画布…" : "正在读取作品类型…"}</p> : null}
-        {unavailableCategories || failedPreviews.length > 0 ? <div className="home-catalog-warning" role="status"><span>{category === "all" ? `有 ${failedPreviews.length} 个画布的预览暂时不可用，仍可点击打开。` : "部分画布暂时无法识别类型，可在“全部”中查看。"}</span><span>{failedPreviews.length === 0 ? null : <button type="button" onClick={retryPreviews}>重试读取</button>}{category === "all" ? null : <button type="button" onClick={() => setCategory("all")}>查看全部</button>}</span></div> : null}
+        {unavailableCategories || failedPreviews.length > 0 ? <div className="home-catalog-warning" role="status"><span>{unavailableCategories ? "部分画布暂时无法识别类型，可在“全部”中查看。" : `有 ${failedPreviews.length} 个画布的预览暂时不可用，仍可点击打开。`}</span><span>{failedPreviews.length === 0 ? null : <button type="button" onClick={retryPreviews}>重试读取</button>}{category === "all" ? null : <button type="button" onClick={() => setCategory("all")}>查看全部</button>}</span></div> : null}
         <p className="sr-only" role="status">{matching.length} 个匹配的画布，当前显示 {visible.length} 个</p>
         {visible.length > 0 ? <SharedNativeThumbnailStoreProvider><div className="home-recent-grid">{visible.map(session => {
           const key = sessionPreviewKeys.get(session.sessionId) ?? previewKey(session);
