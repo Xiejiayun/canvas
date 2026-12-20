@@ -3,15 +3,26 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Script } from "node:vm";
 import { chromium } from "playwright";
+import postcss from "postcss";
 
 import type { UiPrototypeDocument } from "../src/contracts.js";
 import { PrototypeArtifactValidationError } from "../src/light-validation.js";
 import { createUiReferencePrototype } from "../src/ui-reference-prototypes.js";
 import { generateDemoPrototype } from "../src/generator.js";
-import { renderUiPrototypeHtml, UI_PROTOTYPE_RUNTIME_SOURCE, UI_PROTOTYPE_SCRIPT } from "../src/ui-renderer.js";
+import { renderUiPrototypeHtml, UI_PROTOTYPE_CSS, UI_PROTOTYPE_RUNTIME_SOURCE, UI_PROTOTYPE_SCRIPT } from "../src/ui-renderer.js";
 
 const NOW = "2026-09-13T09:00:00.000Z";
 const booking = () => createUiReferencePrototype({ scenario: "booking", preset: "web", prototypeId: "booking", now: NOW });
+
+test("shared prototype CSS keeps viewport, motion, print and embedded rules independent of safe-area support", () => {
+  const { nodes } = postcss.parse(UI_PROTOTYPE_CSS);
+  const atRoot = (name: string, condition: string) => nodes.some(node =>
+    node.type === "atrule" && node.name === name && node.params.includes(condition));
+  assert.ok(atRoot("supports", "100dvh"));
+  assert.ok(atRoot("media", "prefers-reduced-motion"));
+  assert.ok(atRoot("media", "print"));
+  assert.ok(nodes.some(node => node.type === "rule" && node.selector.includes(".deliverable-embedded")));
+});
 
 test("shared HTML safely embeds untrusted copy and metadata without executable interpolation", () => {
   const document = booking();
