@@ -87,6 +87,31 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
     const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     await page.getByRole("button", { name: "Project resources", exact: true }).waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+    const output = resolve(root, "../../output/resource-workbench"); mkdirSync(output, { recursive: true });
+    const notice = page.locator(".historical-placement-notice");
+    const fork = notice.getByRole("button", { name: "Fork to edit", exact: true });
+    await page.evaluate("window.dispatch({type:'selectPrototype',prototypeId:'A'})");
+    await fork.waitFor();
+    for (const viewport of [{ width: 1600, height: 1000 }, { width: 320, height: 568 }]) {
+      await page.setViewportSize(viewport);
+      await fork.click({ trial: true });
+      await page.screenshot({ path: resolve(output, `historical-${viewport.width}.png`) });
+      const layout = await notice.evaluate((element: HTMLElement) => {
+        const bounds = element.getBoundingClientRect();
+        const canvas = document.querySelector(".canvas-workspace")!.getBoundingClientRect();
+        const tray = document.querySelector(".canvas-presence-tray")?.getBoundingClientRect();
+        return {
+          position: getComputedStyle(element).position,
+          insideCanvas: bounds.left >= canvas.left && bounds.right <= canvas.right && bounds.top >= canvas.top && bounds.bottom <= canvas.bottom,
+          clearOfPresence: !tray || bounds.right <= tray.left || bounds.bottom <= tray.top,
+          fits: element.scrollWidth <= element.clientWidth,
+        };
+      });
+      expect(layout).toEqual({ position: "absolute", insideCanvas: true, clearOfPresence: true, fits: true });
+    }
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await page.evaluate("window.dispatch({type:'selectPrototype'})");
+    await notice.waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "Project resources", exact: true }).click();
     const panel = page.getByRole("complementary", { name: "Project resource library" });
     await panel.getByRole("button", { name: "Place v2", exact: true }).click();
@@ -136,13 +161,20 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
     await expect.poll(() => artifacts.get("X")?.head).toBe("r3");
     await expect.poll(() => placements.find((item) => item.id === "B")?.artifactRevisionId).toBe("r3");
     expect(placements.find((item) => item.id === "A")?.artifactRevisionId).toBe("r1");
-    const output = resolve(root, "../../output/resource-workbench"); mkdirSync(output, { recursive: true });
     await page.screenshot({ path: resolve(output, "desktop.png"), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: resolve(output, "mobile.png"), fullPage: true });
     const dimensions = await panel.evaluate((element: HTMLElement) => ({ width: element.getBoundingClientRect().width, right: element.getBoundingClientRect().right, scroll: element.scrollHeight, height: element.clientHeight }));
     expect(dimensions.right).toBeLessThanOrEqual(391);
     expect(dimensions.width).toBeGreaterThan(280);
+    await expect.poll(() => page.evaluate("window.currentState.boardRevision")).toBe(boardRevision);
+    await panel.getByRole("button", { name: "Close resource library", exact: true }).click();
+    await page.evaluate("window.dispatch({type:'selectPrototype',prototypeId:'A'})");
+    await expect.poll(() => fork.isEnabled()).toBe(true);
+    await fork.press("Enter");
+    await expect.poll(() => placements.length).toBe(6);
+    expect(writes.at(-1)).toMatchObject({ operation: "fork", source: { artifactId: "X", revisionId: "r1" } });
+    await notice.waitFor({ state: "hidden" });
     expect(errors).toEqual([]);
   } finally { await browser.close(); await vite.close(); }
 }, 90_000);
