@@ -15,7 +15,7 @@ import {
 import { UI_DELIVERABLE_PNPM_LOCK } from "./ui-deliverable-lock.js";
 import { deterministicZip } from "./deterministic-zip.js";
 
-export const UI_DELIVERABLE_BUILDER_VERSION = "canvas-ui-deliverable@2";
+export const UI_DELIVERABLE_BUILDER_VERSION = "canvas-ui-deliverable@3";
 export const HTML_APP_DELIVERABLE_BUILDER_VERSION = "canvas-html-app@1";
 
 export interface UiDeliverableFile {
@@ -123,11 +123,12 @@ function projectFiles(document: UiPrototypeDocument, revision: PrototypeArtifact
     version: "1.0.0",
     private: true,
     type: "module",
+    packageManager: "pnpm@10.33.0",
     scripts: { dev: "vite", build: "vite build", preview: "vite preview" },
     dependencies: { react: "19.2.7", "react-dom": "19.2.7" },
     devDependencies: { vite: "7.2.4" },
   };
-  const readme = `# ${document.name}\n\nReproducible React/Vite TypeScript deliverable generated from an immutable Canvas UI Prototype revision.\n\n- Artifact: \`${revision.artifactId}\`\n- Revision: \`${revision.revisionId}\`\n- Source hash: \`${metadata.sourceContentHash}\`\n- Builder: \`${UI_DELIVERABLE_BUILDER_VERSION}\`\n\nRun \`pnpm install --frozen-lockfile\`, then \`pnpm build\` or \`pnpm dev\`.\n\nAll interactions are local browser simulations. Form submissions do not contact a service. The review toolbar can simulate one failed submission; entered values remain available for retry. The typed source artifact and shared browser runtime are included under \`src/\`; the project has no Canvas workspace dependency.\n`;
+  const readme = `# ${document.name}\n\nReproducible React/Vite TypeScript deliverable generated from an immutable Canvas UI Prototype revision.\n\n- Artifact: \`${revision.artifactId}\`\n- Revision: \`${revision.revisionId}\`\n- Source hash: \`${metadata.sourceContentHash}\`\n- Builder: \`${UI_DELIVERABLE_BUILDER_VERSION}\`\n\nUse \`${packageJson.packageManager}\` with the included \`.npmrc\`. Run \`pnpm install --frozen-lockfile\`, then \`pnpm build\` or \`pnpm dev\`.\n\nAll interactions are local browser simulations. Form submissions do not contact a service. The review toolbar can simulate one failed submission; entered values remain available for retry. The typed source artifact and shared browser runtime are included under \`src/\`; the project has no Canvas workspace dependency.\n`;
   const indexHtml = `<!doctype html>\n<html lang="${escapeHtml(document.experience?.language ?? "en")}"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"><meta name="color-scheme" content="light"><meta name="canvas:builder" content="${escapeHtml(UI_DELIVERABLE_BUILDER_VERSION)}"><meta name="canvas:source-revision" content="${escapeHtml(revision.revisionId)}"><title>${escapeHtml(document.name)}</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n`;
   const tsconfig = {
     compilerOptions: {
