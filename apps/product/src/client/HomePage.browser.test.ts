@@ -471,6 +471,45 @@ describe("home canvas library in the browser", () => {
     } finally { await page.close(); }
   }, 60_000);
 
+  it("limits type reads and preview warnings to the current search, favorites and visible Home cards", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+    try {
+      await page.goto(url);
+      const search = page.getByRole("searchbox", { name: "Search sessions" });
+      const navigation = page.getByRole("navigation", { name: "画布库" });
+      const categories = page.getByRole("group", { name: "作品类型" });
+      const titles = page.locator(".home-recent-card .recent-card-copy strong");
+      const warning = page.locator(".home-catalog-warning");
+      const extraReads = () => page.evaluate("window.previewRequests.filter(id=>!['web','diagram'].includes(id))");
+      await page.waitForFunction("window.previewRequests?.includes('diagram')");
+      await page.getByRole("button", { name: "收藏 Cloud deployment", exact: true }).click();
+      await search.fill("Cloud");
+      await categories.getByRole("button", { name: "图表", exact: true }).click();
+      await expect.poll(() => titles.allTextContents()).toEqual(["Cloud deployment"]);
+      expect(await extraReads()).toEqual([]);
+      expect(await page.getByText("正在读取作品类型…").count()).toBe(0);
+      expect(await warning.count()).toBe(0);
+
+      await navigation.getByRole("button", { name: /^已收藏/ }).click();
+      await categories.getByRole("button", { name: "图表", exact: true }).click();
+      await expect.poll(() => titles.allTextContents()).toEqual(["Cloud deployment"]);
+      expect(await extraReads()).toEqual([]);
+
+      await navigation.getByRole("button", { name: "首页", exact: true }).click();
+      await search.fill("第九个");
+      await categories.getByRole("button", { name: "网站", exact: true }).click();
+      await warning.getByRole("button", { name: "重试读取" }).waitFor();
+      expect(await extraReads()).toEqual(["unavailable"]);
+      await search.fill("no matching title");
+      await page.getByRole("heading", { name: "没有找到匹配的画布" }).waitFor();
+      expect(await warning.count()).toBe(0);
+      await navigation.getByRole("button", { name: "首页", exact: true }).click();
+      await expect.poll(() => titles.count()).toBe(4);
+      expect(await warning.count()).toBe(0);
+      expect(await extraReads()).toEqual(["unavailable"]);
+    } finally { await page.close(); }
+  }, 60_000);
+
   it("filters by category with zero workspace fetches when /canvases supplies categoryCounts", async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors: string[] = [];
