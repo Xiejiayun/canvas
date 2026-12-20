@@ -95,6 +95,11 @@ invocations from a receipt (including fast-mode receipts):
 node scripts/prepare_artifacts.mjs --analyze-receipt output/local-ci/receipt.json
 ```
 
+`pnpm typecheck` checks the root TypeScript acceptance scripts as well as each
+workspace package. To isolate script diagnostics after artifact preparation, run
+`pnpm exec tsc -p scripts/tsconfig.json`. This does not run the scripts, connect
+to PostgreSQL or call a live model.
+
 ### Cached artifact preparation
 
 Workspace validation scripts (`typecheck`, `test`, `build`, `test:postgres`,

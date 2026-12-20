@@ -39,8 +39,7 @@ let answeredQuestions = 0;
 const questionAnswers: string[] = [];
 
 async function screenshot(name: string) {
-  const result = await browser!.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }, screenshotSession);
-  await writeFile(resolve(output, name), Buffer.from(result.data as string, "base64"));
+  await writeFile(resolve(output, name), await browser!.captureScreenshot());
 }
 
 async function waitFor(expression: string, timeoutMs = 20_000) {
@@ -230,9 +229,7 @@ createRoot(document.getElementById("root")!).render(<App adapter={adapter} authU
   const origin = `http://127.0.0.1:${address.port}`;
   browser = new CdpBrowser({ headless: true, viewport: { width: 1600, height: 1080 } });
   await browser.launch();
-  const targets = await browser.send("Target.getTargets");
-  const page = targets.targetInfos.find((target: { type: string }) => target.type === "page");
-  screenshotSession = (await browser.send("Target.attachToTarget", { targetId: page.targetId, flatten: true })).sessionId;
+  screenshotSession = browser.pageSessionId;
   await browser.navigate(`${origin}/copilot-live`);
   await waitFor("document.querySelector('.home-composer textarea') !== null");
   console.log("Live browser: real App ready; submitting prompt through the project HTTP stream.");

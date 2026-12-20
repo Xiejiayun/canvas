@@ -9,21 +9,19 @@ import { verifyFirstUseExample } from "./test-support/first-use-example.js";
 import { startTestPostgres } from "./test-support/postgres.js";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { Pool } from "pg";
 import { createServer, type ViteDevServer } from "vite";
 import { createProductServer, type ApiHandler, type ProductApiHandlers } from "../apps/product/src/server/app.js";
 import type { ProductAuthService } from "../apps/product/src/server/google-auth.js";
-import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
+import { createPostgresRuntimeComposition, parseProductRuntimeConfig, ProductRuntime, type PostgresRuntimePool, type ProductRequestIdentity } from "../packages/product-runtime/src/index.js";
 import { createPgSqlClient, PostgresPersistenceAdapter, PostgresPrototypeArtifactStore } from "../packages/persistence-postgres/src/index.js";
 import type { UiPrototypeDocument } from "../packages/prototype-artifacts/src/index.js";
 import { CdpBrowser } from "./a24-acceptance/cdp.js";
 import { createCopilotLiveRenderer } from "./copilot-live-workspace.js";
 
 const root = resolve(process.cwd());
-const requireRuntime = createRequire(resolve(root, "packages/product-runtime/package.json"));
-const { Pool } = requireRuntime("pg");
 const output = resolve(process.env.CANVAS_SESSIONS_OUTPUT ?? "output/playwright/canvas-sessions");
 const owner: ProductRequestIdentity = { actorId: "google:canvas-sessions-owner", email: "canvas-sessions@example.invalid", displayName: "Canvas sessions acceptance", authMethod: "google" };
 const access = { projectId: "project-demo", actor: owner, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
@@ -37,6 +35,7 @@ const referenceTask = (intent: string) => `Review ${intent}`;
 interface CanvasSummary { canvasId: string; title: string; prototypeCount: number; updatedAt: string }
 interface WorkspaceRead { boardId: string; prototypes: Array<{ elementId: string; revision: { artifactId: string; revisionId: string; document: UiPrototypeDocument } }> }
 interface GenerationGate { entered: boolean; continued: boolean; blocked: Promise<void>; release(): void }
+interface PendingConversation { threadExists: boolean; working: number; prompts: string[]; reviews: number; tasks: string[]; text: string }
 function describeError(error: unknown): string {
   if (error instanceof AggregateError) return `${error.stack}\n${error.errors.map(describeError).join("\n")}`;
   return error instanceof Error ? error.stack ?? error.message : String(error);
@@ -45,7 +44,7 @@ function describeError(error: unknown): string {
 async function main() {
   await mkdir(output, { recursive: true });
   const temporary = await mkdtemp(join(tmpdir(), "canvas-sessions-"));
-  let runtime: ProductRuntime | undefined;
+  let runtime: ProductRuntime<PostgresRuntimePool> | undefined;
   let vite: ViteDevServer | undefined;
   let browser: CdpBrowser | undefined;
   let screenshotSession: string | undefined;
@@ -72,8 +71,7 @@ async function main() {
     console.log(`Canvas sessions: ${stage}`);
   };
   async function screenshot(name: string) {
-    const result = await browser!.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }, screenshotSession);
-    await writeFile(resolve(output, name), Buffer.from(result.data as string, "base64"));
+    await writeFile(resolve(output, name), await browser!.captureScreenshot());
   }
   async function waitFor(expression: string, timeoutMs = 30_000) {
     const deadline = Date.now() + timeoutMs;
@@ -225,10 +223,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     assert.deepEqual(await workspace(config.boardId), legacyBefore, "Trying the example must preserve the existing saved artifact.");
     browser = new CdpBrowser({ headless: true, viewport: { width: 1600, height: 1400 } });
     await browser.launch();
-    const targets = await browser.send("Target.getTargets");
-    const page = targets.targetInfos.find((target: { type: string }) => target.type === "page");
-    screenshotSession = (await browser.send("Target.attachToTarget", { targetId: page.targetId, flatten: true })).sessionId;
-    await browser.send("Page.enable", {}, screenshotSession);
+    screenshotSession = browser.pageSessionId;
     await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: "window.__acceptanceErrors=[];addEventListener('error',event=>window.__acceptanceErrors.push(String(event.message)));addEventListener('unhandledrejection',event=>window.__acceptanceErrors.push(String(event.reason)));" }, screenshotSession);
     await browser.navigate(`${origin}/canvas-sessions`);
     await waitFor("document.querySelector('.home-shell') !== null", 120_000);
@@ -244,11 +239,12 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
         while (!gate.entered && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
         assert.ok(gate.entered, "The real HTTP generation must arrive at the server-side barrier.");
         assert.equal(gate.continued, false);
-        const canvasId = await browser.evaluate<string>("new URL(location.href).searchParams.get('canvasId')");
+        const canvasId: string | null = await browser.evaluate("new URL(location.href).searchParams.get('canvasId')");
+        assert.ok(canvasId, "The pending generation must belong to a durable Canvas id.");
         const placeholderId = await browser.evaluate<string>("document.querySelector('.prototype-frame.generating').dataset.prototype");
         assert.equal((await workspace(canvasId)).prototypes.length, 0, "The generation must remain blocked before any artifact is written.");
         if (index === 1) {
-          const pendingConversation = await browser.evaluate<{ threadExists: boolean; working: number; prompts: string[]; reviews: number; tasks: string[]; text: string }>("({threadExists:document.querySelector('.canvas-assistant .assistant-thread') !== null,working:document.querySelectorAll('.canvas-assistant .assistant-review.working').length,prompts:[...document.querySelectorAll('.canvas-assistant .assistant-message.user p')].map(node=>node.textContent),reviews:document.querySelectorAll('.canvas-assistant .assistant-review:not(.working)').length,tasks:[...document.querySelectorAll('.canvas-assistant .codex-progress li>span:last-child')].map(node=>node.textContent),text:document.querySelector('.canvas-assistant .assistant-thread')?.textContent ?? ''})");
+          const pendingConversation: PendingConversation = await browser.evaluate("({threadExists:document.querySelector('.canvas-assistant .assistant-thread') !== null,working:document.querySelectorAll('.canvas-assistant .assistant-review.working').length,prompts:[...document.querySelectorAll('.canvas-assistant .assistant-message.user p')].map(node=>node.textContent),reviews:document.querySelectorAll('.canvas-assistant .assistant-review:not(.working)').length,tasks:[...document.querySelectorAll('.canvas-assistant .codex-progress li>span:last-child')].map(node=>node.textContent),text:document.querySelector('.canvas-assistant .assistant-thread')?.textContent ?? ''})");
           assert.ok(pendingConversation.threadExists, "B's chat panel must exist while checking isolation.");
           assert.equal(pendingConversation.working, 1, "B's chat panel must show its current generation.");
           assert.deepEqual(pendingConversation.prompts, [], "Creating B directly from Home must clear A's conversation before B finishes.");
@@ -261,7 +257,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
         } else {
           await screenshot("02-pending-before-home.png");
           await home(2);
-          const pendingCanvas = (await list()).find((canvas) => canvas.canvasId === canvasId);
+          const pendingCanvas: CanvasSummary | undefined = (await list()).find((canvas) => canvas.canvasId === canvasId);
           assert.ok(pendingCanvas);
           assert.equal(pendingCanvas.prototypeCount, 0);
           await openMenu();
@@ -284,7 +280,7 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
         }
       }
       await waitFor("document.querySelectorAll('.prototype-frame:not(.generating):not(.failed)').length === 1 && document.querySelector('.sync-badge')?.textContent === 'Canvas saved'", 120_000);
-      const canvasId = await browser.evaluate<string>("new URL(location.href).searchParams.get('canvasId')");
+      const canvasId: string | null = await browser.evaluate("new URL(location.href).searchParams.get('canvasId')");
       assert.ok(canvasId && canvasId !== config.boardId && !createdIds.includes(canvasId), "Each homepage creation needs a distinct durable Canvas id.");
       createdIds.push(canvasId);
       assert.equal((await workspace(canvasId)).prototypes.length, 1);
@@ -330,7 +326,10 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     while (Date.now() < deadline) {
       const artifact = await artifacts.getArtifact(artifactId);
       const revision = artifact === undefined ? undefined : await artifacts.getRevision(artifact.currentRevisionId);
-      if (revision?.document.kind === "ui" && Object.values(revision.document.pages).some((page) => page.nodes[textNode.id]?.type === "text" && page.nodes[textNode.id].text === editedText)) { savedDocument = revision.document; break; }
+      if (revision?.document.kind === "ui" && Object.values(revision.document.pages).some((page) => {
+        const node = page.nodes[textNode.id];
+        return node?.type === "text" && node.text === editedText;
+      })) { savedDocument = revision.document; break; }
       await new Promise((done) => setTimeout(done, 100));
     }
     assert.ok(savedDocument, "Visible text edit must reach a durable PostgreSQL artifact revision.");

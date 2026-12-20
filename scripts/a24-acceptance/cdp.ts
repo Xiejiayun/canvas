@@ -338,6 +338,16 @@ export class CdpBrowser {
     }
   }
 
+  get pageSessionId(): string {
+    if (!this.sessionId) throw new Error("CDP page not connected");
+    return this.sessionId;
+  }
+
+  async captureScreenshot(): Promise<Buffer> {
+    const { data } = await this.send<{ data: string }>("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }, this.pageSessionId);
+    return Buffer.from(data, "base64");
+  }
+
   async navigate(url: string): Promise<void> {
     await this.send("Page.navigate", { url }, this.sessionId);
   }

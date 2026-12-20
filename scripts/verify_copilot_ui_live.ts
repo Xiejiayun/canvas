@@ -33,7 +33,6 @@ let app: Awaited<ReturnType<typeof createProductServer>> | undefined;
 let vite: ViteDevServer | undefined;
 let reactPreview: PreviewServer | undefined;
 let browser: CdpBrowser | undefined;
-let sessionId: string | undefined;
 let liveRenderer: Awaited<ReturnType<typeof createCopilotLiveRenderer>> | undefined;
 
 function digest(bytes: Buffer): string { return `sha256:${createHash("sha256").update(bytes).digest("hex")}`; }
@@ -58,6 +57,7 @@ function zipEntries(bytes: Buffer): Map<string, Buffer> {
 }
 
 interface FrameContext { id: number; session: string }
+interface FrameTree { frame: { id: string; url: string }; childFrames?: FrameTree[] }
 
 async function waitFor(expression: string, contextId?: FrameContext, timeoutMs = 20_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -70,24 +70,22 @@ async function waitFor(expression: string, contextId?: FrameContext, timeoutMs =
 
 async function evaluate<T = unknown>(expression: string, contextId?: FrameContext): Promise<T> {
   if (contextId === undefined) return browser!.evaluate<T>(expression);
-  const result = await browser!.send("Runtime.evaluate", { expression, contextId: contextId.id, returnByValue: true, awaitPromise: true }, contextId.session);
+  const result = await browser!.send<{ exceptionDetails?: { text?: string }; result: { value: T } }>(
+    "Runtime.evaluate", { expression, contextId: contextId.id, returnByValue: true, awaitPromise: true }, contextId.session,
+  );
   if (result.exceptionDetails) throw new Error(result.exceptionDetails.text ?? "Preview evaluation failed.");
-  return result.result.value as T;
+  return result.result.value;
 }
 
 async function openBrowser(url: string): Promise<void> {
   await browser?.close();
   browser = new CdpBrowser({ headless: true, viewport: { width: 1500, height: 1000 } });
   await browser.launch();
-  const targets = await browser.send("Target.getTargets");
-  const page = targets.targetInfos.find((target: { type: string }) => target.type === "page");
-  sessionId = (await browser.send("Target.attachToTarget", { targetId: page.targetId, flatten: true })).sessionId;
   await browser.navigate(url);
 }
 
 async function screenshot(name: string): Promise<void> {
-  const result = await browser!.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }, sessionId);
-  await writeFile(resolve(output, name), Buffer.from(result.data as string, "base64"));
+  await writeFile(resolve(output, name), await browser!.captureScreenshot());
 }
 
 async function verifyNavigation(kind: "preview" | "html" | "react", firstId: string, secondId: string, contextId?: FrameContext): Promise<void> {
@@ -188,20 +186,21 @@ async function main(): Promise<void> {
     await evaluate("document.querySelector('[aria-label=Preview]').click()");
     await waitFor("document.querySelector('.preview-modal iframe') !== null");
     let previewContext: FrameContext | undefined;
+    const sessionId = browser.pageSessionId;
     const frameDeadline = Date.now() + 10_000;
     while (!previewContext && Date.now() < frameDeadline) {
-      const tree = await browser.send("Page.getFrameTree", {}, sessionId);
-      const child = tree.frameTree.childFrames?.find((frame: { frame: { url: string } }) => frame.frame.url === "about:srcdoc");
+      const tree = await browser.send<{ frameTree: FrameTree }>("Page.getFrameTree", {}, sessionId);
+      const child = tree.frameTree.childFrames?.find(frame => frame.frame.url === "about:srcdoc");
       if (child) {
-        const context = await browser.send("Page.createIsolatedWorld", { frameId: child.frame.id, worldName: "canvas-ui-acceptance" }, sessionId);
-        previewContext = { id: context.executionContextId, session: sessionId! };
+        const context = await browser.send<{ executionContextId: number }>("Page.createIsolatedWorld", { frameId: child.frame.id, worldName: "canvas-ui-acceptance" }, sessionId);
+        previewContext = { id: context.executionContextId, session: sessionId };
       } else {
-        const targets = await browser.send("Target.getTargets");
-        const iframe = targets.targetInfos.find((target: { type: string; url: string }) => target.type === "iframe" && target.url === "about:srcdoc");
+        const targets = await browser.send<{ targetInfos: Array<{ type: string; url: string; targetId: string }> }>("Target.getTargets");
+        const iframe = targets.targetInfos.find(target => target.type === "iframe" && target.url === "about:srcdoc");
         if (iframe) {
-          const frameSession = (await browser.send("Target.attachToTarget", { targetId: iframe.targetId, flatten: true })).sessionId as string;
-          const frameTree = await browser.send("Page.getFrameTree", {}, frameSession);
-          const context = await browser.send("Page.createIsolatedWorld", { frameId: frameTree.frameTree.frame.id, worldName: "canvas-ui-acceptance" }, frameSession);
+          const { sessionId: frameSession } = await browser.send<{ sessionId: string }>("Target.attachToTarget", { targetId: iframe.targetId, flatten: true });
+          const frameTree = await browser.send<{ frameTree: FrameTree }>("Page.getFrameTree", {}, frameSession);
+          const context = await browser.send<{ executionContextId: number }>("Page.createIsolatedWorld", { frameId: frameTree.frameTree.frame.id, worldName: "canvas-ui-acceptance" }, frameSession);
           previewContext = { id: context.executionContextId, session: frameSession };
         }
       }
@@ -255,7 +254,7 @@ async function main(): Promise<void> {
     await writeFile(resolve(output, "result.json"), JSON.stringify({ status: "passed", acceptanceCase: shortStatus ? "short status export probe" : "original long status regression", prompt, model, gitHubOwner: account.login, inference: "real GitHub Copilot SDK", canvasIdentity: "loopback fixture; OAuth not exercised", persistence: "real workspace/board handlers over isolated in-memory fixture; not PostgreSQL", renderer: "real isolated Chromium behind authenticated HTTP", browser: browser.browserVersion, pageCount: 2, revisionId: revision.revisionId, boardRevision: saved.snapshot?.document.boardRevision, previewNavigation: true, reloadedExactDocument: true, reactBuild: "extracted generated ZIP compiled with installed workspace Vite/React toolchain", exports: exportsEvidence, progress }, null, 2));
     console.log(`Multipage UI acceptance passed. Evidence: ${output}`);
   } catch (error) {
-    if (browser && sessionId) await screenshot("failed.png").catch(() => undefined);
+    if (browser) await screenshot("failed.png").catch(() => undefined);
     await mkdir(output, { recursive: true });
     const browserState = await browser?.evaluate("({url:location.href,title:document.title,text:document.body.innerText.slice(0,5000),ready:document.readyState})").catch(() => undefined);
     await writeFile(resolve(output, "failure.json"), JSON.stringify({ status: "failed", model, error: error instanceof Error ? error.message : String(error), providerFailure, browserState, generated: generated?.document, exports: exportsEvidence, progress }, null, 2));

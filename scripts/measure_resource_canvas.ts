@@ -12,12 +12,12 @@ import { build } from "vite";
 import { chromium, type Browser, type Page } from "playwright";
 
 interface RawMeasurement { label: string; frames: number[]; durationMs: number; longTasks: Array<{ duration: number }> }
-interface BenchmarkWindow extends Window {
+type BenchmarkWindow = typeof window & {
   webglRequests: number; fixtureReady: boolean; nativeRasterCalls: number; resourceReads: number;
   currentState: { prototypes: Array<{ id: string; x: number; y: number }>; viewport: { x: number; y: number; zoom: number } };
   placementMoves: Array<{ id: string; x: number; y: number }>;
   startMeasure(label: string): void; stopMeasure(): RawMeasurement;
-}
+};
 
 const root = resolve(process.cwd()), output = resolve(process.env.CANVAS_PERFORMANCE_OUTPUT ?? "output/performance/resource-canvas");
 const productRequire = createRequire(resolve(root, "apps/product/package.json"));

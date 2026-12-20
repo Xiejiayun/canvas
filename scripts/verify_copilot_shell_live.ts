@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
-import { CopilotClient, type CopilotSession, type ToolInvocation, type ToolResultObject } from "@github/copilot-sdk";
+import { CopilotClient, type CopilotSession, type JsonValue, type ToolInvocation, type ToolResultObject } from "@github/copilot-sdk";
 
 import { createCopilotShellTools } from "../packages/product-runtime/src/copilot-shell-tools.js";
 
@@ -29,7 +29,7 @@ let session: CopilotSession | undefined;
 let containerId: string | undefined;
 
 interface Reply { shellId: string; status: string; exitCode: number | null; output: string; error?: string }
-async function invoke(name: string, args: Record<string, unknown>): Promise<{ result: ToolResultObject; reply: Reply }> {
+async function invoke(name: string, args: Record<string, JsonValue>): Promise<{ result: ToolResultObject; reply: Reply }> {
   assert.ok(session);
   const result = await session.rpc.tools.execute({ name, arguments: args }) as ToolResultObject;
   return { result, reply: JSON.parse(result.textResultForLlm) as Reply };
