@@ -103,10 +103,15 @@ export function mountUiPrototype(root, prototype, options = {}) {
   const scaleBox = element("div", "deliverable-scale");
   const pageElement = element("main", "deliverable-page"); pageElement.id = "prototype-page"; pageElement.tabIndex = -1;
   scaleBox.append(pageElement); stage.append(scaleBox); root.append(skip, toolbar, stage);
+  function focusPageStart() {
+    pageElement.focus({ preventScroll: true });
+    stage.scrollTo(0, 0);
+    win.scrollTo(0, win.scrollY + pageElement.getBoundingClientRect().top);
+  }
   function focusNode(id) {
     const node = Array.from(pageElement.querySelectorAll("[data-node-id]")).find(item => item.dataset.nodeId === id);
-    const target = node && !node.closest("[hidden]") ? (node.querySelector("input,select,button") || node) : pageElement;
-    target.focus();
+    if (!node || node.closest("[hidden]")) return focusPageStart();
+    (node.querySelector("input,select,button") || node).focus();
   }
   function rememberPage() {
     history.push({ pageId: activePageId, nodeId: doc.activeElement?.closest("[data-node-id]")?.dataset.nodeId });
@@ -119,8 +124,7 @@ export function mountUiPrototype(root, prototype, options = {}) {
     if (!prototype.pages[pageId]) return;
     if (addHistory && pageId !== activePageId) rememberPage();
     activePageId = pageId; feedback = ""; render();
-    if (returnFocusId) focusNode(returnFocusId); else pageElement.focus();
-    stage.scrollTop = 0;
+    if (returnFocusId) focusNode(returnFocusId); else focusPageStart();
   }
   function refreshVisibility() {
     const page = prototype.pages[activePageId];
@@ -136,7 +140,8 @@ export function mountUiPrototype(root, prototype, options = {}) {
       Object.assign(state, initialState); history.length = 0; activePageId = entryPageId;
       failNext = false; const failure = toolbar.querySelector("input[type=checkbox]"); if (failure) failure.checked = false;
     }
-    render(); pageElement.focus();
+    render();
+    if (formId) pageElement.focus(); else focusPageStart();
   }
   function invalidReason(node) {
     const value = fieldValue(node).trim();
