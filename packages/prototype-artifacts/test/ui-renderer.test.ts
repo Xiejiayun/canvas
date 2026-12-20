@@ -368,6 +368,39 @@ test("long mobile pages start at the top on navigation and restore a visible tri
   }
 });
 
+test("correcting a field removes the error from its accessible description but keeps help text", { timeout: 60_000 }, async () => {
+  const prototype = createUiReferencePrototype({ scenario: "work-items", preset: "web", prototypeId: "review", now: NOW });
+  const executable = executablePath();
+  const browser = await chromium.launch({ headless: true, ...(executable === undefined ? {} : { executablePath: executable }) });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(renderUiPrototypeHtml(prototype));
+    const session = await page.context().newCDPSession(page);
+    const description = async (selector: string) => {
+      const { root } = await session.send("DOM.getDocument");
+      const { nodeId } = await session.send("DOM.querySelector", { nodeId: root.nodeId, selector });
+      const { nodes } = await session.send("Accessibility.getPartialAXTree", { nodeId, fetchRelatives: false });
+      assert.ok(nodes[0] && !nodes[0].ignored);
+      return nodes[0].description?.value ?? "";
+    };
+    await page.getByRole("button", { name: "Review accessibility checks", exact: true }).click();
+    const note = "input[name=accessibilityNote]";
+    const decision = "select[name=accessibilityDecision]";
+    const help = await description(note);
+    assert.match(help, /additional check/u);
+    await page.getByRole("button", { name: "Save accessibility review", exact: true }).click();
+    assert.match(await description(note), /Accessibility review note is required/u);
+    assert.match(await description(decision), /Accessibility decision is required/u);
+    await page.locator(note).fill("Reviewed.");
+    assert.equal(await page.locator(note).getAttribute("aria-invalid"), "false");
+    assert.equal(await description(note), help);
+    await page.locator(decision).selectOption("accepted");
+    assert.equal(await description(decision), "");
+  } finally {
+    await browser.close();
+  }
+});
+
 test("validation errors stay with their field when pages reuse a node id", { timeout: 60_000 }, async () => {
   const prototype = createUiReferencePrototype({ scenario: "work-items", preset: "mobile", prototypeId: "review", now: NOW });
   for (const pageId of ["review:accessibility-detail", "review:handoff-detail"]) {
