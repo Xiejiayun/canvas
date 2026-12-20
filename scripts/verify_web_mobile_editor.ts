@@ -46,6 +46,13 @@ async function selectObject(page: Page, title: string): Promise<void> {
   await page.getByRole("button", { name: "Design review", exact: true }).click();
 }
 
+async function openWorkItem(frame: FrameLocator, name: string): Promise<void> {
+  const trigger = frame.getByRole("button", { name, exact: true });
+  await trigger.hover();
+  await trigger.click();
+  await frame.getByRole("heading", { name, level: 1, exact: true }).waitFor();
+}
+
 async function verifyEditedBooking(surface: Page | FrameLocator): Promise<void> {
   const screen = surface.getByRole("combobox", { name: "Review screen", exact: true });
   const name = surface.getByLabel("Your full name (required)", { exact: true });
@@ -104,10 +111,11 @@ createRoot(document.getElementById("root")!).render(<App initialSnapshot={snapsh
           if (scenario === "Work items") assert.equal(await frame.getByLabel("Status", { exact: true }).inputValue(), "all", "Preview must agree with the Canvas initial filter state");
           assert.equal(await page.locator("dialog.preview-dialog iframe").getAttribute("sandbox"), "allow-scripts");
           if (scenario === "Work items") {
-            await frame.getByRole("button", { name: "Review accessibility checks", exact: true }).click(); await frame.getByRole("heading", { name: "Review accessibility checks", exact: true }).waitFor();
+            await openWorkItem(frame, "Review accessibility checks");
             await frame.getByLabel("Accessibility decision (required)", { exact: true }).selectOption("accepted"); await frame.getByLabel("Accessibility review note (required)", { exact: true }).fill("Local editor check: keyboard and field labels reviewed.");
             await frame.getByRole("button", { name: "Save accessibility review", exact: true }).click(); await frame.getByRole("heading", { name: "Accessibility review recorded.", exact: true }).waitFor(); await frame.getByText("Decision: Accept these findings", { exact: true }).waitFor(); await capture(page, `Work-items-${preset}-${width}-accessibility-result`);
-            await frame.getByRole("button", { name: "Return to work queue", exact: true }).click(); await frame.getByRole("button", { name: "Resolve support handoff", exact: true }).click(); await frame.getByRole("heading", { name: "Resolve support handoff", exact: true }).waitFor();
+            await frame.getByRole("button", { name: "Return to work queue", exact: true }).click();
+            await openWorkItem(frame, "Resolve support handoff");
             assert.equal(await frame.getByLabel("Handoff note (required)", { exact: true }).inputValue(), "", "Different work items cannot share notes");
             await frame.getByLabel("Support owner (required)", { exact: true }).selectOption("mina-chen"); await frame.getByLabel("Handoff note (required)", { exact: true }).fill("Local editor check: Mina covers the launch morning.");
             await frame.getByRole("button", { name: "Confirm support handoff", exact: true }).click(); await frame.getByRole("heading", { name: "Support has an owner and a plan.", exact: true }).waitFor(); await frame.getByText("Support owner: Mina Chen", { exact: true }).waitFor(); await capture(page, `Work-items-${preset}-${width}-handoff-result`);
