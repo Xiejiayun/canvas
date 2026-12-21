@@ -519,6 +519,14 @@ it("hands off admitted server failures to Canvas, supports explicit dismiss, and
     //2b. When /canvases loads on Home, background reconciliation also automatically clears any stale banner!
     const existingCanvasId = String(creations[0]!["canvasId"]);
     const existingKey = String(generations[0]!["idempotencyKey"]);
+    const readCheckpoint = () => page.evaluate(async (id: string) => {
+      const open = indexedDB.open("canvas-submission-recovery", 1);
+      const db = await new Promise<IDBDatabase>((done, fail) => { open.onsuccess = () => done(open.result); open.onerror = () => fail(open.error); });
+      const read = db.transaction("submissions").objectStore("submissions").getAll();
+      const rows = await new Promise<Array<{ value: SubmissionRecoveryRecord }>>((done, fail) => { read.onsuccess = () => done(read.result); read.onerror = () => fail(read.error); });
+      db.close();
+      return rows.find(row => row.value.id === id)?.value.checkpoint;
+    }, existingKey);
     const restoreStuckHomeRecord = async () => {
       await page.evaluate(async ({ canvasId, idempotencyKey }: { canvasId: string; idempotencyKey: string }) => {
         const open = indexedDB.open("canvas-submission-recovery", 1);
@@ -557,11 +565,27 @@ it("hands off admitted server failures to Canvas, supports explicit dismiss, and
     await prompt.waitFor();
     await expect.poll(async () => await recovery.count()).toBe(0);
 
-    // 2b. Verify automatic Home session reconciliation retires a stale stuck Home record without user click!
+    const originalRuns = admittedRuns.get(existingCanvasId)!;
+    admittedRuns.set(existingCanvasId, [{ ...originalRuns[0], idempotencyKey: "different-request", generationId: "different-run", prototypeId: "different-prototype" }]);
     await restoreStuckHomeRecord();
+    const unrelatedWorkspace = page.waitForResponse((response: { url(): string }) => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith("/workspace") && url.searchParams.get("boardId") === existingCanvasId;
+    });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    expect(await (await unrelatedWorkspace).json()).toMatchObject({ generations: [{ generationId: "different-run" }] });
+    await page.locator(".home-recent-card").filter({ hasText: porschePrompt }).getByText("1 生成失败", { exact: true }).waitFor();
+    await prompt.fill("另一份独立草稿");
+    expect(await readCheckpoint()).toMatchObject({ phase: "unconfirmed", canvasId: existingCanvasId });
+    await recovery.getByRole("button", { name: "继续原提交", exact: true }).waitFor();
+    expect(generations).toHaveLength(1);
+
+    admittedRuns.set(existingCanvasId, originalRuns);
     await page.reload({ waitUntil: "domcontentloaded" });
     await prompt.waitFor();
+    await expect.poll(readCheckpoint).toMatchObject({ phase: "completed", generationId: `generation:${existingKey}` });
     await expect.poll(async () => await recovery.count()).toBe(0);
+    expect(generations).toHaveLength(1);
 
     // 3. Pre-admission failure shows localized Chinese error and "放弃此记录" button;
     // clicking "放弃此记录" removes the banner and unblocks re-submitting the exact same prompt!

@@ -169,6 +169,72 @@ describe("Home submission recovery handoff, dismiss and localization", () => {
     });
   });
 
+  it("treats catalog counts as hints and only retires the original Home request after matching its receipt", async () => {
+    const fixture = await createFixture();
+    const runner = createHomeSubmissionRecovery(fixture.store, fixture);
+    const session = { ...request.canvas, projectId: scope.projectId, prototypeCount: 1, createdAt: now, updatedAt: now };
+    const record = await fixture.store.advance(scope, request.generation.placeholderId, 1, { phase: "unconfirmed", canvasId: session.canvasId });
+    expect(await runner.reconcile(record, { ...session, prototypeCount: 0 })).toBe(false);
+    expect(await runner.reconcile(record, { ...session, canvasId: "different" })).toBe(false);
+    expect(await runner.reconcile(record, { ...session, projectId: "different" })).toBe(false);
+    expect(fixture.loadWorkspace).not.toHaveBeenCalled();
+
+    const original = fixture.completedResult.prototype;
+    fixture.loadWorkspace.mockResolvedValueOnce({ ...fixture.emptySnapshot, prototypes: [{ ...original, generationId: "another-run", generationPlaceholderId: "another-request" }] });
+    expect(await runner.reconcile(record, session)).toBe(false);
+    for (const error of [new ProductApiError("Unavailable", 503, "unavailable"), new ProductApiError("Not found", 404, "workspace_not_found")]) {
+      fixture.loadWorkspace.mockRejectedValueOnce(error);
+      expect(await runner.reconcile(record, session)).toBe(false);
+    }
+    expect(await fixture.store.read(scope, record.id)).toEqual(record);
+
+    fixture.loadWorkspace.mockResolvedValueOnce({ ...fixture.emptySnapshot, prototypes: [original] });
+    expect(await runner.reconcile(record, session)).toBe(true);
+    expect((await fixture.store.read(scope, record.id))?.checkpoint).toMatchObject({ phase: "completed", generationId: original.generationId });
+    expect(fixture.createCanvas).not.toHaveBeenCalled();
+    expect(fixture.generate).not.toHaveBeenCalled();
+  });
+
+  it("checks a retained revision only once while two catalog refreshes overlap", async () => {
+    const fixture = await createFixture();
+    const runner = createHomeSubmissionRecovery(fixture.store, fixture);
+    const record = await fixture.store.advance(scope, request.generation.placeholderId, 1, { phase: "unconfirmed", canvasId: request.canvas.canvasId });
+    const session = { ...request.canvas, projectId: scope.projectId, prototypeCount: 1, createdAt: now, updatedAt: now };
+    fixture.loadWorkspace.mockResolvedValue({ ...fixture.emptySnapshot, prototypes: [fixture.completedResult.prototype] });
+    const results = await Promise.all([runner.reconcile(record, session), runner.reconcile(record, session)]);
+    expect(results).toEqual([true, false]);
+    expect(fixture.loadWorkspace).toHaveBeenCalledTimes(1);
+    expect((await fixture.store.read(scope, record.id))?.revision).toBe(record.revision + 1);
+  });
+
+  it("lets a manual retry open the saved result when a background match arrives concurrently", async () => {
+    const fixture = await createFixture();
+    const runner = createHomeSubmissionRecovery(fixture.store, fixture);
+    const record = await fixture.store.advance(scope, request.generation.placeholderId, 1, { phase: "unconfirmed", canvasId: request.canvas.canvasId });
+    const session = { ...request.canvas, projectId: scope.projectId, prototypeCount: 1, createdAt: now, updatedAt: now };
+    const snapshot = { ...fixture.emptySnapshot, prototypes: [fixture.completedResult.prototype] };
+    fixture.loadWorkspace.mockResolvedValue(snapshot);
+    const [reconciled, opened] = await Promise.all([runner.reconcile(record, session), runner.resume(scope, record.id)]);
+    expect(reconciled).toBe(false);
+    expect(opened.snapshot).toEqual(snapshot);
+    expect(opened.record.checkpoint.phase).toBe("completed");
+    expect(fixture.generate).not.toHaveBeenCalled();
+  });
+
+  it("rechecks permission before confirming a background Home match", async () => {
+    const fixture = await createFixture();
+    const runner = createHomeSubmissionRecovery(fixture.store, fixture);
+    const record = await fixture.store.advance(scope, request.generation.placeholderId, 1, { phase: "unconfirmed", canvasId: request.canvas.canvasId });
+    fixture.loadWorkspace.mockImplementationOnce(async () => {
+      fixture.authorize.mockImplementation(() => { throw new Error("Permission changed"); });
+      return { ...fixture.emptySnapshot, prototypes: [fixture.completedResult.prototype] };
+    });
+    const session = { ...request.canvas, projectId: scope.projectId, prototypeCount: 0, createdAt: now, updatedAt: now, generationActivity: { running: 1, interrupted: 0, failed: 0 } };
+    await expect(runner.reconcile(record, session)).rejects.toThrow("Permission changed");
+    expect(await fixture.store.read(scope, record.id)).toEqual(record);
+    expect(fixture.generate).not.toHaveBeenCalled();
+  });
+
   it("opens an already-admitted server run on retry without re-POSTing /generations", async () => {
     const f = await createFixture();
     await f.store.advance(scope, request.generation.placeholderId, 1, {

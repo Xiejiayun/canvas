@@ -93,20 +93,21 @@ export interface HomeSubmissionRecoveryPorts {
 export interface HomeSubmissionRecoveryOutcome { record: SubmissionRecoveryRecord; result?: PrototypeGenerationResult; snapshot?: WorkspaceSnapshot; dismissed?: boolean; error?: string }
 export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, ports: HomeSubmissionRecoveryPorts) {
   const running = new Map<string, Promise<HomeSubmissionRecoveryOutcome>>();
+  const reconciling = new Set<string>();
   const receivedCanvas = new Map<string, string>();
+  const keyFor = (scope: SubmissionRecoveryScope, id: string) => JSON.stringify([submissionRecoveryScopeKey(scope), text(id)]);
   const inspectAdmittedWorkspace = async (
-    scope: SubmissionRecoveryScope,
-    id: string,
-    canvasId: string,
     record: SubmissionRecoveryRecord,
+    source: "submission" | "catalog",
   ): Promise<{ status: "admitted"; record: SubmissionRecoveryRecord; snapshot: WorkspaceSnapshot } | { status: "deleted"; record: SubmissionRecoveryRecord; message: string } | { status: "none" }> => {
-    if (ports.loadWorkspace === undefined) return { status: "none" };
+    const { scope, id, checkpoint: { canvasId } } = record;
+    if (ports.loadWorkspace === undefined || canvasId === undefined) return { status: "none" };
     let snapshot: WorkspaceSnapshot;
     try {
       ports.authorize(scope);
       snapshot = await ports.loadWorkspace(canvasId);
     } catch (error) {
-      if (isCanvasDeletedError(error)) {
+      if (source === "submission" && isCanvasDeletedError(error)) {
         ports.authorize(scope);
         await store.dismiss?.(scope, id, record.revision);
         return { status: "deleted", record, message: localizeSubmissionError(error, "原画布已被删除，请新建画布后重新生成。") };
@@ -114,6 +115,7 @@ export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, por
       return { status: "none" };
     }
     ports.authorize(scope);
+    if (source === "catalog" && running.has(keyFor(scope, id))) return { status: "none" };
     if (snapshot.projectId !== scope.projectId || snapshot.boardId !== canvasId) throw new Error("恢复的画布与原提交不一致，请重新打开原画布。");
     const confirmedId = record.checkpoint.generationId;
     const matches = snapshot.prototypes.filter(prototype =>
@@ -162,7 +164,7 @@ export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, por
     ports.authorize(scope);
     ports.canvasReady?.(canvasId, record);
     if (hadPersistedCanvas) {
-      const prior = await inspectAdmittedWorkspace(scope, id, canvasId, record);
+      const prior = await inspectAdmittedWorkspace(record, "submission");
       if (prior.status === "admitted") return { record: prior.record, snapshot: prior.snapshot };
       if (prior.status === "deleted") return { record: prior.record, dismissed: true, error: prior.message };
     }
@@ -177,7 +179,7 @@ export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, por
         await store.dismiss?.(scope, id, record.revision);
         return { record, dismissed: true, error: localizeSubmissionError(error, "原画布已被删除，请新建画布后重新生成。") };
       }
-      const afterFailure = await inspectAdmittedWorkspace(scope, id, canvasId, record);
+      const afterFailure = await inspectAdmittedWorkspace(record, "submission");
       if (afterFailure.status === "admitted") return { record: afterFailure.record, snapshot: afterFailure.snapshot };
       if (afterFailure.status === "deleted") return { record: afterFailure.record, dismissed: true, error: afterFailure.message };
       const message = localizeSubmissionError(error, "画布已创建，但无法确认原生成结果。");
@@ -190,9 +192,26 @@ export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, por
     return { record, result };
   };
   return {
+    async reconcile(record: SubmissionRecoveryRecord, session: CanvasSession): Promise<boolean> {
+      if (record.entry !== "home" || record.checkpoint.phase === "completed"
+        || session.projectId !== record.scope.projectId || session.canvasId !== record.checkpoint.canvasId) return false;
+      const activity = session.generationActivity;
+      if (session.prototypeCount === 0 && (activity === undefined || activity.running + activity.interrupted + activity.failed === 0)) return false;
+      const key = keyFor(record.scope, record.id);
+      const revisionKey = `${key}:${record.revision}`;
+      if (running.has(key) || reconciling.has(revisionKey)) return false;
+      if (readHomeSubmissionRequest(record).canvas.canvasId !== session.canvasId) throw new Error("原画布与创建回执不一致，原提交仍保留。");
+      reconciling.add(revisionKey);
+      try {
+        const observation = await inspectAdmittedWorkspace(record, "catalog");
+        return observation.status === "admitted";
+      } finally {
+        reconciling.delete(revisionKey);
+      }
+    },
     resume(scope: SubmissionRecoveryScope, id: string): Promise<HomeSubmissionRecoveryOutcome> {
       try { ports.authorize(scope); } catch (error) { return Promise.reject(error); }
-      const key = JSON.stringify([submissionRecoveryScopeKey(scope), text(id)]), previous = running.get(key);
+      const key = keyFor(scope, id), previous = running.get(key);
       if (previous !== undefined) return previous;
       const operation = run({ ...scope }, id, key); running.set(key, operation);
       void operation.finally(() => { if (running.get(key) === operation) running.delete(key); }).catch(() => undefined);
