@@ -46,7 +46,7 @@ export interface SubmissionRecoveryStore {
   read(scope: SubmissionRecoveryScope, id: string): Promise<SubmissionRecoveryRecord | undefined>;
   advance(scope: SubmissionRecoveryScope, id: string, revision: number, checkpoint: SubmissionRecoveryCheckpoint): Promise<SubmissionRecoveryRecord>;
   removeCompleted(scope: SubmissionRecoveryScope, id: string, revision: number): Promise<void>;
-  dismiss?(scope: SubmissionRecoveryScope, id: string): Promise<void>;
+  dismiss?(scope: SubmissionRecoveryScope, id: string, revision: number): Promise<void>;
   close(): void;
 }
 
@@ -218,7 +218,8 @@ export function createSubmissionRecoveryStore(factory: IDBFactory | undefined = 
       if (previous === undefined || previous.revision !== revision || previous.checkpoint.phase !== "completed") throw new Error("未确认或已变化的提交不能清理；原记录仍保留。");
       store.delete(recordKey(scope, id)); done();
     }),
-    dismiss: (scope, id) => lookup(scope, id, "readwrite", (previous, store, done) => {
+    dismiss: (scope, id, revision) => lookup(scope, id, "readwrite", (previous, store, done) => {
+      if (previous !== undefined && previous.revision !== revision) throw new Error("这条提交已有新进度，未放弃。请核对更新后的记录。");
       if (previous !== undefined) store.delete(recordKey(scope, id));
       done();
     }),

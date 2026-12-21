@@ -39,6 +39,7 @@ it("keeps request identities and receipts isolated across browser connections, q
       const replaceReceipt = await first.advance(scope, a.id, sending.revision, { phase: "unconfirmed", canvasId: "other-canvas" }).then(() => "unexpected success", (error: Error) => error.message);
       const removeUnconfirmed = await first.removeCompleted(scope, a.id, sending.revision).then(() => "unexpected success", (error: Error) => error.message);
       const conflictingRequest = await first.prepare({ ...input, id: a.id, request: { canvasId: "overwritten" } }).then(() => "unexpected success", (error: Error) => error.message);
+      const staleDismissal = await second.dismiss!(scope, b.id, b.revision).then(() => "unexpected success", (error: Error) => error.message);
       const otherActor = await second.list({ ...scope, actorId: "owner-b" });
       const otherBoard = await second.list({ ...scope, boardId: "other-board" });
       const add = IDBObjectStore.prototype.add;
@@ -49,9 +50,11 @@ it("keeps request identities and receipts isolated across browser connections, q
       } finally { IDBObjectStore.prototype.add = add; }
       const preserved = await first.read(scope, a.id), absent = await first.read(scope, "quota-failure");
       first.close(); second.close();
-      return { ids: [a.id, b.id], count: sameDraftRecords.records.length, preserved, absent, staleWrite, replaceReceipt, removeUnconfirmed, conflictingRequest, otherActor: otherActor.records, otherBoard: otherBoard.records, quotaFailure };
+      return { ids: [a.id, b.id], count: sameDraftRecords.records.length, preserved, absent, staleWrite, staleDismissal, replaceReceipt, removeUnconfirmed, conflictingRequest, otherActor: otherActor.records, otherBoard: otherBoard.records, quotaFailure };
     });
     expect(result.ids[0]).toBe(result.ids[1]); expect(result.count).toBe(1);
+    expect(result.preserved).toMatchObject({ revision: 2, draft: { prompt: "同一份原始需求" } });
+    expect(result.staleDismissal).toContain("未放弃");
     expect(result.preserved.checkpoint).toEqual({ phase: "sending", canvasId: "confirmed-canvas" });
     expect(result.absent).toBeUndefined(); expect(result.otherActor).toEqual([]); expect(result.otherBoard).toEqual([]);
     expect(result.staleWrite).toContain("旧回调没有覆盖"); expect(result.replaceReceipt).toContain("不能丢失或替换");

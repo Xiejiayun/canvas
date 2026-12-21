@@ -62,7 +62,9 @@ async function createFixture() {
     async removeCompleted() {
       throw new Error("removeCompleted should remain strict");
     },
-    async dismiss(targetScope, id) {
+    async dismiss(targetScope, id, revision) {
+      const record = records.get(key(targetScope, id));
+      if (record !== undefined && record.revision !== revision) throw new Error("Stale checkpoint");
       records.delete(key(targetScope, id));
     },
     close() {},

@@ -114,8 +114,8 @@ export function useGenerationSubmissionRecovery(options: { enabled: boolean; sco
       const key = keyFor(record.scope, record.id);
       if (active.current.has(key)) return;
       failures.current.delete(key);
-      await store.dismiss?.(record.scope, record.id);
-      if (current.current.mounted) await refresh();
+      try { await store.dismiss?.(record.scope, record.id, record.revision); }
+      finally { if (current.current.mounted) await refresh(); }
     },
     attachCurrent(observer: GenerationRecoveryCallbacks) {
       if (current.current.scope === undefined) return;

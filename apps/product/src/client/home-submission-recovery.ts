@@ -108,7 +108,7 @@ export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, por
     } catch (error) {
       if (isCanvasDeletedError(error)) {
         ports.authorize(scope);
-        await store.dismiss?.(scope, id);
+        await store.dismiss?.(scope, id, record.revision);
         return { status: "deleted", record, message: localizeSubmissionError(error, "原画布已被删除，请新建画布后重新生成。") };
       }
       return { status: "none" };
@@ -174,7 +174,7 @@ export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, por
     } catch (error) {
       if (isCanvasDeletedError(error)) {
         ports.authorize(scope);
-        await store.dismiss?.(scope, id);
+        await store.dismiss?.(scope, id, record.revision);
         return { record, dismissed: true, error: localizeSubmissionError(error, "原画布已被删除，请新建画布后重新生成。") };
       }
       const afterFailure = await inspectAdmittedWorkspace(scope, id, canvasId, record);
