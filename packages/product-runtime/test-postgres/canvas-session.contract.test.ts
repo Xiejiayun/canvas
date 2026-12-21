@@ -3,7 +3,7 @@ import test from "node:test";
 import { startTestPostgres } from "../../../scripts/test-support/postgres.js";
 import { Pool } from "pg";
 import { ARTIFACT_CLIENT_CAPABILITIES, type ArtifactPlacementMutationResult } from "@societas/editable-artifact-contracts";
-import { createPgSqlClient } from "@societas/persistence-postgres";
+import { createPgSqlClient, PostgresPersistenceAdapter } from "@societas/persistence-postgres";
 import type { ProjectContextRevision } from "@societas/project-context";
 import type { DiagramPrototypeDocument } from "@societas/prototype-artifacts";
 import { createPostgresRuntimeComposition, hashProjectApiTokenSecret, parseProductRuntimeConfig, ProductRuntime, type ProductRuntimeApiHandler, type ProductRequestIdentity, type ProjectApiTokenAuthenticationPort } from "../src/index.js";
@@ -60,6 +60,55 @@ test("a Project token can create and arrange an Agent-authored App without retur
   value(await workspace({ method: "POST", path: `${root}/api-tokens/${principal.tokenId}/revoke`, body: { expectedStatus: "active" } }, owner));
   assert.equal(await tokens.authenticateToken(tokenHash, new Date().toISOString()), undefined);
   assert.equal((await call("POST", `/artifact-mutations?boardId=${canvasA}`, mutation)).statusCode, 403);
+});
+
+test("a workspace read cannot pair an older board with a newly completed generation", { timeout: 120_000 }, async context => {
+  const container = await startTestPostgres();
+  const config = parseProductRuntimeConfig({ DATABASE_URL: container.getConnectionUri(), NODE_ENV: "test", PROVIDER_MODE: "fake", WORKSPACE_OWNER_EMAILS: owner.email });
+  let workspace!: ProductRuntimeApiHandler;
+  const runtime = new ProductRuntime(createPostgresRuntimeComposition(config, { async build(input) {
+    workspace = input.workspaceHandler;
+    return { async listen() {}, async close() {} };
+  } }, { accountModels: {
+    async resolveRoute() { return { providerId: deterministicPrototypeGenerationProvider.id, modelOrAgentId: "canvas-model" }; },
+    providerFor: () => deterministicPrototypeGenerationProvider,
+  } }));
+  context.after(async () => { try { await runtime.stop(); } finally { await container.stop(); } });
+  await runtime.start();
+  const root = `/api/projects/${config.projectId}`;
+  value(await workspace({ method: "POST", path: `${root}/canvases`, body: { canvasId: canvasA, title: "Snapshot", intent: "" } }, owner), 201);
+  const generate = async (idempotencyKey: string) => value(await workspace({ method: "POST", path: `${root}/generations?boardId=${canvasA}`,
+    body: { idempotencyKey, intent: `Architecture for ${idempotencyKey}`, kind: "architecture", scope: "project", anchor: { x: 80, y: 100 } } }, owner), 201);
+  const read = async () => value<{
+    canvas: { prototypeCount: number };
+    generations: Array<{ idempotencyKey: string; prototypeId: string; status: string }>;
+    prototypes: Array<{ revision: { document: { prototypeId: string } } }>;
+  }>(await workspace({ method: "GET", path: `${root}/workspace?boardId=${canvasA}` }, owner));
+  await generate("first");
+  const before = await read();
+  assert.equal(before.canvas.prototypeCount, 1);
+  const getSnapshot = PostgresPersistenceAdapter.prototype.getLatestBoardSnapshot;
+  let interleaved = false;
+  context.mock.method(PostgresPersistenceAdapter.prototype, "getLatestBoardSnapshot", async function (this: PostgresPersistenceAdapter, boardId: string) {
+    const snapshot = await getSnapshot.call(this, boardId);
+    if (boardId === canvasA && !interleaved) {
+      interleaved = true;
+      await generate("second");
+    }
+    return snapshot;
+  });
+  const during = await read();
+  assert.ok(interleaved, "The writer must commit after the board read and before projection.");
+  assert.deepEqual(during.generations.map(run => run.idempotencyKey), ["first"]);
+  assert.deepEqual(during, before, "The board, placements, runs and canvas summary must reflect the same snapshot.");
+  const after = await read();
+  assert.equal(after.canvas.prototypeCount, 2);
+  assert.equal(after.prototypes.length, 2);
+  assert.equal(after.generations.length, 2);
+  for (const run of after.generations) {
+    assert.equal(run.status, "completed");
+    assert.equal(after.prototypes.filter(item => item.revision.document.prototypeId === run.prototypeId).length, 1);
+  }
 });
 
 test("Web canvases persist independent boards, scope editing and collaboration, and retain the legacy board across restart", { timeout: 120_000 }, async () => {

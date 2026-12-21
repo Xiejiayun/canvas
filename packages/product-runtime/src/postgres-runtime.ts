@@ -95,7 +95,7 @@ import {
   deterministicPrototypeSemanticEditProvider,
   type PrototypeSemanticEditProvider,
 } from "./prototype-semantic-edit-provider.js";
-import { buildWorkspaceProjection, createWorkspaceReadHandler, type GenerationRequestCallbacks, type WorkspaceProductPort } from "./workspace-handler.js";
+import { buildWorkspaceProjection, createWorkspaceReadHandler, type GenerationRequestCallbacks, type WorkspaceProductPort, type WorkspaceReadPort } from "./workspace-handler.js";
 import { RenderedNativeGenerationReviewer, type NativeGenerationReviewer, type NativeGenerationResourceReader } from "./native-generation-review.js";
 import type { SceneGeneratedResource, SceneModelOperationInput } from "./scene-quality-generation.js";
 import { nativeGenerationResources } from "./native-artifact-generation.js";
@@ -1497,6 +1497,20 @@ function withoutArtifactCapabilities(raw: unknown): unknown {
   return transport;
 }
 
+function createWorkspaceReaders(sql: SqlClient, config: ProductRuntimeConfig) {
+  const adapter = new PostgresPersistenceAdapter(sql);
+  const library = (projectId: string) => new PostgresArtifactLibraryReader(sql, {
+    tenantId: config.tenantId, projectId, legacyBoardId: config.boardId, canWrite: false,
+  });
+  const port = {
+    generationRuns: new PostgresGenerationRunStore(sql),
+    getLatestBoardSnapshot: boardId => adapter.getLatestBoardSnapshot(boardId),
+    readArtifactPlacement: (projectId, artifactId, revisionId) => library(projectId).readPlacement(artifactId, revisionId),
+    readArtifactPlacementsBatch: (projectId, requests) => library(projectId).readPlacementsBatch(requests),
+  } satisfies WorkspaceReadPort;
+  return { adapter, canvasStore: new PostgresCanvasStore(sql), port };
+}
+
 export function createPostgresRuntimeComposition(
   config: ProductRuntimeConfig,
   httpFactory: PostgresRuntimeHttpFactory,
@@ -1527,9 +1541,9 @@ export function createPostgresRuntimeComposition(
     },
     async buildLifecycle(resource) {
       const facade = new PostgresAgentLifecycleFacade(resource.sql);
-      const adapter = new PostgresPersistenceAdapter(resource.sql);
+      const workspaceReaders = createWorkspaceReaders(resource.sql, config);
+      const { adapter, canvasStore } = workspaceReaders;
       const artifactStore = new PostgresPrototypeArtifactStore(resource.sql);
-      const canvasStore = new PostgresCanvasStore(resource.sql);
       const workflowGraphStore = new PostgresWorkflowGraphStore(resource.sql);
       const workflowScheduleStore = new PostgresWorkflowScheduleStore(resource.sql);
       const workflowBranchDecisions = new PostgresWorkflowBranchDecisionStore(resource.sql);
@@ -1709,16 +1723,9 @@ export function createPostgresRuntimeComposition(
           logRuntimeLoopError("agent-lifecycle-worker", error, { backoffMs });
         },
       });
-      const workspacePort: Parameters<typeof createWorkspaceReadHandler>[0] = {
-        generationRuns: new PostgresGenerationRunStore(resource.sql),
+      const workspacePort: WorkspaceProductPort = {
+        ...workspaceReaders.port,
         readGenerationImage: generationImages.readGenerationImage,
-        getLatestBoardSnapshot: (boardId) => adapter.getLatestBoardSnapshot(boardId),
-        readArtifactPlacement: (projectId, artifactId, revisionId) => new PostgresArtifactLibraryReader(resource.sql, {
-          tenantId: config.tenantId, projectId, legacyBoardId: config.boardId, canWrite: false,
-        }).readPlacement(artifactId, revisionId),
-        readArtifactPlacementsBatch: (projectId, requests) => new PostgresArtifactLibraryReader(resource.sql, {
-          tenantId: config.tenantId, projectId, legacyBoardId: config.boardId, canWrite: false,
-        }).readPlacementsBatch(requests),
         getProjectContextRevision: (projectId, revisionId) => projectContextStore.getRevision(projectId, revisionId),
         getDesignSystemProjection: (projectId, revisionId) => projectContextStore.getDesignSystemProjection(projectId, revisionId),
         getArtifact: (artifactId) => artifactStore.getArtifact(artifactId),
@@ -1859,10 +1866,11 @@ export function createPostgresRuntimeComposition(
           snapshot?: { document: BoardDocument; createdAt: ISODateTime };
           prototypes?: readonly unknown[];
         },
+        readers = workspaceReaders,
       ): Promise<CanvasSummary | undefined> => {
-        const snapshot = preloaded?.snapshot ?? await adapter.getLatestBoardSnapshot(boardId);
+        const snapshot = preloaded?.snapshot ?? await readers.adapter.getLatestBoardSnapshot(boardId);
         if (snapshot === undefined || snapshot.document.projectId !== config.projectId) return undefined;
-        const record = await canvasStore.get(config.tenantId, config.projectId, boardId, { includeDeleted: true });
+        const record = await readers.canvasStore.get(config.tenantId, config.projectId, boardId, { includeDeleted: true });
         if (record?.deletedAt !== undefined) return undefined;
         if (record === undefined && boardId !== config.boardId) return undefined;
         const prototypes = Object.values(snapshot.document.elements).filter((element) => element.type === "ui" || element.type === "diagram" || element.type === "poster" || element.type === "model3d");
@@ -1872,7 +1880,7 @@ export function createPostgresRuntimeComposition(
         } else {
           placements = prototypes.length === 0
             ? []
-            : await workspacePort.readArtifactPlacementsBatch!(
+            : await readers.port.readArtifactPlacementsBatch(
                 config.projectId,
                 prototypes.map((element) => ({ artifactId: element.artifactId, revisionId: element.artifactRevisionId })),
               );
@@ -1895,7 +1903,7 @@ export function createPostgresRuntimeComposition(
             counts.scene += 1;
           }
         }
-        const generation = await canvasStore.generationSummary(config.tenantId, config.projectId, boardId);
+        const generation = await readers.canvasStore.generationSummary(config.tenantId, config.projectId, boardId);
         return {
           ...(record ?? { tenantId: config.tenantId, projectId: config.projectId, canvasId: boardId, title: firstDocument?.name ?? "Previous canvas", intent: "", createdBy: firstRevision?.createdBy ?? config.agentActorId, createdAt: snapshot.document.createdAt }),
           updatedAt: [record?.createdAt ?? snapshot.createdAt, snapshot.createdAt, generation.updatedAt ?? snapshot.createdAt].sort().at(-1)!,
@@ -1904,26 +1912,28 @@ export function createPostgresRuntimeComposition(
           ...(generation.generationActivity === undefined ? {} : { generationActivity: generation.generationActivity }),
         };
       };
-      const canvasSummaryFromBody = (
+      const withCanvasSummary = async (
         boardId: string,
-        body: Record<string, unknown>,
-      ): Promise<CanvasSummary | undefined> => {
+        response: ProductRuntimeApiResponse,
+        readers = workspaceReaders,
+      ): Promise<ProductRuntimeApiResponse> => {
+        if (response.statusCode !== 200 || typeof response.body !== "object" || response.body === null || !("board" in response.body)) return response;
+        const body = response.body as Record<string, unknown>;
         const board = body["board"] as BoardDocument | undefined;
         const prototypes = Array.isArray(body["prototypes"]) ? body["prototypes"] : undefined;
-        if (board !== undefined && typeof board === "object" && typeof board.updatedAt === "string") {
-          return canvasSummary(boardId, {
-            snapshot: { document: board, createdAt: board.updatedAt as ISODateTime },
-            ...(prototypes === undefined ? {} : { prototypes }),
-          });
-        }
-        return canvasSummary(boardId);
+        const preloaded = board && typeof board.updatedAt === "string" ? {
+          snapshot: { document: board, createdAt: board.updatedAt as ISODateTime },
+          ...(prototypes === undefined ? {} : { prototypes }),
+        } : undefined;
+        const canvas = await canvasSummary(boardId, preloaded, readers);
+        return canvas === undefined ? response : { ...response, body: { ...body, canvas: canvasView(canvas) } };
       };
-      const resolveBoard = async (raw: unknown) => {
+      const resolveBoard = async (raw: unknown, readers = workspaceReaders) => {
         const scope = canvasBoardScope(raw, config.boardId);
         if (scope === undefined) return undefined;
-        const canvas = await canvasStore.get(config.tenantId, config.projectId, scope.boardId, { includeDeleted: true });
+        const canvas = await readers.canvasStore.get(config.tenantId, config.projectId, scope.boardId, { includeDeleted: true });
         if (canvas?.deletedAt !== undefined || (scope.boardId !== config.boardId && canvas === undefined)) return undefined;
-        const ownerProjectId = await adapter.resolveBoardProjectId(scope.boardId);
+        const ownerProjectId = await readers.adapter.resolveBoardProjectId(scope.boardId);
         return ownerProjectId === config.projectId ? scope : undefined;
       };
       const boardNotFound = () => ({ statusCode: 404, body: { rejection: { code: "workspace_not_found", message: "Canvas was not found." } } });
@@ -2237,6 +2247,18 @@ export function createPostgresRuntimeComposition(
             tenantId: config.tenantId, projectId: config.projectId, actorId: authorized.identity.actorId,
           })(raw);
         }
+        if (revisionRequest.method === "GET" && /^\/api\/projects\/[^/]+\/workspace(?:\?|$)/u.test(revisionRequest.path ?? "")) {
+          return resource.sql.transaction(async tx => {
+            await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+            const readers = createWorkspaceReaders(bindSqlClientToTransaction(tx), config);
+            const scope = await resolveBoard(raw, readers);
+            if (scope === undefined) return boardNotFound();
+            const response = await createWorkspaceReadHandler(readers.port, {
+              projectId: config.projectId, boardId: scope.boardId, tenantId: config.tenantId, actorId: authorized.identity.actorId,
+            })(raw);
+            return withCanvasSummary(scope.boardId, response, readers);
+          });
+        }
         const scope = await resolveBoard(raw);
         if (scope === undefined) return boardNotFound();
         if (revisionRequest.method === "GET" && /^\/api\/projects\/[^/]+\/canvas-board(?:\?|$)/u.test(revisionRequest.path ?? "")) {
@@ -2276,26 +2298,20 @@ export function createPostgresRuntimeComposition(
             const response = await resource.sql.transaction(async tx => {
               await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`canvas-lifecycle:${JSON.stringify([config.tenantId, config.projectId, scope.boardId])}`]);
               const bound = bindSqlClientToTransaction(tx);
-              const canvas = await new PostgresCanvasStore(bound).get(config.tenantId, config.projectId, scope.boardId, { includeDeleted: true });
+              const { adapter: boundAdapter, canvasStore: boundCanvases, port: boundReads } = createWorkspaceReaders(bound, config);
+              const canvas = await boundCanvases.get(config.tenantId, config.projectId, scope.boardId, { includeDeleted: true });
               if (canvas?.deletedAt !== undefined) return boardNotFound();
               await tx.query("SELECT current_sequence FROM board_head WHERE board_id = $1 FOR UPDATE", [scope.boardId]);
               await authorizePlacementMutation(tx, mutationContext, authorized.identity, config.agentActorId);
-              const boundAdapter = new PostgresPersistenceAdapter(bound);
               const boundStore = new PostgresPrototypeArtifactStore(bound);
               const snapshot = await boundAdapter.getLatestBoardSnapshot(scope.boardId);
               if (snapshot === undefined || snapshot.document.projectId !== config.projectId) return boardNotFound();
               const artifactIds = Object.values(snapshot.document.elements).flatMap(element => element.type === "ui" || element.type === "diagram" || element.type === "poster" || element.type === "model3d" ? [element.artifactId] : []).sort();
               await tx.query("SELECT artifact_id FROM prototype_artifact WHERE artifact_id = ANY($1::text[]) ORDER BY artifact_id FOR UPDATE", [artifactIds]);
-              const readArtifactPlacement: NonNullable<WorkspaceProductPort["readArtifactPlacement"]> = (projectId, artifactId, revisionId) => new PostgresArtifactLibraryReader(bound, {
-                tenantId: config.tenantId, projectId, legacyBoardId: config.boardId, canWrite: false,
-              }).readPlacement(artifactId, revisionId);
-              const readArtifactPlacementsBatch: NonNullable<WorkspaceProductPort["readArtifactPlacementsBatch"]> = (projectId, requests) => new PostgresArtifactLibraryReader(bound, {
-                tenantId: config.tenantId, projectId, legacyBoardId: config.boardId, canWrite: false,
-              }).readPlacementsBatch(requests);
               const organization = /\/canvas-organization(?:\?|$)/u.test(legacyRequest.path ?? "");
               const compatibilityReader = organization ? { getRevision: async (revisionId: string) => {
                 const element = Object.values(snapshot.document.elements).find(item => "artifactRevisionId" in item && item.artifactRevisionId === revisionId);
-                return element !== undefined && "artifactId" in element ? (await readArtifactPlacement(config.projectId, element.artifactId, revisionId))?.revision : undefined;
+                return element !== undefined && "artifactId" in element ? (await boundReads.readArtifactPlacement(config.projectId, element.artifactId, revisionId))?.revision : undefined;
               } } : boundStore;
               await assertWorkspaceArtifactCompatibility(compatibilityReader, snapshot.document, config.projectId, legacyRequest.artifactCapabilities);
               if (!organization) {
@@ -2313,10 +2329,8 @@ export function createPostgresRuntimeComposition(
                 if (shared.rowCount > 0) throw new ArtifactCompatibilityError(409, "placement_protocol_required", "This Canvas references shared artifacts; remove the placement instead of discarding content.");
               }
               const boundPort: WorkspaceProductPort = {
-                ...(workspacePort as WorkspaceProductPort),
-                readArtifactPlacement,
-                readArtifactPlacementsBatch,
-                getLatestBoardSnapshot: boardId => boundAdapter.getLatestBoardSnapshot(boardId),
+                ...workspacePort,
+                ...boundReads,
                 getArtifact: artifactId => boundStore.getArtifact(artifactId),
                 getRevision: revisionId => boundStore.getRevision(revisionId),
                 listArtifactRevisions: artifactId => boundStore.listArtifactRevisions(artifactId),
@@ -2333,12 +2347,8 @@ export function createPostgresRuntimeComposition(
               if (response.statusCode >= 400) throw new LegacyResponseRollback(response);
               return response;
             });
-            if (response.statusCode === 200 && typeof response.body === "object" && response.body !== null && "board" in response.body) {
-              if (authorized.identity.authMethod === "api_token" && "organization" in response.body) return response;
-              const canvas = await canvasSummaryFromBody(scope.boardId, response.body as Record<string, unknown>);
-              if (canvas !== undefined) return { ...response, body: { ...response.body, canvas: canvasView(canvas) } };
-            }
-            return response;
+            if (authorized.identity.authMethod === "api_token" && typeof response.body === "object" && response.body !== null && "organization" in response.body) return response;
+            return withCanvasSummary(scope.boardId, response);
           } catch (error) {
             if (error instanceof LegacyResponseRollback) return error.response;
             if (error instanceof ArtifactCompatibilityError || error instanceof PlacementMutationError || error instanceof ArtifactLibraryReadError) return { statusCode: error.statusCode, body: { rejection: { code: error.code, message: error.message } } };
@@ -2346,11 +2356,7 @@ export function createPostgresRuntimeComposition(
           }
         }
         const result = requiredRuntimeResponse(await workspaceHandlerFor(authorized.identity.actorId, scope.boardId, authorized.identity)(raw, signal, onProgress, onInteraction, onClaimed));
-        if (result.statusCode === 200 && typeof result.body === "object" && result.body !== null && "board" in result.body) {
-          const canvas = await canvasSummaryFromBody(scope.boardId, result.body as Record<string, unknown>);
-          if (canvas !== undefined) return { ...result, body: { ...result.body, canvas: canvasView(canvas) } };
-        }
-        return result;
+        return withCanvasSummary(scope.boardId, result);
       };
       const serviceIdentity: ProductRequestIdentity = {
         actorId: config.agentActorId,
