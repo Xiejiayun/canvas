@@ -198,6 +198,19 @@ export function nearestRankPercentile(values: number[], percentile: number): num
   return sorted[Math.ceil(percentile * sorted.length) - 1]!;
 }
 
+export function summarizeResourceCanvasFrames(frameIntervalsMs: number[]) {
+  const percentile = (rank: number) => Number(nearestRankPercentile(frameIntervalsMs, rank).toFixed(2));
+  return {
+    frames: frameIntervalsMs.length,
+    medianFrameMs: percentile(0.5),
+    p95FrameMs: percentile(0.95),
+    p99FrameMs: percentile(0.99),
+    maxFrameMs: percentile(1),
+    framesOver33ms: frameIntervalsMs.filter(interval => interval > 33).length,
+    frameIntervalsMs,
+  };
+}
+
 function interactionSamples(trace: CohortTrace, interaction: CanvasInteraction): InteractionTrace[] {
   return trace.samples.filter((sample) => sample.interaction === interaction);
 }

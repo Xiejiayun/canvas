@@ -8,6 +8,7 @@ import {
   nearestRankPercentile,
   resolveCanvasPerformanceAuthority,
   summarizeCohort,
+  summarizeResourceCanvasFrames,
   type CanvasInteraction,
   type CohortTrace,
   type InteractionTrace,
@@ -67,6 +68,25 @@ function cohort(count: number): CohortTrace {
 test("nearest-rank p95 keeps the observed boundary sample", () => {
   assert.equal(nearestRankPercentile(Array.from({ length: 20 }, (_, index) => index + 1), 0.95), 19);
   assert.equal(nearestRankPercentile(Array.from({ length: 25 }, (_, index) => index + 1), 0.95), 24);
+});
+
+test("resource canvas uses nearest-rank frame percentiles and retains capture order", () => {
+  const intervals = [33.3, ...Array<number>(19).fill(16.7)];
+  const summary = summarizeResourceCanvasFrames([...intervals]);
+  assert.deepEqual(summary.frameIntervalsMs, intervals);
+  assert.equal(summary.frames, 20);
+  assert.equal(summary.p95FrameMs, 16.7);
+  assert.equal(summary.p99FrameMs, 33.3);
+  assert.equal(summary.maxFrameMs, 33.3);
+  assert.equal(summary.framesOver33ms, 1);
+  assert.equal(summarizeResourceCanvasFrames([34, ...Array<number>(99).fill(16)]).p99FrameMs, 16);
+  assert.equal(summarizeResourceCanvasFrames([20, 10]).medianFrameMs, 10);
+});
+
+test("resource canvas counts raw intervals strictly over 33 ms and rejects missing evidence", () => {
+  assert.equal(summarizeResourceCanvasFrames([33, 33.001, 33.3, 33.4, 50]).framesOver33ms, 4);
+  assert.throws(() => summarizeResourceCanvasFrames([]), /without samples/);
+  assert.throws(() => summarizeResourceCanvasFrames([Number.NaN]), /non-finite/);
 });
 
 test("cohort summary rejects fewer than 20 samples and accepts 20", () => {
