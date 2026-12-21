@@ -10,6 +10,7 @@ import { cpus, platform, release, totalmem } from "node:os";
 import { dirname, extname, resolve, sep } from "node:path";
 import { build } from "vite";
 import { chromium, type Browser, type Page } from "playwright";
+import { summarizeResourceCanvasFrames } from "./a24-acceptance/renderer-evidence.ts";
 
 interface RawMeasurement { label: string; frames: number[]; durationMs: number; longTasks: Array<{ duration: number }> }
 type BenchmarkWindow = typeof window & {
@@ -71,11 +72,12 @@ async function main() {
     status: "running", startedAt: new Date().toISOString(), scope: "production-built InfiniteCanvas component; 25 real HTML App iframes, 25 SVG Diagrams, 25 Poster and 25 Scene cards",
     fixture: "50 deterministic 640x480 PNGs preloaded through the production IndexedDB thumbnail store; original native documents remain in state",
     placementHost: "A recording host captures onMovePrototype from real pointer input; persistence and server reconciliation are excluded.",
+    frameStatistics: { percentile: "nearest-rank", framesOver33ms: "raw RAF interval > 33 ms" },
     concurrentLoad: process.env.CANVAS_PERFORMANCE_LOAD ?? "Other agent test workloads may be active on this shared host.",
     excluded: ["cold native rasterization", "backend persistence/network", "full WorkspaceShell", "opened native editors", "physical mobile devices", "comparison baseline"],
     environment: { platform: platform(), release: release(), cpu: cpus()[0]?.model, logicalCpus: cpus().length, memoryGiB: +(totalmem() / 1024 ** 3).toFixed(1), viewport: { width: 1600, height: 1200 }, headless: true },
   };
-  const sources = ["scripts/measure_resource_canvas.ts", "apps/product/src/client/InfiniteCanvas.tsx", "apps/product/src/client/NativeArtifactPreview.tsx", "apps/product/src/client/native-thumbnail-cache.ts", "apps/product/src/client/HtmlAppCanvas.tsx", "pnpm-lock.yaml"];
+  const sources = ["scripts/measure_resource_canvas.ts", "scripts/a24-acceptance/renderer-evidence.ts", "apps/product/src/client/InfiniteCanvas.tsx", "apps/product/src/client/NativeArtifactPreview.tsx", "apps/product/src/client/native-thumbnail-cache.ts", "apps/product/src/client/HtmlAppCanvas.tsx", "pnpm-lock.yaml"];
   report["sourceHashes"] = Object.fromEntries(await Promise.all(sources.map(async file => [file, createHash("sha256").update(await readFile(resolve(root, file))).digest("hex")])));
   const save = () => writeFile(resolve(output, "report.json"), JSON.stringify(report, null, 2));
   await save();
@@ -177,8 +179,7 @@ async function snapshot(page: Page) {
 }
 async function finish(page: Page) {
   const raw = await page.evaluate(() => (window as BenchmarkWindow).stopMeasure());
-  const frames = [...raw.frames].sort((a, b) => a - b), percentile = (p: number) => +(frames[Math.min(frames.length - 1, Math.floor(frames.length * p))] ?? 0).toFixed(2);
-  return { label: raw.label, durationMs: +raw.durationMs.toFixed(2), frames: frames.length, estimatedFps: +(frames.length * 1000 / raw.durationMs).toFixed(2), medianFrameMs: percentile(.5), p95FrameMs: percentile(.95), p99FrameMs: percentile(.99), maxFrameMs: percentile(1), framesOver33ms: frames.filter(value => value > 33.4).length,
+  return { label: raw.label, durationMs: +raw.durationMs.toFixed(2), ...summarizeResourceCanvasFrames(raw.frames), estimatedFps: +(raw.frames.length * 1000 / raw.durationMs).toFixed(2),
     longTasks: raw.longTasks.length, longTaskTotalMs: +raw.longTasks.reduce((sum, task) => sum + task.duration, 0).toFixed(2), maxLongTaskMs: Math.max(0, ...raw.longTasks.map(task => task.duration)) };
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });
