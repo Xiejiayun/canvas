@@ -275,6 +275,62 @@ describe("Home submission recovery handoff, dismiss and localization", () => {
     expect(outcome.snapshot).toEqual(savedSnapshot);
   });
 
+  it("does not resend a Home generation while its original receipt cannot be checked", async () => {
+    const fixture = await createFixture();
+    const id = request.generation.placeholderId;
+    fixture.generate.mockRejectedValueOnce(new Error("原生成回执不完整。"));
+    fixture.loadWorkspace.mockRejectedValueOnce(new Error("画布读取失败。"));
+    const first = await createHomeSubmissionRecovery(fixture.store, fixture).resume(scope, id);
+    expect(first.error).toBe("原生成回执不完整。");
+    expect(first.record.checkpoint).toMatchObject({ canvasId: request.canvas.canvasId, phase: "unconfirmed" });
+
+    for (const error of [new ProductApiError("画布暂时不可用。", 503, "workspace_unavailable"), new TypeError("Failed to fetch"), new SyntaxError("Invalid response")]) {
+      fixture.loadWorkspace.mockRejectedValueOnce(error);
+      const retry = await createHomeSubmissionRecovery(fixture.store, fixture).resume(scope, id);
+      expect(fixture.generate).toHaveBeenCalledTimes(1);
+      expect(retry.error).toContain("未重新发送");
+      expect(retry.record.checkpoint).toEqual({ canvasId: request.canvas.canvasId, phase: "unconfirmed", message: retry.error });
+      expect(await fixture.store.read(scope, id)).toEqual(retry.record);
+      expect(retry.record.request).toEqual(first.record.request);
+    }
+
+    const snapshot = { ...fixture.emptySnapshot, prototypes: [fixture.completedResult.prototype] };
+    fixture.loadWorkspace.mockResolvedValueOnce(snapshot);
+    const recovered = await createHomeSubmissionRecovery(fixture.store, fixture).resume(scope, id);
+    expect(recovered.snapshot).toEqual(snapshot);
+    expect(recovered.record.checkpoint).toMatchObject({ phase: "completed", generationId: fixture.completedResult.prototype.generationId });
+    expect(fixture.createCanvas).toHaveBeenCalledTimes(1);
+    expect(fixture.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not interpret a missing workspace reader as an empty workspace", async () => {
+    const { store, createCanvas, generate, authorize } = await createFixture();
+    const id = request.generation.placeholderId;
+    await store.advance(scope, id, 1, { phase: "unconfirmed", canvasId: request.canvas.canvasId });
+    const outcome = await createHomeSubmissionRecovery(store, { createCanvas, generate, authorize }).resume(scope, id);
+    expect(outcome.error).toContain("未重新发送");
+    expect(outcome.record.checkpoint.phase).toBe("unconfirmed");
+    expect(createCanvas).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it("keeps a known generation receipt read-only when a snapshot temporarily omits it", async () => {
+    const fixture = await createFixture();
+    const id = request.generation.placeholderId;
+    const generationId = fixture.completedResult.prototype.generationId;
+    await fixture.store.advance(scope, id, 1, { canvasId: request.canvas.canvasId, phase: "observing", generationId });
+    const runner = createHomeSubmissionRecovery(fixture.store, fixture);
+    const missing = await runner.resume(scope, id);
+    expect(fixture.generate).not.toHaveBeenCalled();
+    expect(missing.error).toContain("已接收");
+    expect(missing.record.checkpoint).toMatchObject({ phase: "unconfirmed", generationId });
+    const snapshot = { ...fixture.emptySnapshot, prototypes: [{ ...fixture.completedResult.prototype, generationPlaceholderId: undefined }] };
+    fixture.loadWorkspace.mockResolvedValueOnce(snapshot);
+    expect((await runner.resume(scope, id)).snapshot).toEqual(snapshot);
+    expect(fixture.generate).not.toHaveBeenCalled();
+    expect(fixture.createCanvas).not.toHaveBeenCalled();
+  });
+
   it("keeps phase unconfirmed and replays POST /generations when failure occurred before server admission", async () => {
     const f = await createFixture();
     f.generate.mockRejectedValueOnce(new ProductApiError("生成服务暂时不可用，原提交仍保留。", 503, "controlled_unavailable"));
@@ -290,7 +346,9 @@ describe("Home submission recovery handoff, dismiss and localization", () => {
     expect(first.error).toBe("生成服务暂时不可用，原提交仍保留。");
 
     const second = await runner.resume(scope, request.generation.placeholderId);
+    expect(f.loadWorkspace).toHaveBeenCalledTimes(2);
     expect(f.generate).toHaveBeenCalledTimes(2);
+    expect(f.generate).toHaveBeenLastCalledWith(request.canvas.canvasId, request.generation);
     expect(second.record.checkpoint.phase).toBe("completed");
     expect(second.result).toEqual(f.completedResult);
   });
