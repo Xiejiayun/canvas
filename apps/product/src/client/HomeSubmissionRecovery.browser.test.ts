@@ -335,6 +335,7 @@ it("hands off admitted server failures to Canvas, supports explicit dismiss, and
   const failures: string[] = [];
   let mode: "admitted-native-failure" | "pre-admission-resource-failure" | "complete" = "admitted-native-failure";
   let delayCanvasesList = false;
+  let unavailableCanvasId: string | undefined;
 
   const vite = await startWarmBrowserViteServer({
     root,
@@ -378,6 +379,11 @@ it("hands off admitted server failures to Canvas, supports explicit dismiss, and
             }
             if (path.endsWith("/workspace")) {
               const boardId = url.searchParams.get("boardId") ?? "board-home";
+              if (boardId === unavailableCanvasId) {
+                response.statusCode = 503;
+                json({ rejection: { code: "workspace_unavailable", message: "原画布暂时不可用。" } });
+                return;
+              }
               const canvas = canvases.get(boardId);
               if (boardId !== "board-home" && canvas === undefined) {
                 response.statusCode = 404;
@@ -557,6 +563,19 @@ it("hands off admitted server failures to Canvas, supports explicit dismiss, and
     await restoreStuckHomeRecord();
     await page.reload({ waitUntil: "domcontentloaded" });
     await recovery.getByText("原生 3D/海报资源暂存凭证已失效或存储暂不可用，请重试或重新发起创建。", { exact: true }).waitFor();
+    unavailableCanvasId = existingCanvasId;
+    const unavailableRead = page.waitForResponse((response: { url(): string; status(): number }) => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith("/workspace") && url.searchParams.get("boardId") === existingCanvasId && response.status() === 503;
+    });
+    await recovery.getByRole("button", { name: "继续原提交", exact: true }).click();
+    await unavailableRead;
+    await expect.poll(readCheckpoint).toMatchObject({ phase: "unconfirmed", canvasId: existingCanvasId });
+    expect(generations).toHaveLength(1);
+    expect(creations).toHaveLength(1);
+    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    await recovery.getByText(/未重新发送/).waitFor();
+    unavailableCanvasId = undefined;
     await recovery.getByRole("button", { name: "继续原提交", exact: true }).click();
     await page.getByRole("button", { name: "Resume generation", exact: true }).waitFor();
     expect(generations.length).toBe(1);
