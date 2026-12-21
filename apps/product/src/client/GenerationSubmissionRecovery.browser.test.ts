@@ -27,7 +27,8 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
   const fixture = `import React from'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';import{App}from'/src/client/App.tsx';import'/src/client/styles.css';
     const root=createRoot(document.getElementById('root'));window.renderAccess=(edit=true,actorId=${JSON.stringify(user.actorId)})=>flushSync(()=>root.render(React.createElement(App,{authUser:{...${JSON.stringify(user)},actorId},initialWorkspaceAccess:{...${JSON.stringify(access)},actor:{...${JSON.stringify(user)},actorId},capabilities:{...${JSON.stringify(access.capabilities)},edit}}})));window.renderAccess();`;
   const requests: Record<string, unknown>[] = [], runs = new Map<string, SavedRun>(), answers: Record<string, unknown>[] = [], failures: string[] = [];
-  let failAdmission = true, loseCompletion = true, failWorkspace = false, uploads = 0, resumes = 0;
+  let failAdmission = true, loseCompletion = true, uploads = 0, resumes = 0;
+  let workspaceUnavailable = false, failedWorkspaceReads = 0;
   let mode: "complete" | "stream" | "failed" = "complete", release: (() => void) | undefined, interaction: ((value: unknown) => void) | undefined;
   let holdWorkspace = false, workspaceHeld = false, releaseWorkspace: (() => void) | undefined;
   const placement = (run: SavedRun) => ({ elementId: `element-${run.prototypeId}`, transform: run.request["anchor"], width: 600, height: 300, revision: revision(run.prototypeId, `Result ${run.prototypeId}`) });
@@ -45,7 +46,12 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
           if (path.endsWith("/context")) { json({ context }); return; }
           if (path.endsWith("/canvases") && request.method === "GET") { json({ canvases: [canvas, otherCanvas] }); return; }
           if (path.endsWith("/workspace")) {
-            if (failWorkspace) { failWorkspace = false; response.statusCode = 503; json({ rejection: { code: "workspace_unavailable", message: "Controlled original generation read failure" } }); return; }
+            if (workspaceUnavailable && request.method === "GET" && url.searchParams.get("boardId") === canvas.canvasId) {
+              failedWorkspaceReads++;
+              response.statusCode = 503;
+              json({ rejection: { code: "workspace_unavailable", message: "Controlled original generation read failure" } });
+              return;
+            }
             const requestedCanvas = url.searchParams.get("boardId") === otherCanvas.canvasId ? otherCanvas : canvas;
             const savedRuns = requestedCanvas === canvas ? [...runs.values()] : [];
             const snapshot = { boardId: requestedCanvas.canvasId, board: { boardRevision: 8 + runs.size, contextRevisionId: context.id }, canvas: requestedCanvas, prototypes: [seed, ...savedRuns.filter(run => run.status === "completed").map(placement)], generations: savedRuns.map(runView) };
@@ -75,7 +81,13 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
               await new Promise<void>(done => { release = done; }); run.status = "completed";
               response.write(`${JSON.stringify({ type: "progress", progress: runView(run).progress })}\n`); response.end(`${JSON.stringify({ type: "result", statusCode: 201, body: result(run) })}\n`); return;
             }
-            if (loseCompletion) { loseCompletion = false; response.statusCode = 201; response.end('{"drafts":'); } else json(result(run)); return;
+            if (loseCompletion) {
+              loseCompletion = false;
+              workspaceUnavailable = true;
+              response.statusCode = 201;
+              response.end('{"drafts":');
+            } else json(result(run));
+            return;
           }
           response.statusCode = 404; json({ rejection: { code: "fixture_endpoint_unused", message: "Outside this controlled browser fixture." } });
         } catch (error) { failures.push(String(error)); response.statusCode = 500; json({ rejection: { code: "fixture_error", message: String(error) } }); }
@@ -111,10 +123,15 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
     const staleCard = otherTab.getByRole("article", { name: `保留的提交：${original}`, exact: true });
     await staleCard.getByRole("button", { name: "继续原提交", exact: true }).waitFor();
     const otherDraft = otherTab.locator('textarea[name="canvas-prompt"]'); await otherDraft.fill("另一个标签页的新草稿");
+    await page.bringToFront();
     await retry.click(); await expect.poll(() => requests.length).toBe(2); await expect.poll(async () => await retry.isEnabled()).toBe(true);
     expect(requests[1]).toEqual(requests[0]); expect(runs.size).toBe(1); expect(await prompt.inputValue()).toBe(newer);
     expect(requests[0]).toMatchObject({ intent: original, kind: "architecture", scope: "project", contextRevisionId: "context-original", imageReferences: [{ revisionId: "image-revision-1", name: "original.png", role: "reference" }], artifactReferences: [{ label: "原作品", boardElementId: "original-element", artifactRevisionId: "revision-original" }] });
-    failWorkspace = true; await retry.click(); await retained.getByText("Controlled original generation read failure", { exact: true }).waitFor();
+    await expect.poll(() => failedWorkspaceReads).toBeGreaterThan(0);
+    const backgroundReads = failedWorkspaceReads;
+    await retry.click(); await retained.getByText("Controlled original generation read failure", { exact: true }).waitFor();
+    expect(failedWorkspaceReads).toBeGreaterThan(backgroundReads);
+    workspaceUnavailable = false;
     expect(requests.length).toBe(2); expect(await prompt.inputValue()).toBe(newer);
     context.id = "context-newer";
     await page.reload(); await retry.waitFor(); await prompt.fill(newer); await retry.click();
