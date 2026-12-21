@@ -107,6 +107,28 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
     },
   }), [authorize, store, visible]);
 
+  const reconcileSessions = useCallback(async (sessions: readonly CanvasSession[]) => {
+    if (scopeKey === undefined || listState.key !== scopeKey || !current.current.mounted || !current.current.canEdit || listState.records.length === 0) return;
+    const byCanvasId = new Map(sessions.map(session => [session.canvasId, session]));
+    let changed = false;
+    for (const record of listState.records) {
+      const canvasId = record.checkpoint.canvasId;
+      if (canvasId === undefined || running.current.has(record.id)) continue;
+      const session = byCanvasId.get(canvasId);
+      if (session === undefined) continue;
+      try {
+        if (!await runner.reconcile(record, session)) continue;
+        failedDeliveries.current.delete(deliveryKey(record));
+        changed = true;
+      } catch (error) {
+        if (visible(record)) setListState(previous => previous.key !== scopeKey ? previous : {
+          ...previous, message: previous.message ?? localizeSubmissionError(error, "暂时无法确认原生成，原提交仍保留。"),
+        });
+      }
+    }
+    if (changed && current.current.mounted) await refreshCurrent.current();
+  }, [listState.key, listState.records, runner, scopeKey, visible]);
+
   const deliver = async (active: RunningHomeSubmission, observer: HomeRecoveryCallbacks) => {
     try {
       await observer.completed(active.result, active.request, active.snapshot);
@@ -228,30 +250,6 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
         // Keep Home usable even if IndexedDB is temporarily unavailable.
       }
     },
-    async reconcileSessions(sessions: readonly CanvasSession[]) {
-      if (scope === undefined || !current.current.mounted || !current.current.canEdit || sessions.length === 0) return;
-      try {
-        const byCanvasId = new Map(sessions.map(session => [session.canvasId, session]));
-        const stored = await store.list(scope);
-        let changed = false;
-        for (const record of stored.records) {
-          if (record.entry !== "home" || record.checkpoint.phase === "completed" || running.current.has(record.id)) continue;
-          const canvasId = record.checkpoint.canvasId;
-          if (canvasId === undefined) continue;
-          const session = byCanvasId.get(canvasId);
-          if (session === undefined) continue;
-          const activity = session.generationActivity;
-          const serverAdmitted = session.prototypeCount > 0
-            || activity !== undefined && (activity.running > 0 || activity.interrupted > 0 || activity.failed > 0);
-          if (!serverAdmitted) continue;
-          failedDeliveries.current.delete(deliveryKey(record));
-          await store.advance(record.scope, record.id, record.revision, { ...record.checkpoint, phase: "completed", message: undefined });
-          changed = true;
-        }
-        if (changed && current.current.mounted) await refreshCurrent.current();
-      } catch {
-        // Ignore background reconciliation races; explicit actions still check server state.
-      }
-    },
+    reconcileSessions,
   };
 }
