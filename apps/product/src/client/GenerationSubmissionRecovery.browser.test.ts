@@ -133,6 +133,14 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
     expect(failedWorkspaceReads).toBeGreaterThan(backgroundReads);
     workspaceUnavailable = false;
     expect(requests.length).toBe(2); expect(await prompt.inputValue()).toBe(newer);
+    const previousFailure = staleCard.getByText("Controlled failure before generation admission", { exact: true });
+    await previousFailure.waitFor();
+    await staleCard.getByRole("button", { name: "放弃此记录", exact: true }).click();
+    await otherTab.getByText("这条提交已有新进度，未放弃。请核对更新后的记录。", { exact: true }).waitFor();
+    await expect.poll(async () => await previousFailure.count()).toBe(0);
+    await staleCard.getByRole("button", { name: "继续原提交", exact: true }).waitFor();
+    expect(await otherDraft.inputValue()).toBe("另一个标签页的新草稿");
+    expect(requests.length).toBe(2);
     context.id = "context-newer";
     await page.reload(); await retry.waitFor(); await prompt.fill(newer); await retry.click();
     await expect.poll(async () => await retained.getByRole("button", { name: "打开原结果", exact: true }).isEnabled()).toBe(true);

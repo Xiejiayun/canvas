@@ -207,8 +207,8 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
       authorize(record.scope);
       if (running.current.has(record.id)) return;
       failedDeliveries.current.delete(deliveryKey(record));
-      await store.dismiss?.(record.scope, record.id);
-      if (current.current.mounted) await refreshCurrent.current();
+      try { await store.dismiss?.(record.scope, record.id, record.revision); }
+      finally { if (current.current.mounted) await refreshCurrent.current(); }
     },
     async dismissCanvas(canvasId: string) {
       if (scope === undefined || !current.current.mounted) return;
@@ -220,7 +220,7 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
           const recordCanvasId = record.checkpoint.canvasId ?? (typeof record.request.canvas === "object" && record.request.canvas !== null ? (record.request.canvas as Record<string, unknown>)["canvasId"] : undefined);
           if (recordCanvasId !== canvasId) continue;
           failedDeliveries.current.delete(deliveryKey(record));
-          await store.dismiss?.(record.scope, record.id);
+          await store.dismiss?.(record.scope, record.id, record.revision);
           changed = true;
         }
         if (changed && current.current.mounted) await refreshCurrent.current();
