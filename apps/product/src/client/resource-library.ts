@@ -1,5 +1,6 @@
 import { nextClientId } from "./client-id";
-import { isNativePrototype, prototypeSize, type Point, type Prototype } from "./model";
+import { isNativePrototype, prototypeSize, type Point, type Prototype, type WorkspaceSnapshot } from "./model";
+import type { WorkspaceAction, WorkspaceState } from "./workspace-state";
 import { ProductApiError, prototypeFromRevisionResponse } from "./product-adapter";
 import { NATIVE_ARTIFACT_HEADERS } from "./native-artifact-capabilities";
 import type { EditableArtifactRevisionRecord } from "@societas/editable-artifact-contracts/browser";
@@ -34,6 +35,15 @@ export interface ResourceLibraryApi {
   revisionUrl(source: ResourceSource): string | undefined;
   mutate(action: ResourceAction, anchor: Point): Promise<ResourceMutationReceipt>;
   completeMutation(mutationId: string): void;
+}
+
+export function resourceReconciliation(state: WorkspaceState, snapshot: WorkspaceSnapshot, action: ResourceAction, receipt: ResourceMutationReceipt): WorkspaceAction {
+  return {
+    type: "workspaceReconciled", snapshot, basePrototypes: state.prototypes, expectedSessionId: state.sessionId,
+    ...(receipt.placementId !== undefined && (action.operation === "place" || action.operation === "fork")
+      ? { newPlacement: { prototypeId: receipt.placementId, focus: action.anchor === undefined, selectionAtStart: state.selection } }
+      : {}),
+  };
 }
 
 function object(value: unknown): Record<string, unknown> {

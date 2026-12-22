@@ -131,7 +131,8 @@ export type WorkspaceAction =
   | { type: "canvasCreated"; placeholderId: string; projectId: string; boardId: string }
   | { type: "workspaceLoaded"; placeholderId: string; snapshot: WorkspaceSnapshot }
   | { type: "homeSubmissionObserved"; placeholderId: string; snapshot: WorkspaceSnapshot }
-  | { type: "workspaceReconciled"; snapshot: WorkspaceSnapshot; basePrototypes?: Prototype[]; expectedSessionId?: string; clearHistory?: boolean }
+  | { type: "workspaceReconciled"; snapshot: WorkspaceSnapshot; basePrototypes?: Prototype[]; expectedSessionId?: string; clearHistory?: boolean;
+      newPlacement?: { prototypeId: string; focus: boolean; selectionAtStart: SelectionState } }
   | { type: "desktopSnapshotSaved"; snapshot: WorkspaceSnapshot; baseSnapshot: WorkspaceSnapshot; expectedSessionId: string; completedPlaceholderId?: string }
   | { type: "desktopSaveFailed"; message: string; expectedSessionId: string }
   | { type: "artifactRevisionsReconciled"; snapshot: WorkspaceSnapshot; basePrototypes: Prototype[]; response: ConversationEntry }
@@ -1057,7 +1058,20 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         || state.boardId !== action.snapshot.boardId
         || (state.boardRevision !== undefined && (action.snapshot.boardRevision ?? -1) < state.boardRevision)
       ) return state;
-      const reconciled = reconcileWorkspace(state, action.snapshot, action.basePrototypes);
+      let reconciled = reconcileWorkspace(state, action.snapshot, action.basePrototypes);
+      const placed = action.newPlacement;
+      if (placed !== undefined) {
+        if (state.selection === placed.selectionAtStart && reconciled.prototypes.some((prototype) => prototype.id === placed.prototypeId)) {
+          reconciled = {
+            ...reconciled,
+            selection: { prototypeId: placed.prototypeId, nodeIds: [] },
+            promptScope: "prototype",
+            ...(placed.focus ? { focusedPrototypeId: placed.prototypeId } : {}),
+          };
+        } else if (state.selection.prototypeId === undefined) {
+          reconciled = { ...reconciled, selection: state.selection };
+        }
+      }
       return action.clearHistory === true && reconciled.pendingSavePrototypeIds.length === 0 && reconciled.saveInFlight === undefined && !reconciled.hasLocalOnlyChanges ? { ...reconciled, past: [], future: [] } : reconciled;
     }
     case "artifactRevisionsReconciled": {

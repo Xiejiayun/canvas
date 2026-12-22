@@ -12,7 +12,7 @@ import type { PendingGenerationInteraction } from "./GenerationInteractionCard";
 import { loadTaskInteractions, replaceTaskInteractions } from "./generation-interactions-client";
 import { nextClientId } from "./client-id";
 import { createBoardHistoryApi, type BoardHistoryEntry } from "./board-history";
-import { createDesktopResourceLibraryApi, createResourceLibraryApi, type ResourceAction } from "./resource-library";
+import { createDesktopResourceLibraryApi, createResourceLibraryApi, resourceReconciliation, type ResourceAction } from "./resource-library";
 import type { AuthUser } from "./auth-client";
 import { createLifecycleApi, LifecycleApiError, type AgentTask, type CandidateSet, type CreateTaskInput, type LifecycleApi } from "./lifecycle-api";
 import { createRendererSpikeSnapshot, normalizeWorkspaceSnapshot, generationPlaceholderForKind, isHistoricalPrototype, isHtmlPrototype, isNativePrototype, prototypeSize, type CanvasOrganizationRequest, type EntryPreset, type EntryRequest, type GenerationProgressUpdate, type Prototype, type WorkspaceSnapshot } from "./model";
@@ -1632,11 +1632,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       const snapshot = isCanvasDesktop() && activeDesktopSessionId !== undefined ? (await syncDesktopStoredRecord(activeDesktopSessionId))?.snapshot : await adapter.loadWorkspace();
       if (snapshot === undefined || snapshot.boardId !== (state.boardId ?? activeDesktopSessionId) || (snapshot.boardRevision ?? -1) < receipt.boardRevision) throw new Error("The placement was saved, but this canvas has not refreshed yet. Retry the same action to reload it.");
       if (navigation !== canvasNavigationRequest.current || recoveryWorkspace.current.sessionId !== sessionId) return;
-      dispatch({ type: "workspaceReconciled", snapshot, basePrototypes: state.prototypes, expectedSessionId: sessionId });
-      if (receipt.placementId !== undefined && (action.operation === "place" || action.operation === "fork")) {
-        dispatch({ type: "selectPrototype", prototypeId: receipt.placementId });
-        if (action.anchor === undefined) dispatch({ type: "focusPrototype", prototypeId: receipt.placementId });
-      }
+      dispatch(resourceReconciliation(state, snapshot, action, receipt));
       resourceLibrary.completeMutation(receipt.mutationId);
     } finally {
       if (resourceMutationLock.current === sessionId) resourceMutationLock.current = undefined;
