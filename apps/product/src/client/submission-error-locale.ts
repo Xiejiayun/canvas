@@ -52,6 +52,8 @@ const GENERATION_FAILURE_CN: Record<string, string> = {
 };
 
 const KNOWN_ENGLISH_MESSAGES_CN: Record<string, string> = {
+  "Failed to fetch": "暂时无法连接服务，请检查网络后重试。",
+  "NetworkError when attempting to fetch resource.": "暂时无法连接服务，请检查网络后重试。",
   "The configured generation provider could not produce a valid draft.": GENERATION_FAILURE_CN.generation_provider_failed!,
   "The generation request timed out. Try again or increase the generation timeout.": GENERATION_FAILURE_CN.generation_timeout!,
   "The generation provider timed out before completing the request. Try again or increase the timeout.": GENERATION_FAILURE_CN.generation_provider_timeout!,
