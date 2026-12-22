@@ -58,7 +58,6 @@
 .prototype-frame { position: relative; overflow: hidden; border: 1px solid var(--ui-line, #e3e7e1); border-radius: var(--ui-radius-md, 10px); background: var(--ui-bg, #ffffff); box-shadow: var(--ui-shadow-sm, 0 1px 2px rgb(22 28 24 / 4%), 0 4px 12px rgb(22 28 24 / 6%)); transition: border-color var(--ui-duration-fast, 130ms) var(--ui-ease, cubic-bezier(.2, .8, .2, 1)), box-shadow var(--ui-duration-fast, 130ms) var(--ui-ease, cubic-bezier(.2, .8, .2, 1)); contain: style; }
 .prototype-frame:hover { border-color: var(--ui-line-strong, #c7d0c7); box-shadow: var(--ui-shadow-md, 0 2px 6px rgb(22 28 24 / 5%), 0 10px 28px rgb(22 28 24 / 9%)); }
 .prototype-frame.selected { border-color: var(--ui-focus, #3d6b56); box-shadow: 0 0 0 2px var(--ui-focus-ring, rgb(31 58 46 / 16%)), var(--ui-shadow-md, 0 2px 6px rgb(22 28 24 / 5%), 0 10px 28px rgb(22 28 24 / 9%)); }
-.prototype-frame.focused { border-color: var(--ui-accent, #1f3a2e); box-shadow: 0 0 0 3px var(--ui-focus-ring, rgb(31 58 46 / 16%)), var(--ui-shadow-md, 0 2px 6px rgb(22 28 24 / 5%), 0 10px 28px rgb(22 28 24 / 9%)); }
 .prototype-chrome { display: flex; height: 42px; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--ui-line, #e3e7e1); background: linear-gradient(180deg, #ffffff 0%, var(--ui-surface-subtle, #fafafa) 100%); cursor: grab; }
 .prototype-chrome:active { cursor: grabbing; }
 .prototype-chrome > div { display: flex; min-width: 0; align-items: center; gap: 7px; }
