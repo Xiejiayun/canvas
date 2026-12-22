@@ -33,6 +33,10 @@ while its occurrence is being finalized.
 
 ## Product and API routes
 
+The Scheduled Runs panel follows the selected workflow. Switching workflows
+clears the previous list, history, and unfinished schedule form before loading
+the new list. A failed load is not an indication that no schedules exist.
+
 Cookie-authenticated product routes:
 
 - `GET /api/projects/:projectId/workflow-schedules?graphId=:graphId`

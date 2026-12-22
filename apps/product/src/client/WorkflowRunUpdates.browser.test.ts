@@ -175,6 +175,72 @@ it("retains an unsaved workflow across Canvas visits and guards actions that wou
   expect(errors).toEqual([]);
 }, 60_000);
 
+async function openScheduleFixture(methods: string) {
+  const fixture = await openWorkflowFixture(`
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { WorkflowStudio } from '/src/client/WorkflowStudio.tsx';
+    const now = '2026-11-04T00:00:00.000Z';
+    const metadata = {projectId:'project',createdBy:'owner',updatedBy:'owner',createdAt:now,updatedAt:now};
+    const graphs = ['A','B'].map(graphId => ({...metadata,graphId,boardId:'board',version:1,edges:[],
+      blocks:[{blockId:'brief',kind:'input',label:'Brief '+graphId,position:{x:0,y:0},config:{text:'Source '+graphId}}]}));
+    const schedule = graphId => ({...metadata,graphId,scheduleId:'job-'+graphId,name:'Daily '+graphId,
+      status:'active',nextRunAt:now,cadence:{kind:'daily',timeOfDay:'14:00',timeZone:'Asia/Shanghai'},
+      policy:{maxParallelism:1,maxAttemptsPerBlock:1}});
+    window.fixture = {};
+    const api = {
+      async listGraphs(){return graphs},
+      async listModels(){return {models:[],capabilities:{imageGeneration:{enabled:false}}}},
+      async listResearchSources(){return []},
+      ${methods}
+    };
+    createRoot(document.getElementById('root')).render(<WorkflowStudio projectId="project" api={api}/>);
+  `);
+  await fixture.page.clock.install();
+  await fixture.page.getByRole("button", { name: "Schedule", exact: true }).click();
+  return { ...fixture, panel: fixture.page.getByRole("dialog", { name: "Scheduled Runs" }) };
+}
+
+it("isolates schedule controls, history and late operations when switching workflows", async () => {
+  const { page, panel, errors } = await openScheduleFixture(`
+    async listSchedules(projectId,graphId){
+      if(graphId==='B' && !window.fixture.failB) await new Promise((resolve,reject)=>window.fixture.failB=reject);
+      return [schedule(graphId)];
+    },
+    async listScheduleTriggers(){return {schedule:schedule('A'),triggers:[]}},
+    async pauseSchedule(projectId,id){
+      if(id==='job-A') await new Promise((resolve,reject)=>window.fixture.failPause=reject);
+      window.fixture.paused=id;
+      return {...schedule('B'),status:'paused'};
+    }
+  `);
+  const graph = page.locator('select[name="workflow-graph"]');
+  const name = panel.locator('input[name="schedule-name"]');
+  await panel.getByRole("button", { name: "History" }).click();
+  await panel.getByText("No occurrences yet.").waitFor();
+  await name.fill("Only for A");
+  await graph.selectOption("B");
+  await page.waitForFunction("!!window.fixture.failB");
+  expect(await panel.getByRole("article").count()).toBe(0);
+  expect(await name.inputValue()).toBe("Recurring workflow");
+  expect(await panel.getByText("Loading schedules…").isVisible()).toBe(true);
+  await page.evaluate("window.fixture.failB(new Error('B unavailable'))");
+  await panel.getByRole("alert").waitFor();
+  expect(await panel.innerText()).not.toMatch(/Daily A|No occurrences|No schedules|0 schedules/);
+  await graph.selectOption("A");
+  await panel.getByRole("button", { name: "Pause" }).click();
+  await page.waitForFunction("!!window.fixture.failPause");
+  await graph.selectOption("B");
+  await panel.getByText("Daily B").waitFor();
+  await page.evaluate("window.fixture.failPause(new Error('A pause failed'))");
+  await page.evaluate("new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))");
+  expect(await panel.getByRole("alert").count()).toBe(0);
+  await panel.getByRole("button", { name: "Pause" }).click();
+  await panel.getByRole("button", { name: "Resume" }).waitFor();
+  expect(await page.evaluate("window.fixture.paused")).toBe("job-B");
+  expect(errors).toEqual([]);
+}, 60_000);
+
 it("recovers live workflow events after a temporary read failure and catches up after family completion", async () => {
   // The actual WorkflowStudio uses a controlled API here. This checks browser
   // ordering and recovery; the HTTP/PostgreSQL acceptance remains separate.
