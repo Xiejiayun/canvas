@@ -20,7 +20,7 @@ export function bytesBase64(bytes: Uint8Array): string {
   return btoa(value);
 }
 
-function decodeValidatedBase64Bytes(base64Str: string): Uint8Array<ArrayBuffer> {
+export function decodeValidatedBase64Bytes(base64Str: string): Uint8Array<ArrayBuffer> {
   const maybeFromBase64 = (Uint8Array as Base64CapableUint8ArrayConstructor).fromBase64;
   if (typeof maybeFromBase64 === 'function') {
     if (ASCII_WS_RE.test(base64Str)) throw new SyntaxError('Invalid base64 whitespace');

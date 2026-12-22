@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { unzipSync } from 'fflate';
 import { readLivingRoomExample } from '../src/examples.js';
 import { importNative, type SceneDocument } from '@societas/scene-core';
@@ -27,5 +27,21 @@ describe('Bundled living-room examples', () => {
     expect(Object.keys(imported.document.scene.views)).toHaveLength(3);
     expect(imported.assets.size).toBe(1);
     expect(Object.values(imported.document.scene.assets)[0]!.blob).toBeNull();
+  });
+
+  it('reads the same archive and palette without native base64 support or Buffer', async () => {
+    const expected = await readLivingRoomExample('sage');
+    class LegacyBytes extends Uint8Array {}
+    Object.defineProperty(LegacyBytes, 'fromBase64', { value: undefined });
+    vi.stubGlobal('Uint8Array', LegacyBytes);
+    vi.stubGlobal('Buffer', undefined);
+    let result;
+    try {
+      result = await readLivingRoomExample('sage');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(Buffer.from(result.archive).equals(expected.archive)).toBe(true);
+    expect(Buffer.from(result.sceneJson!).equals(expected.sceneJson!)).toBe(true);
   });
 });

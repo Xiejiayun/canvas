@@ -63,7 +63,7 @@
       "path": "src/examples.ts",
       "originalPath": "provenance/upstream/src/examples.ts.source",
       "sourceSha256": "ad494e05d4251fba6c5cba17cd7f394aab7336b5820b0b81eb473e50197a3e1b",
-      "adaptedSha256": "93aca9f576ed8f34a0836fd395ebbf9ac1edacb3456a2296639649e5f2628562"
+      "adaptedSha256": "87a2f0ede68b87bd108f38f986b6f1beea139f4b534f6b1e80d568b2358df38b"
     },
     {
       "sourcePath": "packages/view-scene/src/export-report.tsx",
@@ -238,7 +238,7 @@
       "path": "test/examples.test.ts",
       "originalPath": "provenance/upstream/test/examples.test.ts.source",
       "sourceSha256": "9f72fac61799c031a513f2e97ea6d3938e2c05b7997110dd1dfa8c1b73e78342",
-      "adaptedSha256": "6673e597fb68d77f9437627f9acf6ce629b1f4bfe66e0b62a3f98741f6a52cd7"
+      "adaptedSha256": "6d417cd1f5d57d4dbbfa3554312d29b0dc3329877bb23e88f9f5d2aec4ab1c5a"
     },
     {
       "sourcePath": "tests/view-scene/glb-export.test.ts",
