@@ -101,7 +101,12 @@ h3 { font-size: 12px; font-weight: 600; color: var(--secondary); }
 .viewport-hint { position: absolute; bottom: 14px; left: 14px; color: var(--secondary); background: color-mix(in srgb, var(--paper) 94%, transparent); padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; pointer-events: none; }
 .comment-button { position: absolute; bottom: 14px; right: 14px; background: var(--paper); border: 1px solid #bdccc2; padding: 8px 12px; color: var(--accent); box-shadow: 0 2px 8px #24463a0d; font-size: 12px; }
 .comment-button:hover:not(:disabled) { background: var(--accent-soft); }
-.empty-scene { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 320px; max-width: calc(100% - 28px); display: flex; flex-direction: column; align-items: center; gap: 12px; background: color-mix(in srgb, var(--paper) 96%, transparent); border: 1px solid var(--line); padding: 28px; color: var(--ink); border-radius: 10px; box-shadow: 0 8px 30px #24252208; backdrop-filter: blur(5px); }
+.viewport-wrapper:has(> .empty-scene) { display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
+.viewport-wrapper:has(> .empty-scene) > .view-actions { position: static; z-index: 1; flex: none; padding: 50px 12px 12px; pointer-events: auto; }
+.viewport-wrapper:has(> .empty-scene) > .precision-panel { position: static; flex: none; align-self: flex-end; min-height: min-content; margin: 0 12px 12px; }
+.empty-scene { position: relative; flex: none; margin: auto; width: 320px; max-width: calc(100% - 28px); display: flex; flex-direction: column; align-items: center; gap: 12px; background: color-mix(in srgb, var(--paper) 96%, transparent); border: 1px solid var(--line); padding: 28px; color: var(--ink); border-radius: 10px; box-shadow: 0 8px 30px #24252208; backdrop-filter: blur(5px); }
+.empty-scene ~ .inspection-tools { position: static; z-index: 1; flex: none; margin: 12px; }
+.empty-scene ~ .viewport-hint { position: static; z-index: 1; flex: none; align-self: center; margin-bottom: 12px; }
 .empty-scene > svg { color: var(--accent); margin-bottom: 4px; }
 .empty-scene h1 { font-size: 19px; font-weight: 600; letter-spacing: -.4px; text-align: center; }
 .empty-scene p { color: var(--muted); font-size: 12px; margin-bottom: 6px; line-height: 1.7; text-align: center; }

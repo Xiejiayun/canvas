@@ -189,7 +189,7 @@
       "path": "src/styles.css",
       "originalPath": "provenance/upstream/src/styles.css.source",
       "sourceSha256": "3aaf4c02bc899e98e091d02614c1a4596758ce4f86df352082d447a0c074e072",
-      "adaptedSha256": "fe2d8e6a8c0fcb64a3e000b254ab9da559220dd7365b79fa64fb2f3b0f507f6d"
+      "adaptedSha256": "ca3988e3bab8f5d37d1d68f53e381449128c01823dd1d7dd65307017a5b5e8d1"
     },
     {
       "sourcePath": "packages/view-scene/src/surface-presets.tsx",

@@ -40,6 +40,27 @@ try {
   await page.getByTestId('close-editor').click(); await page.locator('.canvas-scene-preview canvas').waitFor(); await page.getByTestId('reopen-editor').click(); await ready();
   await page.getByRole('button', {name: '选择 未保存草稿', exact: true}).click(); assert.equal(await name.inputValue(), '未保存草稿');
   await switchPlacement(1); assert.ok(await page.getByRole('button', {name: '载入桌面样例'}).isVisible());
+  const modelImport = page.getByRole('button', {name: '导入 GLB 模型', exact: true});
+  const waitForHit = async locator => page.waitForFunction(control => {
+    const bounds = control.getBoundingClientRect();
+    return control.contains(control.ownerDocument.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2));
+  }, await locator.elementHandle(), {timeout: 5000});
+  for (const size of [{width: 320, height: 618}, {width: 568, height: 370}]) {
+    await page.setViewportSize(size);
+    await page.getByRole('button', {name: '对象', exact: true}).waitFor();
+    await page.locator('.viewport-wrapper').hover();
+    await page.mouse.wheel(0, 640);
+    await waitForHit(modelImport);
+    await page.getByRole('button', {name: '载入桌面样例', exact: true}).focus();
+    await page.keyboard.press('Tab');
+    assert.ok(await modelImport.evaluate(button => button.ownerDocument.activeElement === button));
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), modelImport.click()]);
+    assert.equal(await chooser.element().getAttribute('aria-label'), '导入模型文件');
+    await chooser.setFiles([]);
+    await page.mouse.wheel(0, -640);
+    await waitForHit(page.getByLabel('工作视图', {exact: true}));
+  }
+  await page.setViewportSize({width: 1440, height: 1000});
   await page.evaluate(() => globalThis.sceneBrowserTest.setOnline(false));
   await page.getByLabel('导入模型文件', {exact: true}).setInputFiles(resolve(root, 'test/fixtures/hierarchy-box.glb'));
   await page.waitForFunction(() => globalThis.sceneBrowserTest.projection()?.resourceState === 'local-only');
