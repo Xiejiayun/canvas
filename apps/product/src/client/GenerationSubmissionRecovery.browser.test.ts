@@ -141,11 +141,26 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
     await staleCard.getByRole("button", { name: "继续原提交", exact: true }).waitFor();
     expect(await otherDraft.inputValue()).toBe("另一个标签页的新草稿");
     expect(requests.length).toBe(2);
+    const reader = await browserContext.newPage(); reader.on("pageerror", (error: Error) => errors.push(error.message));
+    await reader.goto(page.url());
+    const readerCard = reader.getByRole("article", { name: `保留的提交：${original}`, exact: true });
+    const readerRetry = readerCard.getByRole("button", { name: "继续原提交", exact: true });
+    await readerRetry.waitFor();
+    const readFailure = readerCard.getByText("Controlled original generation read failure", { exact: true });
+    workspaceUnavailable = true;
+    try { await readerRetry.click(); await readFailure.waitFor(); }
+    finally { workspaceUnavailable = false; }
+    await page.bringToFront();
     context.id = "context-newer";
     await page.reload(); await retry.waitFor(); await prompt.fill(newer); await retry.click();
     await expect.poll(async () => await retained.getByRole("button", { name: "打开原结果", exact: true }).isEnabled()).toBe(true);
     expect(requests.length).toBe(2); expect(await prompt.inputValue()).toBe(newer); expect(await page.getByText("Created an editable Draft.", { exact: true }).count()).toBe(1);
     await page.screenshot({ path: resolve(output, "02-reloaded-original-result.png") });
+    await reader.bringToFront();
+    await reader.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await readerCard.getByRole("button", { name: "打开原结果", exact: true }).waitFor();
+    expect(await readFailure.count()).toBe(0);
+    await reader.close();
     await staleCard.getByRole("button", { name: "继续原提交", exact: true }).click();
     await staleCard.getByRole("button", { name: "打开原结果", exact: true }).waitFor();
     expect(requests.length).toBe(2); expect(await otherDraft.inputValue()).toBe("另一个标签页的新草稿");

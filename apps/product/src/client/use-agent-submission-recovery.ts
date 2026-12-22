@@ -30,7 +30,7 @@ export function useAgentSubmissionRecovery(options: AgentRecoveryOptions) {
   }, [visible]);
   const [listing, setListing] = useState<{ key?: string; records: SubmissionRecoveryRecord[]; message?: string }>({ records: [] });
   const [runningIds, setRunningIds] = useState<string[]>([]);
-  const [deliveryErrors, setDeliveryErrors] = useState<Record<string, string>>({});
+  const [deliveryErrors, setDeliveryErrors] = useState<Record<string, { revision: number; message: string }>>({});
   const activeRuns = useRef(new Set<string>());
   const preparation = useRef(false);
   const reads = useRef(0);
@@ -67,8 +67,8 @@ export function useAgentSubmissionRecovery(options: AgentRecoveryOptions) {
       current.current.started(record);
       const outcome = await runner.resume(record.scope, record.id);
       if (outcome.error !== undefined && visible(record.scope)) {
-        const message = outcome.error;
-        setDeliveryErrors(previous => ({ ...previous, [key]: message }));
+        const failure = { revision: outcome.record.revision, message: outcome.error };
+        setDeliveryErrors(previous => ({ ...previous, [key]: failure }));
         current.current.retainedFailure();
       }
     } catch (error) {
@@ -83,10 +83,10 @@ export function useAgentSubmissionRecovery(options: AgentRecoveryOptions) {
   };
   return {
     records: options.enabled && listing.key === scopeKey ? listing.records.map(record => {
-      const message = deliveryErrors[JSON.stringify([scopeKey, record.id])];
+      const failure = deliveryErrors[JSON.stringify([scopeKey, record.id])];
       // Result delivery can fail after completion. Keep the durable completed
       // receipt intact, while offering another read on its original card.
-      return message === undefined ? record : { ...record, checkpoint: { ...record.checkpoint, message } };
+      return failure?.revision !== record.revision ? record : { ...record, checkpoint: { ...record.checkpoint, message: failure.message } };
     }) : [],
     message: options.enabled && listing.key === scopeKey ? listing.message : undefined,
     runningIds,

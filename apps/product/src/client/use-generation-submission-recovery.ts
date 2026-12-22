@@ -38,7 +38,7 @@ export function useGenerationSubmissionRecovery(options: { enabled: boolean; sco
   const scopeKey = options.scope === undefined ? undefined : submissionRecoveryScopeKey(options.scope);
   const [listing, setListing] = useState<{ key?: string; records: SubmissionRecoveryRecord[]; message?: string }>({ records: [] });
   const [runningIds, setRunningIds] = useState<string[]>([]), [waitingIds, setWaitingIds] = useState<string[]>([]);
-  const failures = useRef(new Map<string, string>()), active = useRef(new Map<string, RunningSubmission>());
+  const failures = useRef(new Map<string, { revision: number; message: string }>()), active = useRef(new Map<string, RunningSubmission>());
   const reads = useRef(0), preparing = useRef(false);
   const refresh = useCallback(async () => {
     const scope = current.current.scope, read = ++reads.current;
@@ -48,8 +48,8 @@ export function useGenerationSubmissionRecovery(options: { enabled: boolean; sco
       const result = await store.list(scope);
       if (!visible(scope) || read !== reads.current) return;
       setListing({ key, records: result.records.filter(record => record.entry === "generation").map(record => {
-        const message = failures.current.get(keyFor(scope, record.id));
-        return message === undefined ? record : { ...record, checkpoint: { ...record.checkpoint, message } };
+        const failure = failures.current.get(keyFor(scope, record.id));
+        return failure?.revision !== record.revision ? record : { ...record, checkpoint: { ...record.checkpoint, message: failure.message } };
       }), ...(result.unreadable === 0 ? {} : { message: `${result.unreadable} 条本机提交暂时无法读取，原记录仍保留。` }) });
     } catch (error) {
       if (visible(scope) && read === reads.current) setListing(previous => ({ key, records: previous.key === key ? previous.records : [], message: error instanceof Error ? error.message : "无法读取本机原生成请求。" }));
@@ -98,7 +98,7 @@ export function useGenerationSubmissionRecovery(options: { enabled: boolean; sco
       if (visible(record.scope)) running.observer.completed(outcome);
     } catch (error) {
       const message = localizeSubmissionError(error, "原生成暂时无法读取，原请求仍保留。");
-      failures.current.set(key, message);
+      failures.current.set(key, { revision: running.record.revision, message });
       if (visible(record.scope)) running.observer.failed(running.record, message);
     } finally {
       active.current.delete(key);
