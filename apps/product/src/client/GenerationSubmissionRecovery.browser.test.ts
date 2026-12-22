@@ -272,11 +272,12 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
     const abandonedCard = page.getByRole("article", { name: `保留的提交：${abandoned}`, exact: true });
     await abandonedCard.getByText("Controlled failure before generation admission", { exact: true }).waitFor();
     const unconfirmed = page.getByText("Submission unconfirmed", { exact: true });
+    await page.locator(".infinite-canvas").getByText("Submission unconfirmed", { exact: true }).waitFor();
     expect(await unconfirmed.count()).toBeGreaterThan(0);
     await prompt.fill(newer);
     await abandonedCard.getByRole("button", { name: "放弃此记录", exact: true }).click();
     await expect.poll(async () => await abandonedCard.count()).toBe(0);
-    expect(await unconfirmed.count()).toBe(0);
+    await expect.poll(() => unconfirmed.count()).toBe(0);
     expect(await page.getByText("Controlled failure before generation admission", { exact: true }).count()).toBe(0);
     expect(await prompt.inputValue()).toBe(newer); expect(requests.length).toBe(5); expect(runs.size).toBe(3);
     expect(await view.count()).toBe(1); expect(await revoked.count()).toBe(1);
