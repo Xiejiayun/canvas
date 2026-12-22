@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { ArtifactPlacementMutation } from "@societas/editable-artifact-contracts/browser";
 import { type ViteDevServer } from "vite";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
@@ -120,6 +121,70 @@ describe("canvas library through App and the HTTP session client", () => {
     await vite?.close();
     cleanupCache?.();
   }, 30_000);
+
+  it.each([
+    { kind: "Scene", selection: "reselected", delay: "create" },
+    { kind: "Poster", selection: "cleared", delay: "refresh" },
+    { kind: "Scene", selection: "unchanged", delay: "refresh" },
+  ])("respects a $selection card selection while New $kind waits for $delay", async ({ kind, selection, delay }) => {
+    canvases.clear();
+    canvases.set(firstCanvas.canvasId, firstCanvas);
+    const page = await browser.newPage({ viewport: { width: 1600, height: 1024 }, reducedMotion: "reduce" });
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    let waiting = false;
+    let creation: Extract<ArtifactPlacementMutation, { operation: "create" }> | undefined;
+    const removals: string[] = [];
+    try {
+      await page.route("**/api/projects/project-1/*-mutations*", async (route: import("playwright").Route) => {
+        const input: ArtifactPlacementMutation = route.request().postDataJSON();
+        if (input.operation === "remove") {
+          removals.push(input.target.placementId);
+          await route.fulfill({ status: 409, json: { rejection: { code: "fixture_stop", message: "Test stopped before deletion." } } });
+          return;
+        }
+        if (input.operation !== "create" || creation !== undefined) throw new Error("Unexpected mutation");
+        if (delay === "create") { waiting = true; await pending; }
+        creation = input;
+        await route.fulfill({ json: { schemaVersion: 1, operation: input.operation, mutationId: input.mutationId, boardRevision: 2, placement: { id: input.placement.placementId } } });
+      });
+      await page.route("**/api/projects/project-1/workspace*", async (route: import("playwright").Route) => {
+        const snapshot = diagramWorkspace(firstCanvas);
+        const original = { ...snapshot.prototypes[0]!, elementRevision: 1 };
+        if (!creation) return route.fulfill({ json: { ...snapshot, prototypes: [original] } });
+        if (delay === "refresh") { waiting = true; await pending; }
+        const { placement, document } = creation;
+        const added = {
+          elementId: placement.placementId, elementRevision: 1, transform: { x: placement.x, y: placement.y }, width: placement.width, height: placement.height,
+          revision: { revisionId: "created", revisionNumber: 1, status: "kept", document },
+        };
+        await route.fulfill({ json: { ...snapshot, board: { ...snapshot.board, boardRevision: 2 }, prototypes: [original, added] } });
+      });
+      await page.goto(`${url}?canvasId=${firstCanvas.canvasId}&view=canvas`);
+      await page.locator('.infinite-canvas [data-canvas-initialized="true"]').waitFor({ state: "attached", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+      const original = page.locator(".prototype-chrome strong").filter({ hasText: "Services" });
+      const hud = page.locator(".selection-hud strong");
+      await original.click();
+      await page.locator(".workspace-more-menu summary").click();
+      const create = page.locator(".workspace-more-menu button").filter({ hasText: `New ${kind}` });
+      await create.click();
+      await expect.poll(() => waiting, { timeout: 15_000 }).toBe(true);
+      if (selection !== "unchanged") {
+        await page.locator(".infinite-canvas .react-flow__pane").click({ position: { x: 70, y: 100 } });
+        await expect.poll(() => hud.count()).toBe(0);
+        if (selection === "reselected") await original.click();
+      }
+      if (selection !== "cleared") expect(await hud.textContent()).toBe("Services");
+      release();
+      await expect.poll(() => create.isEnabled(), { timeout: 15_000 }).toBe(true);
+      await page.locator(`[data-prototype="${creation!.placement.placementId}"]`).waitFor({ state: "attached" });
+      if (selection === "reselected") {
+        await page.keyboard.press("Delete");
+        await expect.poll(() => removals).toEqual(["element-A"]);
+      } else if (selection === "cleared") expect(await hud.count()).toBe(0);
+      else expect(await hud.textContent()).toBe(`Untitled ${kind}`);
+    } finally { release(); await page.unrouteAll({ behavior: "wait" }); await page.close(); }
+  }, 60_000);
 
   it("loads a refreshed canvas cover without waiting for the previous revision", async () => {
     canvases.clear();
