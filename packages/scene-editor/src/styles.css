@@ -276,12 +276,19 @@ h3 { font-size: 12px; font-weight: 600; color: var(--secondary); }
   .viewport-badges { gap: 4px; left: 10px; }
   .view-actions { right: 10px; }
 }
-@container scene-editor (max-width: 600px) {
+@container scene-editor (max-width: 640px) {
   .toolbar { height: auto; min-height: 54px; flex-wrap: wrap; padding: 8px 10px; row-gap: 6px; }
-  .toolbar-tools { order: 3; flex-basis: 100%; }
+  .toolbar-tools { order: 3; flex-basis: 100%; flex-wrap: wrap; }
   .toolbar-right { gap: 4px; }
+  .menu button { padding-block: 6px; }
   .save-button { padding: 7px 10px; }
   .statusbar { padding: 0 10px; font-size: 10px; }
+}
+@container scene-editor (max-width: 390px) {
+  .toolbar-tools { gap: 2px; justify-content: space-between; }
+  .toolbar-tools .divider { display: none; }
+  .toolbar-tools .insert-button { min-width: 32px; gap: 2px; padding-inline: 4px; }
+  .toolbar-tools .tool { flex: 1 1 28px; max-width: 32px; }
 }
 @container scene-drawing (max-height: 450px) and (max-width: 760px) {
   .solid-panel { height: 50%; overflow: auto; display: block; }

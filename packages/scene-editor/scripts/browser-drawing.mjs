@@ -9,6 +9,15 @@ export async function runDrawingChecks(browser, baseURL, output) {
   const content = () => page.evaluate(() => globalThis.sceneBrowserTest.document());
   const canClose = () => page.evaluate(() => globalThis.sceneBrowserTest.canClose());
   const settle = () => page.evaluate(() => new Promise(done => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(() => done(true)))));
+  const checkToolbar = async (selector = '.toolbar button') => {
+    await settle();
+    const clipped = await page.locator(selector).evaluateAll(buttons => buttons.filter(control => {
+      const box = control.getBoundingClientRect(), editor = control.closest('.scene-editor').getBoundingClientRect();
+      return box.left < editor.left || box.right > editor.right || box.top < editor.top || box.bottom > editor.bottom
+        || !control.contains(control.ownerDocument.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }).map(control => control.ariaLabel || control.title || control.textContent));
+    assert.deepEqual(clipped, [], 'Scene toolbar and open menu must stay inside the editor');
+  };
   const snapshot = async name => {await settle(); await page.getByTestId('scene-editor').screenshot({path: resolve(output, `${name}.png`)});};
   const point = async (horizontal, vertical) => {
     const rect = await canvas.boundingBox(); assert.ok(rect);
@@ -38,8 +47,20 @@ export async function runDrawingChecks(browser, baseURL, output) {
     assert.ok(await canClose()); const base = await content();
     assert.equal(Object.keys(base.scene.nodes).length, 1); assert.equal(Object.keys(base.scene.sketches).length, 1);
     await button('撤销 Ctrl+Z').click(); assert.deepEqual(await content(), empty);
+    await page.setViewportSize({width: 320, height: 618}); await checkToolbar();
     await button('重做 Ctrl+Shift+Z').click(); assert.deepEqual(await content(), base);
     check('two-point workplane sizing and atomic undo/redo');
+    await button('聚焦选中 F').click();
+    for (const size of [{width: 320, height: 618}, {width: 568, height: 370}, {width: 601, height: 570}]) {
+      await page.setViewportSize(size); await checkToolbar();
+      for (const [action, lastItem] of [['添加', '点光源'], ['导出当前内容', '二进制 STL · 毫米 / Z 向上']]) {
+        await button(action).click(); await button(lastItem).waitFor(); await checkToolbar('.toolbar .menu button');
+        await page.keyboard.press('Escape'); await button(lastItem).waitFor({state: 'detached'});
+        await checkToolbar();
+      }
+    }
+    await page.setViewportSize({width: 1440, height: 960}); await settle();
+    check('compact modeling tools, redo and both dropdowns stay within the editor');
 
     await button('适应全部可见对象').click(); await button('另存为新视角').click();
     const saved = await content(); assert.deepEqual(saved.scene.views.default, base.scene.views.default);
