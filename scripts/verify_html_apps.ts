@@ -2,6 +2,7 @@
  * Only Google identity/selected-connection metadata are loopback fixtures; no production writes.
  */
 import { startTestPostgres } from "./test-support/postgres.js";
+import { observeHtmlAppFailures } from "./test-support/html-app-diagnostics.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -149,14 +150,18 @@ async function main() {
     await vite.listen(); const address = vite.httpServer!.address(); assert.ok(address && typeof address === "object");
     browser = await chromium.launch({ headless: true, executablePath: chromiumPath });
     const page = await browser.newPage({ viewport: { width: 1500, height: 1000 }, reducedMotion: "reduce" });
-    const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    const productOrigin = `http://127.0.0.1:${address.port}`;
+    const errors = observeHtmlAppFailures(page, productOrigin, (name, evidence) => {
+      diagnostics.push({ name, evidence });
+      console.log(`INFO ${name}`);
+    });
     page.on("request", request => { const url = new URL(request.url()); if (url.pathname.startsWith("/api/")) browserRequests.push({ at: new Date().toISOString(), method: request.method(), path: url.pathname + url.search }); });
     page.on("response", response => { const url = new URL(response.url()); if (url.pathname.startsWith("/api/")) browserRequests.push({ at: new Date().toISOString(), method: response.request().method(), path: url.pathname + url.search, status: response.status() }); });
     page.on("requestfailed", request => { const url = new URL(request.url()); if (url.pathname.startsWith("/api/")) browserRequests.push({ at: new Date().toISOString(), method: request.method(), path: url.pathname + url.search, failure: request.failure()?.errorText }); });
     const [settings, catalog] = await Promise.all([
       page.waitForResponse(response => new URL(response.url()).pathname === "/api/account/model-connection" && response.request().method() === "GET", { timeout: 30_000 }),
       page.waitForResponse(response => new URL(response.url()).pathname === `/api/projects/${encodeURIComponent(config.projectId)}/canvases` && response.request().method() === "GET", { timeout: 30_000 }),
-      page.goto(`http://127.0.0.1:${address.port}`),
+      page.goto(productOrigin),
     ]);
     assert.equal(settings.status(), 200, "Selected-model metadata must load before submitting the home composer");
     assert.equal((await settings.json() as { connection: { model: string } }).connection.model, model);
