@@ -26,6 +26,11 @@ export function CanvasDeleteDialog({ session, onDelete, onClose, onDeleted }: {
     };
   }, []);
 
+  useEffect(() => {
+    if (busy) dialog.current?.focus({ preventScroll: true });
+    else if (error !== undefined) cancel.current?.focus();
+  }, [busy, error]);
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (pending.current) return;

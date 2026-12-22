@@ -630,6 +630,7 @@
   margin: auto;
   padding: 24px;
   overflow: auto;
+  scroll-padding-block: 8px;
   border: 1px solid var(--ui-line, #e3e7e1);
   border-radius: var(--ui-radius-xl, 20px);
   background: var(--ui-bg, #ffffff);
