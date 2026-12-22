@@ -310,6 +310,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const [openingSession, setOpeningSession] = useState(false);
   const canvasListRequest = useRef(0);
   const canvasNavigationRequest = useRef(0);
+  const generationOpenRequest = useRef(0);
   const [desktopAccountState, setDesktopAccountState] = useState<DesktopAccountState>();
   const effectiveAuthUser = authUser ?? desktopAccountState?.account;
   const currentDesktopActor = useRef<string | null>(effectiveAuthUser?.actorId ?? null);
@@ -1291,7 +1292,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     }
   };
 
-  const generationRecoveryCallbacks = (): GenerationRecoveryCallbacks => {
+  const generationRecoveryCallbacks = (openRequest?: number): GenerationRecoveryCallbacks => {
     const basePrototypes = state.prototypes;
     return {
       sending(record, request) {
@@ -1301,8 +1302,12 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       progress(record, phase) { dispatch({ type: "generationProgressed", placeholderId: record.id, phase }); },
       interaction(record, interaction) { receiveGenerationInteraction(record.id, interaction); },
       completed({ record, result, snapshot }) {
-        if (snapshot !== undefined) dispatch({ type: "generationSubmissionObserved", placeholderId: record.id, snapshot, basePrototypes });
-        else if (result !== undefined) dispatch({ type: "generationResolved", placeholderId: record.id, ...result,
+        if (snapshot !== undefined) {
+          const generationId = record.checkpoint.generationId;
+          dispatch({ type: "generationSubmissionObserved", sessionId: state.sessionId, placeholderId: record.id, snapshot, basePrototypes,
+            open: openRequest === generationOpenRequest.current && generationId !== undefined ? { generationId, selectionAtStart: state.selection } : undefined,
+          });
+        } else if (result !== undefined) dispatch({ type: "generationResolved", placeholderId: record.id, ...result,
           prompt: { id: `${record.id}:prompt`, role: "user", text: record.draft.prompt, createdAt: record.createdAt },
           response: { id: `${record.id}:result`, role: "assistant", text: `Created ${result.prototype.title} as an editable ${result.prototype.kind === "scene" ? "3D Scene" : result.prototype.kind === "poster" ? "Poster" : "Draft"}.`, createdAt: new Date().toISOString() },
         });
@@ -2385,7 +2390,9 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   /> : null}{usesWebCanvases ? <SubmissionRecoveryPanel
     records={generationRecovery.records.filter(record => !state.busyGenerationIds.includes(record.id))} runningIds={generationRecovery.runningIds} waitingIds={generationRecovery.waitingIds}
     disabled={!webSubmissionCanEdit || state.saveInFlight !== undefined || state.pendingSavePrototypeIds.length > 0 || state.saveErrorPrototypeIds.length > 0 || state.hasLocalOnlyChanges}
-    message={generationRecovery.message} onRetry={record => { void generationRecovery.resume(record, generationRecoveryCallbacks()).catch(rejectLifecycle); }} onDismiss={record => { void generationRecovery.dismiss(record).catch(rejectLifecycle); }} onRefresh={() => { void generationRecovery.refresh(); }}
+    message={generationRecovery.message}
+    onRetry={record => { void generationRecovery.resume(record, generationRecoveryCallbacks(++generationOpenRequest.current)).catch(rejectLifecycle); }}
+    onDismiss={record => { void generationRecovery.dismiss(record).catch(rejectLifecycle); }} onRefresh={() => { void generationRecovery.refresh(); }}
   /> : null}</>;
 
   const mappedWebSessions = useMemo(

@@ -1034,11 +1034,18 @@ export const InfiniteCanvas = memo(function InfiniteCanvas({ onOpenNative, onOpe
     if (lastFittedPrototypeId.current === state.focusedPrototypeId || flow.current === undefined) return;
     // Fit only nodes already passed to React Flow. mappedNodes is one render
     // ahead of its controlled node list and can queue a fit for a missing id.
-    const focused = nodes.find((node) => node.id === state.focusedPrototypeId);
+    const frameId = state.prototypes.find(prototype => prototype.id === state.focusedPrototypeId)?.frameId;
+    const collapsed = frameId !== undefined && state.frames.some(frame => frame.id === frameId && frame.collapsed);
+    const focused = nodes.find(node => collapsed ? node.id === frameId && node.type === "frame" && node.data.frame.collapsed : node.id === state.focusedPrototypeId);
     if (!shouldFitFocusedPrototype(lastFittedPrototypeId.current, state.focusedPrototypeId, focused !== undefined) || focused === undefined) return;
-    lastFittedPrototypeId.current = focused.id;
-    if (isPrototypeFlowNode(focused)) void fitPrototype(focused, { padding: 0.18, maxZoom: 0.9 });
-  }, [fitPrototype, nodes, state.focusedPrototypeId, state.focusRequestId]);
+    lastFittedPrototypeId.current = state.focusedPrototypeId;
+    if (isPrototypeFlowNode(focused)) {
+      if (isLegacyPrototype(focused.data.prototype)) consumeCompletedPrototypeFit(lastResolvedPrototypeId, focused.data.prototype, state.busyGenerationIds.length > 0);
+      void fitPrototype(focused, { padding: 0.18, maxZoom: 0.9 });
+    } else if (focused.type === "frame") {
+      void flow.current.fitView({ nodes: [focused], padding: 0.12, maxZoom: 0.85 });
+    }
+  }, [fitPrototype, nodes, state.busyGenerationIds.length, state.focusedPrototypeId, state.focusRequestId, state.frames, state.prototypes]);
   useEffect(() => {
     const generationId = state.busyGenerationIds.at(-1);
     if (generationId === undefined) {

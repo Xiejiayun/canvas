@@ -74,7 +74,8 @@ describe("workspace reducer", () => {
     } });
     const editing = workspaceReducer(latest, { type: "movePrototype", prototypeId: original.prototypes[0]!.id, x: 120, y: 140 });
     for (const boardRevision of [9, undefined]) {
-      const observed = workspaceReducer(editing, { type: "generationSubmissionObserved", placeholderId: "retained", basePrototypes: failed.prototypes,
+      const observed = workspaceReducer(editing, { type: "generationSubmissionObserved", sessionId: editing.sessionId, placeholderId: "retained", basePrototypes: failed.prototypes,
+        open: { generationId: "generation", selectionAtStart: editing.selection },
         snapshot: { ...original, boardRevision, prototypes: [...original.prototypes, result] },
       });
       expect(observed).toBe(editing);
@@ -149,9 +150,42 @@ describe("workspace reducer", () => {
     const original = { ...durableSnapshot(), boardId: "board-1", boardRevision: 1 };
     const running = workspaceReducer(createInitialWorkspaceState(original), { type: "generationStarted", placeholderId: "retained", anchor: { x: 800, y: 0 }, label: "Original", retainedSubmission: true });
     const snapshot: WorkspaceSnapshot = { ...original, prototypes: [...original.prototypes, { ...createBlankPrototype("retained", "Saved run", { x: 800, y: 0 }), status: "interrupted", generationId: "generation", generationPlaceholderId: "retained", generationRecovery: { intent: "Original", status: "failed", canResume: true, hasCheckpoint: true, createdAt: "now" }, generationSteps: [{ id: "verify", label: "Verify", status: "failed" }] }] };
-    const loaded = workspaceReducer(running, { type: "generationSubmissionObserved", placeholderId: "retained", snapshot, basePrototypes: original.prototypes });
+    const loaded = workspaceReducer(running, { type: "generationSubmissionObserved", sessionId: running.sessionId, placeholderId: "retained", snapshot, basePrototypes: original.prototypes });
     expect(loaded.busyGenerationIds).toEqual([]); expect(loaded.prototypes).toHaveLength(2); expect(loaded.syncStatus).toBe("saved");
     expect(loaded.prototypes.at(-1)).toMatchObject({ generationRecovery: { status: "failed", canResume: true }, generationSteps: [{ id: "verify", status: "failed" }] });
+    const opened = workspaceReducer(loaded, { type: "generationSubmissionObserved", sessionId: loaded.sessionId, placeholderId: "retained", snapshot, basePrototypes: loaded.prototypes,
+      open: { generationId: "generation", selectionAtStart: loaded.selection } });
+    expect(opened).toMatchObject({ focusedPrototypeId: "retained", focusRequestId: 1, selection: { prototypeId: "retained", nodeIds: [] } });
+  });
+
+  it("focuses the confirmed result only for a current explicit open, preserving newer selection and prompt intent", () => {
+    const original = { ...durableSnapshot(), boardId: "board-1", boardRevision: 1 };
+    const initial = workspaceReducer(createInitialWorkspaceState(original), { type: "setPromptScope", scope: "generate-here" });
+    const result = { ...createMobilePrototype("result", "Original result", { x: 2000, y: 0 }), artifactRevisionId: "result-r1", generationId: "generation" };
+    const observed = { type: "generationSubmissionObserved" as const, sessionId: initial.sessionId, placeholderId: "retained", basePrototypes: initial.prototypes,
+      snapshot: { ...original, boardRevision: 2, prototypes: [...original.prototypes, result] } };
+    const open = { generationId: "generation", selectionAtStart: initial.selection };
+    const opened = workspaceReducer(initial, { ...observed, open });
+    expect(opened).toMatchObject({ focusedPrototypeId: "result", focusRequestId: 1, selection: { prototypeId: "result", nodeIds: [] }, promptScope: "generate-here" });
+    expect(workspaceReducer(opened, { ...observed, open: { ...open, selectionAtStart: opened.selection } }).focusRequestId).toBe(2);
+    expect(workspaceReducer(initial, { ...observed, open, sessionId: "other" })).toBe(initial);
+    expect(workspaceReducer(initial, observed).selection).toBe(initial.selection);
+    expect(workspaceReducer(initial, { ...observed, open: { ...open, generationId: "missing" } }).selection).toBe(initial.selection);
+    const editing = workspaceReducer(initial, { type: "selectNode", prototypeId: "mobile-1", nodeId: "mobile-1:page:1:node:2", additive: false });
+    expect(workspaceReducer(editing, { ...observed, open: { ...open, selectionAtStart: editing.selection } })).toMatchObject({
+      promptScope: "prototype", selection: { prototypeId: "result", nodeIds: [] },
+    });
+    const local = { ...initial, prototypes: [...initial.prototypes, { ...result, generationId: "different" }] };
+    expect(workspaceReducer(local, { ...observed, open }).selection).toBe(initial.selection);
+    const cleared = workspaceReducer(initial, { type: "selectPrototype" });
+    const reselected = workspaceReducer(cleared, { type: "selectPrototype", prototypeId: initial.selection.prototypeId });
+    for (const current of [cleared, reselected]) {
+      const updated = workspaceReducer(current, { ...observed, open });
+      expect(updated.selection).toBe(current.selection);
+      expect(updated.focusRequestId).toBe(0);
+      expect(updated.boardRevision).toBe(2);
+    }
+    expect(workspaceReducer(cleared, observed).selection).toBe(cleared.selection);
   });
 
   it("keeps one message when the same task result is observed again, while retaining later attempts", () => {
