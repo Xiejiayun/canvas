@@ -36,6 +36,10 @@ while its occurrence is being finalized.
 The Scheduled Runs panel follows the selected workflow. Switching workflows
 clears the previous list, history, and unfinished schedule form before loading
 the new list. A failed load is not an indication that no schedules exist.
+Creation waits for the first list request to finish. Creating, pausing,
+resuming, or checking history supersedes older panel refreshes. The visible
+panel resumes polling 15 seconds after the action settles. A successful poll
+does not dismiss an action error; the next action clears it.
 
 Cookie-authenticated product routes:
 
