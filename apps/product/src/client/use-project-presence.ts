@@ -12,7 +12,8 @@ import {
   type ProjectPresenceSelection,
 } from "./project-presence";
 
-const UPDATE_DEBOUNCE_MS = 120;
+const UPDATE_BATCH_MS = 120;
+const MIN_UPDATE_INTERVAL_MS = 750;
 const HEARTBEAT_MS = 8_000;
 const AGENT_POLL_MS = 3_000;
 const RETRY_MS = 1_500;
@@ -131,18 +132,22 @@ export function useProjectPresence(input: {
   const sequence = useRef(0);
   const revision = useRef(0);
   const [activity, setActivity] = useState<ProjectPresenceActivity>(typeof document === "undefined" || document.visibilityState === "visible" ? "active" : "idle");
-  const liveCursor = useRef<ProjectPresencePoint | undefined>(undefined);
-  const cursorTimer = useRef<number | undefined>(undefined);
-  const liveViewport = useRef(input.viewport);
-  const viewportTimer = useRef<number | undefined>(undefined);
+  const updateTimer = useRef<number | undefined>(undefined);
+  const nextUpdateAt = useRef(0);
   const [members, setMembers] = useState<ProjectMemberPresence[]>([]);
   const [agentJobs, setAgentJobs] = useState<AgentJobPresence[]>([]);
   const [selfActorId, setSelfActorId] = useState<string>();
   const [status, setStatus] = useState<ProjectPresenceState["status"]>(enabled ? "connecting" : "disabled");
   const local = useRef<LocalPresence>({ activity, cursor: undefined, selection: input.selection, viewport: input.viewport });
 
+  const clearPendingUpdate = useCallback(() => {
+    if (updateTimer.current !== undefined) window.clearTimeout(updateTimer.current);
+    updateTimer.current = undefined;
+  }, []);
+
   const postUpdate = useCallback(async (signal?: AbortSignal) => {
     if (input.projectId === undefined || input.boardId === undefined) return;
+    clearPendingUpdate();
     sequence.current += 1;
     const current = local.current;
     await json(await fetch(withBoardScope(`/api/projects/${encodeURIComponent(input.projectId)}/presence/sessions`, input.boardId), {
@@ -159,7 +164,20 @@ export function useProjectPresence(input: {
       }),
       signal,
     }));
-  }, [input.boardId, input.projectId]);
+  }, [clearPendingUpdate, input.boardId, input.projectId]);
+
+  const scheduleUpdate = useCallback(() => {
+    if (!enabled || updateTimer.current !== undefined) return;
+    const delay = Math.max(UPDATE_BATCH_MS, Math.ceil(nextUpdateAt.current - performance.now()));
+    updateTimer.current = window.setTimeout(() => {
+      updateTimer.current = undefined;
+      if (typeof document !== "undefined" && document.hidden && local.current.activity !== "idle") return;
+      nextUpdateAt.current = performance.now() + MIN_UPDATE_INTERVAL_MS;
+      void postUpdate().catch((error: unknown) => {
+        if (!(error instanceof DOMException && error.name === "AbortError")) setStatus("retrying");
+      });
+    }, delay);
+  }, [enabled, postUpdate]);
 
   useEffect(() => {
     const onVisibility = () => setActivity(document.visibilityState === "visible" ? "active" : "idle");
@@ -168,23 +186,14 @@ export function useProjectPresence(input: {
   }, []);
 
   useEffect(() => {
-    liveViewport.current = input.viewport;
     local.current = { ...local.current, viewport: input.viewport };
   }, [input.viewport]);
 
   useEffect(() => {
+    if (local.current.activity === activity && local.current.selection === input.selection) return;
     local.current = { ...local.current, activity, selection: input.selection };
-  }, [activity, input.selection]);
-
-  useEffect(() => {
-    if (!enabled) return;
-    const timer = window.setTimeout(() => {
-      void postUpdate().catch((error: unknown) => {
-        if (!(error instanceof DOMException && error.name === "AbortError")) setStatus("retrying");
-      });
-    }, UPDATE_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [activity, enabled, input.selection, postUpdate]);
+    scheduleUpdate();
+  }, [activity, input.selection, scheduleUpdate]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -266,6 +275,9 @@ export function useProjectPresence(input: {
     void postUpdate(lifecycleController.signal).then(loop, loop);
     return () => {
       stopped = true;
+      clearPendingUpdate();
+      nextUpdateAt.current = 0;
+      local.current = { ...local.current, cursor: undefined };
       requestController?.abort();
       lifecycleController.abort();
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
@@ -277,7 +289,7 @@ export function useProjectPresence(input: {
         keepalive: true,
       }).catch(() => undefined);
     };
-  }, [enabled, input.boardId, input.projectId, postUpdate]);
+  }, [clearPendingUpdate, input.boardId, input.projectId, postUpdate]);
 
   useEffect(() => {
     if (input.boardId === undefined) return;
@@ -346,38 +358,18 @@ export function useProjectPresence(input: {
   }, [input.boardId]);
 
   const setCursor = useCallback((point?: ProjectPresencePoint) => {
-    const current = liveCursor.current;
+    const current = local.current.cursor;
     if (current?.x === point?.x && current?.y === point?.y) return;
-    liveCursor.current = point;
     local.current = { ...local.current, cursor: point };
-    if (!enabled || (typeof document !== "undefined" && document.hidden)) return;
-    if (cursorTimer.current !== undefined) window.clearTimeout(cursorTimer.current);
-    cursorTimer.current = window.setTimeout(() => {
-      cursorTimer.current = undefined;
-      if (typeof document !== "undefined" && document.hidden) return;
-      void postUpdate().catch((error: unknown) => {
-        if (!(error instanceof DOMException && error.name === "AbortError")) setStatus("retrying");
-      });
-    }, UPDATE_DEBOUNCE_MS);
-  }, [enabled, postUpdate]);
+    if (typeof document === "undefined" || !document.hidden) scheduleUpdate();
+  }, [scheduleUpdate]);
 
   const setViewport = useCallback((viewport: Viewport) => {
-    if (liveViewport.current.x === viewport.x && liveViewport.current.y === viewport.y && liveViewport.current.zoom === viewport.zoom) return;
-    liveViewport.current = viewport;
+    const current = local.current.viewport;
+    if (current.x === viewport.x && current.y === viewport.y && current.zoom === viewport.zoom) return;
     local.current = { ...local.current, viewport };
-    if (typeof document !== "undefined" && document.hidden) return;
-    if (viewportTimer.current !== undefined) return;
-    viewportTimer.current = window.setTimeout(() => {
-      viewportTimer.current = undefined;
-      if (typeof document !== "undefined" && document.hidden) return;
-      void postUpdate().catch(() => setStatus("retrying"));
-    }, UPDATE_DEBOUNCE_MS);
-  }, [postUpdate]);
-
-  useEffect(() => () => {
-    if (cursorTimer.current !== undefined) window.clearTimeout(cursorTimer.current);
-    if (viewportTimer.current !== undefined) window.clearTimeout(viewportTimer.current);
-  }, []);
+    if (typeof document === "undefined" || !document.hidden) scheduleUpdate();
+  }, [scheduleUpdate]);
 
   return useMemo(() => ({
     members: enabled ? members : [],

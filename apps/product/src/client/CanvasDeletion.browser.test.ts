@@ -153,6 +153,33 @@ describe("canvas library through App and the HTTP session client", () => {
     } finally { releasePrevious(); await page.close(); }
   }, 60_000);
 
+  it("does not publish queued movement after leaving the canvas for Workflow", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const writes: string[] = [];
+    page.on("request", (request: { url(): string }) => {
+      const path = new URL(request.url()).pathname;
+      if (path.includes("/presence/sessions")) writes.push(path.endsWith("/leave") ? "leave" : "update");
+    });
+    try {
+      await page.clock.install({ time: new Date(now) });
+      await page.goto(`${url}?canvasId=default-canvas&view=canvas`);
+      const pane = page.locator(".react-flow__pane");
+      await pane.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+      await expect.poll(() => writes.includes("update")).toBe(true);
+      await page.clock.pauseAt(new Date(Date.parse(now) + 120_000));
+      await pane.dispatchEvent("pointermove", { clientX: 640, clientY: 320 });
+      await page.getByRole("button", { name: "Workflow builder · server required" }).evaluate((button: HTMLButtonElement) => button.click());
+      await expect.poll(() => writes.at(-1)).toBe("leave");
+      await page.clock.runFor(1_000);
+      expect(writes.at(-1)).toBe("leave");
+      await page.getByRole("button", { name: "Artifact canvas" }).evaluate((button: HTMLButtonElement) => button.click());
+      await pane.waitFor();
+      await expect.poll(() => writes.at(-1)).toBe("update");
+      await page.clock.runFor(1_000);
+      expect(writes.slice(writes.indexOf("leave"))).toEqual(["leave", "update"]);
+    } finally { await page.close(); }
+  }, 60_000);
+
   it.each(["directly", "after retry"])("refreshes a retained, saved canvas %s when another window updates it", async mode => {
     canvases.clear();
     canvases.set(firstCanvas.canvasId, firstCanvas);
