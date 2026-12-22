@@ -12,17 +12,58 @@ interface LoadOptions<Props> {
 type Loaded<Props> = { default: ComponentType<Props> };
 type LoadState<Props> = { status: "loading" | "error" } | { status: "ready"; module: Loaded<Props> };
 
+async function retryStylesheet(link: HTMLLinkElement) {
+  if (!link.isConnected) throw new Error("The failed stylesheet is no longer available.");
+  const replacement = link.cloneNode() as HTMLLinkElement;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      replacement.onload = () => resolve();
+      replacement.onerror = () => reject(new Error("The requested Canvas stylesheet failed to load."));
+      link.before(replacement);
+    });
+    link.remove();
+  } catch (error) {
+    replacement.remove();
+    throw error;
+  } finally {
+    replacement.onload = replacement.onerror = null;
+  }
+}
+
+/** Vite appends split CSS links synchronously and skips them on repeat imports.
+ * Capture errors before Vite's own listener can settle the import and release the observers. */
+function withStylesheetRetry<Module>(load: () => Promise<Module>) {
+  const failedStyles = new Set<HTMLLinkElement>();
+  return async () => {
+    for (const link of failedStyles) {
+      await retryStylesheet(link);
+      failedStyles.delete(link);
+    }
+    const links = document.head.getElementsByTagName("link");
+    const start = links.length;
+    const request = load();
+    if (links.length === start) return request;
+    const observer = new AbortController();
+    for (let index = start; index < links.length; index++) {
+      const link = links.item(index);
+      if (link?.rel === "stylesheet") link.addEventListener("error", () => failedStyles.add(link), { capture: true, signal: observer.signal });
+    }
+    return request.finally(() => observer.abort());
+  };
+}
+
 /** Keep import failures inside the requested surface, leaving its parent's
  * session/draft state mounted. Reopening stays in the failure notice without
  * triggering unprompted reloads, while explicit Retry clears the failed latch
  * so transient chunk errors can recover without reloading the page. */
 export function recoverableLazy<Props extends object>(load: () => Promise<Loaded<Props>>, options: LoadOptions<Props>): ComponentType<Props> {
+  const importModule = withStylesheetRetry(load);
   let loaded: Loaded<Props> | undefined;
   let failed = false;
   let pending: Promise<Loaded<Props>> | undefined;
   const loadModule = () => {
     if (loaded !== undefined) return Promise.resolve(loaded);
-    pending ??= Promise.resolve().then(load).then(module => {
+    pending ??= Promise.resolve().then(importModule).then(module => {
       if (module.default === undefined) throw new Error("The requested Canvas module has no component export.");
       loaded = module;
       failed = false;
@@ -45,7 +86,6 @@ export function recoverableLazy<Props extends object>(load: () => Promise<Loaded
     const attemptLoad = useCallback((forceRetry: boolean) => {
       if (forceRetry) {
         failed = false;
-        pending = undefined;
         setState({ status: "loading" });
       } else if (failed) {
         setState({ status: "error" });
