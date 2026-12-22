@@ -377,6 +377,9 @@ changes. Check the runs separately:
    prepares or reuses a release commit. An unchanged version gets a patch bump;
    a higher version is retained and a downgrade is rejected. Preparation
    dispatches CI with the exact prepared SHA, which can differ from the merge SHA.
+   If the CLI reports HTTP 502, 503 or 504 while reading that run or its jobs,
+   preparation retries the same watch after 10 and 20 seconds. It never restarts
+   CI or retries a deployment. A failed or cancelled run still stops the release.
 3. After that CI run succeeds, preparation dispatches [Deploy Canvas](.github/workflows/deploy-canvas.yml)
    only if the release is still current. Deployment rechecks `main` and uses
    the verified image digests. Superseded releases can be skipped. Check the
