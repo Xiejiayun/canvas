@@ -140,6 +140,51 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
       expect(colors.shell).not.toBe("");
       expect(colors.editor).toBe(colors.shell);
     };
+    const expectCompactViewport = async (selector: string) => {
+      const originalSize = page.viewportSize();
+      const host = page.locator(".native-artifact-host");
+      const viewport = host.locator(selector);
+      const toolbar = host.locator(".native-artifact-host__toolbar");
+      const close = toolbar.getByRole("button", { name: "关闭", exact: true });
+      const navigation = host.getByRole("navigation", { name: "编辑器区域" });
+      const centerIsReachable = (element: Element) => {
+        const bounds = element.getBoundingClientRect();
+        return element.contains(element.ownerDocument.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
+      };
+      for (const size of [{ width: 320, height: 568 }, { width: 568, height: 320 }]) {
+        await page.setViewportSize(size);
+        if (size.height === 320) {
+          await navigation.getByRole("button", { name: "画布底部" }).click();
+        } else {
+          expect(await navigation.isVisible()).toBe(false);
+          await toolbar.hover({ position: { x: 20, y: 20 } });
+          await page.mouse.wheel(0, 1_000);
+        }
+        await expect.poll(() => viewport.evaluate((element: Element) => {
+          const bounds = element.getBoundingClientRect();
+          const dialog = element.closest('[role="dialog"]')!.getBoundingClientRect();
+          return Math.min(bounds.bottom, dialog.bottom) - Math.max(bounds.top, dialog.top);
+        })).toBeGreaterThan(80);
+        if (selector === ".canvas-viewport" && size.width === 320) {
+          await host.getByRole("button", { name: "收起素材面板" }).click();
+        }
+        await expect.poll(() => viewport.evaluate(centerIsReachable)).toBe(true);
+        expect(await host.evaluate((element: Element) => element.scrollWidth - element.clientWidth)).toBe(0);
+        if (size.height === 320) {
+          const controls = navigation.getByRole("button", { name: "编辑工具" });
+          expect(await controls.evaluate(centerIsReachable)).toBe(true);
+          await controls.click();
+          await expect.poll(() => host.locator(".toolbar").evaluate(centerIsReachable)).toBe(true);
+          await navigation.getByRole("button", { name: "顶部操作" }).click();
+        } else {
+          await host.locator(".canvas-scene-editor, .canvas-poster-editor").focus();
+          await close.focus();
+        }
+        await expect.poll(() => close.evaluate(centerIsReachable)).toBe(true);
+      }
+      await page.setViewportSize(originalSize);
+      expect(await navigation.isVisible()).toBe(false);
+    };
     const retryPreview = (id: string) => page.locator(`[data-prototype="${id}"]`).getByRole("button", { name: "Retry preview", exact: true });
     await retryPreview("A").waitFor({ timeout: 60000 });
     await retryPreview("B").waitFor();
@@ -160,6 +205,7 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     await page.locator('[data-prototype="A"]').getByRole("button", { name: "Open Scene" }).click();
     await page.getByTestId("scene-editor").waitFor({ timeout: 60000 });
     await expectHostTheme("scene", "--accent");
+    await expectCompactViewport(".viewport-wrapper");
     expect(await page.locator('[data-testid="scene-editor"]').count()).toBe(1);
     expect(await page.getByRole("button", { name: "保存版本", exact: true }).count()).toBe(1);
     expect(await page.locator(".canvas-scene-editor .save-button").count()).toBe(0);
@@ -228,6 +274,7 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     await page.getByRole("button", { name: "关闭", exact: true }).click();
     await page.locator('[data-prototype="P"]').getByRole("button", { name: "Open Poster" }).click(); await page.getByTestId("poster-editor").waitFor({ timeout: 60000 });
     await expectHostTheme("poster", "--ud-accent");
+    await expectCompactViewport(".canvas-viewport");
     expect(await page.getByRole("button", { name: "保存版本", exact: true }).count()).toBe(1);
     expect(await page.getByRole("button", { name: "导出当前内容", exact: true }).count()).toBe(1);
     await page.getByLabel("页面名称", { exact: true }).fill("Host poster page"); await page.locator(".canvas-poster-editor").focus();

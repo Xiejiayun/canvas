@@ -259,6 +259,7 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
     }
     finally { setBusy(false); }
   }, [busy, session]);
+  const scrollEditor = (block: "start" | "end") => hostRef.current?.querySelector(":scope > [data-editor-active]")?.scrollIntoView({ block });
   return <section ref={hostRef} className="native-artifact-host nodrag nopan nowheel" role="dialog" aria-modal="true" aria-busy={busy} aria-label={`${document.kind === "poster" ? "海报" : "场景"}编辑器`} data-keyboard-owner={document.kind} onKeyDownCapture={event => { if (busy) { event.preventDefault(); event.stopPropagation(); } }} onKeyDown={event => {
     event.stopPropagation();
     if (event.key !== "Escape" || event.defaultPrevented || busy) return;
@@ -270,6 +271,11 @@ function NativeArtifactHostSession(props: NativeArtifactHostProps) {
       closeButtonRef.current?.focus();
     } else void close();
   }} onWheel={event => event.stopPropagation()}>
+    <nav className="native-artifact-host__navigation" aria-label="编辑器区域">
+      <button type="button" onClick={() => hostRef.current?.scrollTo({ top: 0 })}>顶部操作</button>
+      <button type="button" onClick={() => scrollEditor("start")}>编辑工具</button>
+      <button type="button" onClick={() => scrollEditor("end")}>画布底部</button>
+    </nav>
     <header className="native-artifact-host__toolbar">
       <div><strong>{document.name}</strong><span>{session?.historical ? "历史版本 · 只读" : dirty ? "有未保存的修改" : "已保存版本"}{checkpointAt === undefined ? "" : " · 本机恢复点已更新"}</span></div>
       {!readOnly && <button type="button" className="native-artifact-host__primary" disabled={busy || !session || session.recoveryConflict} onClick={() => void save(false)}>保存版本</button>}
