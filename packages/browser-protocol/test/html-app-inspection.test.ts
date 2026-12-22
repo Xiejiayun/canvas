@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Script } from "node:vm";
 
+import { inspectHtmlApp, INSPECTION_DOM_SCRIPT, INSPECTION_READY_SCRIPT } from "../src/html-app-inspection.js";
 import { parseHtmlAppInspection, parseHtmlAppInspectionRequest } from "../src/index.js";
 
 const html = Buffer.from("<!doctype html><html></html>");
@@ -54,4 +56,64 @@ test("HTML inspection binds every ordered interaction screenshot and permits pro
   assert.throws(() => parseHtmlAppInspection({ ...inspection, screenshots: [inspection.screenshots[0], inspection.screenshots[2]] }), /every probe/u);
   assert.throws(() => parseHtmlAppInspection({ ...inspection, screenshots: inspection.screenshots.map((image, index) => ({ ...image, label: index === 1 ? "after-probe-7" : image.label })) }), /ordered/u);
   assert.throws(() => parseHtmlAppInspection({ ...inspection, screenshots: inspection.screenshots.map(image => ({ ...image, height: 300 })) }), /proportional/u);
+});
+
+function pngFixture(width: number, height: number, length: number): Buffer {
+  const bytes = Buffer.alloc(length);
+  bytes.set([137, 80, 78, 71, 13, 10, 26, 10]);
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return bytes;
+}
+
+function inspectFixture(original: Buffer, resize: (expression: string) => Promise<unknown>) {
+  const input = parseHtmlAppInspectionRequest({ ...request, viewport: { width: 1024, height: 1026 }, probes: [], maxOutputBytes: 100_000 });
+  return inspectHtmlApp(input, "fixture", {
+    async evaluate<T>(expression: string): Promise<T> {
+      if (expression === INSPECTION_READY_SCRIPT) return true as T;
+      if (expression === INSPECTION_DOM_SCRIPT) return { findings: [], interactiveControls: 0 } as T;
+      return await resize(expression) as T;
+    },
+    screenshot: async () => original,
+    probe: async () => assert.fail("No probes expected"),
+    runtimeErrors: () => [],
+  });
+}
+
+test("inspection sends and decodes a large frame once and counts base64 padding at the byte limit", async () => {
+  const original = pngFixture(1024, 1026, 100_003);
+  const sizes: number[][] = [];
+  let transfers = 0, decodes = 0, closes = 0;
+  const bitmap = { close() { closes++; } };
+  const canvas = {
+    width: 0, height: 0,
+    getContext: () => ({ drawImage: (image: unknown) => assert.equal(image, bitmap) }),
+    toDataURL() {
+      sizes.push([this.width, this.height]);
+      return `data:image/png;base64,${pngFixture(this.width, this.height, 100_003 - sizes.length).toString("base64")}`;
+    },
+  };
+  const result = await inspectFixture(original, async expression => {
+    transfers++;
+    return new Script(expression).runInNewContext({
+      atob, Blob, document: { createElement: () => canvas },
+      async createImageBitmap(source: Blob) {
+        decodes++;
+        assert.deepEqual(Buffer.from(await source.arrayBuffer()), original);
+        return bitmap;
+      },
+    });
+  });
+  assert.deepEqual(sizes, [[768, 770], [576, 577], [432, 433]]);
+  assert.equal(parseHtmlAppInspection(result).screenshots[0]!.bytes, 100_000);
+  assert.deepEqual({ transfers, decodes, closes }, { transfers: 1, decodes: 1, closes: 1 });
+});
+
+test("inspection skips small frames and rejects resized bytes outside the allowed dimensions or budget", async () => {
+  const original = pngFixture(1024, 1026, 100_000);
+  const result = await inspectFixture(original, async () => assert.fail("No resize expected"));
+  assert.equal(result.screenshots[0]!.base64, original.toString("base64"));
+  for (const invalid of [pngFixture(768, 771, 100_000), pngFixture(768, 770, 100_001), Buffer.alloc(100)]) {
+    await assert.rejects(inspectFixture(pngFixture(1024, 1026, 100_003), async () => invalid.toString("base64")), /invalid resized screenshot/);
+  }
 });
