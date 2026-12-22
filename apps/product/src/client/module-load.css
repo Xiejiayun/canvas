@@ -69,7 +69,8 @@
     background-color var(--ui-duration-fast, 130ms) var(--ui-ease, ease),
     color var(--ui-duration-fast, 130ms) var(--ui-ease, ease);
 }
-.module-load-actions button:hover:not(:disabled) {
+.module-load-actions button[aria-disabled="true"] { cursor: progress; }
+.module-load-actions button:hover:not(:disabled, [aria-disabled="true"]) {
   border-color: var(--ui-line-strong, #c7d0c7);
   background: var(--ui-surface-hover, #eff3ee);
 }

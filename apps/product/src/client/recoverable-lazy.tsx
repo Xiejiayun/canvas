@@ -10,7 +10,7 @@ interface LoadOptions<Props> {
 }
 
 type Loaded<Props> = { default: ComponentType<Props> };
-type LoadState<Props> = { status: "loading" | "error" } | { status: "ready"; module: Loaded<Props> };
+type LoadState<Props> = { status: "loading" | "error"; retry?: boolean } | { status: "ready"; module: Loaded<Props> };
 
 async function retryStylesheet(link: HTMLLinkElement) {
   if (!link.isConnected) throw new Error("The failed stylesheet is no longer available.");
@@ -86,14 +86,14 @@ export function recoverableLazy<Props extends object>(load: () => Promise<Loaded
     const attemptLoad = useCallback((forceRetry: boolean) => {
       if (forceRetry) {
         failed = false;
-        setState({ status: "loading" });
+        setState({ status: "loading", retry: true });
       } else if (failed) {
         setState({ status: "error" });
         return;
       }
       void loadModule().then(
         (module) => { if (mounted.current) setState({ status: "ready", module }); },
-        () => { if (mounted.current) setState({ status: "error" }); },
+        () => { if (mounted.current) setState({ status: "error", retry: forceRetry }); },
       );
     }, []);
     useEffect(() => {
@@ -110,6 +110,7 @@ export function recoverableLazy<Props extends object>(load: () => Promise<Loaded
     return <ModuleLoadNotice
       title={options.title}
       failed={state.status === "error"}
+      retry={state.retry}
       modal={options.modal}
       dismissLabel={options.dismissLabel}
       onRetry={() => attemptLoad(true)}
@@ -118,9 +119,10 @@ export function recoverableLazy<Props extends object>(load: () => Promise<Loaded
   };
 }
 
-function ModuleLoadNotice({ title, failed, modal, dismissLabel = "关闭", onRetry, onDismiss }: {
+function ModuleLoadNotice({ title, failed, retry = false, modal, dismissLabel = "关闭", onRetry, onDismiss }: {
   title: string;
   failed: boolean;
+  retry?: boolean;
   modal?: boolean;
   dismissLabel?: string;
   onRetry?(): void;
@@ -128,6 +130,7 @@ function ModuleLoadNotice({ title, failed, modal, dismissLabel = "关闭", onRet
 }) {
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const retrying = retry && !failed;
   useEffect(() => {
     const element = dialog.current;
     if (modal && element && !element.open && typeof element.showModal === "function") element.showModal();
@@ -136,11 +139,11 @@ function ModuleLoadNotice({ title, failed, modal, dismissLabel = "关闭", onRet
   const content = <div className="module-load-notice">
     <div role={failed ? "alert" : "status"}>
       <h2 id={titleId}>{failed ? `${title}暂时无法加载` : `正在加载${title}…`}</h2>
-      {failed && <p>请检查网络连接，可尝试重试加载或重新加载页面。当前会话仍保留在本页。</p>}
+      {failed && <p>{retry ? "重试仍未成功。请检查网络连接。如果问题持续，请先保存修改，再重新加载页面。" : "请检查网络连接，可尝试重试加载或重新加载页面。当前会话仍保留在本页。"}</p>}
     </div>
     <div className="module-load-actions">
       {onDismiss && <button type="button" onClick={onDismiss}>{dismissLabel}</button>}
-      {failed && onRetry && <button type="button" onClick={onRetry}>重试加载</button>}
+      {(failed || retrying) && onRetry && <button type="button" aria-disabled={retrying} onClick={retrying ? undefined : onRetry}>{retrying ? "正在重试…" : "重试加载"}</button>}
       {failed && <button type="button" className="module-load-primary" onClick={() => window.location.reload()}>重新加载页面</button>}
     </div>
     {failed && <p className="module-load-footnote">重新加载会刷新整个页面，尚未保存的修改可能丢失。{onDismiss ? `可先${dismissLabel}，保留当前内容。` : "请确认重要内容已保存后再刷新。"}</p>}
