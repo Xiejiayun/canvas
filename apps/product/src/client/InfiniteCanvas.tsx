@@ -996,12 +996,19 @@ export const InfiniteCanvas = memo(function InfiniteCanvas({ onOpenNative, onOpe
     setNodes((current) => applyNodeChanges(filtered, current));
   }, [setNodes]);
 
-  const lastMappedNodesRef = useRef<CanvasFlowNode[]>(mappedNodes);
+  const lastMappedNodesRef = useRef({ nodes: mappedNodes, sessionId: state.sessionId, selectedId: state.selection.prototypeId });
   useEffect(() => {
-    if (lastMappedNodesRef.current === mappedNodes) return;
-    lastMappedNodesRef.current = mappedNodes;
+    const previous = lastMappedNodesRef.current;
+    if (previous.nodes === mappedNodes && previous.sessionId === state.sessionId) return;
+    lastMappedNodesRef.current = { nodes: mappedNodes, sessionId: state.sessionId, selectedId: state.selection.prototypeId };
     setNodes((current) => preserveNodeMeasurements(current, mappedNodes));
-  }, [mappedNodes, setNodes]);
+    if (previous.sessionId !== state.sessionId || previous.selectedId === undefined || state.selection.prototypeId !== undefined || state.busyGenerationIds.length > 0 || baseNodes.length === 0) return;
+    const removed = previous.nodes.find(node => node.id === previous.selectedId);
+    if (removed !== undefined && isPrototypeFlowNode(removed) && removed.data.prototype.status === "failed"
+      && removed.data.prototype.retainedSubmissionId === removed.id && !state.prototypes.some(prototype => prototype.id === removed.id)) {
+      void flow.current?.fitView({ nodes: baseNodes, padding: 0.2, maxZoom: 1 });
+    }
+  }, [baseNodes, mappedNodes, setNodes, state.busyGenerationIds.length, state.prototypes, state.selection.prototypeId, state.sessionId]);
   const fitPrototype = useCallback(async (prototypeNode: PrototypeFlowNode, options: { padding: number; maxZoom: number }): Promise<void> => {
     const instance = flow.current;
     if (instance === undefined) return;
