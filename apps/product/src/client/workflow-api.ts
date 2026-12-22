@@ -9,6 +9,7 @@ import {
   type WorkflowRunEvent,
   type WorkflowRunSnapshot,
 } from "@societas/workflow-graph/client";
+import { encodeBase64 } from "./base64";
 
 export class WorkflowApiError extends Error {
   constructor(readonly code: string, message: string, readonly status: number) {
@@ -237,14 +238,6 @@ function imageAsset(value: unknown, path: string): WorkflowImageAsset {
     sizeBytes: safeInteger(item["sizeBytes"], `${path}.sizeBytes`, 1),
     contentHash,
   };
-}
-
-function base64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += 32_768) {
-    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + 32_768)));
-  }
-  return btoa(binary);
 }
 
 function runError(value: unknown, path: string): void {
@@ -660,7 +653,7 @@ export function createWorkflowApi(fetcher: Fetcher = fetch): WorkflowApi {
         idempotencyKey,
         fileName: file.name,
         mediaType: file.type,
-        bytesBase64: base64(bytes),
+        bytesBase64: encodeBase64(bytes),
       });
       let result: unknown;
       try {

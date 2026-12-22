@@ -1,3 +1,5 @@
+import { decodeBase64 } from "./base64";
+
 export async function loadDiagramRevisionDownload(url: string, format: "svg" | "png", fetcher: typeof fetch = fetch): Promise<{ filename: string; blob: Blob }> {
   const response = await fetcher(url, { credentials: "same-origin", headers: { accept: "application/json" } });
   if (!response.ok) throw new Error(`Diagram download failed (${response.status}).`);
@@ -11,7 +13,7 @@ export async function loadDiagramRevisionDownload(url: string, format: "svg" | "
     return { filename, blob: new Blob([value["content"]], { type: "image/svg+xml" }) };
   }
   if (typeof value["dataUrl"] !== "string" || !/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/u.test(value["dataUrl"])) throw new Error("Diagram PNG is unavailable.");
-  const bytes = Uint8Array.from(atob(value["dataUrl"].slice("data:image/png;base64,".length)), (character) => character.charCodeAt(0));
+  const bytes = decodeBase64(value["dataUrl"].slice("data:image/png;base64,".length));
   if (bytes.length < 8 || ![137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => bytes[index] === byte)) throw new Error("Diagram PNG is invalid.");
   return { filename, blob: new Blob([bytes], { type: "image/png" }) };
 }
