@@ -3,6 +3,37 @@ import { describe, expect, it, vi } from "vitest";
 import { useProjectPresence, type ProjectPresenceState } from "./use-project-presence";
 
 describe("presence viewport updates", () => {
+  it("shares a bounded write stream for cursor and viewport movement, including the final position", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({}));
+    vi.stubGlobal("fetch", fetcher);
+    vi.stubGlobal("window", { setTimeout, clearTimeout });
+    let presence: ProjectPresenceState | undefined;
+    function Probe() {
+      presence = useProjectPresence({ projectId: "project-1", boardId: "board-1", selection: { nodeIds: [] }, viewport: { x: 0, y: 0, zoom: 1 } });
+      return null;
+    }
+    try {
+      renderToStaticMarkup(<Probe />);
+      for (let step = 1; step <= 400; step += 1) {
+        presence!.setCursor({ x: step, y: 42 });
+        presence!.setViewport({ x: -step, y: 10, zoom: 2 });
+        await vi.advanceTimersByTimeAsync(150);
+      }
+      const updates = fetcher.mock.calls.map(([, options]) => JSON.parse(String(options?.body)));
+      expect(updates.length).toBeLessThanOrEqual(80);
+      expect(updates[0]).toMatchObject({ sequence: 1, cursor: { x: 1, y: 42 }, viewport: { x: -1, y: 10, zoom: 2 } });
+      expect(updates.at(-1).cursor.x).toBeGreaterThanOrEqual(395);
+      await vi.advanceTimersByTimeAsync(750);
+      const last = JSON.parse(String(fetcher.mock.calls.at(-1)?.[1]?.body));
+      expect(last).toMatchObject({ cursor: { x: 400, y: 42 }, viewport: { x: -400, y: 10, zoom: 2 } });
+      expect(last.sequence).toBe(fetcher.mock.calls.length);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it("does not POST an unchanged viewport and coalesces changed coordinates", async () => {
     vi.useFakeTimers();
     const fetcher = vi.fn<typeof fetch>(async () => Response.json({}));
