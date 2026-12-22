@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { hydratePosterContent, type PosterContent, type ReadPosterResource, type StorePosterResource } from '@societas/poster-core';
 import { Editor } from './editor.js';
 import { PosterSession } from './session.js';

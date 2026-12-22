@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { posterLimitsForVersion, type LocalAssetBytes, type PosterDraftScene } from '@societas/poster-core';
 import {
   BULK_DATA_MAX_CHARACTERS, bulkPageCapacity, bulkTextTargets, createBulkPages, parseBulkData,

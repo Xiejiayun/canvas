@@ -1,5 +1,5 @@
 /** Explicit test host: in-memory authorized resources, draft persistence and CAS. */
-import React, {useRef, useState} from 'react';
+import {useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createDeskDocument, createEmptyDocument, decodeDraft, type SceneDocument} from '@societas/scene-core';
 import {SceneEditor, ScenePreview, type SceneEditorHandle, type SceneEditorDraft, type SceneDownload, type StageSceneResource, type ReadSceneResource} from '../src/index.js';

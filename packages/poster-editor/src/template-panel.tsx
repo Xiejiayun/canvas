@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { effectivePageSize, instantiateTemplate, POSTER_TEMPLATES, type PosterSchemaVersion } from '@societas/poster-core';
 import { PagePreview } from './page-preview.js';
 import { TemplateCover } from './template-cover.js';

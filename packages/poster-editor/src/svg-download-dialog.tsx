@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { SvgDownloadPlan } from './export-options.js';
 
 export function SvgDownloadDialog({ plan, pageLabels, sourceLabel, onDownload, onClose, onFinish }: {

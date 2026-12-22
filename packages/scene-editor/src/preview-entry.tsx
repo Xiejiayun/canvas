@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { validateDocument, valuesEqual, verifyAssetBytes, type AnySavedView, type SceneDocument } from '@societas/scene-core';
 import { SceneViewport } from './viewport.js';
 import type { ReadSceneResource } from './host.js';

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { PdfEditorTask, PdfEditorState } from './pdf-editor-task.js';
 
 export function pdfOutcomeMessage(state: PdfEditorState): string {

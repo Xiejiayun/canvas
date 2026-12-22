@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { pageElementIds, posterLimitsForVersion } from '@societas/poster-core';
 import type { PosterEditorHost } from './host.js';
 import type { PosterSession } from './session.js';

@@ -1,4 +1,3 @@
-import React from 'react';
 import type { TextElement } from '@societas/poster-core';
 
 export function TextEffects({ element: e, onStyle }: { element: TextElement; onStyle(patch: Record<string, unknown>): void }) {

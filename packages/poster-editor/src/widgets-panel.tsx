@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import type { PosterDraftScene } from '@societas/poster-core';
 import { CHART_EXAMPLE_ROWS, TABLE_EXAMPLE_CELLS, insertEditableChart, insertEditableTable, insertImageGrid } from './editor-widgets.js';
 import { parseDelimitedData } from './bulk-create.js';

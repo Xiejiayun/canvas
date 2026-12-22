@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { UploadMediaType, UploadOptions } from './render.js';
 
 export function UploadOptionsDialog({ filename, reason, onChoose }: { filename: string; reason: string; onChoose(value: UploadOptions | null): void }) {
