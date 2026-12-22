@@ -101,6 +101,7 @@ export interface LaunchOptions {
   startupTimeoutMs?: number;
   headless?: boolean;
   viewport?: { width: number; height: number };
+  onPageEvent?(method: string, params: unknown): void;
 }
 
 export class CdpBrowser {
@@ -233,6 +234,7 @@ export class CdpBrowser {
           else p.resolve(msg.result);
         }
         if (msg.method) {
+          if (this.sessionId !== undefined && msg.sessionId === this.sessionId) this.opts.onPageEvent?.(msg.method, msg.params);
           // Each performance cohort replaces the previous, edited fixture.
           if (msg.method === "Page.javascriptDialogOpening" && msg.params?.type === "beforeunload" && msg.sessionId === this.sessionId) {
             void this.send("Page.handleJavaScriptDialog", { accept: true }, msg.sessionId)

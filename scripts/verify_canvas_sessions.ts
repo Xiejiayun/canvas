@@ -5,6 +5,7 @@
  * Google identity and model selection are loopback fixtures; exact sample prompts
  * are routed to built-in references at the isolated server boundary without model credentials.
  */
+import { createCanvasSessionDiagnostics } from "./test-support/canvas-session-diagnostics.js";
 import { verifyFirstUseExample } from "./test-support/first-use-example.js";
 import { startTestPostgres } from "./test-support/postgres.js";
 import assert from "node:assert/strict";
@@ -221,9 +222,12 @@ createRoot(document.getElementById("root")!).render(<App authUser={${JSON.string
     report.firstUse = await verifyFirstUseExample(origin, output);
     assert.deepEqual(await list(), beforeExample, "Trying the example must not create or change a saved canvas.");
     assert.deepEqual(await workspace(config.boardId), legacyBefore, "Trying the example must preserve the existing saved artifact.");
-    browser = new CdpBrowser({ headless: true, viewport: { width: 1600, height: 1400 } });
+    const diagnostics = createCanvasSessionDiagnostics(origin);
+    report.sessionLoads = diagnostics.events;
+    browser = new CdpBrowser({ headless: true, viewport: { width: 1600, height: 1400 }, onPageEvent: diagnostics.onPageEvent });
     await browser.launch();
     screenshotSession = browser.pageSessionId;
+    await browser.send("Network.enable", {}, screenshotSession);
     await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: "window.__acceptanceErrors=[];addEventListener('error',event=>window.__acceptanceErrors.push(String(event.message)));addEventListener('unhandledrejection',event=>window.__acceptanceErrors.push(String(event.reason)));" }, screenshotSession);
     await browser.navigate(`${origin}/canvas-sessions`);
     await waitFor("document.querySelector('.home-shell') !== null", 120_000);

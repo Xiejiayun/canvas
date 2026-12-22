@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 
+import { createCanvasSessionDiagnostics } from "../test-support/canvas-session-diagnostics.js";
 import { CdpBrowser } from "./cdp.ts";
 
 function profileDirectory(browser: CdpBrowser): string {
@@ -258,6 +259,63 @@ test("CDP reload waits for the replacement document even when the old DOM matche
     responseGate.resolve();
     await browser.close();
     if (reload) await Promise.allSettled([reload]);
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("canvas sessions distinguish workspace load failures without retaining script URLs or console details", { timeout: 30_000 }, async () => {
+  const server = createServer((request, response) => {
+    if (request.url === "/") {
+      response.setHeader("Content-Type", "text/html; charset=utf-8");
+      response.end(`<script src="/private.js"></script><img src="/private.png"><iframe src="/frame"></iframe>
+        <script>console.error("private console", new Error("private message"))</script>`);
+    } else if (request.url === "/frame") {
+      response.setHeader("Content-Type", "text/html; charset=utf-8");
+      response.end(`<script src="/child.js"></script><script>console.error("Canvas could not load 工作台.", new Error("child"))</script>`);
+    } else if (request.url?.endsWith("?private-abort")) {
+      response.destroy();
+    } else if (request.url?.endsWith("?private-eval")) {
+      response.setHeader("Content-Type", "text/javascript");
+      response.end('throw new RangeError("private message")');
+    } else {
+      response.writeHead(request.url?.endsWith("?private-http") ? 503 : 404).end("private response");
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address !== null && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}`;
+  const diagnostics = createCanvasSessionDiagnostics(origin);
+  const browser = new CdpBrowser({ onPageEvent: diagnostics.onPageEvent });
+  try {
+    await browser.launch();
+    await browser.send("Network.enable", {}, browser.pageSessionId);
+    await Promise.all([browser.waitForEvent("Page.loadEventFired", { timeoutMs: 5_000 }), browser.navigate(origin)]);
+    await browser.evaluate(`(async () => {
+      for (const mode of ["http", "abort", "eval"]) {
+        try { await import(location.origin + "/src/client/WorkspaceShell.tsx?private-" + mode); }
+        catch (error) { console.error("Canvas could not load 工作台.", error); }
+      }
+    })()`);
+    const events = diagnostics.events.map(({ at, ...details }) => {
+      assert.ok(Number.isFinite(Date.parse(at)));
+      return details;
+    });
+    assert.deepEqual(events.filter(event => "status" in event), [
+      { script: "other", status: 404 }, { script: "workspace", status: 503 }, { script: "workspace", status: 200 },
+    ]);
+    const failures = events.filter(event => "failure" in event);
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0]?.script, "workspace");
+    assert.match(failures[0]?.failure ?? "", /^net::ERR_[A-Z0-9_]+$/u);
+    assert.deepEqual(events.filter(event => "workspaceError" in event), [
+      { workspaceError: "TypeError" }, { workspaceError: "TypeError" }, { workspaceError: "RangeError" },
+    ]);
+    assert.doesNotMatch(JSON.stringify(diagnostics.events), /private|127\.0\.0\.1|child/u);
+  } finally {
+    await browser.close();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
