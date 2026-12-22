@@ -164,6 +164,26 @@ it("submits an edit against the new board revision immediately after generating 
     await options.click();
     await assistant.locator(".assistant-day").click();
     expect(await page.locator(".chatbox-options").getAttribute("open")).toBeNull();
+    const diagram = page.locator('.react-flow__node[data-id="element-2"]');
+    const titleBar = diagram.locator(".prototype-chrome");
+    const offset = () => diagram.evaluate((element: HTMLElement) => {
+      const bounds = element.getBoundingClientRect(), canvas = element.closest(".infinite-canvas")!.getBoundingClientRect();
+      return Math.abs(bounds.left + bounds.width / 2 - canvas.left - canvas.width / 2);
+    });
+    await titleBar.dblclick();
+    await diagram.locator(".prototype-frame.focused").waitFor();
+    await expect.poll(offset).toBeLessThan(1);
+    const pane = await page.locator(".react-flow__pane").boundingBox();
+    if (!pane) throw new Error("The diagram canvas is not visible.");
+    for (const refocus of [() => page.keyboard.press("Enter"), () => titleBar.dblclick()]) {
+      await page.mouse.move(pane.x + 40, pane.y + 115); await page.mouse.down();
+      await page.mouse.move(pane.x + 265, pane.y + 115, { steps: 10 }); await page.mouse.up();
+      await titleBar.click();
+      expect(await offset()).toBeGreaterThan(200);
+      await refocus();
+      await expect.poll(offset).toBeLessThan(1);
+    }
+    expect(await prompt.inputValue()).toBe(waitingDraft);
     for (const width of [1440, 1200, 1081, 768, 320, 390]) {
       await page.setViewportSize({ width, height: width > 800 ? 900 : 844 });
       const layout = await page.evaluate(() => {
