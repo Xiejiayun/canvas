@@ -130,14 +130,14 @@ export function useProjectPresence(input: {
   const enabled = input.projectId !== undefined && input.boardId !== undefined;
   const sessionId = useRef(newSessionId());
   const sequence = useRef(0);
-  const revision = useRef(0);
+  const updateSignal = useRef<AbortSignal | undefined>(undefined);
   const [activity, setActivity] = useState<ProjectPresenceActivity>(typeof document === "undefined" || document.visibilityState === "visible" ? "active" : "idle");
   const updateTimer = useRef<number | undefined>(undefined);
   const nextUpdateAt = useRef(0);
   const [members, setMembers] = useState<ProjectMemberPresence[]>([]);
   const [agentJobs, setAgentJobs] = useState<AgentJobPresence[]>([]);
   const [selfActorId, setSelfActorId] = useState<string>();
-  const [status, setStatus] = useState<ProjectPresenceState["status"]>(enabled ? "connecting" : "disabled");
+  const [status, setStatus] = useState<ProjectPresenceState["status"]>("connecting");
   const local = useRef<LocalPresence>({ activity, cursor: undefined, selection: input.selection, viewport: input.viewport });
 
   const clearPendingUpdate = useCallback(() => {
@@ -166,6 +166,13 @@ export function useProjectPresence(input: {
     }));
   }, [clearPendingUpdate, input.boardId, input.projectId]);
 
+  const sendUpdate = useCallback(() => {
+    const signal = updateSignal.current;
+    void postUpdate(signal).catch((error: unknown) => {
+      if (!signal?.aborted && !(error instanceof DOMException && error.name === "AbortError")) setStatus("retrying");
+    });
+  }, [postUpdate]);
+
   const scheduleUpdate = useCallback(() => {
     if (!enabled || updateTimer.current !== undefined) return;
     const delay = Math.max(UPDATE_BATCH_MS, Math.ceil(nextUpdateAt.current - performance.now()));
@@ -173,11 +180,9 @@ export function useProjectPresence(input: {
       updateTimer.current = undefined;
       if (typeof document !== "undefined" && document.hidden && local.current.activity !== "idle") return;
       nextUpdateAt.current = performance.now() + MIN_UPDATE_INTERVAL_MS;
-      void postUpdate().catch((error: unknown) => {
-        if (!(error instanceof DOMException && error.name === "AbortError")) setStatus("retrying");
-      });
+      sendUpdate();
     }, delay);
-  }, [enabled, postUpdate]);
+  }, [enabled, sendUpdate]);
 
   useEffect(() => {
     const onVisibility = () => setActivity(document.visibilityState === "visible" ? "active" : "idle");
@@ -200,7 +205,7 @@ export function useProjectPresence(input: {
     let timer: number | undefined;
     const start = () => {
       if (timer !== undefined) return;
-      timer = window.setInterval(() => void postUpdate().catch(() => setStatus("retrying")), HEARTBEAT_MS);
+      timer = window.setInterval(sendUpdate, HEARTBEAT_MS);
     };
     const stop = () => {
       if (timer === undefined) return;
@@ -220,7 +225,7 @@ export function useProjectPresence(input: {
       stop();
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [enabled, postUpdate]);
+  }, [enabled, sendUpdate]);
 
   useEffect(() => {
     if (input.projectId === undefined || input.boardId === undefined) return;
@@ -228,6 +233,8 @@ export function useProjectPresence(input: {
     const boardId = input.boardId;
     const activeSessionId = sessionId.current;
     const lifecycleController = new AbortController();
+    updateSignal.current = lifecycleController.signal;
+    let revision = 0;
     let requestController: AbortController | undefined;
     let stopped = false;
     let failures = 0;
@@ -248,11 +255,11 @@ export function useProjectPresence(input: {
         const abortAttempt = () => attemptController.abort();
         lifecycleController.signal.addEventListener("abort", abortAttempt, { once: true });
         try {
-          const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/presence?boardId=${encodeURIComponent(boardId)}&after=${revision.current}&waitMs=20000`, { signal: attemptController.signal });
+          const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/presence?boardId=${encodeURIComponent(boardId)}&after=${revision}&waitMs=20000`, { signal: attemptController.signal });
           const snapshot = parseProjectPresenceSnapshot(await json(response));
           if (stopped || lifecycleController.signal.aborted) break;
           failures = 0;
-          revision.current = snapshot.revision;
+          revision = snapshot.revision;
           setMembers((current) => sameProjectPresenceMembers(current, snapshot.members) ? current : snapshot.members);
           setSelfActorId((current) => current === snapshot.selfActorId ? current : snapshot.selfActorId);
           setStatus((current) => current === "live" ? current : "live");
@@ -280,6 +287,9 @@ export function useProjectPresence(input: {
       local.current = { ...local.current, cursor: undefined };
       requestController?.abort();
       lifecycleController.abort();
+      setMembers([]);
+      setSelfActorId(undefined);
+      setStatus("connecting");
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
       sequence.current += 1;
       void fetch(withBoardScope(`/api/projects/${encodeURIComponent(projectId)}/presence/sessions/${encodeURIComponent(activeSessionId)}/leave`, boardId), {
@@ -353,6 +363,7 @@ export function useProjectPresence(input: {
     return () => {
       stopped = true;
       stop();
+      setAgentJobs([]);
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [input.boardId]);
