@@ -137,6 +137,11 @@ export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, por
     if (prototype === undefined) return { status: "none" };
     const generationId = text(prototype.generationId);
     if (confirmedId !== undefined && generationId !== confirmedId) throw new Error("原生成回执身份发生变化，未重新生成。");
+    if (source === "catalog") {
+      const current = await store.read(scope, id);
+      ports.authorize(scope);
+      if (current?.revision !== record.revision || running.has(keyFor(scope, id))) return { status: "none" };
+    }
     const next = record.checkpoint.phase === "completed"
       ? record
       : await store.advance(scope, id, record.revision, { ...record.checkpoint, canvasId, generationId, phase: "completed", message: undefined });

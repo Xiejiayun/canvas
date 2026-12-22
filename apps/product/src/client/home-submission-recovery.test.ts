@@ -221,6 +221,31 @@ describe("Home submission recovery handoff, dismiss and localization", () => {
     expect(fixture.generate).not.toHaveBeenCalled();
   });
 
+  it.each(["retry", "dismiss"])("ignores a background Home match that arrives after %s finishes", async action => {
+    const fixture = await createFixture();
+    const runner = createHomeSubmissionRecovery(fixture.store, fixture);
+    const record = await fixture.store.advance(scope, request.generation.placeholderId, 1, { phase: "unconfirmed", canvasId: request.canvas.canvasId });
+    const session = { ...request.canvas, projectId: scope.projectId, prototypeCount: 1, createdAt: now, updatedAt: now };
+    const snapshot = { ...fixture.emptySnapshot, prototypes: [fixture.completedResult.prototype] };
+    let release!: (snapshot: WorkspaceSnapshot) => void;
+    fixture.loadWorkspace.mockReturnValueOnce(new Promise(resolve => { release = resolve; })).mockResolvedValue(snapshot);
+    const pending = runner.reconcile(record, session);
+    expect(fixture.loadWorkspace).toHaveBeenCalledTimes(1);
+    if (action === "retry") {
+      const opened = await runner.resume(scope, record.id);
+      expect(opened.record.checkpoint.phase).toBe("completed");
+    } else {
+      await fixture.store.dismiss!(scope, record.id, record.revision);
+    }
+    const current = await fixture.store.read(scope, record.id);
+    const advance = vi.spyOn(fixture.store, "advance");
+    release(snapshot);
+    expect(await pending).toBe(false);
+    expect(advance).not.toHaveBeenCalled();
+    expect(await fixture.store.read(scope, record.id)).toEqual(current);
+    expect(fixture.generate).not.toHaveBeenCalled();
+  });
+
   it("rechecks permission before confirming a background Home match", async () => {
     const fixture = await createFixture();
     const runner = createHomeSubmissionRecovery(fixture.store, fixture);

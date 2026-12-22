@@ -121,8 +121,9 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
         failedDeliveries.current.delete(deliveryKey(record));
         changed = true;
       } catch (error) {
-        if (visible(record)) setListState(previous => previous.key !== scopeKey ? previous : {
-          ...previous, message: previous.message ?? localizeSubmissionError(error, "暂时无法确认原生成，原提交仍保留。"),
+        if (visible(record)) setListState(previous => {
+          if (previous.key !== scopeKey || !previous.records.some(item => item.id === record.id && item.revision === record.revision)) return previous;
+          return { ...previous, message: previous.message ?? localizeSubmissionError(error, "暂时无法确认原生成，原提交仍保留。") };
         });
       }
     }
