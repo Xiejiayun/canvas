@@ -1,5 +1,5 @@
 /** Explicit test host: in-memory authorized resources, local test drafts and CAS. */
-import React, {useRef, useState} from 'react';
+import {useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {materializePosterContent, type PosterContent, type PosterResourceRef, type PosterResourceWrite} from '@societas/poster-core';
 import {PosterEditor, PosterPreview, exportPosterContent, PosterExportReviewRequiredError, type PosterEditorDraft, type PosterEditorHandle, type PosterDownload} from '../src/index.js';

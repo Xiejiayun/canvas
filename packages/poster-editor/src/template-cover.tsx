@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { instantiateTemplate, type POSTER_TEMPLATES } from '@societas/poster-core';
 import { PagePreview } from './page-preview.js';
 /** Covers use the same scene, photographs and deterministic text renderer as export. */

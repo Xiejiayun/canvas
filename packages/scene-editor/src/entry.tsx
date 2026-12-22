@@ -1,4 +1,4 @@
-import React, {forwardRef, useEffect, useImperativeHandle, useRef, useState} from 'react';
+import {forwardRef, useEffect, useImperativeHandle, useRef, useState} from 'react';
 import {exportNative, exportSceneStl, ownBuffer, SCENE_LIMITS, type MeshExportReport, type SceneDocument} from '@societas/scene-core';
 import {SceneEditor as Editor} from './editor.js';
 import {ScenePreview, type ScenePreviewProps} from './preview-entry.js';

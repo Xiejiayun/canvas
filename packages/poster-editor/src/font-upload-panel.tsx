@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { newPosterId, setRichTextWholeStyle } from '@societas/poster-core';
 import type { PosterSession } from './session.js';
 import type { ScenePreviewInput } from './preview-transaction.js';

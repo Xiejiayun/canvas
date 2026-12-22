@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { hydratePosterContent, type PosterContent, type ReadPosterResource } from '@societas/poster-core';
 import { PagePreview } from './page-preview.js';
 import { validateFontSources } from './v4-text-resources.js';

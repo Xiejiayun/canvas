@@ -1,4 +1,3 @@
-import React from 'react';
 import { effectivePageSize, type PosterDraftScene } from '@societas/poster-core';
 import { normalizePdfSettings, type PdfPrintSettings, type PhysicalSize } from './print-settings.js';
 

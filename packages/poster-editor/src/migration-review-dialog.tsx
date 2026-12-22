@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PreparedPosterImport } from './preview-transaction.js';
 import type { PosterSession } from './session.js';
 import { PagePreview } from './page-preview.js';

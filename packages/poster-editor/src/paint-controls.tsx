@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { assertPaint, type Paint } from '@societas/poster-core';
 
 const solid = (paint: Paint): string => typeof paint === 'string' ? paint === 'transparent' ? '#000000' : paint.slice(0, 7) : paint.stops[0].color.slice(0, 7);

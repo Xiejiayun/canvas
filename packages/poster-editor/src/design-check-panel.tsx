@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { checkPosterDocument, type LocalAssetBytes, type PosterDraftScene } from '@societas/poster-core';
 import { acquirePageResources, browserTextDiagnostics } from './render.js';
 import { preparePageFonts } from './font-resources.js';

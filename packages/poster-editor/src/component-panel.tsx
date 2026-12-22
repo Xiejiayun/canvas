@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { PosterSchemaVersion } from '@societas/poster-core';
 import { createLibraryComponent, EDITABLE_COMPONENTS, type ComponentKind } from './component-library.js';
 import { PagePreview } from './page-preview.js';

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { DraftAsset, LocalAssetBytes, PosterDraftScene } from '@societas/poster-core';
 
 function AssetPreview({ asset, bytes }: { asset: DraftAsset; bytes: Uint8Array }) {

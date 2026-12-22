@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import type { PosterDraftScene } from '@societas/poster-core';
 import { resolvePageSelection } from './export-options.js';
 import { PdfPrintSettingsFields } from './pdf-print-settings-fields.js';
