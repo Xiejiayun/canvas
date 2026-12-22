@@ -198,10 +198,12 @@ interface InspectionBrowser {
 
 /** Resize captured pixels without replacing or altering the inspected App's DOM. */
 async function fitInspectionScreenshot(browser: InspectionBrowser, original: Buffer, viewport: { width: number; height: number }, maximumBytes: number): Promise<{ bytes: Buffer; width: number; height: number }> {
+  const minimumScale = 240 / Math.min(viewport.width, viewport.height);
+  let scale = 1;
   let bytes = original, width = viewport.width, height = viewport.height;
   while (bytes.length > maximumBytes && Math.min(width, height) > 240) {
-    const scale = Math.max(240 / Math.min(width, height), .75);
-    const nextWidth = Math.round(width * scale), nextHeight = Math.round(height * scale);
+    scale = Math.max(minimumScale, scale * .75);
+    const nextWidth = Math.round(viewport.width * scale), nextHeight = Math.round(viewport.height * scale);
     const encoded = await browser.evaluate<string>(`(async () => {
       const source=Uint8Array.from(atob(${JSON.stringify(original.toString("base64"))}),value=>value.charCodeAt(0));
       const image=await createImageBitmap(new Blob([source],{type:'image/png'}));
