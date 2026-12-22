@@ -86,7 +86,8 @@ it("recovers the original App Agent task across storage faults, lost receipts, r
     } }], server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } }, ["virtual:agent-recovery"]);
   const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
   const browser = await chromium.launch({ headless: true, ...(process.env["BROWSER_EXECUTABLE_PATH"] ? { executablePath: process.env["BROWSER_EXECUTABLE_PATH"] } : {}) });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const browserContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  const page = await browserContext.newPage();
   const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
   try {
     await page.goto(`http://127.0.0.1:${address.port}/test?canvasId=board-original&view=canvas`, { waitUntil: "domcontentloaded", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
@@ -120,10 +121,19 @@ it("recovers the original App Agent task across storage faults, lost receipts, r
     const newer = "新的独立草稿，继续原任务时不能清除。"; await prompt.fill(newer);
     await page.locator('.generation-image-attachments input[type="file"]').setInputFiles({ name: "newer.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
     await page.getByRole("button", { name: "Remove image newer.png", exact: true }).waitFor();
-    await retry.click(); await retained.getByText("Controlled event read failure", { exact: true }).waitFor();
+    await retained.getByRole("alert").waitFor();
+    const otherTab = await browserContext.newPage(); otherTab.on("pageerror", (error: Error) => errors.push(error.message));
+    await otherTab.goto(page.url());
+    const otherCard = otherTab.getByRole("article", { name: `保留的提交：${original}`, exact: true });
+    await otherCard.getByRole("button", { name: "继续原提交", exact: true }).click();
+    await otherCard.getByText("Controlled event read failure", { exact: true }).waitFor();
+    expect(await otherTab.getByText("Controlled event read failure", { exact: true }).count()).toBe(1);
+    await page.bringToFront();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     const view = retained.getByRole("button", { name: "查看原任务", exact: true }); await expect.poll(async () => await view.isEnabled()).toBe(true);
     expect(await page.getByText("Controlled event read failure", { exact: true }).count()).toBe(1);
     expect(await retained.getByRole("alert").innerText()).toBe("Controlled event read failure");
+    await otherTab.close();
     expect(creates.length).toBe(2); expect(creates[1]).toEqual(creates[0]); expect(tasks.size).toBe(1);
     expect(creates[0]).toMatchObject({ contextRevisionId: "context-original", baseBoardRevision: 7, structuredIntent: { goal: original, artifactReferences: [{ label: "原作品", boardElementId: "element-original", artifactRevisionId: "revision-original" }], imageReferences: [{ revisionId: "image-revision-1", name: "original.png", role: "reference" }] }, selectionProjection: { selectedArtifactRevisionId: "revision-original" } });
     expect(await prompt.inputValue()).toBe(newer); expect(await page.getByRole("button", { name: "Remove image newer.png", exact: true }).isVisible()).toBe(true);
