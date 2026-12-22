@@ -12,16 +12,20 @@ const archives = typeof __SCENE_PROFILE__ === 'undefined' || __SCENE_PROFILE__ =
   clay: () => import('../resources/examples/living-room-clay.js'),
 } : null;
 
+async function readExampleBytes(load: () => Promise<{ default: string }>): Promise<Uint8Array> {
+  const { default: base64 } = await load().catch((cause: unknown) => {
+    throw new Error('无法载入日光客厅。可改用桌面样例。如需重试，请先备份未保存的内容，再联网刷新页面。', { cause });
+  });
+  if (base64.length > Math.ceil(SCENE_LIMITS.downloadBytes / 3) * 4) throw new Error('日光客厅样例包超过大小上限');
+  return decodeValidatedBase64Bytes(base64);
+}
+
 /** Host CSP allows bundled scripts but forbids fetch, including same-origin ZIPs. */
 export async function readLivingRoomExample(palette: LivingRoomPalette = 'linen'): Promise<NativeArchiveSource> {
   if (!archives) throw new Error('日光客厅需要普通 Scene 类型');
-  const decode = (base64: string) => {
-    if (base64.length > Math.ceil(SCENE_LIMITS.downloadBytes / 3) * 4) throw new Error('日光客厅样例包超过大小上限');
-    return decodeValidatedBase64Bytes(base64);
-  };
-  const archive = decode((await archives.linen()).default);
+  const archive = await readExampleBytes(archives.linen);
   if (palette === 'linen') return { archive };
   // Palette documents share the same model bytes. Shipping the GLB once keeps
   // the View bundle within the Host's 8 MiB archive budget.
-  return { archive, sceneJson: decode((await archives[palette]()).default) };
+  return { archive, sceneJson: await readExampleBytes(archives[palette]) };
 }

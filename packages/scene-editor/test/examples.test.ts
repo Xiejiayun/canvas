@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { unzipSync } from 'fflate';
 import { readLivingRoomExample } from '../src/examples.js';
-import { importNative, type SceneDocument } from '@societas/scene-core';
+import { importNative, SCENE_LIMITS, type SceneDocument } from '@societas/scene-core';
 
 const hashes = {
   "living-room": "bcf14b265ab582431873c03d53abb159bf4e15affd577c641d61922845e6d2f6",
@@ -43,5 +43,30 @@ describe('Bundled living-room examples', () => {
     }
     expect(Buffer.from(result.archive).equals(expected.archive)).toBe(true);
     expect(Buffer.from(result.sceneJson!).equals(expected.sceneJson!)).toBe(true);
+  });
+
+  it.each([
+    ['linen', '../resources/examples/living-room.js'],
+    ['sage', '../resources/examples/living-room-sage.js'],
+  ] as const)('offers recovery without showing the failed %s module URL', async (palette, path) => {
+    vi.doMock(path, () => { throw new TypeError('Failed to fetch dynamically imported module: https://example.test/chunk.js'); });
+    try {
+      await expect(readLivingRoomExample(palette)).rejects.toMatchObject({
+        message: '无法载入日光客厅。可改用桌面样例。如需重试，请先备份未保存的内容，再联网刷新页面。',
+        cause: expect.any(Error),
+      });
+    } finally {
+      vi.doUnmock(path);
+    }
+  });
+
+  it('keeps archive size errors distinct from download failures', async () => {
+    const path = '../resources/examples/living-room.js';
+    vi.doMock(path, () => ({ default: 'A'.repeat(Math.ceil(SCENE_LIMITS.downloadBytes / 3) * 4 + 4) }));
+    try {
+      await expect(readLivingRoomExample()).rejects.toThrow('日光客厅样例包超过大小上限');
+    } finally {
+      vi.doUnmock(path);
+    }
   });
 });
