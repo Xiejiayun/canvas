@@ -288,6 +288,40 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
     })).toBe(true);
     expect(await page.locator(".react-flow__node.selected").count()).toBe(0);
     await page.screenshot({ path: resolve(output, "08-dismissed-original.png") });
+    await page.reload(); await prompt.waitFor(); await prompt.fill(newer);
+    await page.route("**/workspace?*", (route: import("playwright").Route) => route.continue());
+    const holdOpen = async (card: import("playwright").Locator) => {
+      const open = card.getByRole("button", { name: "打开原结果", exact: true });
+      holdWorkspace = true; workspaceHeld = false;
+      await open.press("Enter"); await expect.poll(() => workspaceHeld).toBe(true);
+      await card.getByRole("button", { name: "查看原提交", exact: true }).waitFor();
+      const finish = releaseWorkspace!;
+      return async () => { finish(); await open.waitFor(); };
+    };
+    const selectedTitles = () => page.locator(".react-flow__node.selected .prototype-chrome strong").allTextContents();
+    await expect.poll(selectedTitles).toEqual(["原作品"]);
+    const finishFirst = await holdOpen(retained), finishThird = await holdOpen(thirdCard);
+    await finishFirst();
+    expect(await selectedTitles()).toEqual(["原作品"]);
+    await finishThird();
+    await expect.poll(selectedTitles).toEqual(["Result generated-3"]);
+    await expect.poll(() => page.locator(".react-flow__node.selected").evaluate((node: Element) => {
+      const area = node.closest(".infinite-canvas")!.getBoundingClientRect(), bounds = node.getBoundingClientRect();
+      return Math.abs(bounds.left + bounds.width / 2 - area.left - area.width / 2);
+    })).toBeLessThan(1);
+    const selectedWidth = () => page.locator(".react-flow__node.selected").evaluate((node: Element) => node.getBoundingClientRect().width);
+    const firstWidth = await selectedWidth();
+    const finishAgain = await holdOpen(thirdCard);
+    await finishAgain();
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    expect(await selectedWidth()).toBeCloseTo(firstWidth, 0);
+    await page.screenshot({ path: resolve(output, "09-focused-original.png") });
+    const finishSecond = await holdOpen(secondCard);
+    await page.locator(".infinite-canvas .react-flow__pane").click({ position: { x: 80, y: 105 } });
+    await expect.poll(selectedTitles).toEqual([]);
+    await finishSecond();
+    expect(await selectedTitles()).toEqual([]);
+    expect(await prompt.inputValue()).toBe(newer); expect(requests.length).toBe(5); expect(runs.size).toBe(3); expect(resumes).toBe(1);
     expect(errors).toEqual([]); expect(failures).toEqual([]);
     writeFileSync(resolve(output, "result.json"), JSON.stringify({ status: "passed", scope: "Actual App, real Chromium/IndexedDB and controlled HTTP; not server/database proof", requests, uploads, resumes, answers, records, errors, failures }, null, 2));
   } catch (error) { await page.screenshot({ path: resolve(output, "failure.png") }); writeFileSync(resolve(output, "failure-dom.txt"), await page.locator("body").innerText()); throw error; }

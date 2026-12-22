@@ -150,7 +150,8 @@ export type WorkspaceAction =
   | { type: "moveNode"; prototypeId: string; pageId?: string; nodeId: string; x: number; y: number }
   | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string; size?: Size; kind?: PrototypeKind | DiagramType; retainedSubmission?: boolean }
   | { type: "generationSubmissionsListed"; sessionId: string; unconfirmedIds: string[] }
-  | { type: "generationSubmissionObserved"; placeholderId: string; snapshot: WorkspaceSnapshot; basePrototypes: Prototype[] }
+  | { type: "generationSubmissionObserved"; sessionId: string; placeholderId: string; snapshot: WorkspaceSnapshot; basePrototypes: Prototype[];
+      open?: { generationId: string; selectionAtStart: SelectionState } }
   | { type: "generationResumed"; placeholderId: string; mode?: "manual" }
   | { type: "generationProgressed"; placeholderId: string; phase: GenerationProgressUpdate }
   | { type: "generationResolved"; placeholderId: string; prototype: Prototype; prompt: ConversationEntry; response: ConversationEntry; boardId?: string; boardRevision?: number; contextRevisionId?: string }
@@ -883,6 +884,15 @@ function reconcileWorkspace(state: WorkspaceState, snapshot: WorkspaceSnapshot, 
   });
 }
 
+function withFocusedPrototype(state: WorkspaceState, prototypeId?: string): WorkspaceState {
+  return {
+    ...state,
+    focusedPrototypeId: prototypeId,
+    focusRequestId: state.focusRequestId + 1,
+    selection: prototypeId === undefined ? state.selection : { prototypeId, nodeIds: [] },
+  };
+}
+
 export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
   if ("snapshot" in action) action = { ...action, snapshot: normalizeWorkspaceSnapshot(action.snapshot) };
   switch (action.type) {
@@ -1157,12 +1167,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       selection: action.prototypeId === undefined ? { nodeIds: [] } : { prototypeId: action.prototypeId, nodeIds: [] },
       promptScope: action.prototypeId === undefined ? "canvas" : "prototype",
     };
-    case "focusPrototype": return {
-      ...state,
-      focusedPrototypeId: action.prototypeId,
-      focusRequestId: state.focusRequestId + 1,
-      selection: action.prototypeId === undefined ? state.selection : { prototypeId: action.prototypeId, nodeIds: [] },
-    };
+    case "focusPrototype": return withFocusedPrototype(state, action.prototypeId);
     case "setActivePage": return {
       ...state,
       prototypes: state.prototypes.map((prototype) =>
@@ -1289,11 +1294,21 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       // Recovery reads can finish after another generation or edit has advanced
       // the board. Apply the same revision fence as ordinary workspace reads.
       if (
-        action.snapshot.projectId !== state.projectId
+        action.sessionId !== state.sessionId
+        || action.snapshot.projectId !== state.projectId
         || action.snapshot.boardId !== state.boardId
         || (state.boardRevision !== undefined && (action.snapshot.boardRevision ?? -1) < state.boardRevision)
       ) return state;
-      return reconcileWorkspace({ ...state, busyGenerationIds: state.busyGenerationIds.filter(id => id !== action.placeholderId) }, action.snapshot, action.basePrototypes);
+      const reconciled = reconcileWorkspace({ ...state, busyGenerationIds: state.busyGenerationIds.filter(id => id !== action.placeholderId) }, action.snapshot, action.basePrototypes);
+      const open = action.open;
+      if (open !== undefined && state.selection === open.selectionAtStart) {
+        const target = action.snapshot.prototypes.find(prototype => prototype.generationId === open.generationId);
+        if (target !== undefined && reconciled.prototypes.some(prototype => prototype.id === target.id && prototype.generationId === open.generationId)) {
+          const promptScope = state.promptScope === "page" || state.promptScope === "selection" ? target.kind === "blank" ? "canvas" : "prototype" : state.promptScope;
+          return withFocusedPrototype({ ...reconciled, promptScope }, target.id);
+        }
+      }
+      return state.selection.prototypeId === undefined ? { ...reconciled, selection: state.selection } : reconciled;
     }
     case "generationResumed": {
       const prototype = state.prototypes.find((item) => item.id === action.placeholderId);
