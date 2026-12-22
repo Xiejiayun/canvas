@@ -105,7 +105,10 @@ presets and three bundled living-room palettes are included.
   persist orthographic views. Grid and inspection modes are local to the editor.
 - **剖切** is an uncapped display cut, not a modeling operation. **测量** supports
   visible surface hits and reports m/cm/mm; these points are fixed in the world
-  unlike bounds references. Neither tool changes the saved scene or exports.
+  unlike bounds references. In short viewports the measurement panel temporarily
+  replaces the other overlays. Surface picking collapses it to a strip; **停止取点**
+  returns to the fields and Escape closes measurement and focuses **测量**.
+  Neither tool changes the saved scene or exports.
 
 ## Compatibility and export
 

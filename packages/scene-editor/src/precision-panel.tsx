@@ -28,8 +28,8 @@ export function MeasurementLine({ a, b, viewport, element }: { a: Vec3 | null; b
 }
 
 /** Temporary world points or bounds references; no save/undo entry is produced. */
-export function PrecisionPanel({ document, selected, viewport, element, topOffset, close }: {
-  document: SceneDocument; selected: string[]; viewport: SceneViewport | null; element: RefObject<HTMLDivElement | null>; topOffset?: number; close(): void;
+export function PrecisionPanel({ document, selected, viewport, element, close }: {
+  document: SceneDocument; selected: string[]; viewport: SceneViewport | null; element: RefObject<HTMLDivElement | null>; close(): void;
 }) {
   const [points, setPoints] = useState<Points>([null, null]);
   const [picking, setPicking] = useState<'both' | 0 | 1 | null>(null);
@@ -37,13 +37,15 @@ export function PrecisionPanel({ document, selected, viewport, element, topOffse
   const [unit, setUnit] = useState<'m' | 'cm' | 'mm'>('m');
   const scale = { m: 1, cm: 100, mm: 1000 }[unit];
   const closeButton = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => closeButton.current?.focus(), []);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const isPicking = picking !== null;
+  useLayoutEffect(() => (stopButton.current ?? closeButton.current)?.focus(), [isPicking]);
   const selectedId = selected.length === 1 ? selected[0] : undefined;
   const canSample = !!selectedId && !!nodeBounds(document, selectedId);
   const positions = points.map(point => resolveMeasurementPoint(document, point));
   const a = positions[0], b = positions[1], result = a && b ? measurePoints(a, b) : null;
   const setPoint = (index: number, point: MeasurementPoint) => setPoints(previous => previous.map((entry, i) => i === index ? point : entry) as Points);
-  usePointPicking(viewport, picking !== null, ({ hit }) => {
+  usePointPicking(viewport, isPicking, ({ hit }) => {
     if (picking === null) return;
     setMissed(!hit);
     if (!hit) return;
@@ -53,9 +55,9 @@ export function PrecisionPanel({ document, selected, viewport, element, topOffse
   });
   return <>
     {(a || b) && <MeasurementLine a={a ?? null} b={b ?? null} viewport={viewport} element={element}/>}
-    <section className="precision-panel" style={topOffset !== undefined ? { top: `${topOffset}px`, maxHeight: `calc(100% - ${topOffset + 64}px)` } : undefined} aria-label="临时测量" onKeyDown={event => { if (!event.nativeEvent.isComposing && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }}>
+    <section className="precision-panel" data-picking={isPicking || undefined} aria-label="临时测量" onKeyDown={event => { if (!event.nativeEvent.isComposing && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }}>
       <div className="precision-heading"><h2>测量 · 世界坐标（米）</h2><button ref={closeButton} aria-label="关闭测量" onClick={close}>关闭</button></div>
-      {picking !== null ? <div className="measure-actions"><span role="status">{missed ? '未命中，请重试 · ' : ''}点击模型表面取点 {picking === 1 ? 'B' : 'A'}</span><button onClick={() => { setMissed(false); setPicking(null); }}>停止取点</button></div> : <>
+      {isPicking ? <div className="measure-actions"><span role="status">{missed ? '未命中，请重试 · ' : ''}点击模型表面取点 {picking === 1 ? 'B' : 'A'}</span><button ref={stopButton} onClick={() => { setMissed(false); setPicking(null); }}>停止取点</button></div> : <>
       <div className="measure-actions"><button disabled={!viewport} onClick={() => setPicking('both')}>表面两点测距</button><button onClick={() => setPoints([null, null])}>清空</button>
         <select aria-label="测量结果单位" value={unit} onChange={event => setUnit(event.target.value as typeof unit)}><option>m</option><option>cm</option><option>mm</option></select>
       </div>

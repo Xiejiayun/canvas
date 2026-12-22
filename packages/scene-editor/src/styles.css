@@ -87,7 +87,7 @@ h3 { font-size: 12px; font-weight: 600; color: var(--secondary); }
 .tree-actions { display: flex; border-top: 1px solid var(--line); padding: 6px 9px; gap: 5px; }
 .tree-empty { padding: 25px 15px; text-align: center; line-height: 1.9; }
 
-.viewport-wrapper { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--bg); container: scene-viewport / inline-size; }
+.viewport-wrapper { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--bg); container: scene-viewport / size; }
 .viewport { position: absolute; inset: 0; }
 .viewport canvas { display: block; outline: 0; }
 /* Covered canvas actions must not receive keyboard focus behind a drawer. */
@@ -101,9 +101,11 @@ h3 { font-size: 12px; font-weight: 600; color: var(--secondary); }
 .viewport-hint { position: absolute; bottom: 14px; left: 14px; color: var(--secondary); background: color-mix(in srgb, var(--paper) 94%, transparent); padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; pointer-events: none; }
 .comment-button { position: absolute; bottom: 14px; right: 14px; background: var(--paper); border: 1px solid #bdccc2; padding: 8px 12px; color: var(--accent); box-shadow: 0 2px 8px #24463a0d; font-size: 12px; }
 .comment-button:hover:not(:disabled) { background: var(--accent-soft); }
-.viewport-wrapper:has(> .empty-scene) { display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
-.viewport-wrapper:has(> .empty-scene) > .view-actions { position: static; z-index: 1; flex: none; padding: 50px 12px 12px; pointer-events: auto; }
-.viewport-wrapper:has(> .empty-scene) > .precision-panel { position: static; flex: none; align-self: flex-end; min-height: min-content; margin: 0 12px 12px; }
+.viewport-wrapper:has(> .empty-scene, > .precision-panel) { display: flex; flex-direction: column; }
+.viewport-wrapper:has(> .empty-scene, > .precision-panel) > .view-actions { position: static; z-index: 1; flex: none; padding: 50px 12px 8px; }
+.viewport-wrapper:has(> .empty-scene) { overflow-y: auto; overscroll-behavior: contain; }
+.viewport-wrapper:has(> .empty-scene) > .view-actions { padding-bottom: 12px; pointer-events: auto; }
+.viewport-wrapper:has(> .empty-scene) > .precision-panel { position: static; flex: none; min-height: min-content; margin: 0 12px 12px; }
 .empty-scene { position: relative; flex: none; margin: auto; width: 320px; max-width: calc(100% - 28px); display: flex; flex-direction: column; align-items: center; gap: 12px; background: color-mix(in srgb, var(--paper) 96%, transparent); border: 1px solid var(--line); padding: 28px; color: var(--ink); border-radius: 10px; box-shadow: 0 8px 30px #24252208; backdrop-filter: blur(5px); }
 .empty-scene ~ .inspection-tools { position: static; z-index: 1; flex: none; margin: 12px; }
 .empty-scene ~ .viewport-hint { position: static; z-index: 1; flex: none; align-self: center; margin-bottom: 12px; }
@@ -300,10 +302,21 @@ h3 { font-size: 12px; font-weight: 600; color: var(--secondary); }
 .measurement-line line { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; }
 .measurement-line circle { fill: var(--paper); stroke: var(--accent); stroke-width: 2; }
 .measurement-line text { fill: var(--accent); font-size: 13px; font-weight: 600; paint-order: stroke; stroke: var(--paper); stroke-width: 3px; }
-.precision-panel { position: absolute; z-index: 3; top: 126px; right: 12px; width: 310px; max-width: calc(100% - 24px); max-height: calc(100% - 190px); overflow: auto; padding: 12px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--paper); box-shadow: 0 6px 24px #24252214; display: flex; flex-direction: column; gap: 10px; }
+.precision-panel { position: relative; z-index: 3; align-self: flex-end; margin: 0 12px 64px; width: 310px; max-width: calc(100% - 24px); overflow: auto; padding: 12px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--paper); box-shadow: 0 6px 24px #24252214; display: flex; flex-direction: column; gap: 10px; }
 .precision-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .precision-panel button { border-color: var(--control-line); min-height: 30px; padding: 5px 8px; font-size: 12px; }
 .measure-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+@container scene-viewport (max-height: 350px) {
+  .viewport-wrapper:has(> .precision-panel):not(:has(> .empty-scene)) > :is(.view-actions, .viewport-badges, .inspection-tools, .viewport-hint, .comment-button, .comment-marker, .comment-statuses) { display: none; }
+  .precision-panel { margin-block: 4px; padding: 8px; gap: 6px; }
+}
+@container scene-viewport (max-width: 560px) {
+  .viewport-wrapper:has(> .precision-panel[data-picking]) > .viewport-badges { visibility: hidden; }
+}
+.precision-panel[data-picking] { position: absolute; top: 4px; right: 12px; width: fit-content; margin: 0; padding: 6px; gap: 6px; flex-direction: row-reverse; align-items: center; }
+.precision-panel[data-picking] h2 { display: none; }
+.precision-panel[data-picking] button { white-space: nowrap; }
+.precision-panel[data-picking] .measure-actions { flex-wrap: nowrap; align-items: center; font-size: 12px; }
 .measure-point { display: flex; flex-direction: column; gap: 7px; padding-top: 6px; border-top: 1px solid var(--line); }
 .measure-point legend { padding: 0 5px 0 0; font-size: 12px; color: var(--secondary); }
 .measurement-result { font-size: 20px; color: var(--accent); font-variant-numeric: tabular-nums; }
