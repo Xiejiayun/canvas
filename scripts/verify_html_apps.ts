@@ -72,9 +72,17 @@ async function main() {
   let backend = "", backendPort = 0;
   const observations: Array<{ edit: boolean; document: HtmlPrototypeDocument; progress: unknown }> = [];
   const browserRequests: Array<{ at: string; method: string; path: string; status?: number; failure?: string }> = [];
-  const report: Record<string, unknown> = { status: "running", mode: replaySource ? "harness-preflight" : "live-acceptance", model, githubAccount: account.login, authentication: "loopback Google identity and selected-model metadata fixtures; OAuth unchanged", inference: replaySource ? "source replay for harness debugging; not model acceptance" : "real GitHub Copilot", database: "isolated real PostgreSQL", checks: [] };
-  const checked = async (name: string, evidence?: unknown) => { (report.checks as unknown[]).push({ name, evidence }); await writeFile(join(output, "result.json"), JSON.stringify(report, null, 2)); console.log(`PASS ${name}`); };
-  const checkpoint = async (stage: string) => { Object.assign(report, { stage, updatedAt: new Date().toISOString() }); await writeFile(join(output, "result.json"), JSON.stringify(report, null, 2)); console.log(`STAGE ${stage}`); };
+  const checks: Array<{ name: string; evidence?: unknown }> = [];
+  const diagnostics: typeof checks = [];
+  const report = { status: "running", mode: replaySource ? "harness-preflight" : "live-acceptance", model, githubAccount: account.login, authentication: "loopback Google identity and selected-model metadata fixtures; OAuth unchanged", inference: replaySource ? "source replay for harness debugging; not model acceptance" : "real GitHub Copilot", database: "isolated real PostgreSQL", checks, diagnostics };
+  const saveReport = () => writeFile(join(output, "result.json"), JSON.stringify(report, null, 2));
+  const record = async (kind: "checks" | "diagnostics", name: string, evidence?: unknown) => {
+    report[kind].push({ name, evidence });
+    await saveReport();
+    console.log(`${kind === "checks" ? "PASS" : "INFO"} ${name}`);
+  };
+  const checked = (name: string, evidence?: unknown) => record("checks", name, evidence);
+  const checkpoint = async (stage: string) => { Object.assign(report, { stage, updatedAt: new Date().toISOString() }); await saveReport(); console.log(`STAGE ${stage}`); };
   await checkpoint("isolated PostgreSQL and renderer started");
   const unavailable = async () => { throw new Error("OAuth is outside this local acceptance."); };
   const auth: ProductAuthService = { publicConfig: () => ({ googleEnabled: false, developmentAuth: true, accessRestricted: true }), authenticate: async () => owner, authenticateApiToken: async () => undefined, authenticateGoogleAccessToken: async () => owner, beginGoogleLogin: unavailable, completeGoogleLogin: unavailable, logout: async () => "", clearStateCookie: () => "" };
@@ -195,7 +203,7 @@ async function main() {
       if (outer?.childFrames().length === 0) {
         // Chromium can omit an opaque srcdoc child from DevTools when React sets srcdoc before DOM attachment.
         await frameElement.evaluate(element => { const iframe = element as HTMLIFrameElement; const source = iframe.srcdoc; iframe.srcdoc = source; });
-        await checked("browser observation reloaded unchanged srcdoc after DOM attachment", { selector });
+        await record("diagnostics", "browser observation reloaded unchanged srcdoc after DOM attachment", { selector });
       }
       await canvasApp.locator("body").waitFor();
     };
@@ -448,14 +456,14 @@ async function main() {
     assert.deepEqual(restored?.document, originalRevision.document); await checked("history restore recovered original source");
     assert.deepEqual(errors, [], "Product must have no JavaScript page errors");
     Object.assign(report, { status: "passed", finishedAt: new Date().toISOString() });
-    await writeFile(join(output, "result.json"), JSON.stringify(report, null, 2));
+    await saveReport();
   } catch (error) {
     Object.assign(report, { status: "failed", error: error instanceof Error ? error.stack : String(error) });
     const attempts = await pool.query("SELECT attempt_id, task_id, status, terminal_outcome FROM agent_attempt ORDER BY queued_at DESC").then((result: { rows: unknown[] }) => result.rows, () => []);
     await writeFile(join(output, "failed-attempts.json"), JSON.stringify(attempts, null, 2));
     const pages = browser?.contexts().flatMap(context => context.pages()) ?? [];
     await writeFile(join(output, "failed-browser.json"), JSON.stringify(await Promise.all(pages.map(async page => ({ url: page.url(), text: await page.locator("body").innerText().catch(() => ""), frames: page.frames().map(frame => ({ name: frame.name(), url: frame.url() })) }))), null, 2));
-    await writeFile(join(output, "result.json"), JSON.stringify(report, null, 2));
+    await saveReport();
     for (const page of pages) await page.screenshot({ path: join(output, "failed.png"), fullPage: true }).catch(() => undefined);
     throw error;
   } finally {

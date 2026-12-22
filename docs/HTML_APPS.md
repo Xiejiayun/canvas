@@ -100,6 +100,8 @@ pnpm exec tsx scripts/verify_html_apps.ts --replay
 
 Replay uses the authored Atlas Tasks fixture in `scripts/test-support/html-app-replay.json` and a scripted edit, but runs the real product, browser and isolated PostgreSQL database. It checks Keep, inline and source edits, Undo/Redo, candidate Preview/Apply, exports and restart recovery. Inspect `output/html-apps/preflight/result.json` and the screenshots. To replay a compatible Atlas source document instead, set `CANVAS_HTML_TEST_REPLAY_SOURCE` to its JSON path and omit `--replay`. Neither replay verifies model quality or OAuth.
 
+In both replay and live `result.json`, `checks` contains completed product assertions (`PASS`). The separate `diagnostics` array records browser observation steps (`INFO`), such as reattaching an unchanged `srcdoc` for Chromium. These steps can vary between runs and do not count as additional passes. Check `status` before comparing results: a failed run can contain earlier passes.
+
 Additional checks, including opt-in live model runs:
 
 ```powershell
