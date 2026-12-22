@@ -65,7 +65,17 @@ jobs:
           set -euo pipefail
           source="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID" --jq '.head_sha')"
           [[ "$source" == "$RELEASE_SHA" ]]
-          gh run watch "$CI_RUN_ID" --repo "$GITHUB_REPOSITORY" --compact --exit-status --interval 30
+          watch_log="$RUNNER_TEMP/canvas-ci-watch.log"
+          for attempt in 1 2 3; do
+            if gh run watch "$CI_RUN_ID" --repo "$GITHUB_REPOSITORY" --compact --exit-status --interval 30 2>&1 | tee "$watch_log"; then
+              exit 0
+            fi
+            if (( attempt == 3 )) || ! tail -n 1 "$watch_log" | grep -Eq '^failed to get (jobs|run): HTTP (502|503|504):'; then
+              exit 1
+            fi
+            echo "::warning::Temporary GitHub read failure. Resuming observation of CI run $CI_RUN_ID."
+            sleep $((attempt * 10))
+          done
       - name: Deploy the verified release if it is still current
         run: |
           set -euo pipefail

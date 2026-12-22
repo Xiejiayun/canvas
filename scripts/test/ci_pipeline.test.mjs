@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -99,6 +99,42 @@ test("release deployment waits outside the preparation lock and dispatches only 
   assert.ok(dispatch.run.includes('"$latest" != "$RELEASE_SHA"'));
   assert.ok(dispatch.run.indexOf('exit 0') < dispatch.run.indexOf('gh workflow run deploy-canvas.yml'));
   assert.ok(dispatch.run.includes('--ref main -f ci_run_id="$CI_RUN_ID"'));
+});
+
+test("release observation retries transient reads of the same CI run without accepting other failures", (context) => {
+  const directory = mkdtempSync(join(tmpdir(), "canvas-ci-watch-"));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  const bash = process.platform === "win32"
+    ? join(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
+    : "bash";
+  const script = `
+    gh() {
+      if [[ "$*" == "api repos/example/canvas/actions/runs/471 --jq .head_sha" ]]; then echo "$SOURCE"; return; fi
+      [[ "$*" == "run watch 471 --repo example/canvas --compact --exit-status --interval 30" ]] || exit 88
+      echo "watch 471"
+      if [[ "$result" == success ]]; then return 0; fi
+      echo "$result" >&2
+      return 1
+    }
+    sleep() { echo "delay $1"; read -r result; }
+    read -r result
+    ${prepare.jobs.deploy.steps[0].run}`;
+  const observe = (results, source = "expected") => {
+    const run = spawnSync(bash, ["--noprofile", "--norc", "-c", script], {
+      cwd: directory, input: `${results.join("\n")}\n`, encoding: "utf8", timeout: 10_000,
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, RUNNER_TEMP: ".", GITHUB_REPOSITORY: "example/canvas", CI_RUN_ID: "471", RELEASE_SHA: "expected", SOURCE: source },
+    });
+    assert.ifError(run.error);
+    return [run.status, ...run.stdout.split(/\r?\n/u).filter(line => /^(watch|delay) /u.test(line))];
+  };
+  const unavailable = "failed to get jobs: HTTP 503: temporarily unavailable";
+  assert.deepEqual(observe(["success"], "other"), [1]);
+  assert.deepEqual(observe(["success"]), [0, "watch 471"]);
+  assert.deepEqual(observe([unavailable, "success"]), [0, "watch 471", "delay 10", "watch 471"]);
+  assert.deepEqual(observe([unavailable, unavailable, unavailable, "success"]), [1, "watch 471", "delay 10", "watch 471", "delay 20", "watch 471"]);
+  for (const failure of ["CI failed", "cancelled", "failed to get jobs: HTTP 403: denied"]) {
+    assert.deepEqual(observe([unavailable, failure, "success"]), [1, "watch 471", "delay 10", "watch 471"]);
+  }
 });
 
 test("a stale or unprepared dispatch cannot start any release job or cancel another source's checks", () => {
