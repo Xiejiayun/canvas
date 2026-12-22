@@ -80,8 +80,19 @@ it("focuses an empty workflow on creation, then exposes the graph, library and i
   await expect.poll(() => page.getByRole("button", { name: "Run", exact: true }).isEnabled()).toBe(true);
   await page.getByRole("button", { name: "Close inspector" }).click();
   expect(await page.locator(".workflow-inspector").isVisible()).toBe(false);
+  const showRun = page.getByRole("button", { name: "Show run status", exact: true });
+  expect(await showRun.isVisible()).toBe(true);
+  await showRun.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("region", { name: "Workflow run status" }).waitFor();
+  expect(await page.getByText("Select a block", { exact: true }).isVisible()).toBe(false);
+  expect(await page.getByRole("button", { name: "Hide run status" }).getAttribute("aria-expanded")).toBe("true");
+  await page.keyboard.press("Escape");
+  expect(await showRun.evaluate((element: HTMLElement) => element.matches(":focus"))).toBe(true);
+  expect(await page.locator(".workflow-inspector").isVisible()).toBe(false);
   for (const width of [320, 390, 660, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: width < 600 ? 720 : 900 });
+    expect(await showRun.isVisible()).toBe(width <= 640);
     const toolbar = page.locator(".workflow-toolbar");
     expect(await toolbar.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
     expect(await toolbar.locator("h1").evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);

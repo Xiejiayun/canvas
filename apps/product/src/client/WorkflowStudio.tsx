@@ -1014,6 +1014,11 @@ export function WorkflowSchedulePanel({
   </aside>;
 }
 
+function initialBlockId(graph: WorkflowGraphDocument | undefined): string | undefined {
+  const narrowViewport = typeof window !== "undefined" && window.matchMedia?.("(max-width: 640px)").matches;
+  return narrowViewport ? undefined : graph?.blocks[0]?.blockId;
+}
+
 export interface WorkflowStudioProps {
   projectId: string;
   nativeTargets?: readonly WorkflowNativeTarget[];
@@ -1032,7 +1037,14 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     graphRef.current = graph;
   }, [graph]);
   const [flow, setFlow] = useState<ReactFlowInstance<WorkflowFlowNode, Edge>>();
-  const [selectedBlockId, setSelectedBlockId] = useState<string>();
+  const [inspectorTarget, setInspectorTarget] = useState<"run" | { blockId: string }>();
+  const selectedBlockId = inspectorTarget === "run" ? undefined : inspectorTarget?.blockId;
+  const setSelectedBlockId = useCallback((blockId: string | undefined) => {
+    setInspectorTarget(blockId === undefined ? undefined : { blockId });
+  }, []);
+  const runInspectorOpen = inspectorTarget === "run";
+  const runToggle = useRef<HTMLButtonElement>(null);
+  const inspector = useRef<HTMLElement>(null);
   const [dirty, setDirty] = useState(false);
   const [bufferedDirtyKeys, setBufferedDirtyKeys] = useState<ReadonlySet<string>>(() => new Set());
   const draftRegistry = useMemo(() => createBufferedDraftRegistry(), []);
@@ -1091,14 +1103,25 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     return () => window.removeEventListener("beforeunload", warnBeforeUnload);
   }, [draftAtRisk]);
 
+  useLayoutEffect(() => {
+    if (!visible || !runInspectorOpen || !inspector.current) return;
+    inspector.current.scrollTop = 0;
+    if (document.activeElement === runToggle.current) inspector.current.focus({ preventScroll: true });
+  }, [runInspectorOpen, visible]);
+
   useEffect(() => {
-    if (!visible || !scheduleOpen) return;
+    if (!visible || (!scheduleOpen && !runInspectorOpen)) return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setScheduleOpen(false);
+      if (event.key !== "Escape") return;
+      if (scheduleOpen) setScheduleOpen(false);
+      else if (runToggle.current?.offsetWidth) {
+        setInspectorTarget(undefined);
+        runToggle.current.focus();
+      }
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [scheduleOpen, visible]);
+  }, [runInspectorOpen, scheduleOpen, visible]);
 
   useEffect(() => {
     let disposed = false;
@@ -1127,8 +1150,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       if (disposed) return;
       setGraphs(loaded);
       setGraph(loaded[0]);
-      const narrowViewport = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 640px)").matches;
-      setSelectedBlockId(narrowViewport ? undefined : loaded[0]?.blocks[0]?.blockId);
+      setSelectedBlockId(initialBlockId(loaded[0]));
       setError(undefined);
     }, (reason: unknown) => {
       if (!disposed) setError(errorMessage(reason));
@@ -1136,7 +1158,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       if (!disposed) setLoading(false);
     });
     return () => { disposed = true; };
-  }, [api, projectId]);
+  }, [api, projectId, setSelectedBlockId]);
 
   useEffect(() => {
     const { api, projectId, graphId } = recoverySource;
@@ -1152,7 +1174,9 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       }
       setRunRecovery({ source: recoverySource });
     }, (reason: unknown) => {
-      if (!disposed) setRunRecovery({ source: recoverySource, error: errorMessage(reason) });
+      if (disposed) return;
+      setRunRecovery({ source: recoverySource, error: errorMessage(reason) });
+      setInspectorTarget(current => current ?? "run");
     });
     // Switching graphs or branches, or retrying, invalidates earlier history.
     return () => { disposed = true; };
@@ -1506,6 +1530,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       const started = await api.startRun(projectId, persisted.graphId, nextClientId("workflow-run"));
       rememberRun(projectId, started);
       setRun(started);
+      setInspectorTarget(current => current ?? "run");
       setEvents([]);
       setRunFamily([started]);
       setComparison(undefined);
@@ -1666,8 +1691,8 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       setError(errorMessage(reason));
     }
   }, [changeGraph, editingDisabled]);
-  const onFlowNodeClick = useCallback((_event: unknown, node: WorkflowFlowNode) => setSelectedBlockId(node.id), []);
-  const onFlowPaneClick = useCallback(() => setSelectedBlockId(undefined), []);
+  const onFlowNodeClick = useCallback((_event: unknown, node: WorkflowFlowNode) => setSelectedBlockId(node.id), [setSelectedBlockId]);
+  const onFlowPaneClick = useCallback(() => setInspectorTarget(undefined), []);
   const onFlowNodeDragStop = useCallback((_event: unknown, node: WorkflowFlowNode) => {
     const currentGraph = graphRef.current;
     if (currentGraph === undefined || editingDisabled) return;
@@ -1678,7 +1703,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     const currentGraph = graphRef.current;
     if (currentGraph === undefined || editingDisabled) return;
     changeGraph(removeWorkflowBlocks(currentGraph, deleted.map((node) => node.id)));
-    setSelectedBlockId(undefined);
+    setInspectorTarget(undefined);
   }, [changeGraph, editingDisabled]);
   const onFlowEdgesDelete = useCallback((deleted: Edge[]) => {
     const currentGraph = graphRef.current;
@@ -1694,15 +1719,23 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   return <section className="workflow-studio" hidden={!visible} aria-labelledby="workflow-title" data-empty={graph === undefined && graphs.length === 0 ? true : undefined}>
     <header className="workflow-toolbar">
       <h1 id="workflow-title">Workflow Builder</h1>
-      <label>Graph<select name="workflow-graph" disabled={hasUnsavedChanges || busy !== undefined || graphs.length === 0} value={graph?.graphId ?? ""} onChange={(event) => {
-        const selected = graphs.find((candidate) => candidate.graphId === event.target.value);
-        setGraph(selected);
-        setSelectedBlockId(selected?.blocks[0]?.blockId);
-        setRun(undefined);
-        setEvents([]);
-        setRunFamily([]);
-        setComparison(undefined);
-      }}>{graphs.map((candidate, index) => <option key={candidate.graphId} value={candidate.graphId}>Workflow {index + 1} · v{candidate.version}</option>)}</select></label>
+      <div className="workflow-graph-controls">
+        <label>Graph<select name="workflow-graph" disabled={hasUnsavedChanges || busy !== undefined || graphs.length === 0} value={graph?.graphId ?? ""} onChange={(event) => {
+          const selected = graphs.find((candidate) => candidate.graphId === event.target.value);
+          setGraph(selected);
+          setSelectedBlockId(initialBlockId(selected));
+          setRun(undefined);
+          setEvents([]);
+          setRunFamily([]);
+          setComparison(undefined);
+        }}>{graphs.map((candidate, index) => <option key={candidate.graphId} value={candidate.graphId}>Workflow {index + 1} · v{candidate.version}</option>)}</select></label>
+        {graph === undefined || selectedBlock !== undefined ? null : <button ref={runToggle} className="workflow-run-toggle" type="button"
+          aria-controls="workflow-inspector" aria-expanded={runInspectorOpen} aria-label={runInspectorOpen ? "Hide run status" : "Show run status"}
+          onClick={() => setInspectorTarget(runInspectorOpen ? undefined : "run")}>
+          {runInspectorOpen ? <X size={14} /> : visibleRunUpdateError || recoveryError ? <AlertTriangle size={14} /> : activeRun(run) || restoringRun ? <LoaderCircle className="spin" size={14} /> : <ListChecks size={14} />}
+          Run status
+        </button>}
+      </div>
       <div className="workflow-toolbar-actions">
         <button type="button" aria-label="New" title={hasUnsavedChanges ? "Save changes before creating a workflow" : "New workflow"} disabled={editingDisabled || hasUnsavedChanges} onClick={() => void createGraph()}><Plus size={14} /><span>New</span></button>
         <button type="button" aria-label="Save" title="Save workflow" disabled={!hasUnsavedChanges || editingDisabled} onMouseDown={() => draftRegistry.flushAll()} onClick={() => void saveOnly()}><Save size={14} /><span>Save</span></button>
@@ -1754,7 +1787,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       {graph === undefined ? null : <div className={`workflow-save-state${hasUnsavedChanges ? " dirty" : ""}`}><i />{hasUnsavedChanges ? "Unsaved changes" : `Saved · v${graph.version}`}</div>}
       {error === undefined && modelError === undefined && researchError === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{error ?? modelError ?? researchError}</span><button type="button" onClick={() => { setError(undefined); setModelError(undefined); setResearchError(undefined); }} aria-label="Dismiss workflow error">×</button></div>}
     </section>
-    <aside className={`workflow-inspector${selectedBlock === undefined ? " empty" : ""}`} aria-label="Workflow inspector">
+    <aside ref={inspector} id="workflow-inspector" tabIndex={-1} className={`workflow-inspector${selectedBlock === undefined ? " empty" : ""}`} data-run-open={runInspectorOpen || undefined} aria-label="Workflow inspector">
       {restoringRun ? <section className="workflow-inspector-section" role="status"><LoaderCircle className="spin" size={14} /><p>Loading previous run…</p></section> : recoveryError === undefined ? null : <section className="workflow-inspector-section workflow-run-recovery" role="alert"><strong>Previous run could not be loaded</strong><p>{recoveryError}</p><p>The saved run is still remembered. Retry to restore its status and controls.</p><button type="button" disabled={busy !== undefined} onClick={() => setRecoveryAttempt(value => value + 1)}><RefreshCcw size={14} />Retry loading run</button></section>}
       {visibleRunUpdateError === undefined ? null : <section className="workflow-inspector-section" role="alert"><strong>Run updates delayed</strong><p>{visibleRunUpdateError}</p><p>Showing the last received status and events. Retrying automatically.</p></section>}
       {selectedBlock === undefined ? <section className="workflow-inspector-section inspector-empty"><GitBranch size={20} /><strong>Select a block</strong><p>Edit its inputs and view the latest output here.</p></section> : <WorkflowBlockInspector block={selectedBlock} graph={graph} disabled={editingDisabled} run={run} models={models} projectId={projectId} imageCapability={imageCapability} uploadingImage={busy === "upload"} researchSources={researchSources} nativeTargets={nativeTargets} draftRegistry={draftRegistry} onBufferedDirtyChange={onBufferedFieldDirty} onClose={() => setSelectedBlockId(undefined)} onChange={updateGraphBlock} onDelete={() => {

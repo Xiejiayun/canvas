@@ -186,9 +186,15 @@ async function main() {
       assert.equal(await page.evaluate(key => window.localStorage.getItem(key), workflowRunStorageKey(access.projectId, graph.graph.graphId)), runId);
       assert.equal(await page.locator(".workflow-toolbar").getByRole("button", { name: "Run", exact: true }).isDisabled(), true);
       await page.screenshot({ path: resolve(output, `04-${history}-history-recovery.png`) });
-      historyReadUnavailable = undefined;
       if (history === "run") {
         await page.setViewportSize({ width: 540, height: 900 });
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.getByText("Previous run could not be loaded", { exact: true }).waitFor();
+        assert.equal(await page.getByRole("region", { name: "Selected workflow block" }).count(), 0);
+        assert.equal(await page.getByRole("button", { name: "Run", exact: true }).isDisabled(), true);
+      }
+      historyReadUnavailable = undefined;
+      if (history === "run") {
         const retry = page.getByRole("button", { name: "Retry loading run", exact: true });
         await retry.scrollIntoViewIfNeeded();
         const bounds = await retry.boundingBox();
@@ -213,11 +219,20 @@ async function main() {
       modelDiscoveryUnavailable = catalog === "model";
       researchCatalogUnavailable = catalog === "research";
       await checkpoint(`${catalog}-catalog-failure-awaiting-history`);
+      if (catalog === "research") await page.setViewportSize({ width: 390, height: 844 });
       await page.reload({ waitUntil: "domcontentloaded" });
       const failureMessage = catalog === "model" ? "Your account model is unavailable. Check its connection and retry." : "Research sources are unavailable. Reload the workflow to retry.";
       await page.getByText(failureMessage, { exact: true }).waitFor();
       await page.locator('.react-flow__node[data-id="list"]').waitFor();
       assert.equal(await page.locator('select[name="workflow-graph"]').inputValue(), graph.graph.graphId);
+      if (catalog === "research") {
+        await page.getByRole("button", { name: "Show run status", exact: true }).click();
+        assert.equal(await page.getByRole("region", { name: "Selected workflow block" }).count(), 0);
+        assert.ok(await page.getByRole("button", { name: "Dismiss workflow error" }).evaluate(button => {
+          const rect = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+        }), "The open run inspector must not cover the catalog warning.");
+      }
       await page.getByRole("button", { name: "Cancel run", exact: true }).click();
       holdList.release(); holdList = undefined;
       await page.getByRole("region", { name: "Workflow run status" }).getByText("cancelled", { exact: true }).waitFor();
@@ -229,6 +244,7 @@ async function main() {
       await page.screenshot({ path: resolve(output, catalog === "model" ? "02-discovery-error-still-allows-cancel.png" : "03-research-error-still-allows-cancel.png") });
       await checkpoint(`${catalog}-catalog-failure-keeps-history-and-cancel`);
       modelDiscoveryUnavailable = false; researchCatalogUnavailable = false;
+      if (catalog === "research") await page.setViewportSize({ width: 1700, height: 1100 });
       await page.reload({ waitUntil: "domcontentloaded" });
       await page.getByRole("region", { name: "Workflow run status" }).getByText("cancelled", { exact: true }).waitFor();
     }
