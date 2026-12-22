@@ -5,9 +5,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { expect, it } from "vitest";
-import type { SubmissionRecoveryStore } from "./submission-recovery-store";
+import type { createSubmissionRecoveryStore } from "./submission-recovery-store";
 
-interface StoreHarnessWindow extends Window { createSubmissionRecoveryStore(): SubmissionRecoveryStore }
+interface StoreHarnessWindow extends Window { createSubmissionRecoveryStore: typeof createSubmissionRecoveryStore }
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
@@ -102,6 +102,25 @@ it("keeps request identities and receipts isolated across browser connections, q
     expect(afterReload.blocked).toContain("版本无效或不受支持");
     expect(afterReload.explicitlyCreated.id).toBe("after-unreadable"); expect(afterReload.reused.id).toBe(afterReload.explicitlyCreated.id);
     for (const raw of afterReload.rawBefore) expect(afterReload.rawAfter).toContainEqual(raw);
+    const reconnected = await page.evaluate(async (id: string) => {
+      const { createSubmissionRecoveryStore } = window as unknown as StoreHarnessWindow;
+      const scope = { actorId: "owner-a", projectId: "project-a" };
+      let database: IDBDatabase | undefined;
+      const factory = { open(name: string, version?: number) {
+        const request = indexedDB.open(name, version);
+        request.addEventListener("success", () => { database = request.result; });
+        return request;
+      } } as IDBFactory;
+      const store = createSubmissionRecoveryStore(factory);
+      await store.list(scope);
+      if (!database) throw new Error("No active recovery database");
+      database.close();
+      database.dispatchEvent(new Event("close"));
+      const retained = await store.read(scope, id);
+      store.close();
+      return retained;
+    }, afterReload.explicitlyCreated.id);
+    expect(reconnected).toEqual(afterReload.explicitlyCreated);
   } finally {
     await browser.close(); await vite.close(); assert.equal(dirname(cacheDir), cacheRoot); rmSync(cacheDir, { recursive: true });
   }
