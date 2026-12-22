@@ -642,8 +642,12 @@ Acceptance additionally injects primary-run and event-history failures, recovers
 through the retry action and reload without model execution, and holds a real
 run response across graph selection. The narrow floating inspector resets its
 inherited grid placement so recovery controls stay visible; acceptance checks
-the retry action inside a 540px viewport and activates it by keyboard. Controlled
-browser acceptance passes; complete source and actual-merge gates remain required.
+the retry action after loading directly at 540px and activates it by keyboard.
+On phones, **Run status** opens the inspector without selecting a block, so
+readers can see events and editors can cancel a running workflow. Failed
+restoration opens the retry action automatically. Escape returns focus to
+the status button. Controlled browser acceptance passes; complete source and
+actual-merge gates remain required.
 Live-update follow-up passes focused validation: temporary status/event read failures keep
 the last received state visible and retry with backoff. Event polling continues
 until it reaches the selected run's known durable sequence, even when a separate
