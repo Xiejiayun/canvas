@@ -19,8 +19,28 @@ const page = await browser.newPage({viewport: {width: 1440, height: 1000}}), err
 page.on('pageerror', error => errors.push(error.message)); page.on('console', message => {if (message.type() === 'error') errors.push(message.text());});
 const ready = async () => {await page.getByTestId('scene-editor').waitFor({timeout: 60000}); await page.locator('.viewport canvas').waitFor({timeout: 60000});};
 const switchPlacement = async id => {await page.getByTestId(`placement-${id}`).click(); await page.waitForFunction(id => globalThis.sceneBrowserTest.value().revisionId === globalThis.sceneBrowserTest.values[id].revisionId, id); await ready();};
+const waitForHit = async locator => page.waitForFunction(control => {
+  const bounds = control.getBoundingClientRect();
+  return control.contains(control.ownerDocument.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2));
+}, await locator.elementHandle(), {timeout: 5000});
 try {
   await page.goto(`${baseURL}/test/browser.html`); await ready();
+  const desk = await page.evaluate(() => globalThis.sceneBrowserTest.document());
+  const measure = page.getByRole('button', {name: '测量', exact: true});
+  const pick = page.getByRole('button', {name: '表面两点测距', exact: true});
+  const stop = page.getByRole('button', {name: '停止取点', exact: true});
+  for (const size of [{width: 568, height: 370}, {width: 320, height: 618}]) {
+    await page.setViewportSize(size); await measure.click();
+    await waitForHit(page.getByLabel('测量结果单位', {exact: true}));
+    await pick.click(); await waitForHit(stop); await waitForHit(page.locator('.viewport canvas'));
+    await page.locator('.viewport canvas').click();
+    await page.getByText('点击模型表面取点 B', {exact: true}).waitFor();
+    await stop.click(); await pick.click(); await page.keyboard.press('Escape');
+    await page.locator('.precision-panel').waitFor({state: 'detached', timeout: 5000});
+    assert.ok(await measure.evaluate(button => button.ownerDocument.activeElement === button));
+    assert.deepEqual(await page.evaluate(() => globalThis.sceneBrowserTest.document()), desk);
+  }
+  await page.setViewportSize({width: 1440, height: 1000});
   const node = await page.evaluate(() => Object.entries(globalThis.sceneBrowserTest.value().content.scene.nodes).find(([, node]) => node.kind === 'primitive'));
   assert.ok(node); await page.getByRole('button', {name: `选择 ${node[1].name}`, exact: true}).click();
   const name = page.getByLabel('对象名称', {exact: true});
@@ -41,10 +61,6 @@ try {
   await page.getByRole('button', {name: '选择 未保存草稿', exact: true}).click(); assert.equal(await name.inputValue(), '未保存草稿');
   await switchPlacement(1); assert.ok(await page.getByRole('button', {name: '载入桌面样例'}).isVisible());
   const modelImport = page.getByRole('button', {name: '导入 GLB 模型', exact: true});
-  const waitForHit = async locator => page.waitForFunction(control => {
-    const bounds = control.getBoundingClientRect();
-    return control.contains(control.ownerDocument.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2));
-  }, await locator.elementHandle(), {timeout: 5000});
   for (const size of [{width: 320, height: 618}, {width: 568, height: 370}]) {
     await page.setViewportSize(size);
     await page.getByRole('button', {name: '对象', exact: true}).waitFor();

@@ -56,7 +56,7 @@
       "path": "src/editor.tsx",
       "originalPath": "provenance/upstream/src/editor.tsx.source",
       "sourceSha256": "89cc761f348a2c940a9b4f93cff454efe97f6d4b3bca7ff4b4a9d667fc3e4729",
-      "adaptedSha256": "4ab521b3bdde8d8c0053d0e5df733c801fb15206ec7ba93fd3fbea12e4f7b6f3"
+      "adaptedSha256": "79bffc960434fd5aee828876be6ae548010438bc8bf67f6d2a4238d1a0c6ef8c"
     },
     {
       "sourcePath": "packages/view-scene/src/examples.ts",
@@ -133,7 +133,7 @@
       "path": "src/precision-panel.tsx",
       "originalPath": "provenance/upstream/src/precision-panel.tsx.source",
       "sourceSha256": "6cf21fb8b1be84d9a23043e591c643b300e39b84a756821ae3401c99e472d73d",
-      "adaptedSha256": "81ade5bb9e38eaca638d9d35ccdbd5d7b2fe885f196850aa47f938f910c40e5a"
+      "adaptedSha256": "1e3e68184e16ff1768541c63f591ff63290bafe1c18b5449eb904c8cd241f091"
     },
     {
       "sourcePath": "packages/view-scene/src/presentation.ts",
@@ -189,7 +189,7 @@
       "path": "src/styles.css",
       "originalPath": "provenance/upstream/src/styles.css.source",
       "sourceSha256": "3aaf4c02bc899e98e091d02614c1a4596758ce4f86df352082d447a0c074e072",
-      "adaptedSha256": "69401a55eff885703f88fe75411633d3f305a42a183b0ff09a8e1cc8458d3ef9"
+      "adaptedSha256": "ee398c4c38d2bf3d3976ce3c9da46ff767fbf3a1b91b5afac034ba83ad429898"
     },
     {
       "sourcePath": "packages/view-scene/src/surface-presets.tsx",

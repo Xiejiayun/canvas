@@ -166,27 +166,19 @@ export function SceneEditor({ session, markers, viewportReady, comment, exportFi
   useEffect(() => { if (!state.remote && adoptConfirmOpen) setAdoptConfirmOpen(false); }, [state.remote, adoptConfirmOpen]);
   const [snapping, setSnapping] = useState(DEFAULT_SNAP_SETTINGS);
   const measureToggle = useRef<HTMLButtonElement>(null);
-  const closeMeasurement = () => { setMeasureOpen(false); measureToggle.current?.focus(); };
+  const restoreMeasureFocus = useRef(false);
+  const closeMeasurement = () => { restoreMeasureFocus.current = true; setMeasureOpen(false); };
+  useLayoutEffect(() => {
+    if (!measureOpen && restoreMeasureFocus.current) {
+      restoreMeasureFocus.current = false;
+      measureToggle.current?.focus();
+    }
+  }, [measureOpen]);
   const [drawViewport, setDrawViewport] = useState<SceneViewport | null>(null);
   const [drawing, setDrawing] = useState(false);
   const drawToggle = useRef<HTMLButtonElement>(null);
   const [compact, setCompact] = useState(false);
   const [compactPanel, setCompactPanel] = useState<'objects' | 'properties' | null>(null);
-  const [viewActionsBottom, setViewActionsBottom] = useState(126);
-  const viewActionsRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = viewActionsRef.current;
-    if (!el) return;
-    const update = () => {
-      const top = el.offsetTop;
-      const height = el.offsetHeight;
-      if (height > 0) setViewActionsBottom(top + height + 8);
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [state.thumbnail, state.compare, presentation, compact]);
   const objectsPanel = useRef<HTMLElement>(null), propertiesPanel = useRef<HTMLElement>(null);
   const inspectorBody = useRef<HTMLDivElement>(null);
   const objectsToggle = useRef<HTMLButtonElement>(null), propertiesToggle = useRef<HTMLButtonElement>(null);
@@ -329,7 +321,7 @@ export function SceneEditor({ session, markers, viewportReady, comment, exportFi
       {!state.thumbnail && !state.compare && showLeft && <aside ref={objectsPanel} id={objectsId} className="object-panel"><div className="panel-heading"><h2>对象</h2><span>{Object.keys(state.document.scene.nodes).length}</span><Button title="收起对象树" onClick={() => closePanel('objects')}><PanelLeftClose size={15}/></Button></div><div className="tree" role="tree" aria-label="场景对象树"><ObjectTree session={session} nodes={state.document.scene.nodes} selected={state.selected} disabled={disabled}/>{!Object.keys(state.document.scene.nodes).length && <p className="muted tree-empty">场景还没有对象<br/>从上方添加基本体</p>}</div><div className="tree-actions"><Button title="分组选中对象" disabled={disabled || !state.selected.length} onClick={() => run(() => session.apply([{ type: 'group', id: newId(), ids: state.selected, name: '新分组' }]))}><Layers size={15}/></Button><Button title="复制选中对象 Ctrl+D" disabled={disabled || !state.selected.length} onClick={() => run(() => session.apply([{ type: 'duplicate', ids: state.selected }]))}><Copy size={15}/></Button><Button title="删除选中对象 Delete" disabled={disabled || !state.selected.length} onClick={() => run(() => session.apply([{ type: 'delete', ids: state.selected }]))}><Trash2 size={15}/></Button></div></aside>}
       <section className="viewport-wrapper"><div className="viewport" ref={viewportElement}/>{!state.thumbnail && !presentation && !drawing && <div className="viewport-badges"><span>{state.readOnly ? '只读 · ' : ''}{cameraLabels[cameraMode]}视图</span><span>米</span>{!state.compare && (compact || !showLeft) && <button ref={objectsToggle} aria-expanded={showLeft} aria-controls={objectsId} onClick={() => compact ? setCompactPanel(showLeft ? null : 'objects') : setLeftOpen(true)}>对象</button>}{!state.compare && (compact || !showRight) && <button ref={propertiesToggle} aria-expanded={showRight} aria-controls={propertiesId} onClick={() => compact ? setCompactPanel(showRight ? null : 'properties') : setRightOpen(true)}>属性</button>}</div>}
         {!state.thumbnail && state.compare && <div className="view-actions">{lightingControl}</div>}
-        {!state.thumbnail && !state.compare && <><div className="view-actions" ref={viewActionsRef}>
+        {!state.thumbnail && !state.compare && <><div className="view-actions">
           {!drawing && <>{lightingControl}<button type="button" className="presentation-toggle" aria-pressed={presentation} disabled={!drawViewport || exampleLoading || !Object.keys(state.document.scene.nodes).length} onClick={() => run(togglePresentation)}>{presentation ? '返回编辑' : '展示模式'}</button></>}
           <select className="editing-control" aria-label="工作视图" value={cameraMode} onChange={event => viewport.current?.setCameraMode(event.target.value as CameraMode)}>{Object.entries(cameraLabels).map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}</select>
           {!drawing && <>
@@ -339,7 +331,7 @@ export function SceneEditor({ session, markers, viewportReady, comment, exportFi
             <button type="button" className="editing-control" ref={measureToggle} aria-expanded={measureOpen} onClick={() => setMeasureOpen(!measureOpen)}>测量</button>
           </>}
         </div>
-        {measureOpen && <PrecisionPanel document={state.document} selected={state.selected} viewport={drawViewport} element={viewportElement} topOffset={viewActionsBottom} close={closeMeasurement}/>}
+        {measureOpen && <PrecisionPanel document={state.document} selected={state.selected} viewport={drawViewport} element={viewportElement} close={closeMeasurement}/>}
         {!drawing && !Object.keys(state.document.scene.nodes).length && <div className="empty-scene"><Box size={40}/><h1>构建你的第一个场景</h1><p>{state.document.version === 10 ? '设置房间、门洞和工位，检查走道并保存工作视角。' : state.document.version === 9 ? '创建组件与命名基准，用移动副或转动副构建可调机构。' : state.document.version === 8 ? '创建组件、命名基准系，再用移动副连接固定根和运动实例。' : state.document.version === 7 ? '创建可编辑实体，将选中实体定义为组件，再放置多个实例。' : state.document.version === 6 ? '创建实体，再用并集、差集或交集组合为可回改的原型。' : state.document.version === 5 ? '在右侧创建尺寸约束轮廓，再拉伸为实体。' : state.document.version === 4 ? '在右侧创建截面，再绕平面内的轴旋转成形。' : state.document.version === 3 ? '在右侧创建可编辑轮廓，再拉伸为实体。' : state.document.version === 2 ? '在右侧创建命名参数和箱体，之后可随时回改尺寸。' : '从日光客厅开始，体验材质、灯光与空间编辑。'}</p>{state.document.version >= 3 && <button className="primary" disabled={disabled || !drawViewport} onClick={startDrawing}><PenTool size={15}/>从轮廓开始绘制</button>}{state.document.version !== 1 ? <button className={state.document.version === 2 ? 'primary' : undefined} onClick={() => compact ? setCompactPanel('properties') : setRightOpen(true)}>{state.document.version === 10 ? '打开空间工具' : state.document.version === 9 ? '打开机构面板' : state.document.version === 8 ? '打开装配面板' : state.document.version === 7 ? '打开组件面板' : state.document.version === 6 ? '打开布尔工具' : state.document.version === 5 ? '打开约束工具' : state.document.version === 4 ? '打开旋转工具' : state.document.version === 3 ? '打开轮廓工具' : '打开参数工具'}</button> : <><label className="example-palette">客厅配色<select aria-label="客厅配色" value={examplePalette} disabled={disabled} onChange={event => setExamplePalette(event.target.value as LivingRoomPalette)}>{Object.entries(LIVING_ROOM_PALETTES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label><button className="primary" disabled={disabled} onClick={loadLivingRoom}>{exampleLoading ? '正在载入日光客厅…' : '载入日光客厅'}</button><button disabled={disabled} onClick={() => run(() => session.template())}>载入桌面样例</button></>}<button disabled={disabled} onClick={() => fileInput.current?.click()}>导入 GLB 模型</button></div>}
         {drawViewport && <InspectionTools viewport={drawViewport} active={!presentation && !drawing}/>}
         {!drawing && <div className="viewport-hint">{cameraMode === 'perspective' ? '拖动旋转 · ' : ''}右键平移 · 滚轮缩放 · F 聚焦</div>}
