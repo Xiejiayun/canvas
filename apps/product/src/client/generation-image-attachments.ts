@@ -1,10 +1,11 @@
 import type { GenerationImageAttachment, GenerationImageReference } from "../shared/generation-images";
+import { decodeBase64, encodeBase64 } from "./base64";
 export type { GenerationImageAttachment, GenerationImageReference } from "../shared/generation-images";
 export const generationImageReferences = (images: readonly GenerationImageAttachment[]): GenerationImageReference[] => images.map(({ revisionId, name, role }) => ({ revisionId, name, role }));
 export const generationImageBytes = (image: GenerationImageAttachment): number => image.base64.length * 3 / 4 - (image.base64.endsWith("==") ? 2 : image.base64.endsWith("=") ? 1 : 0);
 
 export function generationImageFile(image: GenerationImageAttachment): File {
-  return new File([Uint8Array.from(atob(image.base64), character => character.charCodeAt(0))], image.name, { type: image.mediaType });
+  return new File([decodeBase64(image.base64)], image.name, { type: image.mediaType });
 }
 
 function webpHasAlpha(bytes: Uint8Array): boolean {
@@ -61,9 +62,7 @@ export async function prepareGenerationImage(file: File, role: GenerationImageAt
       width = canvas.width; height = canvas.height;
     }
     const bytes = new Uint8Array(await blob.arrayBuffer());
-    let binary = "";
-    for (let index = 0; index < bytes.length; index += 32_768) binary += String.fromCharCode(...bytes.subarray(index, index + 32_768));
     return { revisionId: `local-image:${crypto.randomUUID()}`, name: file.name.slice(0,240) || "Attached image", role,
-      mediaType: blob.type as GenerationImageAttachment["mediaType"], base64: btoa(binary), width, height };
+      mediaType: blob.type as GenerationImageAttachment["mediaType"], base64: encodeBase64(bytes), width, height };
   } finally { bitmap.close(); }
 }

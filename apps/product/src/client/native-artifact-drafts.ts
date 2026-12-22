@@ -1,6 +1,7 @@
 import type { PosterEditorDraft } from "@societas/poster-editor";
 import type { SceneEditorDraft } from "@societas/scene-editor";
 import type { LocalArtifactStorageApi, LocalDraftRecord } from "../../../desktop/src/shared/artifact-storage";
+import { decodeBase64, encodeBase64 } from "./base64";
 import { createLocalDatabase } from "./local-database";
 
 export type NativeEditorDraft = PosterEditorDraft | SceneEditorDraft;
@@ -89,9 +90,7 @@ export function createDesktopNativeDraftStore(api: LocalArtifactStorageApi): Nat
     const target = { sessionId: scope.desktopSessionId, placementId: scope.placementId, artifactId: scope.artifactId };
     const opened = await api.openDraft(target);
     const read = (record: LocalDraftRecord): NativeDraftRecord => {
-      let raw = "";
-      for (let offset = 0; offset < record.bytes.length; offset += 16384) raw += String.fromCharCode(...record.bytes.subarray(offset, offset + 16384));
-      const base = { placementId: scope.placementId, baseRevisionId: record.baseRevisionId, editSequence: record.editSequence, bytesBase64: btoa(raw) };
+      const base = { placementId: scope.placementId, baseRevisionId: record.baseRevisionId, editSequence: record.editSequence, bytesBase64: encodeBase64(record.bytes) };
       let draft: NativeEditorDraft;
       if (record.kind === "poster" && record.encoding.startsWith("canvas-poster-editor-draft/1:")) draft = { ...base, format: "canvas-poster-editor-draft/1", encoding: record.encoding.slice("canvas-poster-editor-draft/1:".length) };
       else if (record.kind === "scene" && record.encoding === "canvas-scene-editor-draft/1") draft = { ...base, format: "canvas-scene-editor-draft/1" };
@@ -103,7 +102,7 @@ export function createDesktopNativeDraftStore(api: LocalArtifactStorageApi): Nat
       ...(opened.draft === undefined ? {} : { draft: read(opened.draft) }),
       async write(checkpointSequence, record) {
         const encoding = record.draft.format === "canvas-poster-editor-draft/1" ? `${record.draft.format}:${record.draft.encoding}` : record.draft.format;
-        const bytes = Uint8Array.from(atob(record.draft.bytesBase64), character => character.charCodeAt(0));
+        const bytes = decodeBase64(record.draft.bytesBase64);
         await api.writeDraft({ ...target, generationId: opened.generationId, checkpointSequence, kind: record.kind, baseRevisionId: record.baseRevisionId, editSequence: record.editSequence, encoding, bytes });
       },
       clear: checkpointSequence => api.clearDraft({ ...target, generationId: opened.generationId, checkpointSequence }),

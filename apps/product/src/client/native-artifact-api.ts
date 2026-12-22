@@ -1,5 +1,6 @@
 import { validateArtifactResourceRef, type ArtifactResourceRef } from "@societas/blob-store-contracts";
 import { ARTIFACT_RESOURCE_MAX_BYTES, ARTIFACT_RESOURCE_MEDIA_TYPES, type ArtifactPlacementMutation, type ArtifactPlacementMutationResult, type ArtifactResourceContext, type NativeUserReviewPort } from "@societas/editable-artifact-contracts/browser";
+import { encodeBase64 } from "./base64";
 import { ProductApiError } from "./product-adapter";
 import { NATIVE_ARTIFACT_HEADERS } from "./native-artifact-capabilities";
 import { createNativeUserReviewHttpPort } from "./native-user-review-api";
@@ -14,11 +15,6 @@ export async function verifyNativeResource(resource: ArtifactResourceRef, bytes:
   if (resource.sizeBytes !== bytes.length || bytes.length < 1 || bytes.length > ARTIFACT_RESOURCE_MAX_BYTES || !(ARTIFACT_RESOURCE_MEDIA_TYPES as readonly string[]).includes(resource.mediaType)) throw new Error("资源大小或媒体类型不受支持。");
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes).buffer));
   if (`sha256:${Array.from(digest, value => value.toString(16).padStart(2, "0")).join("")}` !== resource.hash) throw new Error("资源字节与已声明的 SHA-256 不一致。");
-}
-function base64(bytes: Uint8Array): string {
-  let text = "";
-  for (let offset = 0; offset < bytes.length; offset += 16384) text += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
-  return btoa(text);
 }
 function object(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("原生资源接口返回无效数据。");
@@ -35,7 +31,7 @@ export function createNativeArtifactHttpPort(projectId: string, boardId: string,
     reviews: createNativeUserReviewHttpPort(projectId, fetcher),
     async stage(resource, bytes, uploadId) {
       await verifyNativeResource(resource, bytes);
-      const response = await checked(await fetcher(`${base}/artifact-resource-uploads`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ schemaVersion: 1, uploadId, resource, dataBase64: base64(bytes) }) }));
+      const response = await checked(await fetcher(`${base}/artifact-resource-uploads`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ schemaVersion: 1, uploadId, resource, dataBase64: encodeBase64(bytes) }) }));
       const body = object(await response.json()), stored = object(body["resource"]);
       if (body["schemaVersion"] !== 1 || body["uploadId"] !== uploadId || stored["hash"] !== resource.hash || stored["sizeBytes"] !== bytes.length || stored["mediaType"] !== resource.mediaType) throw new Error("资源暂存回执与本次上传不一致。");
     },
