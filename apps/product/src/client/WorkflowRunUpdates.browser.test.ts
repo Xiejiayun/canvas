@@ -241,6 +241,79 @@ it("isolates schedule controls, history and late operations when switching workf
   expect(errors).toEqual([]);
 }, 60_000);
 
+it("keeps schedule actions and errors ahead of older polls, then resumes refreshing", async () => {
+  const { page, panel, errors } = await openScheduleFixture(`
+    async listSchedules(){
+      const state = window.fixture;
+      state.reads = (state.reads ?? 0) + 1;
+      const snapshot = [state.current ?? schedule('A')];
+      if(state.created) snapshot.unshift(state.created);
+      if(state.reads===1) await new Promise(resolve=>state.firstRead=resolve);
+      if(state.holdRead){
+        state.holdRead = false;
+        await new Promise((resolve,reject)=>{state.pending={resolve,reject}});
+      }
+      return snapshot;
+    },
+    async createSchedule(projectId,graphId,input){
+      return window.fixture.created = {...schedule(graphId),scheduleId:'new',name:input.name};
+    },
+    async pauseSchedule(){
+      await new Promise(resolve=>window.fixture.finishPause=resolve);
+      return window.fixture.current = {...schedule('A'),status:'paused'};
+    },
+    async resumeSchedule(){throw new Error('Resume could not be confirmed')},
+    async listScheduleTriggers(){return {schedule:window.fixture.current,triggers:[]}}
+  `);
+  const pause = panel.getByRole("button", { name: "Pause", exact: true });
+  const resume = panel.getByRole("button", { name: "Resume", exact: true });
+  const holdPoll = async () => {
+    await page.evaluate("window.fixture.pending=undefined;window.fixture.holdRead=true");
+    await page.clock.fastForward(16_000);
+    await page.waitForFunction("!!window.fixture.pending");
+  };
+  const paint = () => page.evaluate("new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))");
+  const create = panel.getByRole("button", { name: "Create schedule" });
+  await page.waitForFunction("!!window.fixture.firstRead");
+  expect(await create.isDisabled()).toBe(true);
+  await page.evaluate("window.fixture.firstRead()");
+  await pause.waitFor();
+  await holdPoll();
+  await pause.click();
+  await page.waitForFunction("!!window.fixture.finishPause");
+  await page.clock.fastForward(16_000);
+  expect(await page.evaluate("window.fixture.reads")).toBe(2);
+  await page.evaluate("window.fixture.finishPause()");
+  await resume.waitFor();
+  await page.evaluate("window.fixture.pending.resolve()");
+  await paint();
+  expect(await resume.isVisible()).toBe(true);
+  await holdPoll();
+  await resume.click();
+  const failure = panel.getByText("Resume could not be confirmed", { exact: true });
+  await failure.waitFor();
+  await page.evaluate("window.fixture.pending.reject(new Error('obsolete read'))");
+  await paint();
+  expect(await failure.isVisible()).toBe(true);
+  expect(await panel.innerText()).not.toContain("obsolete read");
+  await page.evaluate("window.fixture.current={...window.fixture.current,name:'Changed elsewhere'}");
+  await page.clock.fastForward(16_000);
+  await panel.getByText("Changed elsewhere").waitFor();
+  expect(await failure.isVisible()).toBe(true);
+  await panel.getByRole("button", { name: "History" }).click();
+  await panel.getByText("No occurrences yet.").waitFor();
+  expect(await panel.getByRole("alert").count()).toBe(0);
+  await holdPoll();
+  await panel.locator('input[name="schedule-name"]').fill("Fresh schedule");
+  await create.click();
+  await panel.getByText("Fresh schedule", { exact: true }).waitFor();
+  await page.evaluate("window.fixture.pending.resolve()");
+  await paint();
+  expect(await panel.getByRole("article").count()).toBe(2);
+  expect(await panel.getByText("Changed elsewhere").isVisible()).toBe(true);
+  expect(errors).toEqual([]);
+}, 60_000);
+
 it("recovers live workflow events after a temporary read failure and catches up after family completion", async () => {
   // The actual WorkflowStudio uses a controlled API here. This checks browser
   // ordering and recovery; the HTTP/PostgreSQL acceptance remains separate.

@@ -851,7 +851,10 @@ export function WorkflowSchedulePanel({
   const [schedules, setSchedules] = useState<WorkflowSchedule[]>([]);
   const [loading, setLoading] = useState(true);
   const [operation, setOperation] = useState<string>();
-  const [panelError, setPanelError] = useState<string>();
+  const [operationError, setOperationError] = useState<string>();
+  const [refreshError, setRefreshError] = useState<string>();
+  const operationRevision = useRef(0);
+  const [pollRevision, setPollRevision] = useState(0);
   const [history, setHistory] = useState<{ scheduleId: string; triggers: WorkflowScheduleTrigger[] }>();
   const [name, setName] = useState("Recurring workflow");
   const [kind, setKind] = useState<"daily" | "weekly" | "custom">("daily");
@@ -869,9 +872,10 @@ export function WorkflowSchedulePanel({
     let inFlight = false;
     let timer: number | undefined;
     let failures = 0;
+    const outdated = () => disposed || operationRevision.current !== pollRevision;
 
     const schedule = (delayMs: number) => {
-      if (disposed || document.hidden) return;
+      if (outdated() || document.hidden) return;
       if (timer !== undefined) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         timer = undefined;
@@ -880,7 +884,7 @@ export function WorkflowSchedulePanel({
     };
 
     const load = async (): Promise<void> => {
-      if (disposed || inFlight) return;
+      if (outdated() || inFlight) return;
       if (graphId === undefined) {
         setSchedules([]);
         setLoading(false);
@@ -889,18 +893,18 @@ export function WorkflowSchedulePanel({
       inFlight = true;
       try {
         const loaded = await api.listSchedules(projectId, graphId);
-        if (disposed) return;
+        if (outdated()) return;
         failures = 0;
         setSchedules(loaded);
-        setPanelError(undefined);
+        setRefreshError(undefined);
         schedule(15_000);
       } catch (reason) {
-        if (disposed) return;
-        setPanelError(errorMessage(reason));
+        if (outdated()) return;
+        setRefreshError(errorMessage(reason));
         schedule(Math.min(15_000 * 2 ** failures++, 120_000));
       } finally {
         inFlight = false;
-        if (!disposed) setLoading(false);
+        if (!outdated()) setLoading(false);
       }
     };
 
@@ -916,75 +920,68 @@ export function WorkflowSchedulePanel({
       }
     };
 
-    if (!document.hidden) void load();
+    if (!document.hidden) {
+      if (pollRevision === 0) void load();
+      else schedule(15_000);
+    }
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       disposed = true;
       if (timer !== undefined) window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [api, graphId, projectId, visible]);
+  }, [api, graphId, pollRevision, projectId, visible]);
 
-  const create = async (): Promise<void> => {
+  const perform = async (name: string, action: () => Promise<void>): Promise<void> => {
+    const revision = ++operationRevision.current;
+    setOperation(name);
+    setOperationError(undefined);
+    try {
+      await action();
+    } catch (reason) {
+      setOperationError(errorMessage(reason));
+    } finally {
+      setOperation(undefined);
+      setPollRevision(revision);
+    }
+  };
+
+  const create = () => perform("create", async () => {
     if (graph === undefined) return;
-    setOperation("create");
-    setPanelError(undefined);
-    try {
-      const cadence = kind === "custom"
-        ? { kind, intervalMinutes: intervalValue * INTERVAL_UNIT_MINUTES[intervalUnit], startsAt: new Date(startsAt).toISOString() } as const
-        : kind === "weekly"
-          ? { kind, daysOfWeek: [...daysOfWeek].sort((left, right) => left - right), timeOfDay, timeZone } as const
-          : { kind, timeOfDay, timeZone } as const;
-      const created = await onCreate({
-        name: name.trim(),
-        cadence,
-        idempotencyKey: nextClientId("workflow-schedule"),
-      });
-      setSchedules((current) => [created, ...current.filter((item) => item.scheduleId !== created.scheduleId)]);
-      setName("Recurring workflow");
-    } catch (reason) {
-      setPanelError(errorMessage(reason));
-    } finally {
-      setOperation(undefined);
-    }
-  };
+    const cadence = kind === "custom"
+      ? { kind, intervalMinutes: intervalValue * INTERVAL_UNIT_MINUTES[intervalUnit], startsAt: new Date(startsAt).toISOString() } as const
+      : kind === "weekly"
+        ? { kind, daysOfWeek: [...daysOfWeek].sort((left, right) => left - right), timeOfDay, timeZone } as const
+        : { kind, timeOfDay, timeZone } as const;
+    const created = await onCreate({
+      name: name.trim(),
+      cadence,
+      idempotencyKey: nextClientId("workflow-schedule"),
+    });
+    setSchedules((current) => [created, ...current.filter((item) => item.scheduleId !== created.scheduleId)]);
+    setName("Recurring workflow");
+  });
 
-  const changeStatus = async (schedule: WorkflowSchedule): Promise<void> => {
-    setOperation(schedule.scheduleId);
-    setPanelError(undefined);
-    try {
-      const updated = schedule.status === "active"
-        ? await api.pauseSchedule(projectId, schedule.scheduleId)
-        : await api.resumeSchedule(projectId, schedule.scheduleId);
-      setSchedules((current) => current.map((item) => item.scheduleId === updated.scheduleId ? updated : item));
-    } catch (reason) {
-      setPanelError(errorMessage(reason));
-    } finally {
-      setOperation(undefined);
-    }
-  };
+  const changeStatus = (schedule: WorkflowSchedule) => perform(schedule.scheduleId, async () => {
+    const updated = schedule.status === "active"
+      ? await api.pauseSchedule(projectId, schedule.scheduleId)
+      : await api.resumeSchedule(projectId, schedule.scheduleId);
+    setSchedules((current) => current.map((item) => item.scheduleId === updated.scheduleId ? updated : item));
+  });
 
-  const showHistory = async (schedule: WorkflowSchedule): Promise<void> => {
-    setOperation(`history:${schedule.scheduleId}`);
-    setPanelError(undefined);
-    try {
-      const loaded = await api.listScheduleTriggers(projectId, schedule.scheduleId);
-      setHistory({ scheduleId: schedule.scheduleId, triggers: loaded.triggers });
-      setSchedules((current) => current.map((item) => item.scheduleId === loaded.schedule.scheduleId ? loaded.schedule : item));
-    } catch (reason) {
-      setPanelError(errorMessage(reason));
-    } finally {
-      setOperation(undefined);
-    }
-  };
+  const showHistory = (schedule: WorkflowSchedule) => perform(`history:${schedule.scheduleId}`, async () => {
+    const loaded = await api.listScheduleTriggers(projectId, schedule.scheduleId);
+    setHistory({ scheduleId: schedule.scheduleId, triggers: loaded.triggers });
+    setSchedules((current) => current.map((item) => item.scheduleId === loaded.schedule.scheduleId ? loaded.schedule : item));
+  });
 
   const intervalMinutes = intervalValue * INTERVAL_UNIT_MINUTES[intervalUnit];
   const invalidCustom = !Number.isSafeInteger(intervalValue) || intervalValue < 1
     || !Number.isSafeInteger(intervalMinutes) || intervalMinutes < 60 || intervalMinutes > 43_200
     || !Number.isFinite(Date.parse(startsAt));
-  const createDisabled = readOnly || graph === undefined || runIssue !== undefined || creating || operation !== undefined
+  const createDisabled = readOnly || graph === undefined || runIssue !== undefined || loading || creating || operation !== undefined
     || name.trim().length === 0 || (kind === "weekly" && daysOfWeek.length === 0) || (kind === "custom" && invalidCustom);
-  const hasList = schedules.length > 0 || (!loading && panelError === undefined);
+  const hasList = schedules.length > 0 || (!loading && refreshError === undefined);
 
   return <aside className="workflow-schedule-panel" role="dialog" aria-labelledby="workflow-schedule-title" aria-modal="false">
     <header><div><small>Automation</small><h2 id="workflow-schedule-title">Scheduled Runs</h2></div><button type="button" onClick={onClose} aria-label="Close schedules"><X size={15} /></button></header>
@@ -1002,7 +999,8 @@ export function WorkflowSchedulePanel({
     </section>
     <section className="workflow-schedule-list" aria-live="polite">
       <header><strong>{hasList ? `${schedules.length} schedule${schedules.length === 1 ? "" : "s"}` : "Schedules"}</strong><span>{loading ? "Refreshing…" : "Project-owned"}</span></header>
-      {panelError === undefined ? null : <p className="schedule-error" role="alert">{panelError}</p>}
+      {operationError === undefined ? null : <p className="schedule-error" role="alert">{operationError}</p>}
+      {refreshError === undefined ? null : <p className="schedule-error" role="alert">{refreshError}</p>}
       {loading && schedules.length === 0 ? <div className="workflow-schedule-empty"><LoaderCircle className="spin" size={16} />Loading schedules…</div> : null}
       {hasList && schedules.length === 0 ? <div className="workflow-schedule-empty">No schedules for this workflow yet.</div> : null}
       {schedules.map((schedule) => <article key={schedule.scheduleId} className={`status-${schedule.status}`}>
