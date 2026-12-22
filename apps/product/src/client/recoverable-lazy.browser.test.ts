@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type ViteDevServer } from "vite";
+import { build, preview, type ViteDevServer } from "vite";
 import { expect, it } from "vitest";
 import { createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
@@ -93,6 +93,52 @@ it("keeps parent edits after a failed import until the user explicitly reloads, 
     expect(h.errors).toEqual([]);
     expect(h.diagnostics.some(message => message.includes("Canvas could not load 测试面板"))).toBe(true);
   } finally { writeFileSync(resolve(output, "import-diagnostics.json"), JSON.stringify({ requests, diagnostics: h.diagnostics, errors: h.errors }, null, 2)); await h.close(); }
+}, 120_000);
+
+it("retries failed split styles before rendering a production module, without refreshing parent edits", async () => {
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(resolve(root, "node_modules/.cache/module-load-tests"));
+  let server: Awaited<ReturnType<typeof preview>> | undefined;
+  let browser: { close(): Promise<void> } | undefined;
+  try {
+    writeFileSync(resolve(cacheDir, "index.html"), `<!doctype html><input aria-label="Draft"><div id="root"></div><script type="module">
+      import React from 'react';import {createRoot} from 'react-dom/client';import {recoverableLazy} from 'test-loader';
+      const Panel = recoverableLazy(() => import('./panel.js'), {title:'测试面板'});
+      createRoot(document.getElementById('root')).render(React.createElement(Panel, null, React.createElement('output', null, '模块已载入')));
+    </script>`);
+    writeFileSync(resolve(cacheDir, "panel.js"), "import './panel.css';export default function Panel(props){return props.children;}");
+    writeFileSync(resolve(cacheDir, "panel.css"), "output { display: grid; }");
+    await build({ root: cacheDir, configFile: false, logLevel: "error", base: "./", esbuild: { jsx: "automatic" },
+      resolve: { alias: { "test-loader": resolve(root, "src/client/recoverable-lazy.tsx") } } });
+    server = await preview({ root: cacheDir, configFile: false, logLevel: "error", preview: { host: "127.0.0.1", port: 0 } });
+    const address = server.httpServer.address();
+    if (!address || typeof address === "string") throw new Error("Missing preview port");
+    const launchedBrowser = await chromium.launch({ headless: true, ...(process.env.BROWSER_EXECUTABLE_PATH ? { executablePath: process.env.BROWSER_EXECUTABLE_PATH } : {}) });
+    browser = launchedBrowser;
+    const page = await launchedBrowser.newPage();
+    let requests = 0;
+    await page.route("**/assets/panel-*.css", (route: TestRoute) => ++requests < 3
+      ? route.fulfill({ status: 503, contentType: "text/plain", body: "Style temporarily unavailable" }) : route.continue());
+    await page.goto(`http://127.0.0.1:${address.port}`);
+    const retry = page.getByRole("button", { name: "重试加载" });
+    const draft = page.getByLabel("Draft");
+    await retry.waitFor();
+    await draft.fill("unsaved edits");
+    expect(requests).toBe(1);
+    await Promise.all([page.waitForResponse("**/assets/panel-*.css"), retry.click()]);
+    await retry.waitFor();
+    expect(requests).toBe(2);
+    expect(await page.locator("output").count()).toBe(0);
+    await retry.click();
+    await page.getByText("模块已载入").waitFor();
+    expect(requests).toBe(3);
+    expect(await page.locator("output").evaluate((element: HTMLElement) => getComputedStyle(element).display)).toBe("grid");
+    expect(await page.locator('link[rel="stylesheet"][href*="panel-"]').count()).toBe(1);
+    expect(await draft.inputValue()).toBe("unsaved edits");
+  } finally {
+    try { await browser?.close(); } finally {
+      try { await server?.close(); } finally { cleanup(); }
+    }
+  }
 }, 120_000);
 
 it("recovers actual App workspace and settings imports while retaining the current canvas", async () => {
