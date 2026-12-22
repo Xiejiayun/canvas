@@ -93,6 +93,8 @@ and APIs for workflow and agent integrations.
   Home cards show saved Poster and Scene previews using their actual resources.
   Previews follow the selected category and saved revision; a failed preview has
   a separate retry action, while unfinished generation remains visible.
+  If deleting a canvas fails, the confirmation stays open with keyboard focus
+  on **取消**. Choose **删除画布** again to retry.
   If a panel fails to load, **重试加载** keeps the current page and keyboard
   focus on the retry button while it waits. If retry fails, save your edits
   before choosing **重新加载页面**.

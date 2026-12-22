@@ -161,7 +161,7 @@ describe("home canvas library in the browser", () => {
     } finally { await page.close(); }
   }, 60_000);
 
-  it.each([{ width: 1440, height: 900 }, { width: 390, height: 844 }])("confirms empty canvas deletion, handles failure, and keeps controls usable at $width px", async viewport => {
+  it.each([{ width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 667, height: 320 }])("confirms empty canvas deletion, handles failure, and keeps controls usable at $width px", async viewport => {
     const page = await browser.newPage({ viewport, reducedMotion: "reduce", hasTouch: viewport.width < 600 });
     try {
       await page.goto(url);
@@ -177,18 +177,34 @@ describe("home canvas library in the browser", () => {
       await expect.poll(() => dialog.count()).toBe(0);
       expect(await page.evaluate("window.openedSessions")).toEqual([]);
       await remove.click();
-      await page.evaluate("window.deleteError='连接暂时不可用，请重试。'");
-      await dialog.getByRole("button", { name: "删除画布", exact: true }).click();
+      const confirm = dialog.getByRole("button", { name: "删除画布", exact: true });
+      const cancel = dialog.getByRole("button", { name: "取消", exact: true });
+      await page.evaluate("window.deleteError='连接暂时不可用，请重试。';window.deferDelete=true");
+      await confirm.press("Enter");
+      await dialog.locator('[aria-busy="true"]').waitFor();
+      await page.evaluate("window.finishDelete()");
       await dialog.getByRole("alert").waitFor();
+      await expect.poll(() => cancel.evaluate((button: HTMLElement) => button === document.activeElement)).toBe(true);
+      expect(await dialog.evaluate((element: HTMLElement) => {
+        const frame = element.getBoundingClientRect();
+        return [...element.querySelectorAll("button")].every(button => {
+          const bounds = button.getBoundingClientRect();
+          return bounds.top >= frame.top + 4 && bounds.bottom <= frame.bottom - 4
+            && button.contains(document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2));
+        });
+      })).toBe(true);
       expect(await page.evaluate("window.deletedSessions")).toEqual([]);
       expect(await remove.count()).toBe(1);
       const cardBounds = await remove.locator("..").locator("..").locator(".recent-card-copy strong").boundingBox();
       const actionsBounds = await remove.locator("..").boundingBox();
       expect(cardBounds!.x + cardBounds!.width).toBeLessThanOrEqual(actionsBounds!.x + 1);
-      await page.evaluate("window.deleteError=undefined;window.deferDelete=true");
-      await dialog.getByRole("button", { name: "删除画布", exact: true }).click();
-      await expect.poll(() => dialog.getByRole("button", { name: "删除画布", exact: true }).getAttribute("aria-busy")).toBe("true");
-      expect(await dialog.getByRole("button", { name: "取消", exact: true }).isEnabled()).toBe(false);
+      await page.evaluate("window.deleteError=undefined");
+      await confirm.click();
+      await expect.poll(() => confirm.getAttribute("aria-busy")).toBe("true");
+      expect(await cancel.isEnabled()).toBe(false);
+      await expect.poll(() => dialog.evaluate((element: HTMLElement) => element.contains(document.activeElement))).toBe(true);
+      await page.keyboard.press("Enter");
+      expect(await page.evaluate("window.deleteRequests")).toEqual(["empty", "empty"]);
       const spinner = dialog.locator(".home-spinner");
       expect(await spinner.evaluate((element: Element) => getComputedStyle(element).animationName)).toBe("homeSpin");
       await page.keyboard.press("Escape");
