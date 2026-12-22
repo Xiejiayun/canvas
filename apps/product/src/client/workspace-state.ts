@@ -98,6 +98,7 @@ export interface WorkspaceState {
   conversations: ConversationEntry[];
   selection: SelectionState;
   focusedPrototypeId?: string;
+  focusRequestId: number;
   tool: CanvasTool;
   promptScope: PromptScope;
   viewport: Viewport;
@@ -372,6 +373,7 @@ export function createInitialWorkspaceState(input?: WorkspaceSnapshotInput): Wor
     conversations: snapshot?.conversations ?? [],
     selection: selected === undefined ? { nodeIds: [] } : { prototypeId: selected.id, nodeIds: [] },
     focusedPrototypeId: undefined,
+    focusRequestId: 0,
     tool: "select",
     promptScope: "canvas",
     viewport: DEFAULT_VIEWPORT,
@@ -1158,6 +1160,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "focusPrototype": return {
       ...state,
       focusedPrototypeId: action.prototypeId,
+      focusRequestId: state.focusRequestId + 1,
       selection: action.prototypeId === undefined ? state.selection : { prototypeId: action.prototypeId, nodeIds: [] },
     };
     case "setActivePage": return {

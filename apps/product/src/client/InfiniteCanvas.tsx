@@ -697,6 +697,7 @@ function canvasPropsEqual(previous: CanvasProps, next: CanvasProps): boolean {
     && previous.state.selection.prototypeId === next.state.selection.prototypeId
     && previous.state.selection.nodeIds === next.state.selection.nodeIds
     && previous.state.focusedPrototypeId === next.state.focusedPrototypeId
+    && previous.state.focusRequestId === next.state.focusRequestId
     && previous.state.busyGenerationIds === next.state.busyGenerationIds
     && previous.dispatch === next.dispatch
     && previous.readOnly === next.readOnly
@@ -747,6 +748,7 @@ export const InfiniteCanvas = memo(function InfiniteCanvas({ onOpenNative, onOpe
   const lastPresenceCursorAt = useRef(0);
   const lastPresenceViewportAt = useRef(0);
   const lastFittedPrototypeId = useRef<string | undefined>(undefined);
+  const lastFocusRequestId = useRef(state.focusRequestId);
   const lastFittedGenerationId = useRef<string | undefined>(undefined);
   const lastResolvedPrototypeId = useRef<string | undefined>(undefined);
   const lastNavigationRequest = useRef<number | undefined>(undefined);
@@ -1021,6 +1023,10 @@ export const InfiniteCanvas = memo(function InfiniteCanvas({ onOpenNative, onOpe
     await fitReadableBounds(instance, prototypeFocusBounds(prototype, absolutePosition), options.padding, options.maxZoom);
   }, []);
   useEffect(() => {
+    if (lastFocusRequestId.current !== state.focusRequestId) {
+      lastFocusRequestId.current = state.focusRequestId;
+      lastFittedPrototypeId.current = undefined;
+    }
     if (state.focusedPrototypeId === undefined) {
       lastFittedPrototypeId.current = undefined;
       return;
@@ -1032,7 +1038,7 @@ export const InfiniteCanvas = memo(function InfiniteCanvas({ onOpenNative, onOpe
     if (!shouldFitFocusedPrototype(lastFittedPrototypeId.current, state.focusedPrototypeId, focused !== undefined) || focused === undefined) return;
     lastFittedPrototypeId.current = focused.id;
     if (isPrototypeFlowNode(focused)) void fitPrototype(focused, { padding: 0.18, maxZoom: 0.9 });
-  }, [fitPrototype, nodes, state.focusedPrototypeId]);
+  }, [fitPrototype, nodes, state.focusedPrototypeId, state.focusRequestId]);
   useEffect(() => {
     const generationId = state.busyGenerationIds.at(-1);
     if (generationId === undefined) {
