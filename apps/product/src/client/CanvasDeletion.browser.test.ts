@@ -153,6 +153,45 @@ describe("canvas library through App and the HTTP session client", () => {
     } finally { releasePrevious(); await page.close(); }
   }, 60_000);
 
+  it("does not offer a previous collaborator or job while rejoining the canvas", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const peer = { actorId: "peer", displayName: "Taylor", role: "editor", activity: "active", cursor: { x: 20, y: 30 }, selection: { nodeIds: [] }, viewport: { x: 60, y: 0, zoom: 2 }, updatedAt: now, sessionCount: 1 };
+    const job = { jobId: "job-1", memberId: peer.actorId, type: "Research", status: "running", updatedAt: now };
+    let rejoining = false;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const reads = new Map<string, string | null>();
+    try {
+      await page.route(/\/api\/(?:projects\/project-1\/presence\?|boards\/[^/]+\/presence\/jobs$)/u, async (route: import("playwright").Route) => {
+        const request = new URL(route.request().url());
+        const jobs = request.pathname.endsWith("/jobs");
+        const after = request.searchParams.get("after");
+        if (!rejoining && after !== "29") {
+          await route.fulfill({ json: jobs ? { jobs: [job] } : { presence: { revision: 29, selfActorId: actor.actorId, members: [peer] } } });
+          return;
+        }
+        if (rejoining) reads.set(jobs ? "jobs" : "members", after);
+        await pending;
+        await route.continue();
+      });
+      await page.goto(`${url}?canvasId=default-canvas&view=canvas`);
+      const follow = page.getByTitle("Follow Taylor's viewport");
+      await follow.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+      await page.getByTitle("Research · running").waitFor();
+      await page.locator(".react-flow__node-presence").waitFor();
+      await page.getByRole("button", { name: "Workflow builder · server required" }).click();
+      await follow.waitFor({ state: "detached" });
+      rejoining = true;
+      await page.getByRole("button", { name: "Artifact canvas" }).click();
+      await expect.poll(() => reads.size).toBe(2);
+      expect(await page.locator(".workspace-presence-status, .canvas-presence-tray, .react-flow__node-presence").count()).toBe(0);
+      expect(reads.get("members")).toBe("0");
+      release();
+      await expect.poll(() => reads.get("members")).toBe("1");
+      expect(await follow.count()).toBe(0);
+    } finally { release(); await page.unrouteAll({ behavior: "wait" }); await page.close(); }
+  }, 60_000);
+
   it("does not publish queued movement after leaving the canvas for Workflow", async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const writes: string[] = [];

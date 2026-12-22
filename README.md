@@ -201,8 +201,10 @@ the [Google authentication guide](docs/GOOGLE_AUTH.md).
 Live collaboration shares the server's write budget with edits. The Web client
 batches cursor, viewport, selection and activity changes for 120 ms, then spaces
 successive batches at least 750 ms apart. Each batch sends the latest state.
-Joining, leaving and the eight-second heartbeat are separate; leaving the canvas
-cancels any queued batch. The server still enforces its per-IP limits across tabs.
+Joining, leaving and the eight-second heartbeat are separate. Leaving the canvas
+cancels queued updates and clears collaborators, cursors and running job badges.
+Rejoining waits for fresh snapshots before showing them or offering to follow a
+collaborator. The server still enforces its per-IP limits across tabs.
 
 ### Browser Runner
 
