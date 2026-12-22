@@ -102,6 +102,8 @@ Replay uses the authored Atlas Tasks fixture in `scripts/test-support/html-app-r
 
 In both replay and live `result.json`, `checks` contains completed product assertions (`PASS`). The separate `diagnostics` array records browser observation steps (`INFO`), such as reattaching an unchanged `srcdoc` for Chromium. These steps can vary between runs and do not count as additional passes. Check `status` before comparing results: a failed run can contain earlier passes.
 
+If a reload shows a blank page, compare the timestamps in `diagnostics` with `browser-requests.json`. The product page records failed same-origin root document and main-frame script loads, distinguishing the entry script from other scripts. An HTTP error takes precedence over a subsequent browser abort for the same request. Without a response, the diagnostic reports a Chromium network code or `unknown`. Uncaught page errors record the error class, not the message. These failure diagnostics omit URLs, source text and response bodies. They do not retry the request or relax any assertion.
+
 Additional checks, including opt-in live model runs:
 
 ```powershell
