@@ -1063,11 +1063,16 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   useEffect(() => {
     dirtyRef.current = hasUnsavedChanges;
   }, [hasUnsavedChanges]);
-  const [loading, setLoading] = useState(true);
+  const [graphLoadAttempt, setGraphLoadAttempt] = useState(0);
+  const graphRequest = useMemo(() => ({ api, projectId, graphLoadAttempt }), [api, projectId, graphLoadAttempt]);
+  const [graphLoad, setGraphLoad] = useState<{ source: object; error?: string }>();
+  const loading = graphLoad?.source !== graphRequest;
+  const graphLoadError = loading ? undefined : graphLoad.error;
   const [busy, setBusy] = useState<WorkflowBusy>();
   const [error, setError] = useState<string>();
   const [modelError, setModelError] = useState<string>();
   const [researchError, setResearchError] = useState<string>();
+  const workflowError = loading || graphLoadError !== undefined ? undefined : error ?? modelError ?? researchError;
   const [run, setRun] = useState<WorkflowRunSnapshot>();
   const [events, setEvents] = useState<WorkflowRunEvent[]>([]);
   const [runUpdateError, setRunUpdateError] = useState<{ source: object; message: string }>();
@@ -1146,19 +1151,24 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       setResearchSources([]);
       setResearchError(errorMessage(reason));
     });
+    return () => { disposed = true; };
+  }, [api, projectId]);
+
+  useEffect(() => {
+    const { api, projectId } = graphRequest;
+    let disposed = false;
     void api.listGraphs(projectId).then((loaded) => {
       if (disposed) return;
       setGraphs(loaded);
       setGraph(loaded[0]);
       setSelectedBlockId(initialBlockId(loaded[0]));
       setError(undefined);
+      setGraphLoad({ source: graphRequest });
     }, (reason: unknown) => {
-      if (!disposed) setError(errorMessage(reason));
-    }).finally(() => {
-      if (!disposed) setLoading(false);
+      if (!disposed) setGraphLoad({ source: graphRequest, error: errorMessage(reason) });
     });
     return () => { disposed = true; };
-  }, [api, projectId, setSelectedBlockId]);
+  }, [graphRequest, setSelectedBlockId]);
 
   useEffect(() => {
     const { api, projectId, graphId } = recoverySource;
@@ -1375,7 +1385,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   }, [api, projectId, activeRunFamilyKey, visible]);
 
   const selectedBlock = useMemo(() => graph?.blocks.find((block) => block.blockId === selectedBlockId), [graph, selectedBlockId]);
-  const editingDisabled = !visible || readOnly || busy !== undefined || recoveryBlocked || activeRun(run);
+  const editingDisabled = !visible || readOnly || loading || graphLoadError !== undefined || busy !== undefined || recoveryBlocked || activeRun(run);
   const imageGenerationRequired = useMemo(() => graph?.blocks.some((block) => block.kind === "image" && (
     block.config.mode === "generate"
     || block.config.prompt.trim().length > 0
@@ -1716,7 +1726,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     return status === "succeeded" ? "var(--ui-success-dot)" : status === "failed" ? "var(--ui-danger-dot)" : status === "running" ? "var(--ui-info-dot)" : "var(--ui-subtle)";
   }, [blockStatuses]);
 
-  return <section className="workflow-studio" hidden={!visible} aria-labelledby="workflow-title" data-empty={graph === undefined && graphs.length === 0 ? true : undefined}>
+  return <section className="workflow-studio" hidden={!visible} aria-labelledby="workflow-title" data-empty={loading || graphLoadError !== undefined || graph === undefined ? true : undefined}>
     <header className="workflow-toolbar">
       <h1 id="workflow-title">Workflow Builder</h1>
       <div className="workflow-graph-controls">
@@ -1754,9 +1764,14 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       }}><span><Icon size={15} /></span><div><strong>{workflowBlockLabel(kind)}</strong><small>{WORKFLOW_BLOCK_PORTS[kind].inputs.length} in · {WORKFLOW_BLOCK_PORTS[kind].outputs.length} out</small></div><Plus size={13} /></button>;
     })}</div><footer><GitBranch size={13} /><span>Connect compatible ports. Cycles and invalid context are blocked before save.</span></footer></aside>
     <section className="workflow-canvas" aria-label="Workflow graph canvas">
-      {loading ? <div className="workflow-empty" role="status"><LoaderCircle className="spin" size={22} /><strong>Loading workflows</strong></div> : graph === undefined ? <div className="workflow-empty">
+      {loading ? <div className="workflow-empty" role="status"><LoaderCircle className="spin" size={22} /><strong>Loading workflows</strong></div> : graphLoadError !== undefined ? <div className="workflow-empty" role="alert">
+        <AlertTriangle size={32} />
+        <strong>Could not load workflows</strong>
+        <p>{graphLoadError}</p>
+        <button type="button" onClick={() => setGraphLoadAttempt(attempt => attempt + 1)}><RefreshCcw size={16} />Retry loading workflows</button>
+      </div> : graph === undefined ? <div className="workflow-empty">
         <CanvasFocusMark size={48} />
-        <strong>{error ? "Workflow unavailable" : "No workflow yet"}</strong>
+        <strong>{error ? "Could not create workflow" : "No workflow yet"}</strong>
         <p>{readOnly ? "Saved workflows will appear here." : "Start with an input, then connect blocks to create a workflow."}</p>
         {readOnly ? null : <button type="button" disabled={editingDisabled} onClick={() => void createGraph()}><Plus size={16} />Create workflow</button>}
       </div> : <ReactFlow<WorkflowFlowNode, Edge>
@@ -1785,7 +1800,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
         <Controls showInteractive={false} />
       </ReactFlow>}
       {graph === undefined ? null : <div className={`workflow-save-state${hasUnsavedChanges ? " dirty" : ""}`}><i />{hasUnsavedChanges ? "Unsaved changes" : `Saved · v${graph.version}`}</div>}
-      {error === undefined && modelError === undefined && researchError === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{error ?? modelError ?? researchError}</span><button type="button" onClick={() => { setError(undefined); setModelError(undefined); setResearchError(undefined); }} aria-label="Dismiss workflow error">×</button></div>}
+      {workflowError === undefined ? null : <div className="workflow-error" role="alert"><AlertTriangle size={14} /><span>{workflowError}</span><button type="button" onClick={() => { setError(undefined); setModelError(undefined); setResearchError(undefined); }} aria-label="Dismiss workflow error">×</button></div>}
     </section>
     <aside ref={inspector} id="workflow-inspector" tabIndex={-1} className={`workflow-inspector${selectedBlock === undefined ? " empty" : ""}`} data-run-open={runInspectorOpen || undefined} aria-label="Workflow inspector">
       {restoringRun ? <section className="workflow-inspector-section" role="status"><LoaderCircle className="spin" size={14} /><p>Loading previous run…</p></section> : recoveryError === undefined ? null : <section className="workflow-inspector-section workflow-run-recovery" role="alert"><strong>Previous run could not be loaded</strong><p>{recoveryError}</p><p>The saved run is still remembered. Retry to restore its status and controls.</p><button type="button" disabled={busy !== undefined} onClick={() => setRecoveryAttempt(value => value + 1)}><RefreshCcw size={14} />Retry loading run</button></section>}

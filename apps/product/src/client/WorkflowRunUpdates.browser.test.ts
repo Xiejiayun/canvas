@@ -111,6 +111,63 @@ it("focuses an empty workflow on creation, then exposes the graph, library and i
   expect(errors).toEqual([]);
 }, 60_000);
 
+it("retries failed workflow reads without treating them as an empty list or rerunning catalogs", async () => {
+  const { page, errors } = await openWorkflowFixture(`
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { WorkflowStudio } from '/src/client/WorkflowStudio.tsx';
+    const root = createRoot(document.getElementById('root'));
+    const now = '2026-11-04T00:00:00.000Z';
+    window.mount = projectId => {
+      const calls = window.calls = {graphs:0,models:0,sources:0,creates:0};
+      const api = {
+        async listModels(){calls.models++;throw new Error('Catalog unavailable')},
+        async listResearchSources(){calls.sources++;return []},
+        async listGraphs(){
+          if(++calls.graphs === 1) throw new Error('Read failed: '+projectId);
+          if(calls.graphs === 2) await new Promise((resolve,reject)=>window.failRead=reject);
+          return projectId === 'empty' ? [] : [{projectId,graphId:'saved',boardId:'board',version:1,edges:[],
+            blocks:[{blockId:'brief',kind:'input',label:'Saved brief',position:{x:0,y:0},config:{text:'Old data'}}],
+            createdBy:'owner',updatedBy:'owner',createdAt:now,updatedAt:now}];
+        },
+        async createGraph(){calls.creates++;throw new Error('Create failed')}
+      };
+      root.render(<WorkflowStudio key={projectId} projectId={projectId} api={api} readOnly={projectId==='reader'}/>);
+    };
+    window.mount('editor');
+  `);
+  const create = page.getByRole("button", { name: "Create workflow", exact: true });
+  const retry = page.getByRole("button", { name: "Retry loading workflows", exact: true });
+  await page.setViewportSize({ width: 320, height: 568 });
+  for (const project of ["editor", "reader", "empty"]) {
+    if (project !== "editor") await page.evaluate(`window.mount('${project}')`);
+    await page.getByText(`Read failed: ${project}`, { exact: true }).waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+    expect(await create.isVisible()).toBe(false);
+    expect(await page.getByText("No workflow yet").isVisible()).toBe(false);
+    expect(await page.getByRole("alert").innerText()).toContain(`Read failed: ${project}`);
+    await retry.press("Enter");
+    await page.getByText("Loading workflows").waitFor();
+    await page.waitForFunction("window.calls.graphs === 2");
+    expect(await retry.isVisible()).toBe(false);
+    await page.evaluate("window.failRead(new Error('Still offline: ' + 'x'.repeat(200)))");
+    await page.getByText("Still offline").waitFor();
+    expect(await page.getByRole("alert").evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await retry.click();
+    await page.getByText("Catalog unavailable", { exact: true }).waitFor();
+    expect(await page.evaluate("window.calls")).toEqual({ graphs: 3, models: 1, sources: 1, creates: 0 });
+    expect(await retry.isVisible()).toBe(false);
+    if (project !== "empty") {
+      expect(await page.locator('select[name="workflow-graph"]').inputValue()).toBe("saved");
+      await expect.poll(() => page.getByRole("button", { name: "New", exact: true }).isDisabled()).toBe(project === "reader");
+    }
+  }
+  await create.click();
+  await page.getByText("Create failed", { exact: true }).waitFor();
+  expect(await create.isEnabled()).toBe(true);
+  expect(await retry.isVisible()).toBe(false);
+  expect(errors).toEqual([]);
+}, 60_000);
+
 it("retains an unsaved workflow across Canvas visits and guards actions that would discard it", async () => {
   const { page, errors } = await openWorkflowFixture(`
     import React, { useReducer, useState } from 'react';

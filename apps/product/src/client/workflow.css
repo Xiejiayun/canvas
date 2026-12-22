@@ -1219,6 +1219,7 @@
 .workflow-empty p {
   max-width: 330px;
   margin: 0 0 6px;
+  overflow-wrap: anywhere;
   font-size: var(--ui-text-md);
   line-height: 1.55;
 }
