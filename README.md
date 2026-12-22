@@ -93,6 +93,9 @@ and APIs for workflow and agent integrations.
   Home cards show saved Poster and Scene previews using their actual resources.
   Previews follow the selected category and saved revision; a failed preview has
   a separate retry action, while unfinished generation remains visible.
+  If a panel fails to load, **重试加载** keeps the current page and keyboard
+  focus on the retry button while it waits. If retry fails, save your edits
+  before choosing **重新加载页面**.
 - **Export and integrate.** Download HTML or a source ZIP with referenced
   resources and license notices. Saved server revisions support PNG/PDF export.
   TypeScript/Python SDKs and an MCP server expose workflow, agent, and artifact

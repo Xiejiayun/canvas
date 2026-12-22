@@ -116,19 +116,34 @@ it("retries failed split styles before rendering a production module, without re
     browser = launchedBrowser;
     const page = await launchedBrowser.newPage();
     let requests = 0;
-    await page.route("**/assets/panel-*.css", (route: TestRoute) => ++requests < 3
-      ? route.fulfill({ status: 503, contentType: "text/plain", body: "Style temporarily unavailable" }) : route.continue());
+    let releaseRetry!: () => void;
+    const pendingRetry = new Promise<void>(resolve => { releaseRetry = resolve; });
+    await page.route("**/assets/panel-*.css", async (route: TestRoute) => {
+      const attempt = ++requests;
+      if (attempt === 2) await pendingRetry;
+      return attempt < 3 ? route.fulfill({ status: 503, contentType: "text/plain", body: "Style temporarily unavailable" }) : route.continue();
+    });
     await page.goto(`http://127.0.0.1:${address.port}`);
     const retry = page.getByRole("button", { name: "重试加载" });
     const draft = page.getByLabel("Draft");
     await retry.waitFor();
     await draft.fill("unsaved edits");
     expect(requests).toBe(1);
-    await Promise.all([page.waitForResponse("**/assets/panel-*.css"), retry.click()]);
+    const response = page.waitForResponse("**/assets/panel-*.css");
+    await retry.press("Enter");
+    try {
+      await expect.poll(() => requests).toBe(2);
+      expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-disabled"))).toBe("true");
+      await page.keyboard.press("Enter");
+    } finally {
+      releaseRetry();
+      await response;
+    }
     await retry.waitFor();
     expect(requests).toBe(2);
     expect(await page.locator("output").count()).toBe(0);
-    await retry.click();
+    expect(await retry.evaluate((button: HTMLElement) => button === document.activeElement)).toBe(true);
+    await page.keyboard.press("Enter");
     await page.getByText("模块已载入").waitFor();
     expect(requests).toBe(3);
     expect(await page.locator("output").evaluate((element: HTMLElement) => getComputedStyle(element).display)).toBe("grid");
@@ -167,6 +182,12 @@ it("recovers actual App workspace and settings imports while retaining the curre
     await h.page.setViewportSize({ width: 390, height: 844 });
     expect(await h.page.locator(".module-load-dialog").evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
     await h.page.screenshot({ path: resolve(output, "04-settings-mobile.png") });
+    const retry = h.page.getByRole("button", { name: "重试加载", exact: true });
+    await retry.press("Enter");
+    await expect.poll(() => h.diagnostics.filter(message => message.includes("Canvas could not load 模型设置")).length).toBe(2);
+    await retry.waitFor();
+    expect(await retry.evaluate((button: HTMLElement) => button === document.activeElement)).toBe(true);
+    expect(await h.page.getByRole("alert").innerText()).toContain("重试仍未成功");
     await h.page.setViewportSize({ width: 1440, height: 1000 });
     await h.page.keyboard.press("Escape");
     await h.page.locator(".module-load-dialog").waitFor({ state: "detached" });
