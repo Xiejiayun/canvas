@@ -86,6 +86,8 @@ presets and three bundled living-room palettes are included.
 
 ## Viewport workflow
 
+- At editor widths up to 640px, modeling tools use a separate row so that
+  undo, redo and focus remain reachable without scrolling the toolbar.
 - In an empty scene, scroll between the view controls, starter actions and
   inspection tools when the editor is short. Loading a model restores the
   regular camera and inspection overlays.
