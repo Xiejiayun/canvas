@@ -198,25 +198,46 @@ interface InspectionBrowser {
 
 /** Resize captured pixels without replacing or altering the inspected App's DOM. */
 async function fitInspectionScreenshot(browser: InspectionBrowser, original: Buffer, viewport: { width: number; height: number }, maximumBytes: number): Promise<{ bytes: Buffer; width: number; height: number }> {
-  const minimumScale = 240 / Math.min(viewport.width, viewport.height);
+  if (original.length <= maximumBytes) return { bytes: original, ...viewport };
+  const sizes: HtmlAppInspectionRequest["viewport"][] = [];
+  const shortSide = Math.min(viewport.width, viewport.height);
   let scale = 1;
-  let bytes = original, width = viewport.width, height = viewport.height;
-  while (bytes.length > maximumBytes && Math.min(width, height) > 240) {
-    scale = Math.max(minimumScale, scale * .75);
-    const nextWidth = Math.round(viewport.width * scale), nextHeight = Math.round(viewport.height * scale);
-    const encoded = await browser.evaluate<string>(`(async () => {
-      const source=Uint8Array.from(atob(${JSON.stringify(original.toString("base64"))}),value=>value.charCodeAt(0));
-      const image=await createImageBitmap(new Blob([source],{type:'image/png'}));
-      try { const canvas=document.createElement('canvas');canvas.width=${nextWidth};canvas.height=${nextHeight};
-        const context=canvas.getContext('2d');if(!context)throw new Error('Screenshot resize is unavailable.');
-        context.drawImage(image,0,0,canvas.width,canvas.height);return canvas.toDataURL('image/png').split(',')[1];
-      } finally { image.close(); }
-    })()`);
-    bytes = Buffer.from(encoded, "base64"); width = nextWidth; height = nextHeight;
-    if (bytes.length < 24 || !bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) || bytes.readUInt32BE(16) !== width || bytes.readUInt32BE(20) !== height) throw new Error("HTML inspection returned an invalid resized screenshot.");
+  while (Math.round(shortSide * scale) > 240) {
+    scale = Math.max(240 / shortSide, scale * .75);
+    sizes.push({ width: Math.round(viewport.width * scale), height: Math.round(viewport.height * scale) });
   }
-  if (bytes.length > maximumBytes) throw new Error("HTML inspection cannot fit every interaction screenshot within maxOutputBytes. Inspect a shorter interaction sequence.");
-  return { bytes, width, height };
+  const encoded = sizes.length === 0 ? null : await browser.evaluate<string | null>(`(async () => {
+    const base64 = ${JSON.stringify(original.toString("base64"))};
+    let source;
+    if (typeof Uint8Array.fromBase64 === 'function') source = Uint8Array.fromBase64(base64);
+    else {
+      const binary = atob(base64);
+      source = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index++) source[index] = binary.charCodeAt(index);
+    }
+    const image = await createImageBitmap(new Blob([source], { type: 'image/png' }));
+    try {
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Screenshot resize is unavailable.');
+      for (const size of ${JSON.stringify(sizes)}) {
+        canvas.width = size.width; canvas.height = size.height;
+        context.drawImage(image, 0, 0, size.width, size.height);
+        const png = canvas.toDataURL('image/png').split(',')[1];
+        if (!png) throw new Error('HTML inspection returned an invalid resized screenshot.');
+        const padding = png.endsWith('==') ? 2 : png.endsWith('=') ? 1 : 0;
+        if (png.length / 4 * 3 - padding <= ${maximumBytes}) return png;
+      }
+      return null;
+    } finally { image.close(); }
+  })()`);
+  if (encoded === null) throw new Error("HTML inspection cannot fit every interaction screenshot within maxOutputBytes. Inspect a shorter interaction sequence.");
+  const invalid = "HTML inspection returned an invalid resized screenshot.";
+  if (typeof encoded !== "string" || encoded.length > Math.ceil(maximumBytes / 3) * 4) throw new Error(invalid);
+  const bytes = Buffer.from(encoded, "base64");
+  const size = bytes.length >= 24 && sizes.find(({ width, height }) => bytes.readUInt32BE(16) === width && bytes.readUInt32BE(20) === height);
+  if (!size || bytes.length > maximumBytes || !bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) throw new Error(invalid);
+  return { bytes, ...size };
 }
 
 export async function inspectHtmlApp(input: HtmlAppInspectionRequest, rendererVersion: string, browser: InspectionBrowser): Promise<HtmlAppInspection> {
