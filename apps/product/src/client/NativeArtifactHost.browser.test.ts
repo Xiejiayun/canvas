@@ -298,9 +298,20 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
       const record = { kind: "scene" as const, baseRevisionId: "r1", editSequence: 1, updatedAt: "now", draft: { format: "canvas-scene-editor-draft/1" as const, placementId: "fence", baseRevisionId: "r1", editSequence: 1, bytesBase64: "UEsDBA==" } };
       await second.write(2, record); let staleRejected = false; try { await first.clear(9); } catch { staleRejected = true; }
       await second.clear(1);
-      return { staleRejected, retained: (await store.open(scope)).draft?.draft.bytesBase64, isolated: (await store.open({ ...scope, actorId: "another" })).draft === undefined };
+      const retained = await store.open(scope), isolated = (await store.open({ ...scope, actorId: "another" })).draft === undefined;
+      await new Promise<void>((resolve, reject) => {
+        const deletion = indexedDB.deleteDatabase("canvas-native-editor-recovery");
+        deletion.onsuccess = () => resolve();
+        deletion.onerror = () => reject(deletion.error);
+        deletion.onblocked = () => reject(new Error("Draft connection blocked deletion"));
+      });
+      const reopened = await store.open(scope);
+      await reopened.write(1, record);
+      const expired = await retained.clear(10).then(() => false, () => true);
+      return { staleRejected, retained: retained.draft?.draft.bytesBase64, isolated, expired, empty: reopened.draft === undefined, restored: (await store.open(scope)).draft?.draft.bytesBase64 };
     });
-    expect(fencing).toEqual({ staleRejected: true, retained: "UEsDBA==", isolated: true }); expect(errors).toEqual([]); expect(writes).toHaveLength(2); expect(uploaded.size).toBe(1);
+    expect(fencing).toEqual({ staleRejected: true, retained: "UEsDBA==", isolated: true, expired: true, empty: true, restored: "UEsDBA==" });
+    expect(errors).toEqual([]); expect(writes).toHaveLength(2); expect(uploaded.size).toBe(1);
     await page.unroute("**/artifact-resources/**");
     await page.evaluate("window.dispatch({type:'focusPrototype',prototypeId:'P'})");
     await page.locator('[data-prototype="P"]').getByRole("button", { name: "Open Poster" }).click();

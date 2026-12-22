@@ -1,3 +1,5 @@
+import { createLocalDatabase } from "./local-database";
+
 /** Local request retention. Server authorization and idempotency remain authoritative. */
 export interface SubmissionRecoveryScope { actorId: string; projectId: string; boardId?: string }
 export interface SubmissionRecoveryDraft {
@@ -113,32 +115,19 @@ function decode(raw: unknown, scope: SubmissionRecoveryScope, id?: string): Subm
 }
 function pack(value: SubmissionRecoveryRecord): StoredRecord { return { key: recordKey(value.scope, value.id), scopeKey: submissionRecoveryScopeKey(value.scope), value }; }
 
-export function createSubmissionRecoveryStore(factory: IDBFactory | undefined = globalThis.indexedDB): SubmissionRecoveryStore {
-  let connection: Promise<IDBDatabase> | undefined;
-  const database = () => {
-    if (connection !== undefined) return connection;
-    const opening = new Promise<IDBDatabase>((resolve, reject) => {
-      if (factory === undefined) { reject(new Error("本机提交恢复存储不可用；原输入仍保留。")); return; }
-      let settled = false;
-      const request = factory.open("canvas-submission-recovery", 1);
-      request.onupgradeneeded = () => { const store = request.result.createObjectStore("submissions", { keyPath: "key" }); store.createIndex("scope", "scopeKey", { unique: false }); };
-      const fail = (error: Error) => { settled = true; reject(error); };
-      request.onerror = () => fail(request.error ?? new Error("无法打开本机提交恢复存储；原输入仍保留。"));
-      request.onblocked = () => fail(new Error("本机恢复存储被旧窗口阻止；请关闭旧窗口后重试，原输入仍保留。"));
-      request.onsuccess = () => {
-        const db = request.result;
-        if (settled) { db.close(); return; }
-        settled = true;
-        db.onversionchange = () => { db.close(); if (connection === opening) connection = undefined; };
-        resolve(db);
-      };
-    });
-    connection = opening;
-    void opening.catch(() => { if (connection === opening) connection = undefined; });
-    return opening;
-  };
+export function createSubmissionRecoveryStore(factory?: IDBFactory): SubmissionRecoveryStore {
+  const database = createLocalDatabase({
+    factory, name: "canvas-submission-recovery",
+    upgrade(db) {
+      const store = db.createObjectStore("submissions", { keyPath: "key" });
+      store.createIndex("scope", "scopeKey", { unique: false });
+    },
+    unavailable: "本机提交恢复存储不可用；原输入仍保留。",
+    blocked: "本机恢复存储被旧窗口阻止；请关闭旧窗口后重试，原输入仍保留。",
+    failed: "无法打开本机提交恢复存储；原输入仍保留。",
+  });
   const transact = async <T>(mode: IDBTransactionMode, operation: (store: IDBObjectStore, done: (value: T) => void, fail: (error: unknown) => void) => void): Promise<T> => {
-    const db = await database();
+    const db = await database.open();
     return new Promise((resolve, reject) => {
       let result: T, failure: unknown;
       const tx = db.transaction("submissions", mode);
@@ -223,6 +212,6 @@ export function createSubmissionRecoveryStore(factory: IDBFactory | undefined = 
       if (previous !== undefined) store.delete(recordKey(scope, id));
       done();
     }),
-    close() { const opened = connection; connection = undefined; if (opened !== undefined) void opened.then(db => db.close(), () => undefined); },
+    close: database.close,
   };
 }

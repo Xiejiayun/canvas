@@ -93,6 +93,8 @@ it("renders native Home covers from saved resources with lazy loading, isolated 
     await page.evaluate("window.poisonSceneCache()"); await page.reload(); await rendered(poster, "poster-r1");
     await retry.waitFor({ timeout: 60_000 }); await retry.click(); await rendered(scene, "scene-r1");
     expect(await page.evaluate("window.resourceReads.some(read=>read.revisionId==='scene-r1')")).toBe(true);
+    const deleteCache = () => page.evaluate(`new Promise(resolve=>{const request=indexedDB.deleteDatabase('canvas-native-thumbnails');request.onsuccess=()=>resolve('deleted');request.onblocked=()=>resolve('blocked');request.onerror=()=>resolve(request.error?.name??'error')})`);
+    expect(await deleteCache()).toBe("deleted");
     await page.evaluate("window.resourceReads=[];window.changeIdentity('actor-b','project-b')");
     await rendered(poster, "poster-r1"); await rendered(scene, "scene-r1");
     expect(await page.evaluate("window.resourceReads.length>0&&window.resourceReads.every(read=>read.url.startsWith('/api/projects/project-b/'))")).toBe(true);
@@ -105,7 +107,6 @@ it("renders native Home covers from saved resources with lazy loading, isolated 
     await noCache.getByText("下次打开将重新生成预览", { exact: true }).first().waitFor();
     await noCache.screenshot({ path: resolve(output, "04-cache-unavailable.png") }); await noCache.close();
     await page.evaluate("window.unmountHome()");
-    const deleteCache = () => page.evaluate(`new Promise(resolve=>{const request=indexedDB.deleteDatabase('canvas-native-thumbnails');request.onsuccess=()=>resolve('deleted');request.onblocked=()=>resolve('blocked');request.onerror=()=>resolve(request.error?.name??'error')})`);
     const cacheDeletion = await deleteCache();
     writeFileSync(resolve(output, "cache-lifetime.json"), JSON.stringify({ afterHomeUnmount: cacheDeletion }, null, 2));
     expect(cacheDeletion).toBe("deleted");

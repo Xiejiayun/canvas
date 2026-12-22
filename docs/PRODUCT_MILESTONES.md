@@ -173,6 +173,9 @@ session's resources; Web reads retain project/revision authorization. No editor
 or permanent WebGL surface lives inside the Home card.
 Unmounting also closes the queue's IndexedDB connection, including one that
 finishes opening after disposal; previously saved PNGs remain available.
+An open Home page releases its cache connection when another window requests
+deletion. The next cache access reconnects, and the first write on that
+connection rebuilds the eviction index from the remaining previews.
 
 Unreadable resources and damaged images show an unavailable preview with a
 keyboard-accessible retry outside the card button. Retry renders from the saved

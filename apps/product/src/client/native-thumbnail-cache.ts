@@ -1,3 +1,4 @@
+import { createLocalDatabase } from "./local-database";
 import type { NativePrototype } from "./model";
 import type { NativeArtifactPort } from "./native-artifact-api";
 import type { NativeDraftScope } from "./native-artifact-drafts";
@@ -130,22 +131,18 @@ function loadStoreMetadata(
 
 /** Local previews are disposable derived data. Original documents and resources live elsewhere. */
 export function createNativeThumbnailStore(): NativeThumbnailStore {
-  let connection: Promise<IDBDatabase> | undefined;
-  let database: IDBDatabase | undefined, disposed = false;
-  let needsScan = true;
+  const database = createLocalDatabase({
+    name: "canvas-native-thumbnails",
+    upgrade: db => db.createObjectStore("previews", { keyPath: "key" }),
+    unavailable: "本机预览缓存不可用。",
+    blocked: "本机预览缓存被另一窗口阻止，请关闭旧窗口后重试。",
+    failed: "无法打开本机预览缓存。",
+  });
+  const scanned = new WeakSet<IDBDatabase>();
+  let disposed = false;
   let writeChain: Promise<void> = Promise.resolve();
   const closed = () => new Error("预览缓存已关闭。");
-  const open = () => disposed ? Promise.reject(closed()) : connection ??= new Promise<IDBDatabase>((resolve, reject) => {
-    if (globalThis.indexedDB === undefined) { reject(new Error("本机预览缓存不可用。")); return; }
-    const request = indexedDB.open("canvas-native-thumbnails", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("previews", { keyPath: "key" });
-    request.onsuccess = () => {
-      // Opening is asynchronous: a Home card may have unmounted before it finishes.
-      if (disposed) { request.result.close(); reject(closed()); return; }
-      database = request.result; resolve(database);
-    };
-    request.onerror = () => reject(request.error ?? new Error("无法打开本机预览缓存。"));
-  });
+  const open = () => disposed ? Promise.reject(closed()) : database.open();
   const serialWrite = (run: () => Promise<void>): Promise<void> => {
     const next = writeChain.then(run, run);
     writeChain = next.then(() => undefined, () => undefined);
@@ -154,8 +151,7 @@ export function createNativeThumbnailStore(): NativeThumbnailStore {
   return {
     dispose() {
       disposed = true;
-      database?.close();
-      database = undefined;
+      database.close(closed());
     },
     async read(key) {
       const db = await open();
@@ -230,7 +226,7 @@ export function createNativeThumbnailStore(): NativeThumbnailStore {
             transaction.onabort = () => fail(transaction.error ?? new Error("本机预览缓存写入已取消。"));
 
             const scan = () => loadStoreMetadata(store, applyPutAndEvict, fail);
-            if (needsScan) {
+            if (!scanned.has(db)) {
               scan();
               return;
             }
@@ -242,9 +238,9 @@ export function createNativeThumbnailStore(): NativeThumbnailStore {
             };
             attachRequestError(request, failRequest);
           });
-          needsScan = false;
+          scanned.add(db);
         } catch (reason) {
-          needsScan = true;
+          scanned.delete(db);
           throw reason;
         }
       });

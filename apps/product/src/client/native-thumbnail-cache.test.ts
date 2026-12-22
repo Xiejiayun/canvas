@@ -439,6 +439,43 @@ describe("createNativeThumbnailStore metadata index and eviction", () => {
     vi.restoreAllMocks();
   });
 
+  it("retries a failed open and closes a late blocked connection without replacing the retry", async () => {
+    const fakeDb = createFakeIndexedDb();
+    const late = { result: { close: vi.fn() } } as unknown as IDBOpenDBRequest;
+    const open = vi.fn().mockImplementationOnce(() => { throw new DOMException("Transient failure", "UnknownError"); })
+      .mockReturnValueOnce(late).mockImplementation(fakeDb.indexedDB.open);
+    vi.stubGlobal("indexedDB", { open });
+    const store = createNativeThumbnailStore();
+    try {
+      await expect(store.read("key")).rejects.toThrow("Transient failure");
+      const blocked = store.read("key");
+      late.onblocked?.(new Event("blocked") as IDBVersionChangeEvent);
+      await expect(blocked).rejects.toThrow("阻止");
+      await store.write("key", makePngBlob(32));
+      late.onsuccess!(new Event("success"));
+      expect(late.result.close).toHaveBeenCalledOnce();
+      expect((await store.read("key"))?.size).toBe(32);
+      expect(open).toHaveBeenCalledTimes(3);
+    } finally { store.dispose(); }
+  });
+
+  it("rebuilds the thumbnail index once per connection even when another valid index exists", async () => {
+    const first = createFakeIndexedDb(), second = createFakeIndexedDb();
+    second.records.set(0, { key: 0, index: new Map() });
+    const open = vi.fn().mockImplementationOnce(first.indexedDB.open).mockImplementation(second.indexedDB.open);
+    vi.stubGlobal("indexedDB", { open });
+    const store = createNativeThumbnailStore();
+    try {
+      await store.write("first", makePngBlob(32));
+      const database = open.mock.results[0]!.value.result as IDBDatabase;
+      database.onclose!(new Event("close"));
+      await store.write("next", makePngBlob(64));
+      await store.write("last", makePngBlob(64));
+      expect(second.counts.openCursor).toBe(1);
+      expect(open).toHaveBeenCalledTimes(2);
+    } finally { store.dispose(); }
+  });
+
   it("initializes metadata once via openCursor and skips scans on 2nd and 3rd writes", async () => {
     const fakeDb = createFakeIndexedDb({
       initialRecords: [{ key: "seed", blob: makePngBlob(64), createdAt: 50 }],

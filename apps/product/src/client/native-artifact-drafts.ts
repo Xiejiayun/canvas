@@ -1,6 +1,7 @@
 import type { PosterEditorDraft } from "@societas/poster-editor";
 import type { SceneEditorDraft } from "@societas/scene-editor";
 import type { LocalArtifactStorageApi, LocalDraftRecord } from "../../../desktop/src/shared/artifact-storage";
+import { createLocalDatabase } from "./local-database";
 
 export type NativeEditorDraft = PosterEditorDraft | SceneEditorDraft;
 export interface NativeDraftScope {
@@ -48,18 +49,16 @@ function transaction<T>(database: IDBDatabase, operation: (store: IDBObjectStore
 }
 
 /** Same-device recovery only. No raw resources or recovery ZIP enter Board/session JSON. */
-export function createBrowserNativeDraftStore(factory: IDBFactory | undefined = globalThis.indexedDB): NativeDraftStore {
-  let connection: Promise<IDBDatabase> | undefined;
-  const database = () => connection ??= new Promise((resolve, reject) => {
-    if (factory === undefined) { reject(new Error("此浏览器未提供本机草稿存储，编辑器未打开。")); return; }
-    const request = factory.open("canvas-native-editor-recovery", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("drafts", { keyPath: "key" });
-    request.onsuccess = () => { request.result.onversionchange = () => request.result.close(); resolve(request.result); };
-    request.onerror = () => { connection = undefined; reject(request.error ?? new Error("无法打开本机草稿库。")); };
-    request.onblocked = () => { connection = undefined; reject(new Error("本机草稿库被另一窗口阻止，请关闭旧窗口后重试。")); };
+export function createBrowserNativeDraftStore(factory?: IDBFactory): NativeDraftStore {
+  const database = createLocalDatabase({
+    factory, name: "canvas-native-editor-recovery",
+    upgrade: db => db.createObjectStore("drafts", { keyPath: "key" }),
+    unavailable: "此浏览器未提供本机草稿存储，编辑器未打开。",
+    blocked: "本机草稿库被另一窗口阻止，请关闭旧窗口后重试。",
+    failed: "无法打开本机草稿库。",
   });
   return { async open(scope) {
-    const key = nativeDraftKey(scope), db = await database(), generationId = crypto.randomUUID();
+    const key = nativeDraftKey(scope), db = await database.open(), generationId = crypto.randomUUID();
     const draft = await transaction<NativeDraftRecord | undefined>(db, (store, result) => {
       const request = store.get(key);
       request.onsuccess = () => {
