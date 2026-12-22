@@ -41,6 +41,9 @@ resuming, or checking history supersedes older panel refreshes. The visible
 panel resumes polling 15 seconds after the action settles. A successful poll
 does not dismiss an action error; the next action clears it.
 
+On short screens, scroll anywhere in the form or list to reach the remaining
+schedules. The graph selector and the panel's close button stay accessible.
+
 Cookie-authenticated product routes:
 
 - `GET /api/projects/:projectId/workflow-schedules?graphId=:graphId`

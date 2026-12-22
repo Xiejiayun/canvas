@@ -201,6 +201,38 @@ async function openScheduleFixture(methods: string) {
   return { ...fixture, panel: fixture.page.getByRole("dialog", { name: "Scheduled Runs" }) };
 }
 
+it("keeps the full schedule form and list reachable on short and narrow screens", async () => {
+  const { page, panel, errors } = await openScheduleFixture(`
+    async listSchedules(){return Array.from({length:6},(_,index)=>({...schedule('A'),scheduleId:'job-'+index}))}
+  `);
+  const canHit = (element: HTMLElement) => {
+    const rect = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+  };
+  const lastPause = panel.getByRole("button", { name: "Pause", exact: true }).last();
+  const close = panel.getByRole("button", { name: "Close schedules" });
+  const create = panel.getByRole("button", { name: "Create schedule" });
+  await panel.getByRole("button", { name: "Weekly" }).click();
+  await lastPause.waitFor();
+  for (const viewport of [{ width: 812, height: 375 }, { width: 320, height: 568 }]) {
+    await page.setViewportSize(viewport);
+    const rect = await panel.boundingBox();
+    await page.mouse.move(rect.x + 40, rect.y + 100);
+    await page.mouse.wheel(0, 2_000);
+    await expect.poll(() => lastPause.evaluate(canHit)).toBe(true);
+    expect(await close.evaluate(canHit)).toBe(true);
+    expect(await page.locator('select[name="workflow-graph"]').evaluate(canHit)).toBe(true);
+    expect(await panel.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await panel.locator('input[name="schedule-time-zone"]').focus();
+    await page.keyboard.press("Tab");
+    expect(await create.evaluate((element: HTMLElement) => element.matches(":focus"))).toBe(true);
+    await expect.poll(() => create.evaluate(canHit)).toBe(true);
+  }
+  await close.click();
+  expect(await panel.count()).toBe(0);
+  expect(errors).toEqual([]);
+}, 60_000);
+
 it("isolates schedule controls, history and late operations when switching workflows", async () => {
   const { page, panel, errors } = await openScheduleFixture(`
     async listSchedules(projectId,graphId){
