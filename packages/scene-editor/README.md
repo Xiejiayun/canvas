@@ -86,6 +86,9 @@ presets and three bundled living-room palettes are included.
 
 ## Viewport workflow
 
+- In an empty scene, scroll between the view controls, starter actions and
+  inspection tools when the editor is short. Loading a model restores the
+  regular camera and inspection overlays.
 - **绘制实体** (v3+) draws on XZ, XY, YZ or a picked mesh face. Click to place,
   size by two points, or draw a closed polygon. Use **撤回一点** for a vertex,
   **创建实体** for one atomic edit, and **取消绘制** to discard a preview.
