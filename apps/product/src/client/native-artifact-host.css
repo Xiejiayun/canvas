@@ -15,6 +15,15 @@
   box-shadow: var(--ui-shadow-modal, 0 24px 72px rgb(22 28 24 / 20%), 0 2px 10px rgb(22 28 24 / 7%));
 }
 
+.native-artifact-host[data-keyboard-owner] {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.native-artifact-host__navigation {
+  display: none;
+}
+
 .native-artifact-host__toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -46,6 +55,7 @@
   font-weight: 500;
 }
 
+.native-artifact-host__navigation button,
 .native-artifact-host__toolbar button,
 .native-artifact-host__recovery button {
   display: inline-flex;
@@ -67,6 +77,7 @@
     box-shadow var(--ui-duration-fast, 130ms) var(--ui-ease, cubic-bezier(.2, .8, .2, 1));
 }
 
+.native-artifact-host__navigation button:hover,
 .native-artifact-host__toolbar button:hover:not(:disabled),
 .native-artifact-host__recovery button:hover:not(:disabled) {
   border-color: var(--ui-line-strong, #c7d0c7);
@@ -266,11 +277,32 @@
   color: var(--ui-danger-hover, #961c13);
 }
 
-.native-artifact-host > .canvas-poster-editor,
-.native-artifact-host > .canvas-scene-editor {
+.native-artifact-host > :is(.canvas-poster-editor, .canvas-scene-editor) {
   flex: 1;
   min-height: 0;
   font-family: var(--ui-font-sans);
+}
+
+.native-artifact-host > :is(.canvas-poster-editor, .canvas-scene-editor)[data-editor-active] {
+  min-height: 480px;
+}
+
+@media (max-height: 560px) {
+  .native-artifact-host:has(> [data-editor-active]) {
+    scroll-padding-top: 42px;
+  }
+
+  .native-artifact-host:has(> [data-editor-active]) > .native-artifact-host__navigation {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    flex: none;
+    justify-content: center;
+    gap: 6px;
+    padding: 4px;
+    background: color-mix(in srgb, var(--ui-panel) 96%, transparent);
+  }
 }
 
 .native-artifact-host > .canvas-poster-editor {
