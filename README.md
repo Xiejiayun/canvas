@@ -70,7 +70,8 @@ and APIs for workflow and agent integrations.
 - **Work across a canvas.** Keep Apps and diagrams together, organize recent
   canvases, compare drafts, and use Undo/Redo and Keep/history where supported
   by the runtime. After panning or zooming, press `Enter` with a diagram selected
-  or double-click its title bar to center it again. **New Poster**, **New Scene**,
+  or double-click its title bar to center it again. The selection outline follows
+  the selected card, not the last card you centered. **New Poster**, **New Scene**,
   and placing or forking a project resource select the new card unless you change
   or clear the selection while it loads.
   In signed-in Web, HTML App version history also keeps your personal usable /

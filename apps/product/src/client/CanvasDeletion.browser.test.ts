@@ -122,6 +122,40 @@ describe("canvas library through App and the HTTP session client", () => {
     cleanupCache?.();
   }, 30_000);
 
+  it("highlights only the current selection after focusing a card", async () => {
+    const canvas = { ...firstCanvas, prototypeCount: 2 };
+    canvases.clear();
+    canvases.set(canvas.canvasId, canvas);
+    const snapshot = diagramWorkspace(canvas);
+    const original = snapshot.prototypes[0]!;
+    snapshot.prototypes.push({ ...original, elementId: "element-B", transform: { x: 680, y: 84 } });
+    const page = await browser.newPage({ viewport: { width: 1800, height: 1024 }, reducedMotion: "reduce" });
+    const frame = (id: string) => page.locator(`[data-prototype="${id}"]`);
+    const appearance = (id: string) => frame(id).evaluate(async (element: HTMLElement) => {
+      await Promise.all(element.getAnimations().map(animation => animation.finished));
+      const { borderTopColor, boxShadow } = getComputedStyle(element);
+      return { borderTopColor, boxShadow };
+    });
+    try {
+      await page.route("**/api/projects/project-1/workspace*", (route: import("playwright").Route) => route.fulfill({ json: snapshot }));
+      await page.goto(`${url}?canvasId=${canvas.canvasId}&view=canvas`);
+      await page.locator('.infinite-canvas [data-canvas-initialized="true"]').waitFor({ state: "attached", timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+      await frame("element-A").locator(".prototype-chrome").dblclick();
+      await page.locator('[data-prototype="element-A"].focused.selected').waitFor();
+      const idle = await appearance("element-B");
+      const selected = await appearance("element-A");
+      expect(selected).not.toEqual(idle);
+      await frame("element-B").locator(".prototype-chrome").click();
+      await page.mouse.move(390, 22);
+      await expect.poll(() => appearance("element-B")).toEqual(selected);
+      await expect.poll(() => appearance("element-A")).toEqual(idle);
+      await page.locator(".infinite-canvas .react-flow__pane").click({ position: { x: 70, y: 100 } });
+      await expect.poll(() => appearance("element-B")).toEqual(idle);
+      expect(await appearance("element-A")).toEqual(idle);
+      expect(await page.locator('[data-prototype="element-A"].focused').count()).toBe(1);
+    } finally { await page.close(); }
+  }, 60_000);
+
   it.each([
     { kind: "Scene", selection: "reselected", delay: "create" },
     { kind: "Poster", selection: "cleared", delay: "refresh" },
