@@ -69,7 +69,8 @@ and APIs for workflow and agent integrations.
   sandbox and select desktop/mobile viewports and device frames.
 - **Work across a canvas.** Keep Apps and diagrams together, organize recent
   canvases, compare drafts, and use Undo/Redo and Keep/history where supported
-  by the runtime.
+  by the runtime. Placing or forking a project resource selects the new card
+  unless you select something else or clear the selection while it loads.
   In signed-in Web, HTML App version history also keeps your personal usable /
   needs-changes decision for the selected saved version. New revisions start
   unreviewed; other editors keep their own decisions. Preview the selected version

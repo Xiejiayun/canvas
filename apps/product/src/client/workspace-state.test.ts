@@ -635,6 +635,34 @@ describe("workspace reducer", () => {
     expect(resolved.syncStatus).toBe("local");
   });
 
+  it("only selects and focuses a new placement when the original selection is still current", () => {
+    const initial = createInitialWorkspaceState({ ...snapshot(), boardRevision: 3 });
+    const placed = createBlankPrototype("new-card", "New", { x: 400, y: 0 });
+    const action = {
+      type: "workspaceReconciled" as const,
+      snapshot: { ...snapshot(), boardRevision: 4, prototypes: [...initial.prototypes, placed] },
+      basePrototypes: initial.prototypes,
+      newPlacement: { prototypeId: placed.id, focus: true, selectionAtStart: initial.selection },
+    };
+    expect(workspaceReducer(initial, action)).toMatchObject({
+      selection: { prototypeId: placed.id, nodeIds: [] }, focusedPrototypeId: placed.id, promptScope: "prototype",
+    });
+    const dropped = workspaceReducer(initial, { ...action, newPlacement: { ...action.newPlacement, focus: false } });
+    expect(dropped.selection.prototypeId).toBe(placed.id);
+    expect(dropped.focusedPrototypeId).toBe(initial.focusedPrototypeId);
+
+    const cleared = workspaceReducer(initial, { type: "selectPrototype" });
+    const reselected = workspaceReducer(cleared, { type: "selectPrototype", prototypeId: initial.selection.prototypeId });
+    for (const current of [cleared, reselected]) {
+      const refreshed = workspaceReducer(current, action);
+      expect(refreshed.prototypes.map((item) => item.id)).toContain(placed.id);
+      expect(refreshed.selection).toEqual(current.selection);
+      expect(refreshed.promptScope).toBe(current.promptScope);
+      expect(refreshed.focusedPrototypeId).toBe(current.focusedPrototypeId);
+    }
+    expect(workspaceReducer(initial, { ...action, snapshot: { ...action.snapshot, boardRevision: 2 } })).toBe(initial);
+  });
+
   it("reconciles Agent-applied placement and durable board metadata", () => {
     const durable = durableSnapshot();
     durable.boardId = "board-1";

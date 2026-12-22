@@ -12,6 +12,7 @@ interface Placement { id: string; artifactId: string; artifactRevisionId: string
 it("places, pins, forks, removes, drags and reverses real resource-panel requests independently", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   let boardRevision = 1;
+  let workspaceRefresh: Promise<void> | undefined;
   let placements: Placement[] = ["A", "B", "C"].map((id, index) => ({ id, artifactId: "X", artifactRevisionId: id === "B" ? "r2" : "r1", elementRevision: 1, transform: { x: index * 370, y: 0 }, width: 320, height: 240 }));
   const artifacts = new Map([["X", { name: "Shared resource", head: "r2" }]]);
   const placementWrites: Array<Record<string, unknown>> = [];
@@ -20,10 +21,10 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
   const resource = (id: string) => ({ artifactId: id, kind: "blank", name: artifacts.get(id)!.name, headRevisionId: artifacts.get(id)!.head, revisionNumber: Number(artifacts.get(id)!.head.slice(1)), createdAt, updatedAt: createdAt, documentSupport: "editable", capabilities, placements: placements.filter((item) => item.artifactId === id).map((item) => ({ boardId: "board", placementId: item.id, revisionId: item.artifactRevisionId })) });
   const revision = (id: string, pin: string) => ({ artifactId: id, projectId: "project", revisionId: pin, revisionNumber: Number(pin.slice(1)), status: "kept", contentHash: "a".repeat(64), createdBy: "human", createdAt, documentSupport: "editable", capabilities, document: { schemaVersion: 1, kind: "blank", prototypeId: id, name: artifacts.get(id)!.name, createdAt, updatedAt: createdAt } });
   const workspace = () => ({ boardId: "board", board: { boardRevision, contextRevisionId: "context" }, frames: [], prototypes: placements.map((item) => ({ elementId: item.id, elementRevision: item.elementRevision, artifactHeadRevisionId: artifacts.get(item.artifactId)!.head, transform: item.transform, width: item.width, height: item.height, revision: revision(item.artifactId, item.artifactRevisionId) })) });
-  const code = `import React,{useReducer,useState}from'react';import{createRoot}from'react-dom/client';import{WorkspaceShell}from'/src/client/WorkspaceShell.tsx';import{initialOperatorState}from'/src/client/operator-state.ts';import{createInitialWorkspaceState,workspaceReducer}from'/src/client/workspace-state.ts';import{createHttpProductAdapter,workspaceSnapshotFromBody}from'/src/client/product-adapter.ts';import{createResourceLibraryApi}from'/src/client/resource-library.ts';import{createBoardHistoryApi}from'/src/client/board-history.ts';import'/src/client/styles.css';import'/src/client/home.css';
+  const code = `import React,{useReducer,useState}from'react';import{createRoot}from'react-dom/client';import{WorkspaceShell}from'/src/client/WorkspaceShell.tsx';import{initialOperatorState}from'/src/client/operator-state.ts';import{createInitialWorkspaceState,workspaceReducer}from'/src/client/workspace-state.ts';import{createHttpProductAdapter,workspaceSnapshotFromBody}from'/src/client/product-adapter.ts';import{createResourceLibraryApi,resourceReconciliation}from'/src/client/resource-library.ts';import{createBoardHistoryApi}from'/src/client/board-history.ts';import'/src/client/styles.css';import'/src/client/home.css';
     const adapter=createHttpProductAdapter({projectId:'project',boardId:'board'}),library=createResourceLibraryApi('project','board'),history=createBoardHistoryApi('project','board');const initial=createInitialWorkspaceState(workspaceSnapshotFromBody(${JSON.stringify(workspace())},'project'));initial.selection={nodeIds:[]};initial.viewport={x:40,y:100,zoom:.8};const noop=()=>{};
     function Test(){const[state,dispatch]=useReducer(workspaceReducer,initial),[view,setView]=useState('canvas'),[busy,setBusy]=useState(false);window.currentState=state;window.dispatch=dispatch;
-    const act=async(action)=>{setBusy(true);try{const receipt=await library.mutate(action,{x:40,y:400});const snapshot=await adapter.loadWorkspace();dispatch({type:'workspaceReconciled',snapshot,basePrototypes:state.prototypes,expectedSessionId:state.sessionId});if(receipt.placementId&&['place','fork'].includes(action.operation))dispatch({type:'selectPrototype',prototypeId:receipt.placementId});library.completeMutation(receipt.mutationId);}finally{setBusy(false)}};
+    const act=async(action)=>{setBusy(true);try{const receipt=await library.mutate(action,{x:40,y:400});const snapshot=await adapter.loadWorkspace();dispatch(resourceReconciliation(state,snapshot,action,receipt));library.completeMutation(receipt.mutationId);}finally{setBusy(false)}};
     const reverse=async(entry)=>{setBusy(true);try{const id=await history.mutate(entry);dispatch({type:'workspaceReconciled',snapshot:await adapter.loadWorkspace(),basePrototypes:state.prototypes,expectedSessionId:state.sessionId,clearHistory:true});history.completeMutation(id)}finally{setBusy(false)}};
     return React.createElement(WorkspaceShell,{key:state.sessionId,state,operator:initialOperatorState,resourceLibrary:library,onResourceAction:act,resourceMutationPending:busy,boardHistory:history,onBoardHistoryAction:reverse,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{edit:true,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(document.getElementById('root')).render(React.createElement(Test));`;
   const cacheRoot = resolve(root, "node_modules/.cache/resource-workbench-tests");
@@ -35,7 +36,10 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
     if (!url.pathname.startsWith("/api/")) return next();
     response.setHeader("content-type", "application/json");
     const reply = (value: unknown) => response.end(JSON.stringify(value));
-    if (url.pathname.endsWith("/workspace")) { reply(workspace()); return; }
+    if (url.pathname.endsWith("/workspace")) {
+      if (workspaceRefresh !== undefined) await workspaceRefresh;
+      reply(workspace()); return;
+    }
     if (url.pathname.endsWith("/artifact-library")) { reply({ schemaVersion: 1, items: [...artifacts.keys()].map(resource) }); return; }
     const match = /\/artifact-library\/([^/]+)\/revisions(?:\/([^/]+))?$/.exec(url.pathname);
     if (match) { const id = match[1]!; const headNum = Number(artifacts.get(id)!.head.slice(1)); const pins = Array.from({ length: headNum }, (_, i) => `r${headNum - i}`); reply(match[2] ? { schemaVersion: 1, artifact: resource(id), revision: revision(id, match[2]) } : { schemaVersion: 1, artifactId: id, items: pins.map((pin) => revision(id, pin)) }); return; }
@@ -152,15 +156,28 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
     expect(placements.find((item) => item.id === "A")?.transform).toEqual({ x: 0, y: 0 });
     await page.getByRole("button", { name: "Project resources", exact: true }).click();
     await page.waitForFunction("window.currentState.boardRevision >= 8");
-    await page.locator('.infinite-canvas').evaluate((element: HTMLElement) => { const dataTransfer = new DataTransfer(); dataTransfer.setData("application/x-canvas-artifact-revision", JSON.stringify({ artifactId: "X", revisionId: "r1" })); element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, clientX: 1200, clientY: 650, dataTransfer })); });
-    await expect.poll(() => placements.length).toBe(5);
-    expect(placements.at(-1)?.artifactRevisionId).toBe("r1");
-    await page.evaluate("window.dispatch({type:'selectPrototype',prototypeId:'B'})");
+    let releaseRefresh!: () => void;
+    workspaceRefresh = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+    try {
+      await page.locator('.infinite-canvas').evaluate((element: HTMLElement) => { const dataTransfer = new DataTransfer(); dataTransfer.setData("application/x-canvas-artifact-revision", JSON.stringify({ artifactId: "X", revisionId: "r1" })); element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, clientX: 1200, clientY: 650, dataTransfer })); });
+      await expect.poll(() => placements.length).toBe(5);
+      expect(placements.at(-1)?.artifactRevisionId).toBe("r1");
+      for (const id of ["A", "B"]) {
+        await page.locator(`[data-prototype="${id}"] .prototype-chrome`).click();
+        await expect.poll(() => page.evaluate("window.currentState.selection.prototypeId")).toBe(id);
+      }
+    } finally {
+      releaseRefresh();
+      workspaceRefresh = undefined;
+    }
+    await expect.poll(() => page.evaluate("window.currentState.boardRevision")).toBe(boardRevision);
+    expect(await page.evaluate("window.currentState.selection.prototypeId")).toBe("B");
     await panel.getByRole("button", { name: /Shared resource/ }).click();
     await panel.locator(".resource-version-row").filter({ hasText: "v1" }).getByRole("button", { name: "恢复此版本为最新", exact: true }).click();
     await expect.poll(() => artifacts.get("X")?.head).toBe("r3");
     await expect.poll(() => placements.find((item) => item.id === "B")?.artifactRevisionId).toBe("r3");
     expect(placements.find((item) => item.id === "A")?.artifactRevisionId).toBe("r1");
+    expect(placements.at(-1)?.artifactRevisionId).toBe("r1");
     await page.screenshot({ path: resolve(output, "desktop.png"), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: resolve(output, "mobile.png"), fullPage: true });
