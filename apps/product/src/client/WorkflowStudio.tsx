@@ -984,6 +984,7 @@ export function WorkflowSchedulePanel({
     || !Number.isFinite(Date.parse(startsAt));
   const createDisabled = readOnly || graph === undefined || runIssue !== undefined || creating || operation !== undefined
     || name.trim().length === 0 || (kind === "weekly" && daysOfWeek.length === 0) || (kind === "custom" && invalidCustom);
+  const hasList = schedules.length > 0 || (!loading && panelError === undefined);
 
   return <aside className="workflow-schedule-panel" role="dialog" aria-labelledby="workflow-schedule-title" aria-modal="false">
     <header><div><small>Automation</small><h2 id="workflow-schedule-title">Scheduled Runs</h2></div><button type="button" onClick={onClose} aria-label="Close schedules"><X size={15} /></button></header>
@@ -1000,9 +1001,11 @@ export function WorkflowSchedulePanel({
       <button className="workflow-schedule-submit" type="button" disabled={createDisabled} onClick={() => void create()}>{creating || operation === "create" ? <LoaderCircle className="spin" size={13} /> : <CalendarClock size={13} />}Create schedule</button>
     </section>
     <section className="workflow-schedule-list" aria-live="polite">
-      <header><strong>{schedules.length} schedule{schedules.length === 1 ? "" : "s"}</strong><span>{loading ? "Refreshing…" : "Project-owned"}</span></header>
+      <header><strong>{hasList ? `${schedules.length} schedule${schedules.length === 1 ? "" : "s"}` : "Schedules"}</strong><span>{loading ? "Refreshing…" : "Project-owned"}</span></header>
       {panelError === undefined ? null : <p className="schedule-error" role="alert">{panelError}</p>}
-      {loading && schedules.length === 0 ? <div className="workflow-schedule-empty"><LoaderCircle className="spin" size={16} />Loading schedules…</div> : schedules.length === 0 ? <div className="workflow-schedule-empty">No schedules for this workflow yet.</div> : schedules.map((schedule) => <article key={schedule.scheduleId} className={`status-${schedule.status}`}>
+      {loading && schedules.length === 0 ? <div className="workflow-schedule-empty"><LoaderCircle className="spin" size={16} />Loading schedules…</div> : null}
+      {hasList && schedules.length === 0 ? <div className="workflow-schedule-empty">No schedules for this workflow yet.</div> : null}
+      {schedules.map((schedule) => <article key={schedule.scheduleId} className={`status-${schedule.status}`}>
         <header><div><strong>{schedule.name}</strong><small>{cadenceLabel(schedule)}</small></div><em>{schedule.status}</em></header>
         <p><span>Next</span><strong>{occurrenceLabel(schedule.nextRunAt)}</strong></p>
         {schedule.lastTriggeredAt === undefined ? null : <p><span>Last</span><strong>{occurrenceLabel(schedule.lastTriggeredAt)}</strong></p>}
@@ -1709,7 +1712,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
         <button className="run" type="button" aria-label="Run" title={runIssue ?? "Run workflow"} disabled={readOnly || graph === undefined || runIssue !== undefined || busy !== undefined || activeRun(run)} onMouseDown={() => draftRegistry.flushAll()} onClick={() => void start()}>{busy === "run" ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}<span>Run</span></button>
       </div>
     </header>
-    {scheduleOpen ? <WorkflowSchedulePanel projectId={projectId} graph={graph} api={api} visible={visible} readOnly={readOnly} runIssue={runIssue} creating={busy === "schedule"} onCreate={createSchedule} onClose={() => setScheduleOpen(false)} /> : null}
+    {scheduleOpen ? <WorkflowSchedulePanel key={JSON.stringify([projectId, graph?.graphId])} projectId={projectId} graph={graph} api={api} visible={visible} readOnly={readOnly} runIssue={runIssue} creating={busy === "schedule"} onCreate={createSchedule} onClose={() => setScheduleOpen(false)} /> : null}
     <aside className="workflow-palette" aria-label="Workflow block palette"><header><h2>Block library</h2></header><div>{WORKFLOW_BLOCK_KINDS.map((kind) => {
       const Icon = BLOCK_ICONS[kind];
       return <button type="button" key={kind} disabled={graph === undefined || editingDisabled} onClick={() => {
