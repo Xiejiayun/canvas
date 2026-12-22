@@ -831,6 +831,7 @@ export function WorkflowSchedulePanel({
   projectId,
   graph,
   api,
+  visible = true,
   readOnly,
   runIssue,
   creating,
@@ -840,6 +841,7 @@ export function WorkflowSchedulePanel({
   projectId: string;
   graph?: WorkflowGraphDocument;
   api: WorkflowApi;
+  visible?: boolean;
   readOnly: boolean;
   runIssue?: string;
   creating: boolean;
@@ -862,6 +864,7 @@ export function WorkflowSchedulePanel({
   const graphId = graph?.graphId;
 
   useEffect(() => {
+    if (!visible) return;
     let disposed = false;
     let inFlight = false;
     let timer: number | undefined;
@@ -920,7 +923,7 @@ export function WorkflowSchedulePanel({
       if (timer !== undefined) window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [api, graphId, projectId]);
+  }, [api, graphId, projectId, visible]);
 
   const create = async (): Promise<void> => {
     if (graph === undefined) return;
@@ -1015,9 +1018,11 @@ export interface WorkflowStudioProps {
   nativeTargets?: readonly WorkflowNativeTarget[];
   api?: WorkflowApi;
   readOnly?: boolean;
+  visible?: boolean;
+  onDirtyChange?(dirty: boolean): void;
 }
 
-export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, nativeTargets = [] }: WorkflowStudioProps) {
+export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, nativeTargets = [], visible = true, onDirtyChange }: WorkflowStudioProps) {
   const api = useMemo(() => injectedApi ?? createWorkflowApi(), [injectedApi]);
   const [graphs, setGraphs] = useState<WorkflowGraphDocument[]>([]);
   const [graph, setGraph] = useState<WorkflowGraphDocument>();
@@ -1068,24 +1073,31 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   const recoveryError = runRecovery?.source === recoverySource ? runRecovery.error : undefined;
   const recoveryBlocked = restoringRun || recoveryError !== undefined;
 
+  const draftAtRisk = hasUnsavedChanges || busy === "upload";
+  useLayoutEffect(() => {
+    if (!draftAtRisk) return;
+    onDirtyChange?.(true);
+    return () => onDirtyChange?.(false);
+  }, [draftAtRisk, onDirtyChange]);
+
   useEffect(() => {
-    if (!hasUnsavedChanges) return;
+    if (!draftAtRisk) return;
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", warnBeforeUnload);
     return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [hasUnsavedChanges]);
+  }, [draftAtRisk]);
 
   useEffect(() => {
-    if (!scheduleOpen) return;
+    if (!visible || !scheduleOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") setScheduleOpen(false);
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [scheduleOpen]);
+  }, [scheduleOpen, visible]);
 
   useEffect(() => {
     let disposed = false;
@@ -1175,7 +1187,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   }, [eventCursor, runEventSequence]);
 
   useEffect(() => {
-    if (!runNeedsUpdates || monitoredRunId === undefined) return;
+    if (!visible || !runNeedsUpdates || monitoredRunId === undefined) return;
     const controller = new AbortController();
     let timer: number | undefined;
     let inFlight = false;
@@ -1245,7 +1257,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       if (timer !== undefined) window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [api, monitoredRunId, projectId, runNeedsUpdates, runUpdateSource]);
+  }, [api, monitoredRunId, projectId, runNeedsUpdates, runUpdateSource, visible]);
 
   const runFamilyRef = useRef(runFamily);
   useLayoutEffect(() => { runFamilyRef.current = runFamily; }, [runFamily]);
@@ -1255,7 +1267,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   );
 
   useEffect(() => {
-    if (activeRunFamilyKey === "") return;
+    if (!visible || activeRunFamilyKey === "") return;
     const controller = new AbortController();
     let timer: number | undefined;
     let inFlight = false;
@@ -1335,10 +1347,10 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       if (timer !== undefined) window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [api, projectId, activeRunFamilyKey]);
+  }, [api, projectId, activeRunFamilyKey, visible]);
 
   const selectedBlock = useMemo(() => graph?.blocks.find((block) => block.blockId === selectedBlockId), [graph, selectedBlockId]);
-  const editingDisabled = readOnly || busy !== undefined || recoveryBlocked || activeRun(run);
+  const editingDisabled = !visible || readOnly || busy !== undefined || recoveryBlocked || activeRun(run);
   const imageGenerationRequired = useMemo(() => graph?.blocks.some((block) => block.kind === "image" && (
     block.config.mode === "generate"
     || block.config.prompt.trim().length > 0
@@ -1678,7 +1690,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
     return status === "succeeded" ? "var(--ui-success-dot)" : status === "failed" ? "var(--ui-danger-dot)" : status === "running" ? "var(--ui-info-dot)" : "var(--ui-subtle)";
   }, [blockStatuses]);
 
-  return <section className="workflow-studio" aria-labelledby="workflow-title" data-empty={graph === undefined && graphs.length === 0 ? true : undefined}>
+  return <section className="workflow-studio" hidden={!visible} aria-labelledby="workflow-title" data-empty={graph === undefined && graphs.length === 0 ? true : undefined}>
     <header className="workflow-toolbar">
       <h1 id="workflow-title">Workflow Builder</h1>
       <label>Graph<select name="workflow-graph" disabled={hasUnsavedChanges || busy !== undefined || graphs.length === 0} value={graph?.graphId ?? ""} onChange={(event) => {
@@ -1690,9 +1702,14 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
         setRunFamily([]);
         setComparison(undefined);
       }}>{graphs.map((candidate, index) => <option key={candidate.graphId} value={candidate.graphId}>Workflow {index + 1} · v{candidate.version}</option>)}</select></label>
-      <div className="workflow-toolbar-actions"><button type="button" aria-label="New" title="New workflow" disabled={editingDisabled} onClick={() => void createGraph()}><Plus size={14} /><span>New</span></button><button type="button" aria-label="Save" title="Save workflow" disabled={!hasUnsavedChanges || editingDisabled} onMouseDown={() => draftRegistry.flushAll()} onClick={() => void saveOnly()}><Save size={14} /><span>Save</span></button><button type="button" aria-label="Schedule" title="Schedule workflow" aria-expanded={scheduleOpen} disabled={graph === undefined || (busy !== undefined && busy !== "schedule")} onMouseDown={() => draftRegistry.flushAll()} onClick={() => setScheduleOpen((current) => !current)}><CalendarClock size={14} /><span>Schedule</span></button><button className="run" type="button" aria-label="Run" title={runIssue ?? "Run workflow"} disabled={readOnly || graph === undefined || runIssue !== undefined || busy !== undefined || activeRun(run)} onMouseDown={() => draftRegistry.flushAll()} onClick={() => void start()}>{busy === "run" ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}<span>Run</span></button></div>
+      <div className="workflow-toolbar-actions">
+        <button type="button" aria-label="New" title={hasUnsavedChanges ? "Save changes before creating a workflow" : "New workflow"} disabled={editingDisabled || hasUnsavedChanges} onClick={() => void createGraph()}><Plus size={14} /><span>New</span></button>
+        <button type="button" aria-label="Save" title="Save workflow" disabled={!hasUnsavedChanges || editingDisabled} onMouseDown={() => draftRegistry.flushAll()} onClick={() => void saveOnly()}><Save size={14} /><span>Save</span></button>
+        <button type="button" aria-label="Schedule" title="Schedule workflow" aria-expanded={scheduleOpen} disabled={graph === undefined || (busy !== undefined && busy !== "schedule")} onMouseDown={() => draftRegistry.flushAll()} onClick={() => setScheduleOpen((current) => !current)}><CalendarClock size={14} /><span>Schedule</span></button>
+        <button className="run" type="button" aria-label="Run" title={runIssue ?? "Run workflow"} disabled={readOnly || graph === undefined || runIssue !== undefined || busy !== undefined || activeRun(run)} onMouseDown={() => draftRegistry.flushAll()} onClick={() => void start()}>{busy === "run" ? <LoaderCircle className="spin" size={14} /> : <Play size={14} />}<span>Run</span></button>
+      </div>
     </header>
-    {scheduleOpen ? <WorkflowSchedulePanel projectId={projectId} graph={graph} api={api} readOnly={readOnly} runIssue={runIssue} creating={busy === "schedule"} onCreate={createSchedule} onClose={() => setScheduleOpen(false)} /> : null}
+    {scheduleOpen ? <WorkflowSchedulePanel projectId={projectId} graph={graph} api={api} visible={visible} readOnly={readOnly} runIssue={runIssue} creating={busy === "schedule"} onCreate={createSchedule} onClose={() => setScheduleOpen(false)} /> : null}
     <aside className="workflow-palette" aria-label="Workflow block palette"><header><h2>Block library</h2></header><div>{WORKFLOW_BLOCK_KINDS.map((kind) => {
       const Icon = BLOCK_ICONS[kind];
       return <button type="button" key={kind} disabled={graph === undefined || editingDisabled} onClick={() => {

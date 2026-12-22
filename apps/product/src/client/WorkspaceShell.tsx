@@ -1404,6 +1404,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
   useLayoutEffect(() => { nativeEditorOpenRef.current = nativeEditorPrototypeId !== undefined; }, [nativeEditorPrototypeId]);
   const [htmlEditorPrototypeId, setHtmlEditorPrototypeId] = useState<string>();
   const [htmlEditorDirty, setHtmlEditorDirty] = useState(false);
+  const [workflowDirty, setWorkflowDirty] = useState(false);
   const htmlEditorDirtyRef = useRef(false);
   const [htmlEditorNavigationBlocked, setHtmlEditorNavigationBlocked] = useState(false);
   const updateHtmlEditorDirty = useCallback((dirty: boolean) => { htmlEditorDirtyRef.current = dirty; setHtmlEditorDirty(dirty); if (!dirty) setHtmlEditorNavigationBlocked(false); }, []);
@@ -1434,6 +1435,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     ? JSON.stringify([state.sessionId, nativeArtifacts.scope.actorId, nativeArtifacts.scope.projectId, nativeArtifacts.scope.boardId, nativeEditorPrototype.id, nativeEditorPrototype.artifactId]) : undefined;
   const [nativeEditorDirty, updateNativeEditorDirty] = useNativeEditorDirty(nativeEditorKey);
   const editorDirty = isHtmlPrototype(htmlEditorPrototype) && htmlEditorDirty || nativeEditorDirty;
+  const badgeLabel = workspaceBadgeLabel(state);
   const openNativeStateRef = useRef({ htmlEditorDirty, htmlEditorPrototypeId, nativeArtifacts, nativeEditorPrototypeId });
   useLayoutEffect(() => {
     openNativeStateRef.current = { htmlEditorDirty, htmlEditorPrototypeId, nativeArtifacts, nativeEditorPrototypeId };
@@ -1464,7 +1466,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
   const leaveWorkspace = (leave: () => void) => {
     if (nativeEditorPrototypeId !== undefined) { setResourceMessage("Close the native editor before leaving this canvas."); return; }
     if (isHtmlPrototype(htmlEditorPrototype) && htmlEditorDirty) { setHtmlEditorNavigationBlocked(true); onViewChange("canvas"); }
-    else leave();
+    else if (!workflowDirty || window.confirm("Discard unsaved workflow changes and leave this workspace?")) leave();
   };
   const reviewPage = designReviewOpen && (selected?.kind === "web" || selected?.kind === "mobile")
     ? selected.pages.find((page) => page.nodes.some((node) => state.selection.nodeIds.includes(node.id)))
@@ -1901,7 +1903,14 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     <header className="workspace-topbar">
       <div className="workspace-titlebar">
         <button className="workspace-brand-button" type="button" title="Back to sessions" onClick={() => leaveWorkspace(onHome)} aria-label="Back to sessions"><CanvasBrandIcon size={32} /></button>
-        <div className="session-meta"><div><small>Editable workspace</small><h1 title={state.projectName}>{state.projectName}</h1></div>{(() => { const badgeLabel = workspaceBadgeLabel(state); return badgeLabel === undefined && !editorDirty ? null : <span className={`sync-badge ${state.syncStatus}`} role="status" aria-live="polite"><i /><span>{badgeLabel}{editorDirty ? <span className="editor-draft-status">Editor unsaved</span> : null}</span></span>; })()}</div>
+        <div className="session-meta">
+          <div><small>Editable workspace</small><h1 title={state.projectName}>{state.projectName}</h1></div>
+          {badgeLabel === undefined && !editorDirty && !workflowDirty ? null : <span className={`sync-badge ${state.syncStatus}`} role="status" aria-live="polite"><i /><span>
+            {badgeLabel}
+            {workflowDirty ? <span className="editor-draft-status">Workflow unsaved</span> : null}
+            {editorDirty ? <span className="editor-draft-status">Editor unsaved</span> : null}
+          </span></span>}
+        </div>
         <Tooltip.Provider delayDuration={250}><nav className="workspace-topnav" aria-label="Workspace navigation">
           <WorkspaceNavButton label="Artifact canvas" active={view === "canvas"} onClick={() => onViewChange("canvas")}><LayoutDashboard size={17} /><span className="workspace-view-label">Canvas</span></WorkspaceNavButton>
           <WorkspaceNavButton label="Workflow builder · server required" active={view === "workflow"} disabled={!serverFeaturesAvailable || state.projectId === undefined} onClick={() => onViewChange("workflow")}><GitBranch size={17} /><span className="workspace-view-label">Workflow</span></WorkspaceNavButton>
@@ -1927,7 +1936,10 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
       <div className="workspace-telemetry"><span className="telemetry-runtime"><Cpu size={13} />{serverFeaturesAvailable ? "Ready" : "Local"}</span><span className="telemetry-surfaces"><Layers3 size={13} />{state.prototypes.length} surfaces</span>{!hasCollaborators ? null : <span className={`workspace-presence-status ${livePresence.status}`} title="People in this canvas"><Radio size={13} />{livePresence.members.length} online</span>}{!serverFeaturesAvailable || workspaceAccess === undefined || (workspaceAccess.role === "owner" && !hasCollaborators) ? null : <WorkspaceRoleBadge access={workspaceAccess} />}{authUser === undefined ? null : <button className="workspace-account-button" type="button" title={authUser.email} aria-label={onOpenDesktopAccount === undefined ? `Sign out ${authUser.email}` : `Manage ${authUser.email}`} onClick={() => { leaveWorkspace(() => { if (onOpenDesktopAccount !== undefined) onOpenDesktopAccount(); else void onSignOut?.(); }); }}>{authUser.displayName.slice(0, 1)}</button>}{!collaborationAvailable ? null : <button className="workspace-share" type="button" aria-label="Share" title="Share" disabled={state.projectId === undefined} onClick={() => { setShareLinksOpen(true); setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); setResourcesOpen(false); setBoardHistoryOpen(false); }}><Share2 size={14} /><span>Share</span></button>}</div>
     </header>
     <main className="session-canvas" id="workspace-main" data-view={view}>
-      {serverFeaturesAvailable && view === "workflow" && state.projectId !== undefined ? <ErrorBoundary title="Workflow Studio"><WorkflowStudio projectId={state.projectId} api={workflowApi} readOnly={readOnly} nativeTargets={workflowTargets} /></ErrorBoundary> : null}<section className="canvas-workspace" hidden={view !== "canvas" || (isHtmlPrototype(htmlEditorPrototype) && !inlineHtmlEditor)}>
+      {serverFeaturesAvailable && (view === "workflow" || workflowDirty) && state.projectId !== undefined ? <ErrorBoundary title="Workflow Studio">
+        <WorkflowStudio projectId={state.projectId} api={workflowApi} readOnly={readOnly} nativeTargets={workflowTargets} visible={view === "workflow"} onDirtyChange={setWorkflowDirty} />
+      </ErrorBoundary> : null}
+      <section className="canvas-workspace" hidden={view !== "canvas" || (isHtmlPrototype(htmlEditorPrototype) && !inlineHtmlEditor)}>
         <NativeArtifactThumbnails scope={nativeArtifacts?.scope} port={nativeArtifacts?.port} enabled={view === "canvas" && !resourceMutationPending && nativeEditorPrototypeId === undefined && htmlEditorPrototypeId === undefined && preview === undefined && historyPreview === undefined}>
         <InfiniteCanvas onOpenNative={canvasOpenNative} onDropResource={handleDropResource} onMovePrototype={handleMovePrototype} state={state} dispatch={dispatch} readOnly={readOnly} navigationTarget={navigationTarget} comments={commentThreads ?? EMPTY_COMMENT_THREADS} activeCommentId={activeCommentId} commentPlacementActive={commentPlacementActive} canComment={canComment} presence={livePresence.members} selfActorId={livePresence.selfActorId} presenceStatus={livePresence.status} agentJobs={livePresence.agentJobs} onPresenceCursor={livePresence.setCursor} onPresenceViewport={livePresence.setViewport} onPlaceComment={handlePlaceComment} onSelectComment={handleSelectComment} onToggleFrame={handleToggleFrame} onBookmarkFrame={handleBookmarkFrame} onMoveFrame={handleMoveFrame} /></NativeArtifactThumbnails>
         <CanvasToolDock undoDescription={localUndo ? undefined : boardHistoryUnavailableMessage(undoEntry)} redoDescription={localUndo ? undefined : boardHistoryUnavailableMessage(redoEntry)} contentReadOnly={readOnly || isHistoricalPrototype(selected)} onUndo={undo} onRedo={redo} canUndo={canUndo && state.saveInFlight === undefined} canRedo={canRedo && state.saveInFlight === undefined} onDeleteSelection={deleteSelection} state={state} selected={selected} readOnly={readOnly} draftActionPending={draftActionPending} modifierLabel={modifierLabel} dispatch={dispatch} onFocusPrompt={focusPrompt} onAddNode={addNode} onKeep={onKeep} onRevert={onRevert} onReview={handleDockReview} />

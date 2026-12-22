@@ -100,6 +100,81 @@ it("focuses an empty workflow on creation, then exposes the graph, library and i
   expect(errors).toEqual([]);
 }, 60_000);
 
+it("retains an unsaved workflow across Canvas visits and guards actions that would discard it", async () => {
+  const { page, errors } = await openWorkflowFixture(`
+    import React, { useReducer, useState } from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { WorkspaceShell } from '/src/client/WorkspaceShell.tsx';
+    import { initialOperatorState } from '/src/client/operator-state.ts';
+    import { createInitialWorkspaceState, workspaceReducer } from '/src/client/workspace-state.ts';
+    const initial = createInitialWorkspaceState({projectId:'project',projectName:'Drafts',intent:'Test',prototypes:[],conversations:[]});
+    const actor = {actorId:'owner',email:'owner@example.com',displayName:'Owner'};
+    const now = '2026-11-04T00:00:00.000Z';
+    let saved = {projectId:'project',graphId:'graph',boardId:'board',version:1,edges:[],
+      createdBy:'owner',updatedBy:'owner',createdAt:now,updatedAt:now,
+      blocks:[{blockId:'brief',kind:'input',label:'Brief',position:{x:0,y:0},config:{text:'Original'}}]};
+    let failSave = true;
+    const api = {
+      async listGraphs(){return [saved]},
+      async listModels(){return {models:[],capabilities:{imageGeneration:{enabled:false}}}},
+      async listResearchSources(){return []},
+      async saveGraph(projectId, graph){
+        if(failSave){failSave=false;throw new Error('Save unavailable')}
+        saved = {...graph, version:graph.version+1};
+        return saved;
+      }
+    };
+    function Test(){
+      const [state,dispatch] = useReducer(workspaceReducer, initial);
+      const [view,setView] = useState('workflow');
+      const [exit,setExit] = useState('');
+      return exit ? <p>{exit}</p> : <WorkspaceShell state={state} dispatch={dispatch} operator={initialOperatorState}
+        workspaceAccess={{projectId:'project',role:'owner',actor,capabilities:{edit:true,comment:false,manageMembers:false}}}
+        authUser={actor} view={view} onViewChange={setView} workflowApi={api}
+        onHome={()=>setExit('Home reached')} onSignOut={async()=>setExit('Signed out')} />;
+    }
+    createRoot(document.getElementById('root')).render(<Test/>);`);
+  const input = page.getByRole("textbox", { name: "Input text" });
+  const canvas = page.getByRole("button", { name: "Artifact canvas", exact: true });
+  const workflow = page.getByRole("button", { name: /Workflow builder/ });
+  const home = page.getByRole("button", { name: "Back to sessions" });
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  const create = page.getByRole("button", { name: "New", exact: true });
+  await input.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+  await input.fill("Keep my draft");
+  await canvas.click();
+  expect(await input.isVisible()).toBe(false);
+  expect(await page.getByText("Workflow unsaved", { exact: true }).count()).toBe(1);
+  await page.keyboard.press("Delete");
+  await workflow.click();
+  expect(await input.inputValue()).toBe("Keep my draft");
+  expect(await create.isDisabled()).toBe(true);
+  await save.click();
+  await page.getByRole("alert").filter({ hasText: "Save unavailable" }).waitFor();
+  await canvas.click();
+  const confirmations: string[] = [];
+  page.on("dialog", async (dialog: import("playwright").Dialog) => {
+    confirmations.push(dialog.message());
+    await dialog.dismiss();
+  });
+  await home.click();
+  await page.getByRole("button", { name: "Sign out owner@example.com" }).click();
+  expect(confirmations).toEqual([expect.stringMatching(/unsaved workflow/i), expect.stringMatching(/unsaved workflow/i)]);
+  await workflow.click();
+  expect(await input.inputValue()).toBe("Keep my draft");
+  await save.click();
+  await page.getByText("Saved · v2", { exact: true }).waitFor();
+  expect(await create.isEnabled()).toBe(true);
+  await canvas.click();
+  expect(await page.locator(".workflow-studio").count()).toBe(0);
+  await workflow.click();
+  expect(await input.inputValue()).toBe("Keep my draft");
+  await home.click();
+  await page.getByText("Home reached").waitFor();
+  expect(confirmations).toHaveLength(2);
+  expect(errors).toEqual([]);
+}, 60_000);
+
 it("recovers live workflow events after a temporary read failure and catches up after family completion", async () => {
   // The actual WorkflowStudio uses a controlled API here. This checks browser
   // ordering and recovery; the HTTP/PostgreSQL acceptance remains separate.

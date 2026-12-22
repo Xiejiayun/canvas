@@ -76,7 +76,9 @@ and APIs for workflow and agent integrations.
   before reviewing, since the canvas may show a different one.
 - **Connect workflows.** Build graphs of input, source, list/table, generation,
   review, and export blocks. Supported server workflows also have scheduling
-  and signed webhooks.
+  and signed webhooks. Switching to Canvas keeps an unsaved workflow in memory.
+  Save it before creating or selecting another graph. Leaving the workspace or
+  signing out asks before discarding unsaved workflow changes.
 - **Keep work available.** Signed-in Web sessions use PostgreSQL; desktop
   sessions use local SQLite. Supported Web generation requests save checkpoints
   so interrupted work can be resumed from its last persisted step.

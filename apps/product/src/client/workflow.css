@@ -1,3 +1,5 @@
+.workflow-studio[hidden] { display: none; }
+
 .workflow-studio {
   position: absolute;
   inset: 0;
