@@ -2093,15 +2093,21 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     return record;
   }, []);
 
-  const refreshNative = useCallback(async (receipt: ArtifactPlacementMutationResult) => {
-    const captured = recoveryWorkspace.current;
+  const refreshNative = useCallback(async (receipt: ArtifactPlacementMutationResult, createdFrom?: WorkspaceState) => {
+    const captured = createdFrom ?? recoveryWorkspace.current;
+    if (recoveryWorkspace.current.sessionId !== captured.sessionId) throw new Error("新文档已保存，画布已切换，请返回原画布查看。");
     const snapshot = isCanvasDesktop() && activeDesktopSessionId !== undefined
       ? (await syncDesktopStoredRecord(activeDesktopSessionId))?.snapshot
       : await nativeHandlerRefs.current.adapter.loadWorkspace();
     if (snapshot === undefined || (snapshot.boardRevision ?? -1) < receipt.boardRevision) throw new Error("版本已提交，画布尚未刷新；请重试保存以读取同一事务结果。");
     if (snapshot.projectId !== captured.projectId || snapshot.boardId !== captured.boardId) throw new Error("保存后的响应属于另一画布，已保留本次回执。请重试刷新。");
     if (recoveryWorkspace.current.sessionId !== captured.sessionId) throw new Error("保存完成后画布已切换，请重新打开原画布查看版本。");
-    dispatch({ type: "workspaceReconciled", snapshot, basePrototypes: captured.prototypes, expectedSessionId: captured.sessionId });
+    dispatch({
+      type: "workspaceReconciled", snapshot, basePrototypes: captured.prototypes, expectedSessionId: captured.sessionId,
+      ...(createdFrom !== undefined && receipt.placement !== null
+        ? { newPlacement: { prototypeId: receipt.placement.id, focus: true, selectionAtStart: createdFrom.selection } }
+        : {}),
+    });
   }, [activeDesktopSessionId, syncDesktopStoredRecord]);
   const nativeActorId = effectiveAuthUser?.actorId ?? "desktop:local";
   const nativeBoardId = state.boardId ?? activeDesktopSessionId;
@@ -2114,7 +2120,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       scope: { actorId: nativeActorId, projectId, boardId, ...(activeDesktopSessionId === undefined ? {} : { desktopSessionId: activeDesktopSessionId }) },
       store: nativeStore,
       port: nativePort,
-      saved: refreshNative,
+      saved: receipt => refreshNative(receipt),
       ...(usesWebCanvases ? { async edit(request: NativeEditRequest) {
         const current = recoveryWorkspace.current;
         const handlers = nativeHandlerRefs.current;
@@ -2258,9 +2264,8 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
             setBoundedMapEntry(nativeCreateAttempts.current, key, attempt, MAX_CACHED_ATTEMPTS);
           }
           const receipt = attempt.receipt ??= await nativePort.mutate(attempt.mutation);
-          await refreshNative(receipt);
+          await refreshNative(receipt, current);
           nativeCreateAttempts.current.delete(key);
-          if (receipt.placement !== null) { dispatch({ type: "selectPrototype", prototypeId: receipt.placement.id }); dispatch({ type: "focusPrototype", prototypeId: receipt.placement.id }); }
         } finally { if (resourceMutationLock.current === sessionId) resourceMutationLock.current = undefined; setResourceMutationSession(currentSession => currentSession === sessionId ? undefined : currentSession); }
       },
     };
