@@ -56,7 +56,7 @@ it("replaces and saves iPhone frames, keeps source intact, and previews interact
       expect(await page.evaluate("window.canonical.purpose")).toBe("design");
       expect(await page.evaluate("window.canonical.entrypoint")).toBe("index.html");
       if (canvasVisible) {
-        expect(await canvasPicker.inputValue()).toBe(id);
+        await expect.poll(() => canvasPicker.inputValue(), { timeout: 5_000 }).toBe(id);
         expect(await page.locator(`.react-flow .device-frame[data-device-frame="${id}"] .device-frame-screen`).evaluate((element: HTMLElement) => ({ width: element.clientWidth, height: element.clientHeight }))).toEqual({ width, height });
       } else {
         expect(await page.locator(".canvas-workspace:visible, .canvas-tool-dock:visible, .selection-hud:visible").count()).toBe(0);
