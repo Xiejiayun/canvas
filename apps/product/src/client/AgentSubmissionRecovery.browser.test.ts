@@ -122,6 +122,8 @@ it("recovers the original App Agent task across storage faults, lost receipts, r
     await page.getByRole("button", { name: "Remove image newer.png", exact: true }).waitFor();
     await retry.click(); await retained.getByText("Controlled event read failure", { exact: true }).waitFor();
     const view = retained.getByRole("button", { name: "查看原任务", exact: true }); await expect.poll(async () => await view.isEnabled()).toBe(true);
+    expect(await page.getByText("Controlled event read failure", { exact: true }).count()).toBe(1);
+    expect(await retained.getByRole("alert").innerText()).toBe("Controlled event read failure");
     expect(creates.length).toBe(2); expect(creates[1]).toEqual(creates[0]); expect(tasks.size).toBe(1);
     expect(creates[0]).toMatchObject({ contextRevisionId: "context-original", baseBoardRevision: 7, structuredIntent: { goal: original, artifactReferences: [{ label: "原作品", boardElementId: "element-original", artifactRevisionId: "revision-original" }], imageReferences: [{ revisionId: "image-revision-1", name: "original.png", role: "reference" }] }, selectionProjection: { selectedArtifactRevisionId: "revision-original" } });
     expect(await prompt.inputValue()).toBe(newer); expect(await page.getByRole("button", { name: "Remove image newer.png", exact: true }).isVisible()).toBe(true);
@@ -130,11 +132,38 @@ it("recovers the original App Agent task across storage faults, lost receipts, r
     revision.document.name = "后来重命名的作品";
     await page.reload(); await view.waitFor(); await prompt.fill(newer);
     expect(await retained.getByLabel("原任务目标", { exact: true }).innerText()).toBe("原目标：原作品 · 原范围：作品 · 原版本：revision-original");
+    await page.setViewportSize({ width: 540, height: 1000 });
+    await page.getByRole("button", { name: "Ask Canvas", exact: true }).click();
+    await page.route("**/api/boards/board-original/agent-tasks/task-1", (route: import("playwright").Route) => route.abort("failed"), { times: 1 });
+    await view.press("Enter");
+    const connectionMessage = "暂时无法连接服务，请检查网络后重试。";
+    await expect.poll(async () => await retained.getByRole("alert").allTextContents()).toEqual([connectionMessage]);
+    expect(await page.getByText(connectionMessage, { exact: true }).count()).toBe(1);
+    expect(await page.getByText("Failed to fetch", { exact: true }).count()).toBe(0);
+    expect(await prompt.inputValue()).toBe(newer); expect(creates.length).toBe(2);
+    await page.screenshot({ path: resolve(output, "02b-original-task-offline.png") });
     await view.click(); const completion = page.getByText("Canvas Agent prepared 1 reviewable Candidate.", { exact: true }); await completion.waitFor();
     await expect.poll(async () => await view.isEnabled()).toBe(true);
+    await expect.poll(async () => await page.getByText(connectionMessage, { exact: true }).count()).toBe(0);
+    await page.setViewportSize({ width: 1440, height: 1000 });
     failCandidates = true; await view.click(); await retained.getByText("Controlled saved result read failure", { exact: true }).waitFor();
     await expect.poll(async () => await view.isEnabled()).toBe(true);
+    expect(await page.getByText("Controlled saved result read failure", { exact: true }).count()).toBe(1);
     await view.click(); await expect.poll(async () => await view.isEnabled()).toBe(true);
+    await expect.poll(async () => await retained.getByRole("alert").count()).toBe(0);
+    await page.evaluate(() => {
+      const get = IDBObjectStore.prototype.get;
+      IDBObjectStore.prototype.get = function (key) {
+        if (this.name !== "submissions") return get.call(this, key);
+        IDBObjectStore.prototype.get = get;
+        throw new DOMException("Controlled Agent storage read failure", "InvalidStateError");
+      };
+    });
+    await view.click();
+    await page.getByText("Controlled Agent storage read failure", { exact: true }).waitFor();
+    expect(await retained.getByRole("alert").count()).toBe(0);
+    await view.click(); await expect.poll(async () => await view.isEnabled()).toBe(true);
+    expect(await page.getByText("Controlled Agent storage read failure", { exact: true }).count()).toBe(0);
     expect(await completion.count()).toBe(1); expect(creates.length).toBe(2); expect(await prompt.inputValue()).toBe(newer);
     await page.screenshot({ path: resolve(output, "03-reloaded-result.png") });
     await page.setViewportSize({ width: 390, height: 844 });

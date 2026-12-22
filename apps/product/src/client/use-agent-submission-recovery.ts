@@ -10,6 +10,7 @@ interface AgentRecoveryOptions {
   createTask(boardId: string, input: CreateTaskInput): Promise<DurableTaskAttempt>;
   observeTask(boardId: string, taskId: string): Promise<AgentTaskObservation>;
   started(record: SubmissionRecoveryRecord): void;
+  retainedFailure(): void;
   rejected(error: Error): void;
 }
 
@@ -68,12 +69,11 @@ export function useAgentSubmissionRecovery(options: AgentRecoveryOptions) {
       if (outcome.error !== undefined && visible(record.scope)) {
         const message = outcome.error;
         setDeliveryErrors(previous => ({ ...previous, [key]: message }));
-        current.current.rejected(new Error(message));
+        current.current.retainedFailure();
       }
     } catch (error) {
       if (visible(record.scope)) {
         const failure = error instanceof Error ? error : new Error("无法确认原任务结果，原请求仍保留。");
-        setDeliveryErrors(previous => ({ ...previous, [key]: failure.message }));
         current.current.rejected(failure);
       }
     } finally {

@@ -1212,6 +1212,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       dispatchOperator({ type: "context", boardId: record.scope.boardId! });
       dispatchOperator({ type: "busy", action: record.checkpoint.taskId === undefined ? "create" : "load" });
     },
+    retainedFailure: () => dispatchOperator({ type: "idle" }),
     rejected: rejectLifecycle,
   });
 

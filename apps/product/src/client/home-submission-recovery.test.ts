@@ -416,6 +416,10 @@ describe("Home submission recovery handoff, dismiss and localization", () => {
 
     expect(localizeSubmissionErrorMessage("This task is still running. Its saved progress will remain available."))
       .toBe("该生成任务仍在运行中，打开画布即可查看实时进度。");
+    for (const message of ["Failed to fetch", "NetworkError when attempting to fetch resource."]) {
+      expect(localizeSubmissionErrorMessage(message)).toBe("暂时无法连接服务，请检查网络后重试。");
+    }
+    expect(localizeSubmissionErrorMessage("Failed to fetch the original version")).toBe("Failed to fetch the original version");
 
     const record: SubmissionRecoveryRecord = {
       schemaVersion: 1,
