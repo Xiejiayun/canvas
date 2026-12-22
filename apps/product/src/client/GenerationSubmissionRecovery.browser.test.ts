@@ -263,6 +263,30 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
     expect(records).toHaveLength(4); expect(records.filter(record => record.checkpoint.phase === "completed")).toHaveLength(3);
     expect(records.find(record => record.draft.prompt === revokedDraft)).toMatchObject({ checkpoint: { phase: "prepared" }, draft: { images: [{ base64: png }], artifactReferences: [{ label: "原作品" }] } });
     expect(records[0]!.draft.images[0]!.base64).toBe(png); expect(records[0]!.request.generation).toMatchObject({ currentPrototype: { id: "original-element", artifactRevisionId: "revision-original" }, scope: "generate-here", contextRevisionId: "context-original" });
+    await page.reload(); await prompt.waitFor();
+    await page.getByLabel("Generation options", { exact: true }).click();
+    await page.getByRole("combobox", { name: "Prompt scope", exact: true }).selectOption("canvas");
+    const abandoned = "只放弃未确认的原提交，不清除新草稿。";
+    mode = "complete"; failAdmission = true;
+    await prompt.fill(abandoned); await send.click();
+    const abandonedCard = page.getByRole("article", { name: `保留的提交：${abandoned}`, exact: true });
+    await abandonedCard.getByText("Controlled failure before generation admission", { exact: true }).waitFor();
+    const unconfirmed = page.getByText("Submission unconfirmed", { exact: true });
+    expect(await unconfirmed.count()).toBeGreaterThan(0);
+    await prompt.fill(newer);
+    await abandonedCard.getByRole("button", { name: "放弃此记录", exact: true }).click();
+    await expect.poll(async () => await abandonedCard.count()).toBe(0);
+    expect(await unconfirmed.count()).toBe(0);
+    expect(await page.getByText("Controlled failure before generation admission", { exact: true }).count()).toBe(0);
+    expect(await prompt.inputValue()).toBe(newer); expect(requests.length).toBe(5); expect(runs.size).toBe(3);
+    expect(await view.count()).toBe(1); expect(await revoked.count()).toBe(1);
+    const originalTitle = page.locator(".prototype-chrome strong").filter({ hasText: "原作品" });
+    await expect.poll(() => originalTitle.evaluate((title: Element) => {
+      const canvas = title.closest(".infinite-canvas")!.getBoundingClientRect(), bounds = title.getBoundingClientRect();
+      return bounds.left >= canvas.left && bounds.top >= canvas.top && bounds.right <= canvas.right && bounds.bottom <= canvas.bottom;
+    })).toBe(true);
+    expect(await page.locator(".react-flow__node.selected").count()).toBe(0);
+    await page.screenshot({ path: resolve(output, "08-dismissed-original.png") });
     expect(errors).toEqual([]); expect(failures).toEqual([]);
     writeFileSync(resolve(output, "result.json"), JSON.stringify({ status: "passed", scope: "Actual App, real Chromium/IndexedDB and controlled HTTP; not server/database proof", requests, uploads, resumes, answers, records, errors, failures }, null, 2));
   } catch (error) { await page.screenshot({ path: resolve(output, "failure.png") }); writeFileSync(resolve(output, "failure-dom.txt"), await page.locator("body").innerText()); throw error; }

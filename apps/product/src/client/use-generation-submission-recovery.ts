@@ -23,7 +23,12 @@ interface RunningSubmission {
 }
 const keyFor = (scope: SubmissionRecoveryScope, id: string) => JSON.stringify([submissionRecoveryScopeKey(scope), id]);
 
-export function useGenerationSubmissionRecovery(options: { enabled: boolean; scope?: SubmissionRecoveryScope; canEdit: boolean }) {
+export function useGenerationSubmissionRecovery(options: {
+  enabled: boolean;
+  scope?: SubmissionRecoveryScope;
+  canEdit: boolean;
+  reconcileUnconfirmed(ids: string[]): void;
+}) {
   const store = useMemo(() => createSubmissionRecoveryStore(), []);
   const current = useRef({ ...options, mounted: true });
   useLayoutEffect(() => { current.current = { ...options, mounted: true }; });
@@ -41,16 +46,18 @@ export function useGenerationSubmissionRecovery(options: { enabled: boolean; sco
   const failures = useRef(new Map<string, { revision: number; message: string }>()), active = useRef(new Map<string, RunningSubmission>());
   const reads = useRef(0), preparing = useRef(false);
   const refresh = useCallback(async () => {
-    const scope = current.current.scope, read = ++reads.current;
+    const { scope, reconcileUnconfirmed } = current.current, read = ++reads.current;
     if (scope === undefined || !visible(scope)) return;
     const key = submissionRecoveryScopeKey(scope);
     try {
       const result = await store.list(scope);
       if (!visible(scope) || read !== reads.current) return;
-      setListing({ key, records: result.records.filter(record => record.entry === "generation").map(record => {
+      const records = result.records.filter(record => record.entry === "generation").map(record => {
         const failure = failures.current.get(keyFor(scope, record.id));
         return failure?.revision !== record.revision ? record : { ...record, checkpoint: { ...record.checkpoint, message: failure.message } };
-      }), ...(result.unreadable === 0 ? {} : { message: `${result.unreadable} 条本机提交暂时无法读取，原记录仍保留。` }) });
+      });
+      setListing({ key, records, ...(result.unreadable === 0 ? {} : { message: `${result.unreadable} 条本机提交暂时无法读取，原记录仍保留。` }) });
+      if (result.unreadable === 0) reconcileUnconfirmed(records.filter(record => record.checkpoint.generationId === undefined).map(record => record.id));
     } catch (error) {
       if (visible(scope) && read === reads.current) setListing(previous => ({ key, records: previous.key === key ? previous.records : [], message: error instanceof Error ? error.message : "无法读取本机原生成请求。" }));
     }

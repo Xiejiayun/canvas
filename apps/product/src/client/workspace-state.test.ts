@@ -97,6 +97,54 @@ describe("workspace reducer", () => {
     expect(completed.prototypes.at(-1)?.retainedSubmissionId).toBeUndefined(); expect(completed.prototypes.at(-1)?.generationPlaceholderId).toBe("retained");
   });
 
+  it("retires unconfirmed placeholders only after a complete listing for the active session", () => {
+    const initial = createInitialWorkspaceState(durableSnapshot());
+    const start = { type: "generationStarted" as const, placeholderId: "original", anchor: { x: 800, y: 0 }, label: "Original", retainedSubmission: true };
+    const running = workspaceReducer(initial, start);
+    const listed = { type: "generationSubmissionsListed" as const, sessionId: initial.sessionId, unconfirmedIds: [] };
+    expect(workspaceReducer(running, listed)).toBe(running);
+    const failed = workspaceReducer(running, { type: "generationFailed", placeholderId: "original", message: "Unconfirmed" });
+    expect(workspaceReducer(failed, { ...listed, sessionId: "other" })).toBe(failed);
+    expect(workspaceReducer(failed, { ...listed, unconfirmedIds: ["original"] })).toBe(failed);
+    const selected = workspaceReducer(failed, { type: "selectPrototype", prototypeId: "original" });
+    const moved = workspaceReducer(selected, { type: "movePrototype", prototypeId: "original", x: 900, y: 20 });
+    const focused = workspaceReducer(moved, { type: "focusPrototype", prototypeId: "original" });
+    const retired = workspaceReducer(focused, listed);
+    expect(retired.prototypes).toEqual(initial.prototypes);
+    expect(retired.selection).toEqual({ nodeIds: [] });
+    expect(retired.promptScope).toBe("canvas");
+    expect(retired.focusedPrototypeId).toBeUndefined();
+    expect(retired.past).toEqual([]);
+    expect(retired.syncStatus).toBe("saved");
+    expect(workspaceReducer(retired, { type: "undo" }).prototypes).toEqual(initial.prototypes);
+    const undone = workspaceReducer(moved, { type: "undo" });
+    expect(undone.future).toHaveLength(1);
+    expect(workspaceReducer(undone, listed).future).toEqual([]);
+    expect(workspaceReducer({ ...failed, promptScope: "generate-here" }, listed).promptScope).toBe("generate-here");
+  });
+
+  it("preserves saved work, newer selections and unrelated edits when retiring a local failure", () => {
+    const initial = createInitialWorkspaceState(durableSnapshot());
+    const running = workspaceReducer(initial, { type: "generationStarted", placeholderId: "old", anchor: { x: 800, y: 0 }, label: "Original", retainedSubmission: true });
+    const failed = workspaceReducer(running, { type: "generationFailed", placeholderId: "old", message: "Unconfirmed" });
+    const edited = workspaceReducer(failed, { type: "movePrototype", prototypeId: "mobile-1", x: 70, y: 30 });
+    const selected = workspaceReducer(edited, { type: "selectPrototype", prototypeId: "mobile-1" });
+    const placeholder = failed.prototypes.at(-1)!;
+    const others = [
+      { ...placeholder, id: "saved", retainedSubmissionId: "saved", artifactRevisionId: "revision-2" },
+      { ...placeholder, id: "admitted", retainedSubmissionId: "admitted", generationId: "generation-1" },
+      { ...placeholder, id: "partial", retainedSubmissionId: "partial", generationPages: [{ id: "page", title: "Home", entrypoint: "index.html", status: "complete" as const }] },
+      { ...placeholder, id: "independent", retainedSubmissionId: undefined },
+    ];
+    const next = workspaceReducer({ ...selected, prototypes: [...selected.prototypes, ...others] }, { type: "generationSubmissionsListed", sessionId: initial.sessionId, unconfirmedIds: [] });
+    expect(next.prototypes).toEqual([selected.prototypes[0], ...others]);
+    expect(next.selection).toEqual(selected.selection);
+    expect(next.pendingSavePrototypeIds).toEqual(["mobile-1"]);
+    expect(next.past).toHaveLength(1);
+    expect(next.past[0]!.prototypes).toEqual(initial.prototypes);
+    expect(workspaceReducer(next, { type: "undo" }).prototypes.some(prototype => prototype.id === "old")).toBe(false);
+  });
+
   it("replaces the transient retained placeholder with the original saved run and its failed checks", () => {
     const original = { ...durableSnapshot(), boardId: "board-1", boardRevision: 1 };
     const running = workspaceReducer(createInitialWorkspaceState(original), { type: "generationStarted", placeholderId: "retained", anchor: { x: 800, y: 0 }, label: "Original", retainedSubmission: true });

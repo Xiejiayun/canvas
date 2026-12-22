@@ -148,6 +148,7 @@ export type WorkspaceAction =
   | { type: "movePrototype"; prototypeId: string; x: number; y: number }
   | { type: "moveNode"; prototypeId: string; pageId?: string; nodeId: string; x: number; y: number }
   | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string; size?: Size; kind?: PrototypeKind | DiagramType; retainedSubmission?: boolean }
+  | { type: "generationSubmissionsListed"; sessionId: string; unconfirmedIds: string[] }
   | { type: "generationSubmissionObserved"; placeholderId: string; snapshot: WorkspaceSnapshot; basePrototypes: Prototype[] }
   | { type: "generationResumed"; placeholderId: string; mode?: "manual" }
   | { type: "generationProgressed"; placeholderId: string; phase: GenerationProgressUpdate }
@@ -1256,6 +1257,30 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         selection: { prototypeId: placeholder.id, nodeIds: [] },
         busyGenerationIds: [...state.busyGenerationIds, placeholder.id],
       });
+    }
+    case "generationSubmissionsListed": {
+      if (action.sessionId !== state.sessionId) return state;
+      const retired = new Set(state.prototypes.filter(prototype =>
+        prototype.retainedSubmissionId === prototype.id && prototype.status === "failed"
+        && prototype.kind === "blank" && prototype.nodes.length === 0 && !prototype.generationPages?.length
+        && prototype.artifactRevisionId === undefined && prototype.boardElementId === undefined
+        && prototype.generationId === undefined && prototype.generationRecovery === undefined
+        && !state.busyGenerationIds.includes(prototype.id) && !action.unconfirmedIds.includes(prototype.id)
+      ).map(prototype => prototype.id));
+      if (retired.size === 0) return state;
+      const keep = (prototypes: Prototype[]) => prototypes.filter(prototype => !retired.has(prototype.id));
+      const prune = (history: PrototypeHistorySnapshot[]) => history.flatMap(snapshot => {
+        const prototypeIds = snapshot.prototypeIds.filter(id => !retired.has(id));
+        return prototypeIds.length === 0 && snapshot.prototypeIds.length > 0 ? [] : [{ ...snapshot, prototypeIds, prototypes: keep(snapshot.prototypes) }];
+      });
+      const clearSelection = state.selection.prototypeId !== undefined && retired.has(state.selection.prototypeId);
+      return {
+        ...state, prototypes: keep(state.prototypes), past: prune(state.past), future: prune(state.future),
+        selection: clearSelection ? { nodeIds: [] } : state.selection,
+        promptScope: clearSelection && state.promptScope !== "generate-here" ? "canvas" : state.promptScope,
+        focusedPrototypeId: state.focusedPrototypeId !== undefined && retired.has(state.focusedPrototypeId) ? undefined : state.focusedPrototypeId,
+        previewPrototypeId: state.previewPrototypeId !== undefined && retired.has(state.previewPrototypeId) ? undefined : state.previewPrototypeId,
+      };
     }
     case "generationSubmissionObserved": {
       // Recovery reads can finish after another generation or edit has advanced

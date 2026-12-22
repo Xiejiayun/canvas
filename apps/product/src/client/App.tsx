@@ -616,6 +616,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const generationRecovery = useGenerationSubmissionRecovery({ enabled: usesWebCanvases,
     scope: accountActorId === undefined || state.projectId === undefined || state.boardId === undefined ? undefined : { actorId: accountActorId, projectId: state.projectId, boardId: state.boardId },
     canEdit: webSubmissionCanEdit,
+    reconcileUnconfirmed: unconfirmedIds => dispatch({ type: "generationSubmissionsListed", sessionId: state.sessionId, unconfirmedIds }),
   });
   const respondToGenerationInteraction = async (id: string, response: GenerationInteractionResponse) => {
     if (adapter.respondToGenerationInteraction === undefined) throw new Error("This connection cannot answer generation requests.");
