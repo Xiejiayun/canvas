@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import test from "node:test";
 
-import type { HtmlAppInspectionRequest } from "@societas/browser-protocol";
+import { parseHtmlAppInspection, type HtmlAppInspectionRequest } from "@societas/browser-protocol";
 import { blurSubmissionFixture, inputContrastFixture } from "../../../packages/browser-protocol/test/fixtures/html-form-review.js";
 
 import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "../../../packages/prototype-artifacts/src/index.js";
@@ -223,6 +223,13 @@ for (const engine of ["chromium", "firefox"] as const) test(`${engine} inspectio
     assert.ok(result.screenshots.reduce((total, image) => total + image.bytes, 0) <= 1_000_000);
     assert.ok(result.screenshots.every(image => image.width < input.viewport.width && image.height < input.viewport.height));
     assert.deepEqual(result.viewport, input.viewport, "The layout viewport stays independent of screenshot scaling.");
+
+    const viewport = { width: 900, height: 914 };
+    const perFrameBudget = Math.floor(8_000_000 / 9);
+    const scaled = parseHtmlAppInspection(await renderer.inspect({ ...input, viewport, maxOutputBytes: perFrameBudget }));
+    assert.deepEqual(scaled.viewport, viewport);
+    assert.ok(scaled.screenshots[0]!.width < viewport.width * .75, "The dense fixture must require multiple resize steps.");
+    assert.ok(scaled.screenshots[0]!.bytes <= perFrameBudget);
   } finally { await renderer.close(); }
 });
 
