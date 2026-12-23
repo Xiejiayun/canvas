@@ -6,8 +6,9 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
+import { chromium } from "playwright";
 
-import { createCanvasSessionDiagnostics } from "../test-support/canvas-session-diagnostics.js";
+import { createCanvasSessionDiagnostics, observeCanvasSessionLoads, type CanvasSessionLoads } from "../test-support/canvas-session-diagnostics.js";
 import { CdpBrowser } from "./cdp.ts";
 
 function profileDirectory(browser: CdpBrowser): string {
@@ -264,6 +265,11 @@ test("CDP reload waits for the replacement document even when the old DOM matche
   }
 });
 
+function sessionLoadDetails({ at, ...details }: CanvasSessionLoads[number]) {
+  assert.ok(Number.isFinite(Date.parse(at)));
+  return details;
+}
+
 test("canvas sessions distinguish workspace load failures without retaining script URLs or console details", { timeout: 30_000 }, async () => {
   const server = createServer((request, response) => {
     if (request.url === "/") {
@@ -299,10 +305,7 @@ test("canvas sessions distinguish workspace load failures without retaining scri
         catch (error) { console.error("Canvas could not load 工作台.", error); }
       }
     })()`);
-    const events = diagnostics.events.map(({ at, ...details }) => {
-      assert.ok(Number.isFinite(Date.parse(at)));
-      return details;
-    });
+    const events = diagnostics.events.map(sessionLoadDetails);
     assert.deepEqual(events.filter(event => "status" in event), [
       { script: "other", status: 404 }, { script: "workspace", status: 503 }, { script: "workspace", status: 200 },
     ]);
@@ -319,6 +322,34 @@ test("canvas sessions distinguish workspace load failures without retaining scri
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test("Playwright recovery diagnostics follow reloads and keep fresh pages separate", { timeout: 30_000 }, async context => {
+  const browser = await chromium.launch({ executablePath: process.env.A26_CHROMIUM_PATH ?? process.env.BROWSER_EXECUTABLE_PATH });
+  context.after(() => browser.close());
+  const origin = "http://127.0.0.1:3000";
+  const openPage = async () => {
+    const page = await browser.newPage();
+    const events = await observeCanvasSessionLoads(page, origin);
+    await page.route("**/*", route => {
+      const url = new URL(route.request().url());
+      if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: "<title>Recovery</title>" });
+      return route.fulfill({ status: url.search === "?private" ? 503 : 200, contentType: "text/javascript", body: "export default 1" });
+    });
+    await page.goto(origin);
+    await page.evaluate(`import("/src/client/WorkspaceShell.tsx").then(() => undefined)`);
+    return { page, events };
+  };
+  const initial = await openPage();
+  await initial.page.reload();
+  await initial.page.evaluate(`import("/src/client/WorkspaceShell.tsx?private").catch(error => console.error("Canvas could not load 工作台.", error))`);
+  await initial.page.close();
+  const fresh = await openPage();
+  assert.deepEqual(initial.events.map(sessionLoadDetails), [
+    { script: "workspace", status: 200 }, { script: "workspace", status: 503 }, { workspaceError: "TypeError" },
+  ]);
+  assert.deepEqual(fresh.events.map(sessionLoadDetails), [{ script: "workspace", status: 200 }]);
+  assert.doesNotMatch(JSON.stringify(initial.events), /private|127\.0\.0\.1/u);
 });
 
 test("CDP evaluation retains exception descriptions, stacks, and primitive values", { timeout: 30_000 }, async () => {

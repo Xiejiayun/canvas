@@ -1,8 +1,11 @@
+import type { Page } from "playwright";
+
 type ScriptKind = "workspace" | "other";
 type Observation = { script: ScriptKind; status: number } | { script: ScriptKind; failure: string } | { workspaceError: string };
+export type CanvasSessionLoads = Array<Observation & { at: string }>;
 
 export function createCanvasSessionDiagnostics(origin: string) {
-  const events: Array<Observation & { at: string }> = [];
+  const events: CanvasSessionLoads = [];
   const scripts = new Map<string, ScriptKind>();
   let mainFrame: string | undefined;
   let mainContext: number | undefined;
@@ -44,4 +47,12 @@ export function createCanvasSessionDiagnostics(origin: string) {
   }
 
   return { events, onPageEvent };
+}
+
+export async function observeCanvasSessionLoads(page: Page, origin: string): Promise<CanvasSessionLoads> {
+  const { events, onPageEvent } = createCanvasSessionDiagnostics(origin);
+  const session = await page.context().newCDPSession(page);
+  session.on("event", ({ method, params }) => onPageEvent(method, params));
+  await Promise.all([session.send("Page.enable"), session.send("Runtime.enable"), session.send("Network.enable")]);
+  return events;
 }
