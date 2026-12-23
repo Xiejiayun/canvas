@@ -16,6 +16,7 @@ import type { PrototypeGenerationCheckpoint, PrototypeGenerationProvider } from 
 import type { HtmlPrototypeDocument } from "../packages/prototype-artifacts/src/index.js";
 import { ARTIFACT_CLIENT_CAPABILITIES, type NativeArtifactDocument } from "../packages/editable-artifact-contracts/src/index.js";
 import { nativeGenerationFixture } from "./test-support/native-generation.js";
+import { observeCanvasSessionLoads, type CanvasSessionLoads } from "./test-support/canvas-session-diagnostics.js";
 import { validateNativeGeneration } from "../packages/product-runtime/src/native-artifact-generation.js";
 import { NativeExportRenderError } from "../packages/product-runtime/src/native-export-renderer.js";
 import type { Browser, Page, Response as PlaywrightResponse } from "playwright";
@@ -105,6 +106,7 @@ async function acceptance() {
   let originalHome: string | undefined, resumedHome: string | undefined;
   let nativeEdits = 0;
   const nativeScreenshots: string[] = [];
+  const sessionLoads: Partial<Record<"initial" | "poster" | "scene", CanvasSessionLoads>> = {};
   const checks: string[] = [], errors: string[] = [];
   const check = (message: string) => { checks.push(message); console.log(`PASS ${message}`); };
   async function start(port?: string): Promise<string> {
@@ -133,11 +135,13 @@ async function acceptance() {
     vite = await createServer({ configFile: resolve(root, "apps/product/vite.config.ts"), root: resolve(root, "apps/product"), resolve: { dedupe: ["react", "react-dom"] }, server: { host: "127.0.0.1", port: 0, hmr: false, watch: { ignored: ["**"] }, fs: { allow: [root] }, proxy: { "/api": { target: backend, changeOrigin: true } } }, plugins: [{ name: "generation-recovery-acceptance", configureServer(server) { server.middlewares.use("/generation-recovery", async (_request, response) => { response.setHeader("content-type", "text/html"); response.end(await server.transformIndexHtml("/generation-recovery", `<html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module" src="/@fs/${entry.replaceAll("\\", "/")}"></script></body></html>`)); }); } }] });
     await vite.listen();
     const address = vite.httpServer!.address(); assert.ok(address && typeof address !== "string");
+    const origin = `http://127.0.0.1:${address.port}`;
     browser = await chromium.launch({ headless: true, args: ["--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader"] });
     page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
     page.on("pageerror", error => errors.push(error.message));
+    sessionLoads.initial = await observeCanvasSessionLoads(page, origin);
     const initialWorkspace = page.waitForResponse(response => response.url().includes("/workspace") && response.status() === 200);
-    await page.goto(`http://127.0.0.1:${address.port}/generation-recovery`);
+    await page.goto(`${origin}/generation-recovery`);
     await initialWorkspace;
     await page.waitForLoadState("networkidle");
     await page.getByRole("textbox", { name: "Creation prompt" }).fill(prompt);
@@ -237,6 +241,7 @@ async function acceptance() {
       await page.close();
       page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
       page.on("pageerror", error => errors.push(error.message));
+      sessionLoads[kind] = await observeCanvasSessionLoads(page, origin);
       await page.goto(savedUrl);
       await page.getByText("Saved for manual editing", { exact: true }).first().waitFor({ timeout: 30_000 });
       const manualHistory = page.locator(".canvas-assistant .assistant-review").filter({ has: page.getByText("Saved for manual editing", { exact: true }) }).last();
@@ -286,10 +291,10 @@ async function acceptance() {
     assert.equal(await page.getByRole("button", { name: "Resume generation", exact: true }).count(), 0);
     check("A disconnected HTTP stream leaves one completed PostgreSQL draft visible on reload without repeating inference");
     assert.deepEqual(errors, []);
-    await writeFile(resolve(output, "summary.json"), JSON.stringify({ passed: true, checks, externalModel: false, nativeReview: "controlled rejection; actual editor and PostgreSQL persistence", oauthFlow: false, realPostgres: true, serverKilled: true, screenshots: ["01-before-crash.png", "02a-home-interrupted.png", "02-after-restart.png", "03-ready-to-resume.png", "04-completed-reloaded.png", "05-home-completed.png", ...nativeScreenshots] }, null, 2));
+    await writeFile(resolve(output, "summary.json"), JSON.stringify({ passed: true, checks, sessionLoads, externalModel: false, nativeReview: "controlled rejection; actual editor and PostgreSQL persistence", oauthFlow: false, realPostgres: true, serverKilled: true, screenshots: ["01-before-crash.png", "02a-home-interrupted.png", "02-after-restart.png", "03-ready-to-resume.png", "04-completed-reloaded.png", "05-home-completed.png", ...nativeScreenshots] }, null, 2));
   } catch (error) {
     await page?.screenshot({ path: resolve(output, "failure.png") }).catch(() => undefined);
-    await writeFile(resolve(output, "summary.json"), JSON.stringify({ passed: false, checks, errors, failure: String(error) }, null, 2));
+    await writeFile(resolve(output, "summary.json"), JSON.stringify({ passed: false, checks, sessionLoads, errors, failure: String(error) }, null, 2));
     throw error;
   } finally {
     await browser?.close(); await vite?.close();
