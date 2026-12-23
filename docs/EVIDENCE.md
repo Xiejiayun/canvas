@@ -9,7 +9,8 @@ or a deployed release has passed those checks.
 
 - [Main quality review: resolved issues](MAIN_QUALITY_RESOLVED.zh-CN.md) and
   [remaining observations](MAIN_QUALITY_REMAINING.zh-CN.md) cover the December
-  2026 review through v1.4.72, including failed runs and verification limits.
+  2026 reviews through v1.4.115, including failed runs, follow-up criteria and
+  verification limits. The earlier v1.4.72 records remain in both documents.
 - [Original innovation proposal](archive/2026-07-16-innovation-plan.md): the
   July 2026 Skill-to-product proposal. Its repository layout and capability
   inventory predate this product monorepo.
