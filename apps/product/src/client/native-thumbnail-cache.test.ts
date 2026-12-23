@@ -88,6 +88,26 @@ describe("immutable native thumbnail cache", () => {
       queue.setEnabled(true); await vi.waitFor(() => expect(queue.get(queue.key(native())!).status).toBe("ready")); expect(render).toHaveBeenCalledOnce();
     } finally { queue.dispose(); }
   });
+  it("shares retry progress for one revision without rereading, duplicating work or retaining a stale failure", async () => {
+    const { store } = memory(), render = vi.fn(async () => png);
+    render.mockRejectedValueOnce(new Error("Unavailable")).mockRejectedValueOnce(new Error("Still unavailable"));
+    const queue = new NativeThumbnailQueue(scope, port, store, render);
+    const first = native(), copy = native("r1", "B"), key = queue.key(copy)!;
+    try {
+      queue.request(first);
+      await vi.waitFor(() => expect(queue.get(key).status).toBe("error"));
+      queue.setEnabled(false);
+      queue.retry(copy); queue.retry(first);
+      expect(queue.get(key)).toEqual({ status: "queued", retry: true });
+      queue.setEnabled(true);
+      expect(queue.get(key)).toEqual({ status: "rendering", retry: true });
+      await vi.waitFor(() => expect(queue.get(key)).toMatchObject({ status: "error", retry: true, message: "Still unavailable" }));
+      queue.retry(first);
+      await vi.waitFor(() => expect(queue.get(key)).toEqual({ status: "ready", url: expect.any(String) }));
+      expect(render).toHaveBeenCalledTimes(3);
+      expect(store.read).toHaveBeenCalledOnce(); expect(store.write).toHaveBeenCalledOnce();
+    } finally { queue.dispose(); }
+  });
   it("retains a visible cache warning and refuses invalid renderer output", async () => {
     const store: NativeThumbnailStore = { read: async () => { throw new Error("Storage unavailable"); }, write: async () => { throw new Error("Storage full"); }, dispose: vi.fn() };
     const queue = new NativeThumbnailQueue(scope, port, store, async () => png);

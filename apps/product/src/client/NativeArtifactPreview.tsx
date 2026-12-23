@@ -1,4 +1,4 @@
-import { memo, Suspense, useCallback } from "react";
+import { memo, Suspense, useCallback, useId, useRef } from "react";
 import { recoverableLazy } from "./recoverable-lazy";
 import type { NativePrototype, UnsupportedPrototype } from "./model";
 import type { NativeArtifactPort } from "./native-artifact-api";
@@ -11,18 +11,38 @@ const ScenePreview = recoverableLazy(async () => ({ default: (await import("@soc
 /** Ordinary nodes show a saved bitmap; no inactive Scene owns a WebGL context. */
 export const NativeArtifactCard = memo(function NativeArtifactCard({ prototype, onOpen }: { prototype: NativePrototype | UnsupportedPrototype; onOpen?(): void }) {
   const { element, state, retry, rejectImage } = useNativeThumbnail(prototype.kind === "unsupported" ? undefined : prototype);
-  return <div ref={element} className={`native-artifact-card nodrag${state.url === undefined ? "" : " has-snapshot"}`} style={{ width: prototype.width, height: prototype.height }}>
-    {state.url === undefined ? <>
+  const noticeId = useId();
+  const openButton = useRef<HTMLButtonElement>(null);
+  const returnFocusOnRetryRemoval = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (button === document.activeElement) openButton.current?.focus({ preventScroll: true });
+    };
+  }, []);
+  const retrying = state.retry && (state.status === "queued" || state.status === "rendering");
+  const notice = state.status === "error"
+    ? state.retry ? "Preview still unavailable. Save changes before reloading." : "Preview unavailable."
+    : retrying ? "Rebuilding preview…" : undefined;
+  return <div ref={element} className={`native-artifact-card nodrag${state.url ? " has-snapshot" : notice ? " has-preview-notice" : ""}`} style={{ width: prototype.width, height: prototype.height }}>
+    {state.url === undefined ? (
       <span className="native-artifact-card__symbol" aria-hidden="true">{prototype.kind === "scene" ? "◇" : prototype.kind === "poster" ? "▤" : "?"}</span>
-      <div className="native-artifact-card__caption"><strong>{prototype.title}</strong><p>{prototype.kind === "scene" ? `${Object.keys(prototype.document.content.scene.nodes).length} objects · v${prototype.version}` : prototype.kind === "poster" ? `${prototype.document.content.scene.pageOrder.length} pages · ${Object.keys(prototype.document.content.scene.elements).length} layers · v${prototype.version}` : `Unsupported ${prototype.document.kind} · schema ${prototype.document.schemaVersion}`}</p>
-      {prototype.kind === "unsupported" ? <small>The original document is preserved read only.</small> : <button type="button" disabled={onOpen === undefined} onClick={event => { event.stopPropagation(); onOpen?.(); }}>Open {prototype.kind === "poster" ? "Poster" : "Scene"}</button>}
-      {state.status === "error" ? <button type="button" className="native-artifact-card__retry" title={state.message} onClick={event => { event.stopPropagation(); retry(); }}>Retry preview</button> : null}</div>
-    </> : <>
+    ) : (
       <img className="native-artifact-card__snapshot" src={state.url} alt={`${prototype.title} · v${prototype.version} saved preview`} data-revision-id={prototype.artifactRevisionId} onError={rejectImage} />
-      {prototype.kind === "unsupported" ? null : <div className="native-artifact-card__floating-actions">
-        <button type="button" disabled={onOpen === undefined} onClick={event => { event.stopPropagation(); onOpen?.(); }}>Open {prototype.kind === "poster" ? "Poster" : "Scene"}</button>
-      </div>}
-    </>}
+    )}
+    <div className={state.url === undefined ? "native-artifact-card__caption" : "native-artifact-card__floating-actions"}>
+      {state.url === undefined && <>
+        <strong>{prototype.title}</strong>
+        <p>{prototype.kind === "scene" ? `${Object.keys(prototype.document.content.scene.nodes).length} objects · v${prototype.version}` : prototype.kind === "poster" ? `${prototype.document.content.scene.pageOrder.length} pages · ${Object.keys(prototype.document.content.scene.elements).length} layers · v${prototype.version}` : `Unsupported ${prototype.document.kind} · schema ${prototype.document.schemaVersion}`}</p>
+      </>}
+      {prototype.kind === "unsupported" ? <small>The original document is preserved read only.</small> : <button ref={openButton} type="button" disabled={onOpen === undefined} onClick={event => { event.stopPropagation(); onOpen?.(); }}>Open {prototype.kind === "poster" ? "Poster" : "Scene"}</button>}
+      {notice && <>
+        <p id={noticeId} role="status">{notice}</p>
+        <button ref={returnFocusOnRetryRemoval} type="button" className="native-artifact-card__retry" aria-describedby={noticeId} aria-disabled={retrying}
+          onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); if (!retrying) retry(); }}>
+          {retrying ? "Retrying…" : "Retry preview"}
+        </button>
+      </>}
+    </div>
   </div>;
 });
 /** Used only for the one requested preview, never for every Board node. */
