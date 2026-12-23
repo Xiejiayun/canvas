@@ -130,6 +130,21 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
   const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
   const browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-swiftshader"], ...(executablePath ? { executablePath } : {}) }).catch(async (error: unknown) => { await vite.close(); throw error; });
   try {
+    const unavailable = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
+    try {
+      await unavailable.route("**/poster-editor/dist/snapshot-entry.js*", (route: import("playwright").Route) => route.fulfill({ status: 503, body: "Unavailable" }));
+      await unavailable.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
+      const posterCard = unavailable.locator('[data-prototype="P"] .native-artifact-card');
+      const retry = posterCard.getByRole("button", { name: "Retry preview", exact: true });
+      await retry.waitFor({ timeout: 60000 });
+      expect(await retry.getAttribute("title")).toBeNull();
+      await retry.press("Enter");
+      await expect.poll(() => posterCard.getByRole("status").innerText()).toContain("Save changes before reloading");
+      expect(await retry.evaluate((button: Element) => button === button.ownerDocument.activeElement)).toBe(true);
+      expect(await posterCard.getByRole("button", { name: "Open Poster" }).isEnabled()).toBe(true);
+      expect(await unavailable.getByTestId("poster-editor").count()).toBe(0);
+      expect(writes).toHaveLength(0);
+    } finally { await unavailable.close(); }
     const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } }); const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
     const expectHostTheme = async (kind: "scene" | "poster", accent: string) => {
@@ -192,6 +207,7 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
     await retryPreview("A").click();
     await page.locator('[data-prototype="A"] .native-artifact-card__snapshot').waitFor({ timeout: 60000 });
     await page.locator('[data-prototype="B"] .native-artifact-card__snapshot').waitFor();
+    expect(await page.locator('[data-prototype="A"]').getByRole("button", { name: "Open Scene" }).evaluate((button: Element) => button === button.ownerDocument.activeElement)).toBe(true);
     for (const id of ["A", "B"]) {
       const preview = page.locator(`[data-prototype="${id}"] .native-artifact-card__snapshot`);
       expect(await preview.evaluate(async (image: HTMLImageElement) => { await image.decode(); return image.naturalWidth; })).toBeGreaterThan(1);

@@ -5,7 +5,7 @@ import type { NativeDraftScope } from "./native-artifact-drafts";
 
 export type NativeThumbnailScope = Pick<NativeDraftScope, "actorId" | "projectId" | "desktopSessionId">;
 export interface NativeThumbnailStore { read(key: string): Promise<Blob | undefined>; write(key: string, value: Blob): Promise<void>; dispose(): void }
-export interface NativeThumbnailState { status: "idle" | "loading" | "queued" | "rendering" | "ready" | "error"; url?: string; message?: string; cacheWarning?: string }
+export interface NativeThumbnailState { status: "idle" | "loading" | "queued" | "rendering" | "ready" | "error"; url?: string; message?: string; cacheWarning?: string; retry?: boolean }
 export const EMPTY_NATIVE_THUMBNAIL: NativeThumbnailState = Object.freeze({ status: "idle" });
 export const MAX_THUMBNAIL_ENTRIES = 100;
 export const MAX_THUMBNAIL_CACHE_BYTES = 64 * 1024 * 1024;
@@ -352,7 +352,7 @@ export class NativeThumbnailQueue {
   retry(prototype: NativePrototype): void {
     const key = this.key(prototype); if (key === undefined || this.disposed || this.get(key).status !== "error") return;
     // A retry renders from the saved source instead of rereading a damaged cached PNG.
-    this.queued.set(key, structuredClone(prototype)); this.set(key, { status: "queued" }); this.drain();
+    this.queued.set(key, structuredClone(prototype)); this.set(key, { status: "queued", retry: true }); this.drain();
   }
   retain(): () => void { this.owners++; return () => { this.owners--; queueMicrotask(() => { if (this.owners === 0) this.dispose(); }); }; }
   setEnabled(enabled: boolean): void { this.enabled = enabled; if (!enabled) this.active?.abort(); else this.drain(); }
@@ -375,7 +375,7 @@ export class NativeThumbnailQueue {
     }).catch((reason: unknown) => {
       if (this.disposed) return;
       if (controller.signal.aborted) { this.queued.set(key, prototype); this.set(key, { ...previous, status: "queued" }); }
-      else this.set(key, { status: "error", message: reason instanceof Error ? reason.message : String(reason) });
+      else this.set(key, { status: "error", retry: previous.retry, message: reason instanceof Error ? reason.message : String(reason) });
     }).finally(() => { this.active = undefined; this.drain(); });
   }
   dispose(): void { if (this.disposed) return; this.disposed = true; this.active?.abort(); for (const state of this.states.values()) if (state.url) URL.revokeObjectURL(state.url); this.states.clear(); this.inactiveKeys.clear(); this.listeners.clear(); this.keyListeners.clear(); this.queued.clear(); if (this.options.ownsStore !== false) this.store.dispose(); }
