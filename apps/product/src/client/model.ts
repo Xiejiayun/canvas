@@ -610,6 +610,10 @@ export function surfaceKindBadgeLabel(kind: PrototypeKind | DiagramType): string
   return defaultSurfaceLabelForKind(kind);
 }
 
+export function artifactCountLabel(count: number, singular: string): string {
+  return `${count} ${singular}${count === 1 ? "" : "s"}`;
+}
+
 export function deriveSurfaceTitleFromIntent(kind: PrototypeKind | DiagramType, intent?: string): string {
   const fallback = defaultSurfaceLabelForKind(kind);
   const raw = intent?.trim() ?? "";

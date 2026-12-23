@@ -137,6 +137,7 @@ it("mounts one native editor, preserves scoped opaque recovery, and commits only
       const posterCard = unavailable.locator('[data-prototype="P"] .native-artifact-card');
       const retry = posterCard.getByRole("button", { name: "Retry preview", exact: true });
       await retry.waitFor({ timeout: 60000 });
+      expect(await posterCard.innerText()).toContain("1 page · 0 layers · v1");
       expect(await retry.getAttribute("title")).toBeNull();
       await retry.press("Enter");
       await expect.poll(() => posterCard.getByRole("status").innerText()).toContain("Save changes before reloading");

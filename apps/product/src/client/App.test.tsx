@@ -945,6 +945,8 @@ describe("A25 product client", () => {
     const first = createWebPrototype("artifact-1", "Incident workspace", { x: 0, y: 0 });
     const current = structuredClone(first);
     current.title = "Incident workspace refined";
+    current.pages.length = 1;
+    current.pages[0]!.nodes.length = 1;
     const markup = renderToStaticMarkup(<ArtifactHistoryDrawer
       projectId="project-1"
       status="ready"
@@ -974,6 +976,7 @@ describe("A25 product client", () => {
     expect(markup).toContain("Version history");
     expect(markup).toContain("2 revisions · ui");
     expect(markup).toContain("Compared with current v2");
+    expect(markup).toContain("3 → 1 surface and 48 → 1 object.");
     expect(markup).toContain("revision-1/export.xlsx");
     expect(markup).toContain("revision-1/export.pptx");
     expect(markup).toContain("Revision JSON");
@@ -1049,7 +1052,7 @@ it("keeps questions and permission choices visible for concurrent generations", 
 });
 
 describe("cross-document host parity", () => {
-  const makePosterPrototype = () => {
+  const makePosterPrototype = (singlePage = false) => {
     const posterScene = initialPosterScene(4);
     posterScene.fonts = structuredClone(builtinFontsForVersion(4));
     posterScene.pageOrder = ["page-1", "page-2"];
@@ -1058,6 +1061,12 @@ describe("cross-document host parity", () => {
     posterScene.elements["layer-1"] = { ...elementBaseV4("Headline", 800, 140), type: "text", text: "Autumn Botanical Fair", defaultStyle: { fontId: "noto-bold", fontSize: 56, letterSpacing: 0, fill: "#183a2c", italic: false, underline: false, strikethrough: false }, runs: [], paragraph: { align: "left", verticalAlign: "top", lineHeight: 1.2 }, flow: { kind: "box" } };
     posterScene.elements["layer-2"] = { ...elementBaseV4("Subtitle", 640, 80), type: "text", text: "Saturday 10:00 - 18:00", defaultStyle: { fontId: "noto-regular", fontSize: 28, letterSpacing: 0, fill: "#385247", italic: false, underline: false, strikethrough: false }, runs: [], paragraph: { align: "left", verticalAlign: "top", lineHeight: 1.3 }, flow: { kind: "box" } };
     posterScene.elements["layer-3"] = { ...elementBaseV4("Badge", 200, 200), type: "shape", kind: "rect", fill: "#d8e6dc", stroke: "#00000000", strokeWidth: 0, cornerRadius: 12 };
+    if (singlePage) {
+      posterScene.pageOrder = ["page-2"];
+      delete posterScene.pages["page-1"];
+      delete posterScene.elements["layer-1"];
+      delete posterScene.elements["layer-2"];
+    }
     const proto = prototypeFromRevisionResponse({
       revisionId: "poster-rev-2",
       revisionNumber: 2,
@@ -1071,11 +1080,10 @@ describe("cross-document host parity", () => {
     return proto;
   };
 
-  it("displays real page and layer counts on NativeArtifactCard and in ArtifactHistoryDrawer metrics", () => {
-    const poster = makePosterPrototype();
+  const renderPosterCounts = (singlePage = false) => {
+    const poster = makePosterPrototype(singlePage);
     if (!isNativePrototype(poster)) throw new Error("expected native poster");
     const cardMarkup = renderToStaticMarkup(<NativeArtifactCard prototype={poster} onOpen={() => undefined} />);
-    expect(cardMarkup).toContain("2 pages · 3 layers · v2");
 
     const historyMarkup = renderToStaticMarkup(<ArtifactHistoryDrawer
       projectId="project-1"
@@ -1098,7 +1106,29 @@ describe("cross-document host parity", () => {
       onReload={() => undefined}
       onClose={() => undefined}
     />);
+    return { cardMarkup, historyMarkup };
+  };
+
+  it("displays real page and layer counts on NativeArtifactCard and in ArtifactHistoryDrawer metrics", () => {
+    const { cardMarkup, historyMarkup } = renderPosterCounts();
+    expect(cardMarkup).toContain("2 pages · 3 layers · v2");
     expect(historyMarkup).toContain("2 pages · 3 layers");
+    expect(historyMarkup).toContain("1 revision · ui");
+  });
+
+  it("uses singular page and layer labels for a one-layer poster", () => {
+    const { cardMarkup, historyMarkup } = renderPosterCounts(true);
+    expect(cardMarkup).toContain("1 page · 1 layer · v2");
+    expect(historyMarkup).toContain("<dd>1 page · 1 layer</dd>");
+  });
+
+  it("uses the plural for an empty scene", () => {
+    const scene = prototypeFromRevisionResponse({
+      revisionId: "scene-rev-1", revisionNumber: 1, status: "kept",
+      document: { schemaVersion: 1, kind: "scene", prototypeId: "scene-1", name: "Studio", createdAt: NOW, updatedAt: NOW, content: createEmptySpaceDocument() },
+    });
+    if (scene.kind !== "scene") throw new Error("expected native scene");
+    expect(renderToStaticMarkup(<NativeArtifactCard prototype={scene} />)).toContain("0 objects · v1");
   });
 
   it("renders AppUserReviewPanel for ui and diagram revisions in ArtifactHistoryDrawer", () => {
