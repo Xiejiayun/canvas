@@ -161,7 +161,7 @@
       "path": "src/font-resources.ts",
       "sourceSha256": "0d85fc38212d7d2ee559eb8b0a59a56dc6e5dc1f8e322d238fb0403ab0526815",
       "originalPath": "provenance/upstream/src/font-resources.ts.source",
-      "adaptedSha256": "f6257a7361333c1927ae10040d3ead150ad9d1d3b535b32fbfda1ae6c00befa1"
+      "adaptedSha256": "b45249c2dacda2c9a5117e9d0d602d1de33bc6dda804cd0a1c8d7528b5048c08"
     },
     {
       "sourcePath": "packages/view-poster/src/font-upload-panel.tsx",
