@@ -1,11 +1,10 @@
 import { readBuiltinFont, bytesBase64 } from './builtin-assets.js';
 import coverage from './builtin-font-coverage.json' with {type:'json'};
-import { visiblePageElements } from '@societas/poster-core';
-export { visiblePageElements };
-export type { VisiblePageElement } from '@societas/poster-core';
-import { BUILTIN_FONTS, fontFallbackId, type PosterDraftScene, type VisiblePageElement } from '@societas/poster-core';
+import { BUILTIN_FONTS, fontFallbackId, visiblePageElements, type PosterDraftScene, type VisiblePageElement } from '@societas/poster-core';
 import type { LegacyText as TextElement } from './legacy-types.js';
 import { BUILTIN_FONT_ASSETS } from './font-assets.js';
+
+export { visiblePageElements, type VisiblePageElement } from '@societas/poster-core';
 
 interface FontSource { bytes: Uint8Array<ArrayBuffer>; base64: string; characters: ReadonlySet<number> }
 export interface PreparedPageFonts { fontIds: ReadonlySet<string>; readyVersion: number }
