@@ -1,6 +1,7 @@
 import { memo, Suspense, useCallback, useId, useRef } from "react";
 import { recoverableLazy } from "./recoverable-lazy";
-import { artifactCountLabel, type NativePrototype, type UnsupportedPrototype } from "./model";
+import { countLabel } from "./count-label";
+import type { NativePrototype, UnsupportedPrototype } from "./model";
 import type { NativeArtifactPort } from "./native-artifact-api";
 import type { ArtifactResourceRef } from "@societas/blob-store-contracts";
 import { useNativeThumbnail } from "./native-thumbnail-context";
@@ -11,9 +12,9 @@ const ScenePreview = recoverableLazy(async () => ({ default: (await import("@soc
 
 function nativeCardCaption(prototype: NativePrototype | UnsupportedPrototype): string {
   if (prototype.kind === "unsupported") return `Unsupported ${prototype.document.kind} · schema ${prototype.document.schemaVersion}`;
-  if (prototype.kind === "scene") return `${artifactCountLabel(Object.keys(prototype.document.content.scene.nodes).length, "object")} · v${prototype.version}`;
+  if (prototype.kind === "scene") return `${countLabel(Object.keys(prototype.document.content.scene.nodes).length, "object")} · v${prototype.version}`;
   const { pageOrder, elements } = prototype.document.content.scene;
-  return `${artifactCountLabel(pageOrder.length, "page")} · ${artifactCountLabel(Object.keys(elements).length, "layer")} · v${prototype.version}`;
+  return `${countLabel(pageOrder.length, "page")} · ${countLabel(Object.keys(elements).length, "layer")} · v${prototype.version}`;
 }
 
 /** Ordinary nodes show a saved bitmap; no inactive Scene owns a WebGL context. */

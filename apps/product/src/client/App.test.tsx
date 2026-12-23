@@ -137,7 +137,7 @@ it("offers manual native takeover only for an owned stopped draft and labels its
   } }];
   expect(render()).toContain("Saved for manual editing");
   expect(render()).not.toContain("Completed with warnings");
-  expect(render()).toContain("0 of 1 steps complete");
+  expect(render()).toContain("0 of 1 step complete");
 });
 
 describe("prompt artifact routing", () => {
@@ -803,7 +803,8 @@ describe("A25 product client", () => {
     const render = (value: WorkspaceState) => renderToStaticMarkup(<CanvasAssistant state={value} operator={initialOperatorState} dispatch={() => undefined} onPrompt={() => undefined} onGenerateVariants={() => undefined} onPreviewCandidate={() => undefined} onApplyCandidate={() => undefined} onRetryAgentTask={() => undefined} onCancelAgentTask={() => undefined} onInspectAgentArtifact={() => undefined} inputRef={createRef<HTMLTextAreaElement>()} />);
     const markup = render(state);
     expect(markup).toContain("Find official GitHub architecture references");
-    expect(markup).toContain("1 of 1 steps");
+    expect(markup).toContain("1 of 1 step complete");
+    expect(markup).toContain(">1 step<");
     expect(markup).toContain('href="https://docs.github.com/"');
     expect(markup).toContain("Completed");
     state = workspaceReducer(state, { type: "generationStarted", placeholderId: "pending", anchor: { x: 0, y: 0 }, label: "Generating" });
@@ -889,7 +890,9 @@ describe("A25 product client", () => {
     expect(markup).toContain("@Source dashboard");
     expect(markup).toContain("artifact-revision-7");
     expect(markup).toContain("Swarm plan");
-    expect(markup).toContain("revision 7 · 1/1 nodes");
+    expect(markup).toContain("revision 7 · 1/1 node<");
+    expect(markup).toContain("1 dependency · model-1");
+    expect(markup).toContain("1 artifact · 0 sources");
     expect(markup).toContain("Reviewer");
     expect(markup).toContain("model-1");
     expect(markup).toContain("Repair the assembled output before readiness");

@@ -188,7 +188,7 @@ describe("Workflow deliverable inspector", () => {
     expect(docxHtml).toContain("3 source pages");
     expect(docxHtml).toContain("Source canvas");
 
-    const xlsxRun: WorkflowRunSnapshot = {
+    const xlsxRun = (sourcePageCount: number, worksheetCount: number): WorkflowRunSnapshot => ({
       ...run,
       blocks: [{
         ...run.blocks[0]!,
@@ -202,18 +202,18 @@ describe("Workflow deliverable inspector", () => {
             filename: "incident-workspace.xlsx",
             mediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             builderVersion: "canvas-ui-xlsx@1",
-            sourcePageCount: 3,
-            worksheetCount: 3,
+            sourcePageCount,
+            worksheetCount,
             widthPx: 1_440,
             heightPx: 1_024,
           } } }],
         }],
       }],
-    };
-    const xlsxHtml = renderToStaticMarkup(<WorkflowBlockInspector
+    });
+    const renderXlsx = (sourcePageCount: number, worksheetCount: number) => renderToStaticMarkup(<WorkflowBlockInspector
       block={block}
       disabled={false}
-      run={xlsxRun}
+      run={xlsxRun(sourcePageCount, worksheetCount)}
       models={[]}
       projectId="project-1"
       imageCapability={{ enabled: false }}
@@ -224,8 +224,11 @@ describe("Workflow deliverable inspector", () => {
       onExpandList={() => undefined}
       onUploadImage={() => undefined}
     />);
+    const xlsxHtml = renderXlsx(3, 3);
     expect(xlsxHtml).toContain("Editable Excel workbook ready");
     expect(xlsxHtml).toContain("3 source pages · 3 worksheets");
+    expect(renderXlsx(1, 2)).toContain("1 source page · 2 worksheets");
+    expect(renderXlsx(1, 1)).toContain("1 source page · 1 worksheet<");
     expect(xlsxHtml).toContain("Source canvas");
 
     const htmlZipRun: WorkflowRunSnapshot = {

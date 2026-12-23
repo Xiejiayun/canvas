@@ -29,6 +29,15 @@ describe("progressive page generation", () => {
     expect(markup).toContain("Submission unconfirmed"); expect(markup).not.toContain("Generation stopped"); expect(markup.match(/<iframe /gu)).toHaveLength(1);
   });
 
+  it("distinguishes one ready page from the unfinished step", () => {
+    const phase = { ...firstPage, pages: [pagePlan[0]!] };
+    const progressed = workspaceReducer(started(), { type: "generationProgressed", placeholderId: "pending", phase });
+    const markup = renderToStaticMarkup(<BlankView prototype={progressed.prototypes[0]!} />);
+    expect(markup).toContain("1 of 1 page ready");
+    expect(markup).toContain("0 of 1 step complete");
+    expect(markup).toContain('aria-label="Pages ready"');
+  });
+
   it("shows an entrypoint draft without implying every App page or review is complete", () => {
     const update = { ...firstPage, pages: [{ ...pagePlan[0]!, scope: "entrypoint" as const }], steps: [{ id: "review", label: "Reviewing the App", status: "active" as const }] };
     const progressed = workspaceReducer(started(), { type: "generationProgressed", placeholderId: "pending", phase: update });
@@ -37,6 +46,7 @@ describe("progressive page generation", () => {
     expect(markup).toContain("App draft preview · Not yet approved");
     expect(markup).toContain("Draft entry view");
     expect(markup).not.toContain("1 of 1 pages ready");
+    expect(markup).not.toContain("1 of 1 page ready");
     expect(markup).not.toContain('aria-label="Pages ready"');
     expect(markup).toContain('inert=""');
     expect(prototype.status).toBe("generating");

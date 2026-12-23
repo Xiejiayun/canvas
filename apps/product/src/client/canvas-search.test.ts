@@ -20,7 +20,7 @@ describe("Canvas content search", () => {
     }];
     const index = buildCanvasSearchIndex([web, diagram], frames);
 
-    expect(searchCanvas(index, "Launch evidence")[0]).toMatchObject({ kind: "frame", frameId: "frame-1" });
+    expect(searchCanvas(index, "Launch evidence")[0]).toMatchObject({ kind: "frame", frameId: "frame-1", detail: "1 surface · collapsed" });
     expect(searchCanvas(index, "Executive overview")[0]).toMatchObject({ kind: "page", prototypeId: "web-1", pageId: web.pages[0]!.id });
     expect(searchCanvas(index, "activation trend")[0]).toMatchObject({ kind: "object", prototypeId: "web-1", objectId: web.pages[0]!.nodes[1]!.id });
     expect(searchCanvas(index, "Billing gateway")[0]).toMatchObject({ kind: "object", prototypeId: "diagram-1", objectId: diagram.nodes[0]!.id });

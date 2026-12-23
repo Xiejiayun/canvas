@@ -8,6 +8,7 @@ import {
 } from "@societas/workflow-graph/client";
 import { BROWSER_ACTION_TYPES, type BrowserActionType } from "@societas/browser-protocol";
 import { NATIVE_EXPORT_MAX_OUTPUT_BYTES } from "@societas/editable-artifact-contracts/browser";
+import { countLabel } from "./count-label";
 
 const BLOCK_LABELS: Readonly<Record<WorkflowBlockKind, string>> = {
   input: "Input",
@@ -1170,8 +1171,8 @@ export function workflowConfigSummary(block: WorkflowBlock): string {
   if (block.kind === "source") return `${block.config.sourceRefs.length} source reference${block.config.sourceRefs.length === 1 ? "" : "s"}`;
   if (block.kind === "list") {
     return block.config.items.length > 0
-      ? `${block.config.items.length} manual item${block.config.items.length === 1 ? "" : "s"}`
-      : `Generate up to ${block.config.maxItems} items`;
+      ? countLabel(block.config.items.length, "manual item")
+      : `Generate up to ${countLabel(block.config.maxItems, "item")}`;
   }
   if (block.kind === "table") {
     return block.config.rows.length > 0

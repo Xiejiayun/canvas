@@ -474,6 +474,10 @@ describe("infinite canvas viewport", () => {
     };
     const webMarkup = renderToStaticMarkup(<PrototypeNodeComponent {...nodeProps} />);
     expect(webMarkup).not.toContain('aria-label="Device frame"');
+    const presence = { actorId: "guest", displayName: "Guest", color: "#123456", nodeCount: 1 };
+    const shared = renderToStaticMarkup(<PrototypeNodeComponent {...nodeProps} data={{ ...nodeProps.data, presenceSelections: [presence] }} />);
+    expect(shared).toContain('role="group" aria-label="1 collaborator selecting this surface"');
+    expect(shared).toContain('title="Guest selected 1 object"');
     const wrapperStyle = webMarkup.match(/class="ui-node[^"]*input-control[^"]*" style="([^"]*)"/)?.[1] ?? "";
     expect(wrapperStyle).not.toContain("background:");
     expect(wrapperStyle).not.toContain("border-radius:");

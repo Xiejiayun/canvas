@@ -1,5 +1,6 @@
 import { renderHtmlPrototypeHtml, type HtmlPrototypeDocument } from "@societas/prototype-artifacts";
 import { memo, useMemo } from "react";
+import { countLabel } from "./count-label";
 import { generationInterruptionLabel, generationPageSize, prototypeSize, type Prototype } from "./model";
 import { GenerationActivity } from "./GenerationActivity";
 
@@ -20,10 +21,10 @@ export function GenerationPages({ prototype }: { prototype: Prototype }) {
   const readyCount = pages.filter((page) => page.document !== undefined).length;
   const steps = prototype.generationSteps ?? [];
   const activeTask = steps.find((step) => step.status === "active")?.label ?? prototype.generationLabel;
-  const previewStatus = entryPreview ? "App draft preview · Not yet approved" : `${readyCount} of ${pages.length} pages ready`;
+  const previewStatus = entryPreview ? "App draft preview · Not yet approved" : `${readyCount} of ${countLabel(pages.length, "page")} ready`;
   return <section className={`generation-pages nodrag${failed ? " failed" : ""}`} style={prototypeSize(prototype)} aria-label={entryPreview ? "App draft being generated" : "Pages being generated"}>
     {failed ? <span className="sr-only">{previewStatus}</span> : <div className="generation-pages-progress">
-      <div className="generation-pages-counts" role="status"><strong>{previewStatus}</strong>{steps.length === 0 ? null : <span>{steps.filter((step) => step.status === "complete").length} of {steps.length} steps complete{steps.some((step) => step.status === "skipped") ? ` · ${steps.filter((step) => step.status === "skipped").length} skipped` : null}</span>}</div>
+      <div className="generation-pages-counts" role="status"><strong>{previewStatus}</strong>{steps.length === 0 ? null : <span>{steps.filter((step) => step.status === "complete").length} of {countLabel(steps.length, "step")} complete{steps.some((step) => step.status === "skipped") ? ` · ${steps.filter((step) => step.status === "skipped").length} skipped` : null}</span>}</div>
       {entryPreview ? null : <progress value={readyCount} max={pages.length} aria-label="Pages ready" />}
       <GenerationActivity prototype={prototype} />
     </div>}

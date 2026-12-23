@@ -111,6 +111,13 @@ describe("workflow editor semantics", () => {
     expect(workflowRunIssue(removed)).toMatch(/instructions must be connected/u);
   });
 
+  it("uses the configured list limit for the item count when no items are supplied", () => {
+    const list = createWorkflowBlock("list", "list-1", 1);
+    if (list.kind !== "list") throw new Error("expected List block");
+    expect(workflowConfigSummary(list)).toBe("Generate up to 10 items");
+    expect(workflowConfigSummary({ ...list, config: { ...list.config, maxItems: 1 } })).toBe("Generate up to 1 item");
+  });
+
   it("materializes durable List output into runnable Prompt and Research flows", () => {
     const list = createWorkflowBlock("list", "list-1", 1);
     const base = { ...graph(), blocks: [...graph().blocks, list] };
