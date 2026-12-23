@@ -1,5 +1,6 @@
 import { htmlDesignPages } from "./html-design-pages";
 import { isHtmlPrototype, type CanvasFrame, type Prototype } from "./model";
+import { countLabel } from "./count-label";
 
 export type CanvasSearchResultKind = "frame" | "surface" | "page" | "object";
 
@@ -242,7 +243,7 @@ export function buildCanvasSearchIndex(prototypes: Prototype[], frames: CanvasFr
     id: `frame:${frame.id}`,
     kind: "frame",
     title: frame.name,
-    detail: `${frame.childElementIds.length} surfaces${frame.collapsed ? " · collapsed" : ""}`,
+    detail: `${countLabel(frame.childElementIds.length, "surface")}${frame.collapsed ? " · collapsed" : ""}`,
     frameId: frame.id,
     bookmarked: frame.bookmarked,
   }, ["frame group section"]));
