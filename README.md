@@ -78,6 +78,11 @@ and APIs for workflow and agent integrations.
   needs-changes decision for the selected saved version. New revisions start
   unreviewed; other editors keep their own decisions. Preview the selected version
   before reviewing, since the canvas may show a different one.
+- **Edit Project Memory.** Closing the drawer keeps unsaved changes in the
+  current workspace. You can keep typing while a revision saves. If another
+  revision conflicts, copy your edits before choosing **Reset edits** to review
+  the latest loaded revision. Leaving the workspace discards unsaved edits
+  after confirmation.
 - **Connect workflows.** Build graphs of input, source, list/table, generation,
   review, and export blocks. Supported server workflows also have scheduling
   and signed webhooks. Switching to Canvas keeps an unsaved workflow in memory.

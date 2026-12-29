@@ -773,7 +773,9 @@ function memoryDraft(context: ProjectContextRevision): ProjectMemoryDraft {
 
 type MemoryListField = "projectGoals" | "targetAudiences" | "brandVoice" | "forbiddenPatterns";
 
-export function ProjectMemoryDrawer({ context, status = "idle", message, onClose, onSave, onReload }: {
+export function ProjectMemoryDrawer({ context, status = "idle", message, visible = true, onDirtyChange, onClose, onSave, onReload }: {
+  visible?: boolean;
+  onDirtyChange?(dirty: boolean): void;
   context?: ProjectContextRevision;
   status?: ProjectMemoryStatus;
   message?: string;
@@ -781,15 +783,38 @@ export function ProjectMemoryDrawer({ context, status = "idle", message, onClose
   onSave?(draft: ProjectMemoryDraft): void;
   onReload?(): void;
 }) {
-  const [draft, setDraft] = useState<ProjectMemoryDraft | undefined>(() => context === undefined ? undefined : memoryDraft(context));
-  const [raw, setRaw] = useState<MemoryRawDrafts>(() => initialMemoryRawDrafts(context === undefined ? undefined : memoryDraft(context)));
   const durable = useMemo(() => context === undefined ? undefined : memoryDraft(context), [context]);
-  const durableJson = useMemo(() => durable === undefined ? undefined : JSON.stringify(durable), [durable]);
+  const durableJson = useMemo(() => JSON.stringify(durable), [durable]);
+  const [draft, setDraft] = useState(durable);
+  const [raw, setRaw] = useState<MemoryRawDrafts>(() => initialMemoryRawDrafts(durable));
+  const [revision, setRevision] = useState<{ base?: string; submitted?: string; conflict?: boolean }>({ base: durableJson });
   const effectiveDraft = useMemo(() => draft === undefined ? undefined : materializeMemoryDraft(draft, raw), [draft, raw]);
-  const dirty = useMemo(
-    () => effectiveDraft !== undefined && durableJson !== undefined && JSON.stringify(effectiveDraft) !== durableJson,
-    [durableJson, effectiveDraft],
-  );
+  const draftJson = useMemo(() => JSON.stringify(effectiveDraft), [effectiveDraft]);
+  const dirty = draftJson !== durableJson;
+  const atRisk = dirty || status === "saving";
+  const resetDraft = () => {
+    setDraft(durable);
+    setRaw(initialMemoryRawDrafts(durable));
+    setRevision({ base: durableJson });
+  };
+
+  // A save acknowledges the submitted snapshot. Typing can continue before the
+  // response arrives, including changing a field back to its previous value.
+  if (revision.base !== durableJson) {
+    if (revision.submitted === undefined && draftJson === revision.base) resetDraft();
+    else setRevision({ base: durableJson, conflict: dirty && revision.submitted !== durableJson });
+  } else if ((revision.submitted !== undefined && status !== "saving") || (revision.conflict && !dirty)) {
+    setRevision({ base: durableJson });
+  }
+
+  useLayoutEffect(() => { onDirtyChange?.(atRisk); }, [atRisk, onDirtyChange]);
+  useEffect(() => {
+    if (!atRisk) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [atRisk]);
+  if (!visible) return null;
   const invalidRationale = effectiveDraft?.semanticRationale.some((entry) => entry.topic.trim() === "" || entry.rationale.trim() === "") ?? false;
   const invalidAccessibility = effectiveDraft === undefined
     || !Number.isFinite(effectiveDraft.accessibilityPolicy.minimumContrastRatio)
@@ -818,17 +843,19 @@ export function ProjectMemoryDrawer({ context, status = "idle", message, onClose
     updateRationale(id, { sourceRefs: parsed });
     setRaw((current) => ({ ...current, rationaleSources: { ...current.rationaleSources, [id]: parsed.join(", ") } }));
   };
+  const canSave = onSave !== undefined && dirty && !revision.conflict && !invalidRationale && !invalidAccessibility && status !== "saving" && status !== "loading";
   return <aside className="project-memory-drawer" role="dialog" aria-modal="true" aria-label="Project memory">
     <header><div><span><BookOpen size={16} /></span><div><strong>Project Memory</strong><small>{context === undefined ? "Loading durable context" : `revision ${context.revisionNumber} · ${context.id}`}</small></div></div><button type="button" onClick={onClose} aria-label="Close Project Memory"><X size={16} /></button></header>
     {draft === undefined || effectiveDraft === undefined ? <div className="memory-loading"><LoaderCircle size={16} /><p>{message ?? "Loading Project Memory…"}</p><button type="button" onClick={onReload}>Retry</button></div> : <form onSubmit={(event) => {
       event.preventDefault();
-      if (invalidRationale || invalidAccessibility) return;
-      const next = materializeMemoryDraft(draft, raw);
-      setDraft(next);
-      setRaw(initialMemoryRawDrafts(next));
-      onSave?.(next);
+      if (!canSave) return;
+      setDraft(effectiveDraft);
+      setRaw(initialMemoryRawDrafts(effectiveDraft));
+      setRevision({ base: durableJson, submitted: draftJson });
+      onSave(effectiveDraft);
     }}>
-      {message === undefined ? null : <p className={`memory-message ${status}`}>{message}</p>}
+      {revision.conflict ? <p role="alert" className="memory-message conflict">Project Memory changed. Your edits are still here. Copy them before resetting to the latest revision.</p>
+        : message === undefined ? null : <p className={`memory-message ${status}`}>{message}</p>}
       <label><span>Goals</span><small>One durable goal per line</small><textarea name="project-goals" autoComplete="off" rows={4} value={raw.projectGoals} onChange={(event) => updateListRaw("projectGoals", event.target.value)} onBlur={() => commitListField("projectGoals")} /></label>
       <label><span>Audiences</span><small>Who the work is for</small><textarea name="project-audiences" autoComplete="off" rows={3} value={raw.targetAudiences} onChange={(event) => updateListRaw("targetAudiences", event.target.value)} onBlur={() => commitListField("targetAudiences")} /></label>
       <label><span>Brand voice</span><small>Concise behavior and tone rules</small><textarea name="project-brand-voice" autoComplete="off" rows={3} value={raw.brandVoice} onChange={(event) => updateListRaw("brandVoice", event.target.value)} onBlur={() => commitListField("brandVoice")} /></label>
@@ -850,7 +877,13 @@ export function ProjectMemoryDrawer({ context, status = "idle", message, onClose
         ["requireAltText", "Alt text"],
       ] as const).map(([field, label]) => <label className="memory-check" key={field}><input name={`accessibility-${field}`} type="checkbox" checked={draft.accessibilityPolicy[field]} onChange={(event) => setDraft((current) => current === undefined ? current : { ...current, accessibilityPolicy: { ...current.accessibilityPolicy, [field]: event.target.checked } })} /><span>{label}</span></label>)}</fieldset>
       <label><span>Forbidden patterns</span><small>One hard constraint per line</small><textarea name="forbidden-patterns" autoComplete="off" rows={3} value={raw.forbiddenPatterns} onChange={(event) => updateListRaw("forbiddenPatterns", event.target.value)} onBlur={() => commitListField("forbiddenPatterns")} /></label>
-      <footer><span>{dirty ? "Unsaved changes" : status === "saved" ? "Saved" : "Up to date"}</span><button type="button" onClick={onReload} disabled={status === "saving"}>Reload</button><button type="submit" disabled={onSave === undefined || !dirty || invalidRationale || invalidAccessibility || status === "saving"}>{status === "saving" ? <LoaderCircle size={13} /> : <Save size={13} />}{status === "saving" ? "Saving" : "Save revision"}</button></footer>
+      <footer>
+        <span>{revision.conflict ? "Revision changed" : dirty ? "Unsaved changes" : status === "saved" ? "Saved" : "Up to date"}</span>
+        {dirty ? <button type="button" disabled={status === "saving" || status === "loading"} onClick={() => {
+          if (window.confirm("Discard unsaved Project Memory edits and show the latest loaded revision?")) resetDraft();
+        }}>Reset edits</button> : <button type="button" onClick={onReload} disabled={status === "saving" || status === "loading"}>Reload</button>}
+        <button type="submit" disabled={!canSave}>{status === "saving" ? <LoaderCircle size={13} /> : <Save size={13} />}{status === "saving" ? "Saving" : "Save revision"}</button>
+      </footer>
     </form>}
   </aside>;
 }
@@ -1385,6 +1418,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
   const serverFeaturesAvailable = collaborationAvailable;
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memoryDirty, setMemoryDirty] = useState(false);
   const [organizerOpen, setOrganizerOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [boardHistoryOpen, setBoardHistoryOpen] = useState(false);
@@ -1470,7 +1504,10 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
   const leaveWorkspace = (leave: () => void) => {
     if (nativeEditorPrototypeId !== undefined) { setResourceMessage("Close the native editor before leaving this canvas."); return; }
     if (isHtmlPrototype(htmlEditorPrototype) && htmlEditorDirty) { setHtmlEditorNavigationBlocked(true); onViewChange("canvas"); }
-    else if (!workflowDirty || window.confirm("Discard unsaved workflow changes and leave this workspace?")) leave();
+    else {
+      const drafts = [workflowDirty && "workflow", memoryDirty && "Project Memory"].filter(Boolean).join(" and ");
+      if (!drafts || window.confirm(`Discard unsaved ${drafts} changes and leave this workspace?`)) leave();
+    }
   };
   const reviewPage = designReviewOpen && (selected?.kind === "web" || selected?.kind === "mobile")
     ? selected.pages.find((page) => page.nodes.some((node) => state.selection.nodeIds.includes(node.id)))
@@ -1909,9 +1946,10 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
         <button className="workspace-brand-button" type="button" title="Back to sessions" onClick={() => leaveWorkspace(onHome)} aria-label="Back to sessions"><CanvasBrandIcon size={32} /></button>
         <div className="session-meta">
           <div><small>Editable workspace</small><h1 title={state.projectName}>{state.projectName}</h1></div>
-          {badgeLabel === undefined && !editorDirty && !workflowDirty ? null : <span className={`sync-badge ${state.syncStatus}`} role="status" aria-live="polite"><i /><span>
+          {badgeLabel === undefined && !editorDirty && !workflowDirty && !memoryDirty ? null : <span className={`sync-badge ${state.syncStatus}`} role="status" aria-live="polite"><i /><span>
             {badgeLabel}
             {workflowDirty ? <span className="editor-draft-status">Workflow unsaved</span> : null}
+            {memoryDirty ? <span className="editor-draft-status">Memory unsaved</span> : null}
             {editorDirty ? <span className="editor-draft-status">Editor unsaved</span> : null}
           </span></span>}
         </div>
@@ -1956,7 +1994,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
       {isHtmlPrototype(htmlEditorPrototype) ? <div className={`html-app-editor-workspace${inlineHtmlEditor ? " html-app-inline-editor" : ""}`} hidden={view !== "canvas"}><ErrorBoundary title="App 编辑器" compact onDismiss={() => setHtmlEditorPrototypeId(undefined)}><HtmlAppEditor key={htmlEditorPrototype.id} visible={view === "canvas"} navigationBlocked={htmlEditorNavigationBlocked} onDirtyChange={updateHtmlEditorDirty} onAskCanvas={focusPrompt} prototype={htmlEditorPrototype} readOnly={readOnly || isHistoricalPrototype(htmlEditorPrototype)} saveStatus={state.saveErrorPrototypeIds.includes(htmlEditorPrototype.id) ? "error" : state.pendingSavePrototypeIds.includes(htmlEditorPrototype.id) ? "saving" : htmlEditorPrototype.artifactRevisionId?.startsWith("development:") || htmlEditorPrototype.artifactRevisionId === undefined ? "local" : "saved"} projectId={serverFeaturesAvailable ? state.projectId : undefined} onClose={() => setHtmlEditorPrototypeId(undefined)} onPreview={() => dispatch({ type: "openPreview", prototypeId: htmlEditorPrototype.id })} onSave={(html) => dispatch({ type: "updateHtmlSource", prototypeId: htmlEditorPrototype.id, html })} onDeviceFrame={htmlEditorPrototype.kind === "mobile" ? (deviceFrame) => dispatch({ type: "setDeviceFrame", prototypeId: htmlEditorPrototype.id, deviceFrame }) : undefined} onResize={(viewport) => dispatch({ type: "resizeHtmlViewport", prototypeId: htmlEditorPrototype.id, viewport })} /></ErrorBoundary></div> : null}
       {nativeArtifacts !== undefined && isNativePrototype(nativeEditorPrototype) && nativeEditorPrototype.artifactRevisionId !== undefined && nativeEditorPrototype.elementRevision !== undefined ? <ErrorBoundary title="原生编辑器" onDismiss={() => setNativeEditorPrototypeId(undefined)}><NativeArtifactHost key={nativeEditorKey} sessionKey={state.sessionId} scope={{ ...nativeArtifacts.scope, placementId: nativeEditorPrototype.id, artifactId: nativeEditorPrototype.artifactId }} document={nativeEditorPrototype.document} target={{ placementId: nativeEditorPrototype.id, artifactId: nativeEditorPrototype.artifactId, revisionId: nativeEditorPrototype.artifactRevisionId, elementRevision: nativeEditorPrototype.elementRevision }} expectedHeadRevisionId={nativeEditorPrototype.artifactHeadRevisionId ?? nativeEditorPrototype.artifactRevisionId} readOnly={workspaceAccess?.capabilities.edit !== true} store={nativeArtifacts.store} port={nativeArtifacts.port} onSaved={nativeArtifacts.saved} onDirtyChange={updateNativeEditorDirty} onCreatePosterFromScene={createPosterFromScene} onNativeEdit={submitNativeEdit} previousPlacement={() => ({ placementId: nextClientId("placement"), x: 60 + Math.max(...state.prototypes.filter(prototype => prototype.frameId === nativeEditorPrototype.frameId).map(prototype => prototype.x + prototypeSize(prototype).width)), y: nativeEditorPrototype.y, width: nativeEditorPrototype.width, height: nativeEditorPrototype.height, ...(nativeEditorPrototype.frameId === undefined ? {} : { parentId: nativeEditorPrototype.frameId }) })} onClose={() => setNativeEditorPrototypeId(undefined)} /></ErrorBoundary> : null}
     </main>
-    {memoryOpen ? <ProjectMemoryDrawer key={projectContext?.id ?? "project-memory-loading"} context={projectContext} status={projectMemoryStatus} message={projectMemoryMessage} onClose={() => setMemoryOpen(false)} onSave={readOnly ? undefined : onSaveProjectContext} onReload={onReloadProjectContext} /> : null}
+    {memoryOpen || memoryDirty ? <ProjectMemoryDrawer key={state.projectId} visible={memoryOpen} onDirtyChange={setMemoryDirty} context={projectContext} status={projectMemoryStatus} message={projectMemoryMessage} onClose={() => setMemoryOpen(false)} onSave={readOnly ? undefined : onSaveProjectContext} onReload={onReloadProjectContext} /> : null}
     {view !== "canvas" || !designReviewOpen || isHtmlPrototype(htmlEditorPrototype) || (selected?.kind !== "web" && selected?.kind !== "mobile") || isHtmlPrototype(selected) ? null : <ErrorBoundary title="设计评审面板" compact onDismiss={() => setDesignReviewOpen(false)}><PrototypeDesignReview prototype={selected} node={reviewNode} readOnly={readOnly || isHistoricalPrototype(selected)} onClose={() => setDesignReviewOpen(false)} onPreview={() => dispatch({ type: "openPreview", prototypeId: selected.id })} onSelect={(pageId, nodeId) => { dispatch({ type: "focusPrototype", prototypeId: selected.id }); dispatch({ type: "setActivePage", prototypeId: selected.id, pageId }); if (nodeId !== undefined) dispatch({ type: "selectNode", prototypeId: selected.id, pageId, nodeId, additive: false }); else dispatch({ type: "clearNodeSelection" }); }} onUpdateNode={(fields) => { if (reviewNode !== undefined && reviewPage !== undefined) dispatch({ type: "updateNode", prototypeId: selected.id, pageId: reviewPage.id, nodeId: reviewNode.id, fields }); }} onDeviceFrame={(deviceFrame) => dispatch({ type: "setDeviceFrame", prototypeId: selected.id, deviceFrame })} onUpdateExperience={(experience) => dispatch({ type: "updateUiExperience", prototypeId: selected.id, experience })} /></ErrorBoundary>}
     {collaborationAvailable && view === "canvas" && commentsOpen && state.projectId !== undefined ? <CanvasCommentsDrawer key={state.boardId ?? "canvas-comments"} threads={commentThreads} activeThreadId={activeCommentId} pendingAnchor={pendingCommentAnchor} canComment={canComment} busy={commentBusy} message={commentMessage} prototypes={state.prototypes} mutationVersion={commentMutationVersion} onSelect={setActiveCommentId} onStartPlacement={() => { setCommentPlacementActive(true); setPendingCommentAnchor(undefined); setCommentMessage(undefined); }} onCancelPlacement={() => { setCommentPlacementActive(false); setPendingCommentAnchor(undefined); }} onCreate={(body) => {
       const anchor = pendingCommentAnchor;
