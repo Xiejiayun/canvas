@@ -1,0 +1,126 @@
+import type { Route } from "playwright";
+import { expect, it } from "vitest";
+import { openWorkspaceFixture } from "../test/workspace-browser";
+
+const fixture = `
+  import React from "react";
+  import { createRoot } from "react-dom/client";
+  import { App } from "/src/client/App.tsx";
+  import { createFixtureProductAdapter } from "/src/client/product-adapter.ts";
+  import "/src/client/styles.css";
+  const initialSnapshot = { projectId: "project-demo", projectName: "Review", intent: "", boardRevision: 1, prototypes: [], conversations: [] };
+  createRoot(document.getElementById("root")).render(React.createElement(App, { initialSnapshot, adapter: createFixtureProductAdapter() }));
+`;
+
+const actor = { actorId: "alice", displayName: "Alice" };
+const now = "2026-12-25T08:00:00.000Z";
+function thread(threadId: string, body: string, x = 100) {
+  return {
+    threadId, createdBy: actor, status: "open", anchor: { kind: "coordinate", x, y: 50 },
+    orphaned: false, updatedAt: now, createdAt: now,
+    messages: [{ author: actor, body, createdAt: now, messageId: `message-${threadId}` }],
+  };
+}
+
+async function openComments() {
+  const first = thread("a", "First point");
+  const second = thread("b", "Second point", 280);
+  // Keep the HTTP response pending while the user edits or switches panels.
+  let pending: Route | undefined;
+  const { page, errors } = await openWorkspaceFixture(fixture, async browser => {
+    await browser.route(/\/comments(?:[/?]|$)/, async route => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({ json: { comments: [first, second] } });
+      } else {
+        pending = route;
+      }
+    });
+  });
+  const open = page.getByRole("button", { name: "Comments", exact: true });
+  await open.click();
+  const drawer = page.getByRole("dialog", { name: "Canvas comments" });
+  const reply = drawer.getByLabel("Reply to comment");
+  const post = drawer.getByRole("button", { name: "Reply", exact: true });
+  const create = drawer.getByLabel("New comment", { exact: true });
+  const select = (body: string) => drawer.getByRole("button", { name: new RegExp(body) }).click();
+  const respond = async (comment: object | undefined, body?: string) => {
+    await expect.poll(() => pending !== undefined).toBe(true);
+    const request = pending!;
+    pending = undefined;
+    if (body !== undefined) expect(request.request().postDataJSON()).toMatchObject({ body });
+    await request.fulfill(comment === undefined
+      ? { status: 409, json: { rejection: { message: "Please refresh." } } }
+      : { json: { comment, replayed: false } });
+    await drawer.locator('[aria-label="Refresh comments"]:enabled').waitFor();
+  };
+  await reply.waitFor();
+  return { page, drawer, first, second, open, reply, post, create, select, respond, errors };
+}
+
+it("clears only the reply acknowledged by its request and keeps drafts through failures and drawer changes", async () => {
+  const { page, drawer, first, second, open, reply, post, select, respond, errors } = await openComments();
+  await reply.fill("Sent reply");
+  await post.click();
+  await reply.fill("Later reply");
+  await respond(first, "Sent reply");
+  expect(await reply.inputValue()).toBe("Later reply");
+  await post.click();
+  await respond(undefined, "Later reply");
+  await drawer.getByRole("alert").waitFor();
+  await select("Second point");
+  await drawer.getByRole("button", { name: "Resolve", exact: true }).click();
+  await respond({ ...second, status: "resolved", resolvedAt: now, resolvedBy: actor });
+  await select("First point");
+  expect(await reply.inputValue()).toBe("Later reply");
+  await drawer.getByLabel("Close comments").click();
+  const warnings: string[] = [];
+  page.on("dialog", async dialog => { warnings.push(dialog.message()); await dialog.dismiss(); });
+  await page.getByLabel("Back to sessions").click();
+  expect(warnings).toEqual([expect.stringMatching(/unsaved comment/i)]);
+  await open.click();
+  expect(await reply.inputValue()).toBe("Later reply");
+  await post.click();
+  await reply.fill("");
+  await reply.fill("Later reply");
+  await respond(first, "Later reply");
+  expect(await reply.inputValue()).toBe("Later reply");
+  await post.click();
+  await respond(first, "Later reply");
+  expect(await reply.inputValue()).toBe("");
+  await page.getByLabel("Back to sessions").click();
+  await open.waitFor({ state: "detached" });
+  expect(warnings).toHaveLength(1);
+  expect(errors).toEqual([]);
+}, 90_000);
+
+it("retains the pending comment and its anchor until a matching success or an explicit cancel", async () => {
+  const { page, drawer, open, create, respond, errors } = await openComments();
+  const place = async (x: number) => {
+    await drawer.getByRole("button", { name: "Place comment" }).click();
+    await page.locator(".placing-comment").waitFor();
+    await page.mouse.click(x, 520);
+    await create.waitFor();
+  };
+  const send = drawer.getByRole("button", { name: "Post comment" });
+  await place(850);
+  const location = drawer.locator(".comment-new-thread header small");
+  const anchor = await location.innerText();
+  await create.fill("Submitted");
+  await send.click();
+  await create.fill("New thought");
+  await respond(thread("new", "Submitted"), "Submitted");
+  expect(await create.isVisible()).toBe(true);
+  await open.click();
+  await page.locator("body").press("c");
+  expect(await create.inputValue()).toBe("New thought");
+  expect(await location.innerText()).toBe(anchor);
+  await drawer.getByLabel("Cancel new comment").click();
+  await place(960);
+  expect(await create.inputValue()).toBe("");
+  expect(await location.innerText()).not.toBe(anchor);
+  await create.fill("Another location");
+  await send.click();
+  await respond(thread("next", "Another location"), "Another location");
+  expect(await create.isVisible()).toBe(false);
+  expect(errors).toEqual([]);
+}, 90_000);

@@ -78,6 +78,10 @@ and APIs for workflow and agent integrations.
   needs-changes decision for the selected saved version. New revisions start
   unreviewed; other editors keep their own decisions. Preview the selected version
   before reviewing, since the canvas may show a different one.
+- **Comment on a canvas.** Closing Comments keeps unfinished replies and the
+  new comment at its chosen location in this workspace. Sending clears only
+  the submitted draft. You can keep typing while it saves. Use **Cancel new
+  comment** to discard an unsent comment before choosing another location.
 - **Edit Project Memory.** Closing the drawer keeps unsaved changes in the
   current workspace. You can keep typing while a revision saves. If another
   revision conflicts, copy your edits before choosing **Reset edits** to review

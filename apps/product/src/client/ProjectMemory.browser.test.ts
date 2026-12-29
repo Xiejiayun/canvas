@@ -1,13 +1,7 @@
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
-import { expect, it, onTestFinished } from "vitest";
-import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
+import { expect, it } from "vitest";
+import { openWorkspaceFixture } from "../test/workspace-browser";
 
 async function openWorkspace() {
-  const root = fileURLToPath(new URL("../..", import.meta.url));
-  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(resolve(root, "node_modules/.cache/project-memory-tests"));
-  onTestFinished(cleanup);
   const fixture = `
     import React from "react";
     import { createRoot } from "react-dom/client";
@@ -34,29 +28,7 @@ async function openWorkspace() {
     };
     createRoot(document.getElementById("root")).render(React.createElement(App, { adapter, initialSnapshot: snapshot() }));
   `;
-  const vite = await startWarmBrowserViteServer({ root, cacheDir, plugins: [{
-    name: "project-memory-test",
-    resolveId(id) { if (id === "virtual:project-memory-test") return "\0project-memory-test"; },
-    load(id) { if (id === "\0project-memory-test") return fixture; },
-    configureServer(server) {
-      server.middlewares.use((request, response, next) => {
-        if (request.url !== "/") return next();
-        response.setHeader("content-type", "text/html");
-        response.end('<!doctype html><div id="root"></div><script type="module" src="/@id/virtual:project-memory-test"></script>');
-      });
-    },
-  }] }, ["virtual:project-memory-test"]);
-  onTestFinished(() => vite.close());
-  const address = vite.httpServer?.address();
-  if (!address || typeof address === "string") throw new Error("Project Memory fixture did not start");
-  const browser = await chromium.launch({ executablePath: process.env["BROWSER_EXECUTABLE_PATH"] || undefined });
-  onTestFinished(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1440, height: 920 } });
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded" });
-  const menu = page.getByLabel("More workspace tools");
-  await menu.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+  const { page, menu, errors } = await openWorkspaceFixture(fixture);
   const drawer = page.getByRole("dialog", { name: "Project memory" });
   const goals = drawer.locator('[name="project-goals"]');
   const open = async () => {

@@ -773,6 +773,16 @@ function memoryDraft(context: ProjectContextRevision): ProjectMemoryDraft {
 
 type MemoryListField = "projectGoals" | "targetAudiences" | "brandVoice" | "forbiddenPatterns";
 
+function useWorkspaceDraftGuard(atRisk: boolean, onDirtyChange?: (dirty: boolean) => void) {
+  useLayoutEffect(() => { onDirtyChange?.(atRisk); }, [atRisk, onDirtyChange]);
+  useEffect(() => {
+    if (!atRisk) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [atRisk]);
+}
+
 export function ProjectMemoryDrawer({ context, status = "idle", message, visible = true, onDirtyChange, onClose, onSave, onReload }: {
   visible?: boolean;
   onDirtyChange?(dirty: boolean): void;
@@ -807,13 +817,7 @@ export function ProjectMemoryDrawer({ context, status = "idle", message, visible
     setRevision({ base: durableJson });
   }
 
-  useLayoutEffect(() => { onDirtyChange?.(atRisk); }, [atRisk, onDirtyChange]);
-  useEffect(() => {
-    if (!atRisk) return;
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [atRisk]);
+  useWorkspaceDraftGuard(atRisk, onDirtyChange);
   if (!visible) return null;
   const invalidRationale = effectiveDraft?.semanticRationale.some((entry) => entry.topic.trim() === "" || entry.rationale.trim() === "") ?? false;
   const invalidAccessibility = effectiveDraft === undefined
@@ -1297,7 +1301,8 @@ export function CanvasCommentsDrawer({
   busy,
   message,
   prototypes,
-  mutationVersion = 0,
+  visible = true,
+  onDirtyChange,
   onSelect,
   onStartPlacement,
   onCancelPlacement,
@@ -1314,38 +1319,23 @@ export function CanvasCommentsDrawer({
   busy?: string;
   message?: string;
   prototypes: Prototype[];
-  mutationVersion?: number;
+  visible?: boolean;
+  onDirtyChange?(dirty: boolean): void;
   onSelect(threadId: string): void;
   onStartPlacement(): void;
   onCancelPlacement(): void;
-  onCreate(body: string): void;
-  onReply(thread: CanvasCommentThread, body: string): void;
+  onCreate(body: string, onSaved: () => void): void;
+  onReply(thread: CanvasCommentThread, body: string, onSaved: () => void): void;
   onChangeStatus(thread: CanvasCommentThread): void;
   onRefresh(): void;
   onClose(): void;
 }) {
   const [draft, setDraft] = useState("");
-  const [repliesByThread, setRepliesByThread] = useState<Record<string, string>>({});
-  const lastSubmittedRef = useRef<{ kind: "create" } | { kind: "reply"; threadId: string } | undefined>(undefined);
-  const lastMutationVersionRef = useRef(mutationVersion);
-  useEffect(() => {
-    if (mutationVersion === lastMutationVersionRef.current) return;
-    lastMutationVersionRef.current = mutationVersion;
-    const submitted = lastSubmittedRef.current;
-    lastSubmittedRef.current = undefined;
-    if (submitted?.kind === "create") {
-      setDraft("");
-    } else if (submitted?.kind === "reply") {
-      setRepliesByThread((current) => {
-        if (!(submitted.threadId in current)) return current;
-        const next = { ...current };
-        delete next[submitted.threadId];
-        return next;
-      });
-    }
-  }, [mutationVersion]);
+  const draftVersion = useRef(0);
+  const [replies, setReplies] = useState(new Map<string, { body: string }>());
+  useWorkspaceDraftGuard(draft.length > 0 || replies.size > 0 || busy === "create" || busy?.startsWith("reply:") === true, onDirtyChange);
   const active = threads?.find((thread) => thread.threadId === activeThreadId);
-  const reply = active === undefined ? "" : (repliesByThread[active.threadId] ?? "");
+  const reply = active === undefined ? undefined : replies.get(active.threadId);
   const openCount = threads?.filter((thread) => thread.status === "open").length ?? 0;
   const titleByElementId = useMemo(() => new Map(prototypes.flatMap((prototype) => prototype.boardElementId === undefined ? [] : [[prototype.boardElementId, prototype.title] as const])), [prototypes]);
   const anchorLabel = (anchor: CanvasCommentAnchor, orphaned = false) => {
@@ -1353,33 +1343,65 @@ export function CanvasCommentsDrawer({
     if (anchor.kind === "coordinate") return `Canvas location · ${Math.round(anchor.x)}, ${Math.round(anchor.y)}`;
     return titleByElementId.get(anchor.elementId) ?? "Canvas surface";
   };
+  if (!visible) return null;
+  const editDraft = (body: string) => {
+    draftVersion.current++;
+    setDraft(body);
+  };
+  const cancelDraft = () => {
+    editDraft("");
+    onCancelPlacement();
+  };
   const submitCreate = (event: FormEvent) => {
     event.preventDefault();
-    if (draft.trim().length > 0 && busy === undefined) {
-      lastSubmittedRef.current = { kind: "create" };
-      onCreate(draft.trim());
-    }
+    if (!canComment || pendingAnchor === undefined || !draft.trim() || busy !== undefined) return;
+    const submitted = draftVersion.current;
+    onCreate(draft.trim(), () => {
+      if (draftVersion.current === submitted) cancelDraft();
+    });
   };
+  const editReply = (threadId: string, body: string) => {
+    setReplies(current => {
+      const next = new Map(current);
+      if (body) next.set(threadId, { body });
+      else next.delete(threadId);
+      return next;
+    });
+  };
+  const canReply = active?.status === "open" && canComment;
   const submitReply = (event: FormEvent) => {
     event.preventDefault();
-    if (active !== undefined && reply.trim().length > 0 && busy === undefined) {
-      lastSubmittedRef.current = { kind: "reply", threadId: active.threadId };
-      onReply(active, reply.trim());
-    }
+    if (!canReply || active === undefined || !reply?.body.trim() || busy !== undefined) return;
+    onReply(active, reply.body.trim(), () => {
+      setReplies(current => {
+        // Re-typing even the same text starts a new draft for this thread.
+        if (current.get(active.threadId) !== reply) return current;
+        const next = new Map(current);
+        next.delete(active.threadId);
+        return next;
+      });
+    });
   };
   return <aside className="canvas-comments-drawer" role="dialog" aria-modal="false" aria-label="Canvas comments">
     <header><div><span><MessageSquareText size={16} /></span><div><strong>Comments</strong><small>{threads === undefined ? "Loading discussions" : `${openCount} open · ${threads.length} total`}</small></div></div><div><button type="button" onClick={onRefresh} disabled={busy !== undefined} aria-label="Refresh comments"><RotateCcw size={14} /></button><button type="button" onClick={onClose} aria-label="Close comments"><X size={16} /></button></div></header>
     {pendingAnchor === undefined ? <div className="comment-place-callout"><div><strong>{canComment ? "Add feedback in context" : "Review workspace feedback"}</strong><small>{canComment ? "Pin a thread to a surface or any canvas location." : "Your Viewer role can read discussions but cannot write."}</small></div>{canComment ? <button type="button" onClick={onStartPlacement} disabled={busy !== undefined}><Plus size={13} />Place comment</button> : null}</div>
-      : <form className="comment-new-thread" onSubmit={submitCreate}><header><div><strong>New comment</strong><small>{anchorLabel(pendingAnchor)}</small></div><button type="button" onClick={onCancelPlacement} aria-label="Cancel new comment"><X size={14} /></button></header><textarea autoFocus={desktopAutoFocus()} name="new-comment" autoComplete="off" maxLength={4000} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="What should collaborators notice or change…" aria-label="New comment" /><footer><span>{draft.length}/4000</span><button type="submit" disabled={busy !== undefined || draft.trim().length === 0}>{busy === "create" ? <LoaderCircle size={13} /> : <MessageSquareText size={13} />}Post comment</button></footer></form>}
+      : <form className="comment-new-thread" onSubmit={submitCreate}><header><div><strong>New comment</strong><small>{anchorLabel(pendingAnchor)}</small></div><button type="button" onClick={cancelDraft} aria-label="Cancel new comment"><X size={14} /></button></header><textarea autoFocus={desktopAutoFocus()} name="new-comment" autoComplete="off" maxLength={4000} value={draft} readOnly={!canComment} onChange={(event) => editDraft(event.target.value)} placeholder="What should collaborators notice or change…" aria-label="New comment" /><footer><span>{draft.length}/4000</span><button type="submit" disabled={!canComment || busy !== undefined || draft.trim().length === 0}>{busy === "create" ? <LoaderCircle size={13} /> : <MessageSquareText size={13} />}Post comment</button></footer></form>}
     <div className="comment-thread-list" aria-label="Comment threads">
-      {threads === undefined ? <div className="comments-loading"><LoaderCircle size={17} /><span>Loading comments…</span></div> : threads.length === 0 ? <div className="comments-empty"><MessageSquareText size={22} /><strong>No comments yet</strong><p>Place feedback directly where it belongs on the canvas.</p></div> : threads.map((thread, index) => <button type="button" key={thread.threadId} className={thread.threadId === activeThreadId ? "active" : ""} onClick={() => onSelect(thread.threadId)} aria-pressed={thread.threadId === activeThreadId}><span>{index + 1}</span><div><strong>{thread.messages.at(-1)?.body ?? "Comment"}</strong><small>{anchorLabel(thread.anchor, thread.orphaned)} · {thread.messages.length} message{thread.messages.length === 1 ? "" : "s"}</small></div><em className={`${thread.status}${thread.orphaned ? " orphaned" : ""}`}>{thread.orphaned ? "orphaned" : thread.status}</em></button>)}
+      {threads === undefined ? <div className="comments-loading"><LoaderCircle size={17} /><span>Loading comments…</span></div> : threads.length === 0 ? <div className="comments-empty"><MessageSquareText size={22} /><strong>No comments yet</strong><p>Place feedback directly where it belongs on the canvas.</p></div> : threads.map((thread, index) => <button type="button" key={thread.threadId} className={thread.threadId === activeThreadId ? "active" : ""} onClick={() => onSelect(thread.threadId)} aria-pressed={thread.threadId === activeThreadId}><span>{index + 1}</span><div><strong>{thread.messages.at(-1)?.body ?? "Comment"}</strong><small>{replies.has(thread.threadId) ? "Draft · " : null}{anchorLabel(thread.anchor, thread.orphaned)} · {thread.messages.length} message{thread.messages.length === 1 ? "" : "s"}</small></div><em className={`${thread.status}${thread.orphaned ? " orphaned" : ""}`}>{thread.orphaned ? "orphaned" : thread.status}</em></button>)}
     </div>
     {active === undefined ? null : <section className="comment-thread-detail"><header><div><span>{(threads?.findIndex((thread) => thread.threadId === active.threadId) ?? 0) + 1}</span><div><strong>{anchorLabel(active.anchor, active.orphaned)}</strong><small>Started {UI_DATE_TIME_FORMATTER.format(new Date(active.createdAt))}</small></div></div>{canComment ? <button type="button" disabled={busy !== undefined || active.orphaned} onClick={() => onChangeStatus(active)}>{busy === `status:${active.threadId}` ? <LoaderCircle size={13} /> : active.status === "open" ? <Check size={13} /> : <RotateCcw size={13} />}{active.status === "open" ? "Resolve" : "Reopen"}</button> : null}</header>
       <div className="comment-message-list">{active.messages.map((entry) => <article key={entry.messageId}><span>{entry.author.displayName.slice(0, 1)}</span><div><header><strong>{entry.author.displayName}</strong><time dateTime={entry.createdAt}>{UI_DATE_TIME_FORMATTER.format(new Date(entry.createdAt))}</time></header><p>{entry.body}</p></div></article>)}</div>
-      {active.status === "open" && canComment ? <form className="comment-reply" onSubmit={submitReply}><textarea name="comment-reply" autoComplete="off" maxLength={4000} value={reply} onChange={(event) => {
-        const value = event.target.value;
-        setRepliesByThread((current) => ({ ...current, [active.threadId]: value }));
-      }} placeholder="Reply to this thread…" aria-label="Reply to comment" /><footer><span>{reply.length}/4000</span><button type="submit" disabled={busy !== undefined || reply.trim().length === 0}>{busy === `reply:${active.threadId}` ? <LoaderCircle size={13} /> : <ArrowUpRight size={13} />}Reply</button></footer></form> : <div className="comment-thread-closed"><Check size={14} /><span>{active.orphaned ? "The anchored element was deleted. This discussion remains as resolved history." : active.status === "resolved" ? "This discussion is resolved." : "Viewer access is read only."}</span></div>}
+      {canReply || reply !== undefined ? <form className="comment-reply" onSubmit={submitReply}>
+        <textarea name="comment-reply" autoComplete="off" maxLength={4000} readOnly={!canReply} value={reply?.body ?? ""}
+          onChange={event => editReply(active.threadId, event.target.value)} placeholder="Reply to this thread…" aria-label="Reply to comment" />
+        {canReply ? <footer>
+          <span>{reply?.body.length ?? 0}/4000</span>
+          <button type="submit" disabled={busy !== undefined || !reply?.body.trim()}>{busy === `reply:${active.threadId}` ? <LoaderCircle size={13} /> : <ArrowUpRight size={13} />}Reply</button>
+        </footer> : <footer>
+          <span>Replies are closed. Copy your draft to keep it.</span>
+          <button type="button" onClick={() => editReply(active.threadId, "")}>Discard draft</button>
+        </footer>}
+      </form> : <div className="comment-thread-closed"><Check size={14} /><span>{active.orphaned ? "The anchored element was deleted. This discussion remains as resolved history." : active.status === "resolved" ? "This discussion is resolved." : "Viewer access is read only."}</span></div>}
     </section>}
     {message === undefined ? null : <p className="comment-error" role="alert">{message}</p>}
   </aside>;
@@ -1452,7 +1474,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
   const [activeCommentId, setActiveCommentId] = useState<string>();
   const [commentBusy, setCommentBusy] = useState<string>();
   const [commentMessage, setCommentMessage] = useState<string>();
-  const [commentMutationVersion, setCommentMutationVersion] = useState(0);
+  const [commentDirty, setCommentDirty] = useState(false);
   const [historyResult, setHistoryResult] = useState<
     | { artifactId: string; placementId?: string; status: "ready"; history: ArtifactHistory }
     | { artifactId: string; placementId?: string; status: "error"; message: string }
@@ -1505,7 +1527,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     if (nativeEditorPrototypeId !== undefined) { setResourceMessage("Close the native editor before leaving this canvas."); return; }
     if (isHtmlPrototype(htmlEditorPrototype) && htmlEditorDirty) { setHtmlEditorNavigationBlocked(true); onViewChange("canvas"); }
     else {
-      const drafts = [workflowDirty && "workflow", memoryDirty && "Project Memory"].filter(Boolean).join(" and ");
+      const drafts = [workflowDirty && "workflow", memoryDirty && "Project Memory", commentDirty && "comment"].filter(Boolean).join(" and ");
       if (!drafts || window.confirm(`Discard unsaved ${drafts} changes and leave this workspace?`)) leave();
     }
   };
@@ -1628,7 +1650,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
   };
   const toggleComments = () => {
     setCommentsOpen((open) => !open);
-    setCommentPlacementActive(false); setPendingCommentAnchor(undefined); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); setResourcesOpen(false); setBoardHistoryOpen(false);
+    setCommentPlacementActive(false); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); setResourcesOpen(false); setBoardHistoryOpen(false);
   };
   const toggleMembers = () => {
     setMembersOpen((open) => !open);
@@ -1715,7 +1737,6 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     setActiveCommentId(threadId);
     setCommentsOpen(true);
     setCommentPlacementActive(false);
-    setPendingCommentAnchor(undefined);
     setShareLinksOpen(false);
     setMembersOpen(false);
     setMemoryOpen(false);
@@ -1757,7 +1778,6 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
       return right.updatedAt.localeCompare(left.updatedAt);
     }));
     setActiveCommentId(thread.threadId);
-    setCommentMutationVersion((version) => version + 1);
   }, []);
   const refreshComments = useCallback(async () => {
     if (state.projectId === undefined) return;
@@ -1765,11 +1785,14 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     setCommentThreads(threads);
     setActiveCommentId((current) => current !== undefined && threads.some((thread) => thread.threadId === current) ? current : threads.find((thread) => thread.status === "open")?.threadId ?? threads[0]?.threadId);
   }, [state.projectId, state.boardId]);
-  const runComment = (key: string, action: () => Promise<CanvasCommentThread>) => {
+  const runComment = (key: string, action: () => Promise<CanvasCommentThread>, onSaved?: () => void) => {
     if (commentBusy !== undefined) return;
     setCommentBusy(key);
     setCommentMessage(undefined);
-    void action().then(applyCommentThread, (error: unknown) => {
+    void action().then(thread => {
+      applyCommentThread(thread);
+      onSaved?.();
+    }, (error: unknown) => {
       setCommentMessage(error instanceof Error ? error.message : "The comment could not be updated.");
     }).finally(() => setCommentBusy(undefined));
   };
@@ -1919,7 +1942,9 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
       if (action === "delete-selection") { event.preventDefault(); deleteSelection(); return; }
       if (action === "tool-select") { dispatch({ type: "setTool", tool: "select" }); return; }
       if (action === "place-comment") {
-        setCommentsOpen(true); setCommentPlacementActive(true); setPendingCommentAnchor(undefined);
+        event.preventDefault();
+        setCommentsOpen(true);
+        setCommentPlacementActive(pendingCommentAnchor === undefined);
         setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); setResourcesOpen(false); setBoardHistoryOpen(false); setDesignReviewOpen(false);
         return;
       }
@@ -1927,7 +1952,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
       if (action === "open-organizer") {
         event.preventDefault();
         setOrganizerOpen(true);
-        setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined);
+        setCommentsOpen(false); setCommentPlacementActive(false);
         setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setHistoryOpen(false); setResourcesOpen(false); setBoardHistoryOpen(false); setDesignReviewOpen(false);
         return;
       }
@@ -1937,7 +1962,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [assistantOpen, boardHistoryOpen, canComment, commentPlacementActive, commentsOpen, deleteSelection, designReviewOpen, dispatch, focusPrompt, historyOpen, historyPreview, htmlEditorPrototype, membersOpen, memoryOpen, nativeArtifacts, nativeEditorPrototypeId, openNative, organizerOpen, preview, readOnly, redo, resourcesOpen, shareLinksOpen, state.prototypes, state.selection.prototypeId, undo, view]);
+  }, [assistantOpen, boardHistoryOpen, canComment, commentPlacementActive, commentsOpen, pendingCommentAnchor, deleteSelection, designReviewOpen, dispatch, focusPrompt, historyOpen, historyPreview, htmlEditorPrototype, membersOpen, memoryOpen, nativeArtifacts, nativeEditorPrototypeId, openNative, organizerOpen, preview, readOnly, redo, resourcesOpen, shareLinksOpen, state.prototypes, state.selection.prototypeId, undo, view]);
 
   return <HtmlAppEditingProvider prototypeId={inlineHtmlEditor ? htmlEditorPrototype.id : undefined}><div className={`session-shell canvas-skill-shell antialiased${commentsOpen ? " comments-open" : ""}${assistantOpen || (generationInteractions?.length ?? 0) > 0 ? " assistant-open" : ""}${inlineHtmlEditor ? " editing-html-app" : ""}${memoryOpen || organizerOpen || historyOpen || boardHistoryOpen || resourcesOpen || membersOpen || shareLinksOpen || commentsOpen ? " drawer-open" : ""}`}>
     <a className="skip-link" href="#workspace-main">Skip to main content</a>
@@ -1946,10 +1971,11 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
         <button className="workspace-brand-button" type="button" title="Back to sessions" onClick={() => leaveWorkspace(onHome)} aria-label="Back to sessions"><CanvasBrandIcon size={32} /></button>
         <div className="session-meta">
           <div><small>Editable workspace</small><h1 title={state.projectName}>{state.projectName}</h1></div>
-          {badgeLabel === undefined && !editorDirty && !workflowDirty && !memoryDirty ? null : <span className={`sync-badge ${state.syncStatus}`} role="status" aria-live="polite"><i /><span>
+          {badgeLabel === undefined && !editorDirty && !workflowDirty && !memoryDirty && !commentDirty ? null : <span className={`sync-badge ${state.syncStatus}`} role="status" aria-live="polite"><i /><span>
             {badgeLabel}
             {workflowDirty ? <span className="editor-draft-status">Workflow unsaved</span> : null}
             {memoryDirty ? <span className="editor-draft-status">Memory unsaved</span> : null}
+            {commentDirty ? <span className="editor-draft-status">Comment unsaved</span> : null}
             {editorDirty ? <span className="editor-draft-status">Editor unsaved</span> : null}
           </span></span>}
         </div>
@@ -1996,20 +2022,27 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     </main>
     {memoryOpen || memoryDirty ? <ProjectMemoryDrawer key={state.projectId} visible={memoryOpen} onDirtyChange={setMemoryDirty} context={projectContext} status={projectMemoryStatus} message={projectMemoryMessage} onClose={() => setMemoryOpen(false)} onSave={readOnly ? undefined : onSaveProjectContext} onReload={onReloadProjectContext} /> : null}
     {view !== "canvas" || !designReviewOpen || isHtmlPrototype(htmlEditorPrototype) || (selected?.kind !== "web" && selected?.kind !== "mobile") || isHtmlPrototype(selected) ? null : <ErrorBoundary title="设计评审面板" compact onDismiss={() => setDesignReviewOpen(false)}><PrototypeDesignReview prototype={selected} node={reviewNode} readOnly={readOnly || isHistoricalPrototype(selected)} onClose={() => setDesignReviewOpen(false)} onPreview={() => dispatch({ type: "openPreview", prototypeId: selected.id })} onSelect={(pageId, nodeId) => { dispatch({ type: "focusPrototype", prototypeId: selected.id }); dispatch({ type: "setActivePage", prototypeId: selected.id, pageId }); if (nodeId !== undefined) dispatch({ type: "selectNode", prototypeId: selected.id, pageId, nodeId, additive: false }); else dispatch({ type: "clearNodeSelection" }); }} onUpdateNode={(fields) => { if (reviewNode !== undefined && reviewPage !== undefined) dispatch({ type: "updateNode", prototypeId: selected.id, pageId: reviewPage.id, nodeId: reviewNode.id, fields }); }} onDeviceFrame={(deviceFrame) => dispatch({ type: "setDeviceFrame", prototypeId: selected.id, deviceFrame })} onUpdateExperience={(experience) => dispatch({ type: "updateUiExperience", prototypeId: selected.id, experience })} /></ErrorBoundary>}
-    {collaborationAvailable && view === "canvas" && commentsOpen && state.projectId !== undefined ? <CanvasCommentsDrawer key={state.boardId ?? "canvas-comments"} threads={commentThreads} activeThreadId={activeCommentId} pendingAnchor={pendingCommentAnchor} canComment={canComment} busy={commentBusy} message={commentMessage} prototypes={state.prototypes} mutationVersion={commentMutationVersion} onSelect={setActiveCommentId} onStartPlacement={() => { setCommentPlacementActive(true); setPendingCommentAnchor(undefined); setCommentMessage(undefined); }} onCancelPlacement={() => { setCommentPlacementActive(false); setPendingCommentAnchor(undefined); }} onCreate={(body) => {
-      const anchor = pendingCommentAnchor;
-      if (anchor === undefined) return;
-      runComment("create", async () => {
-        const created = await createCanvasComment(state.projectId!, { anchor, body, idempotencyKey: nextClientId("comment-create") }, state.boardId);
-        setPendingCommentAnchor(undefined);
-        return created;
-      });
-    }} onReply={(thread, body) => runComment(`reply:${thread.threadId}`, () => replyToCanvasComment(state.projectId!, thread.threadId, body, nextClientId("comment-reply"), state.boardId))} onChangeStatus={(thread) => runComment(`status:${thread.threadId}`, () => changeCanvasCommentStatus(state.projectId!, thread.threadId, thread.status, thread.status === "open" ? "resolved" : "open", nextClientId("comment-status"), state.boardId))} onRefresh={() => {
-      if (commentBusy !== undefined) return;
-      setCommentBusy("refresh");
-      setCommentMessage(undefined);
-      void refreshComments().catch((error: unknown) => setCommentMessage(error instanceof Error ? error.message : "Comments could not be refreshed.")).finally(() => setCommentBusy(undefined));
-    }} onClose={() => { setCommentsOpen(false); setCommentPlacementActive(false); setPendingCommentAnchor(undefined); }} /> : null}
+    {collaborationAvailable && state.projectId !== undefined && ((view === "canvas" && commentsOpen) || commentDirty) ? <CanvasCommentsDrawer
+      key={state.boardId ?? "canvas-comments"} visible={view === "canvas" && commentsOpen} onDirtyChange={setCommentDirty}
+      threads={commentThreads} activeThreadId={activeCommentId} pendingAnchor={pendingCommentAnchor}
+      canComment={canComment} busy={commentBusy} message={commentMessage} prototypes={state.prototypes} onSelect={setActiveCommentId}
+      onStartPlacement={() => { setCommentPlacementActive(true); setCommentMessage(undefined); }}
+      onCancelPlacement={() => { setCommentPlacementActive(false); setPendingCommentAnchor(undefined); }}
+      onCreate={(body, onSaved) => {
+        const anchor = pendingCommentAnchor;
+        if (anchor === undefined) return;
+        runComment("create", () => createCanvasComment(state.projectId!, { anchor, body, idempotencyKey: nextClientId("comment-create") }, state.boardId), onSaved);
+      }}
+      onReply={(thread, body, onSaved) => runComment(`reply:${thread.threadId}`, () => replyToCanvasComment(state.projectId!, thread.threadId, body, nextClientId("comment-reply"), state.boardId), onSaved)}
+      onChangeStatus={(thread) => runComment(`status:${thread.threadId}`, () => changeCanvasCommentStatus(state.projectId!, thread.threadId, thread.status, thread.status === "open" ? "resolved" : "open", nextClientId("comment-status"), state.boardId))}
+      onRefresh={() => {
+        if (commentBusy !== undefined) return;
+        setCommentBusy("refresh");
+        setCommentMessage(undefined);
+        void refreshComments().catch((error: unknown) => setCommentMessage(error instanceof Error ? error.message : "Comments could not be refreshed.")).finally(() => setCommentBusy(undefined));
+      }}
+      onClose={() => { setCommentsOpen(false); setCommentPlacementActive(false); }}
+    /> : null}
     {collaborationAvailable && view === "canvas" && shareLinksOpen && state.projectId !== undefined ? <ErrorBoundary title="分享链接" compact onDismiss={() => setShareLinksOpen(false)}><ShareLinksDrawer projectId={state.projectId} boardId={state.boardId} boardRevision={state.boardRevision} selected={selected} canManage={workspaceAccess?.capabilities.edit === true} onClose={() => setShareLinksOpen(false)} /></ErrorBoundary> : null}
     {collaborationAvailable && membersOpen && state.projectId !== undefined && workspaceAccess?.capabilities.manageMembers === true ? <ProjectMembersDrawer projectId={state.projectId} currentActorId={workspaceAccess.actor.actorId} onClose={() => setMembersOpen(false)} /> : null}
     {view !== "canvas" || !boardHistoryOpen || boardHistory === undefined ? null : <ErrorBoundary title="画布历史" compact onDismiss={() => setBoardHistoryOpen(false)}><BoardHistoryDrawer page={visibleBoardHistory} message={boardHistoryMessage} busy={resourceMutationPending || applyingCandidate || boardHistoryLoading || boardHistoryLoadingMore} readOnly={readOnly} onAction={applyBoardHistory} onReload={() => setBoardHistoryReload((value) => value + 1)} onMore={moreBoardHistory} onClose={() => setBoardHistoryOpen(false)} /></ErrorBoundary>}
