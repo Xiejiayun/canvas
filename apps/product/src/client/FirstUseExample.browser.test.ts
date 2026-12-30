@@ -214,17 +214,26 @@ it("keeps the original prompt when the example module cannot load", async () => 
 
 it("ignores late module completion after dismissal", async () => {
   const loadingPage = await browser.newPage();
-  let releaseModule: (() => void) | undefined, requestedUrl: string | undefined;
+  let releaseModule: (() => void) | undefined;
+  let notifyRequest!: (url: string) => void;
+  const moduleRequested = new Promise<string>(resolve => { notifyRequest = resolve; });
   try {
     await loadingPage.route('**/src/client/FirstUseExampleDialog.tsx*', async (route: TestRoute) => {
-      requestedUrl = route.request().url(); await new Promise<void>(resolve => { releaseModule = resolve; }); await route.continue();
+      await new Promise<void>(resolve => {
+        releaseModule = resolve;
+        notifyRequest(route.request().url());
+      });
+      await route.continue();
     });
     await loadingPage.goto(url);
     const loadingPrompt = loadingPage.getByRole('textbox', { name: 'Creation prompt', exact: true }); await loadingPrompt.fill('关闭加载中的示例');
     await loadingPage.getByRole('button', { name: /先试试交互示例/ }).click();
     await loadingPage.getByRole('heading', { name: '正在加载交互示例…', exact: true }).waitFor();
     await loadingPage.keyboard.press('Escape'); await loadingPage.locator('.module-load-dialog').waitFor({ state: 'detached' });
-    assert.ok(releaseModule && requestedUrl); releaseModule();
+    // React can dismiss the loading UI before Playwright delivers the intercepted request.
+    const requestedUrl = await moduleRequested;
+    assert.ok(releaseModule && requestedUrl);
+    releaseModule();
     await loadingPage.evaluate(`import(${JSON.stringify(requestedUrl)}).then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))`);
     assert.equal(await loadingPage.getByRole('dialog').count(), 0); assert.equal(await loadingPrompt.inputValue(), '关闭加载中的示例');
   } finally { releaseModule?.(); await loadingPage.close(); }
