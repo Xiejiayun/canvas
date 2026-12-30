@@ -245,11 +245,23 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     await editor.getByRole("button", { name: "Content", exact: true }).click();
     await clickApp("#third h1");
     await text.waitFor();
+    // The selection badge ignores pointer events, so a normal click can pass through an obstruction.
+    const selectionOnTop = () => page.locator(".selection-hud").evaluate((badge: HTMLElement) => {
+      const rect = badge.getBoundingClientRect();
+      const previous = badge.style.pointerEvents;
+      try {
+        badge.style.pointerEvents = "auto";
+        return badge.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      } finally {
+        badge.style.pointerEvents = previous;
+      }
+    });
     const layouts = [];
     for (const viewport of [{ width: 1600, height: 1100 }, { width: 1280, height: 900 }, { width: 768, height: 1024 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
       await page.goto(`http://127.0.0.1:${address.port}/test`, { waitUntil: "domcontentloaded" });
       await page.getByRole("button", { name: "Edit App", exact: true }).waitFor();
+      if (viewport.width > 720) expect(await selectionOnTop()).toBe(true);
       // Start each layout at its real viewport size; Enter focuses the selected App.
       await page.keyboard.press("Enter");
       await attachAppFrame();
@@ -276,8 +288,14 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
       expect(geometry.reset!.bottom).toBeLessThanOrEqual(viewport.height + 1);
       expect(geometry.save!.bottom).toBeLessThanOrEqual(viewport.height + 1);
       expect(geometry.saveVisibleAtCenter).toBe(true);
-      if (viewport.width > 1080) expect(geometry.editor!.right).toBeLessThanOrEqual(geometry.app!.left + 1);
-      else {
+      if (viewport.width > 720) expect(await selectionOnTop()).toBe(viewport.width > 1080);
+      if (viewport.width > 1080) {
+        expect(geometry.editor!.right).toBeLessThanOrEqual(geometry.app!.left + 1);
+        await editor.getByRole("button", { name: "Show embedded preview", exact: true }).click();
+        expect(await selectionOnTop()).toBe(false);
+        await editor.getByRole("button", { name: "Hide embedded preview", exact: true }).click();
+        expect(await selectionOnTop()).toBe(true);
+      } else {
         const headerButtons = await editor.evaluate((element: HTMLElement) => {
           const ask = element.querySelector(".html-app-assistant-action")?.getBoundingClientRect();
           const preview = element.querySelector(".html-app-preview-action")?.getBoundingClientRect();
@@ -298,6 +316,7 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
         await canvasHost.evaluate((frame: HTMLIFrameElement) => { (window as unknown as { layoutAppFrame: HTMLIFrameElement }).layoutAppFrame = frame; });
         await editor.getByRole("button", { name: "Hide editing controls", exact: true }).click();
         expect(await editor.locator(".design-review-content").isVisible()).toBe(false);
+        if (viewport.width > 720) expect(await selectionOnTop()).toBe(false);
         await clickApp('[data-panel="first"]');
         await app.getByRole("heading", { name: "Today in the garden", exact: true }).waitFor();
         await clickApp('[data-panel="third"]');
