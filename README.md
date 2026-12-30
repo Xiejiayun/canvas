@@ -81,7 +81,10 @@ and APIs for workflow and agent integrations.
   needs-changes decision for the selected saved version. New revisions start
   unreviewed; other editors keep their own decisions. Preview the selected version
   before reviewing, since the canvas may show a different one.
-- **Comment on a canvas.** Closing Comments keeps unfinished replies and the
+- **Comment on a canvas.** Choose **Place comment** or press `C` to reveal
+  the canvas. Select a spot or a surface to add a comment. **Cancel** or
+  `Escape` returns to your discussions without placing a comment.
+  Closing Comments keeps unfinished replies and the
   new comment at its chosen location in this workspace. Sending clears only
   the submitted draft. You can keep typing or switch discussions while it
   saves. A new comment opens when posted unless you selected a discussion
