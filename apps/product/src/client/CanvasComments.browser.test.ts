@@ -1,4 +1,4 @@
-import type { Route } from "playwright";
+import type { Locator, Route } from "playwright";
 import { expect, it } from "vitest";
 import { openWorkspaceFixture } from "../test/workspace-browser";
 
@@ -168,6 +168,44 @@ it("makes room for placement on a phone and restores the drawer on cancel, Escap
   expect(request.postDataJSON().anchor).toMatchObject({ kind: "coordinate", x: expect.any(Number), y: expect.any(Number) });
   await drawer.getByRole("button", { name: /First point/ }).click();
   expect(await reply.inputValue()).toBe("Still editing");
+  expect(errors).toEqual([]);
+}, 90_000);
+
+it("keeps replies, messages and submission errors reachable in a short landscape viewport", async () => {
+  const { page, drawer, reply, post, create, respond, errors } = await openComments();
+  await page.setViewportSize({ width: 844, height: 390 });
+  const reachable = (element: Locator) => element.evaluate(node => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  });
+  const scrollToReply = async () => {
+    await drawer.locator(":scope > header").hover();
+    await page.mouse.wheel(0, 800);
+    await expect.poll(() => reachable(post)).toBe(true);
+    expect(await reachable(reply)).toBe(true);
+    expect(await reachable(drawer.locator(".comment-message-list article"))).toBe(true);
+  };
+  await scrollToReply();
+  const longReply = "Feedback ".repeat(400).trim();
+  await reply.fill(longReply);
+  await post.click();
+  await respond(undefined, longReply);
+  await expect.poll(() => reachable(drawer.getByRole("alert"))).toBe(true);
+  expect(await reply.inputValue()).toBe(longReply);
+
+  await drawer.getByRole("button", { name: "Place comment" }).click();
+  await page.locator(".placing-comment").waitFor();
+  await page.mouse.click(640, 200);
+  await create.fill("Another point");
+  await scrollToReply();
+  await post.click();
+  await respond(thread("a", longReply), longReply);
+  expect(await create.inputValue()).toBe("Another point");
+
+  await page.setViewportSize({ width: 1440, height: 920 });
+  const overflows = (element: Locator) => element.evaluate(node => node.scrollHeight > node.clientHeight);
+  expect(await overflows(drawer.locator(".comment-message-list"))).toBe(true);
+  expect(await overflows(drawer)).toBe(false);
   expect(errors).toEqual([]);
 }, 90_000);
 
