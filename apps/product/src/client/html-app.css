@@ -241,12 +241,20 @@
   color: var(--ui-accent, #1f3a2e);
 }
 
-.html-app-inline-editor .html-app-editor > .design-review-content.html-app-with-embedded-preview {
+/* Keep the form's layout and scroll containers mounted. Rebuilding either can
+   clear a textarea's native undo history in Firefox even if its DOM node survives. */
+.html-app-inline-editor .html-app-editor > .design-review-content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: 0 14px;
+  overflow: hidden;
+}
+
+.html-app-inline-editor .html-app-editor > .design-review-content.html-app-with-embedded-preview {
   grid-template-columns: minmax(0, 1fr) minmax(276px, 324px);
   gap: 14px;
   padding: 12px 14px;
-  overflow: hidden;
 }
 
 .html-app-embedded-preview {
@@ -265,6 +273,10 @@
 }
 
 .html-app-editor-pane {
+  display: contents;
+}
+
+.html-app-inline-editor .html-app-editor-pane {
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -378,12 +390,6 @@
   font-size: var(--ui-text-sm);
 }
 
-.html-app-inline-editor .html-app-editor > .design-review-content {
-  flex-direction: column;
-  padding: 0 14px;
-  overflow: auto;
-}
-
 .html-content-inline .html-content-layout {
   display: block;
 }
@@ -431,7 +437,7 @@
     height: min(72%, calc(100% - 88px));
   }
 
-  .html-app-inline-editor .html-app-editor > .design-review-content.html-app-with-embedded-preview {
+  .html-app-inline-editor .html-app-editor > .design-review-content {
     display: flex;
     flex-direction: column;
     overflow: auto;
@@ -443,6 +449,7 @@
   }
 
   .html-app-inline-editor .html-app-editor-pane {
+    flex: none;
     overflow: visible;
   }
 
@@ -483,7 +490,7 @@
     height: auto;
   }
 
-  .html-app-inline-editor [data-collapsed="true"] > :not(header) {
+  .html-app-inline-editor .html-app-editor[data-collapsed="true"] > :not(header) {
     display: none;
   }
 
@@ -567,7 +574,7 @@
   overflow: hidden;
 }
 
-.html-app-editor .design-review-content > section {
+.html-app-editor .html-app-editor-pane > section {
   flex: 1;
   min-width: 0;
   min-height: 0;

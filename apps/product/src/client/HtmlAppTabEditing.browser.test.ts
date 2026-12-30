@@ -160,7 +160,30 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     expect(await saveBadge.innerText()).toContain("Editor unsaved");
     await expectRuntime();
     await editor.getByRole("button", { name: "Source", exact: true }).click();
-    expect(await editor.getByRole("textbox", { name: "Source for index.html", exact: true }).inputValue()).toContain("Discard this draft");
+    const sourceField = editor.getByRole("textbox", { name: "Source for index.html", exact: true });
+    const beforeTyping = await sourceField.inputValue();
+    expect(beforeTyping).toContain("Discard this draft");
+    await sourceField.press("Control+End");
+    await page.keyboard.insertText("\n".repeat(90) + "<!-- preview draft -->");
+    const position = () => sourceField.evaluate((field: HTMLTextAreaElement) => ({
+      start: field.selectionStart, end: field.selectionEnd, scroll: field.scrollTop,
+    }));
+    const draftSource = await sourceField.inputValue();
+    expect(draftSource).toContain("<!-- preview draft -->");
+    await sourceField.evaluate((field: HTMLTextAreaElement) => {
+      field.setSelectionRange(field.value.length - 75, field.value.length - 70);
+      field.scrollTop = 500;
+    });
+    const beforePreview = await position();
+    expect(beforePreview.scroll).toBeGreaterThan(0);
+    for (const action of ["Show", "Hide"]) {
+      await editor.getByRole("button", { name: `${action} embedded preview`, exact: true }).click();
+      await editor.getByRole("complementary", { name: "Embedded App preview", exact: true }).waitFor({ state: action === "Show" ? "visible" : "hidden" });
+      expect(await position()).toEqual(beforePreview);
+      expect(await sourceField.inputValue()).toBe(draftSource);
+    }
+    await sourceField.press("ControlOrMeta+z");
+    await expect.poll(() => sourceField.inputValue()).toBe(beforeTyping);
     await expectRuntime();
     await editor.getByRole("button", { name: "Settings", exact: true }).click();
     const heightInput = editor.getByRole("spinbutton", { name: "App viewport height", exact: true });
@@ -274,6 +297,7 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
         const session = await app.locator("body").evaluate(() => (window as unknown as { runtimeSession: string }).runtimeSession);
         await canvasHost.evaluate((frame: HTMLIFrameElement) => { (window as unknown as { layoutAppFrame: HTMLIFrameElement }).layoutAppFrame = frame; });
         await editor.getByRole("button", { name: "Hide editing controls", exact: true }).click();
+        expect(await editor.locator(".design-review-content").isVisible()).toBe(false);
         await clickApp('[data-panel="first"]');
         await app.getByRole("heading", { name: "Today in the garden", exact: true }).waitFor();
         await clickApp('[data-panel="third"]');
