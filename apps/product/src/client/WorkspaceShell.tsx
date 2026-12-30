@@ -1,6 +1,7 @@
 import { getDeviceFrame } from "@societas/prototype-artifacts/light";
 import { DeviceFramePicker, DevicePreviewStage } from "./DeviceFrame";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { ArrowUp, ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Copy, Cpu, Download, FolderPlus, GitBranch, History, Image, KeyRound, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, Minus, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Settings2, Shapes, Share2, Trash2, TriangleAlert, Type, Undo2, UserRound, X } from "lucide-react";
 import {
@@ -1641,8 +1642,9 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
   }, [onGenerateVariants]);
   const handleAssistantClose = useCallback(() => setAssistantOpen(false), []);
   const focusPrompt = useCallback(() => {
-    setAssistantOpen(true);
-    window.requestAnimationFrame(() => promptRef.current?.focus());
+    // Reveal the mobile panel before focusing. A later frame could steal Enter from a newly focused control.
+    flushSync(() => setAssistantOpen(true));
+    promptRef.current?.focus();
   }, []);
   const toggleMemory = () => {
     if (!memoryOpen && projectContext === undefined) onReloadProjectContext?.();
