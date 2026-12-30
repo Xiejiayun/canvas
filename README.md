@@ -90,7 +90,8 @@ and APIs for workflow and agent integrations.
   the submitted draft. You can keep typing or switch discussions while it
   saves. A new comment opens when posted unless you selected a discussion
   in the meantime. Use **Cancel new comment** to discard an unsent comment
-  before choosing another location.
+  before choosing another location. If discussions fail to load, choose
+  **Retry loading comments** without leaving your drafts.
 - **Edit Project Memory.** Closing the drawer keeps unsaved changes in the
   current workspace. You can keep typing while a revision saves. If another
   revision conflicts, copy your edits before choosing **Reset edits** to review

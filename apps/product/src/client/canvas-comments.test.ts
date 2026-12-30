@@ -5,6 +5,7 @@ import {
   changeCanvasCommentStatus,
   createCanvasComment,
   loadCanvasComments,
+  mergeCommentThreads,
   parseCanvasComments,
   replyToCanvasComment,
 } from "./canvas-comments.js";
@@ -48,6 +49,21 @@ test("parses closed element, coordinate, resolved, and orphaned comment states",
   assert.deepEqual(parsed[0]?.anchor, { kind: "element", elementId: "element-1", localPoint: { x: 10, y: 20 } });
   assert.deepEqual(parsed[1]?.anchor, { kind: "coordinate", x: 320, y: 240 });
   assert.equal(parsed[2]?.orphaned, true);
+});
+
+test("merges overlapping discussion reads and writes by ID, recency and open status", () => {
+  const [updated, resolved, unchanged] = parseCanvasComments({ comments: [
+    comment({ updatedAt: "2026-08-01T10:00:00.000Z" }),
+    comment({
+      threadId: "thread-2", status: "resolved", updatedAt: "2026-08-01T09:01:00.000Z",
+      resolvedBy: { actorId: "owner", displayName: "Owner" }, resolvedAt: "2026-08-01T09:01:00.000Z",
+    }),
+    comment({ threadId: "thread-3" }),
+  ] });
+  const listed = parseCanvasComments({ comments: [comment({ threadId: "thread-2" }), comment({ threadId: "thread-3" }), updated] });
+  const saved = parseCanvasComments({ comments: [comment(), resolved, comment({ threadId: "thread-4" })] });
+  assert.deepEqual(mergeCommentThreads(listed, saved), [updated, unchanged, saved[2], resolved]);
+  assert.equal(listed[0]?.status, "open");
 });
 
 test("rejects internal scope leaks and incoherent resolution state", () => {

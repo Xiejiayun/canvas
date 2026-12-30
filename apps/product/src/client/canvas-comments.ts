@@ -31,6 +31,20 @@ export interface CanvasCommentThread {
   messages: CanvasCommentMessage[];
 }
 
+// A full list can arrive after one or more writes. Keep the freshest version
+// of each discussion, including other users' updates in that list.
+export function mergeCommentThreads(threads: CanvasCommentThread[], saved: Iterable<CanvasCommentThread>): CanvasCommentThread[] {
+  const byId = new Map(threads.map(thread => [thread.threadId, thread]));
+  for (const thread of saved) {
+    const listed = byId.get(thread.threadId);
+    if (listed === undefined || thread.updatedAt >= listed.updatedAt) byId.set(thread.threadId, thread);
+  }
+  return [...byId.values()].sort((left, right) => {
+    if (left.status !== right.status) return left.status === "open" ? -1 : 1;
+    return right.updatedAt.localeCompare(left.updatedAt) || left.threadId.localeCompare(right.threadId);
+  });
+}
+
 function object(value: unknown, path: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${path} is invalid`);
   return value as Record<string, unknown>;
