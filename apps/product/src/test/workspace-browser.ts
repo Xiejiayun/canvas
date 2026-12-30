@@ -1,0 +1,36 @@
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium, type Page } from "playwright";
+import { onTestFinished } from "vitest";
+import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "./browser-vite-harness";
+
+export async function openWorkspaceFixture(fixture: string, prepare?: (page: Page) => Promise<void>) {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const { cacheDir, cleanup } = createIsolatedBrowserViteCache(resolve(root, "node_modules/.cache/workspace-drawer-tests"));
+  onTestFinished(cleanup);
+  const vite = await startWarmBrowserViteServer({ root, cacheDir, plugins: [{
+    name: "workspace-drawer-test",
+    resolveId(id) { if (id === "virtual:workspace-drawer-test") return "\0workspace-drawer-test"; },
+    load(id) { if (id === "\0workspace-drawer-test") return fixture; },
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        if (request.url !== "/") return next();
+        response.setHeader("content-type", "text/html");
+        response.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script type="module" src="/@id/virtual:workspace-drawer-test"></script>');
+      });
+    },
+  }] }, ["virtual:workspace-drawer-test"]);
+  onTestFinished(() => vite.close());
+  const address = vite.httpServer?.address();
+  if (!address || typeof address === "string") throw new Error("Workspace fixture did not start");
+  const browser = await chromium.launch({ executablePath: process.env["BROWSER_EXECUTABLE_PATH"] || undefined });
+  onTestFinished(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 920 } });
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await prepare?.(page);
+  await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded" });
+  const menu = page.getByLabel("More workspace tools");
+  await menu.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+  return { page, menu, errors };
+}
