@@ -19,7 +19,7 @@ import { build, preview, type PreviewServer } from "vite";
 
 import { countSelectableObjects, createRendererSpikeSnapshot } from "../../apps/product/src/client/model.ts";
 import { CdpBrowser } from "./cdp.ts";
-import { finalizeRendererCapture, writeRendererFailure } from "./renderer-failure.ts";
+import { closeRendererResources, finalizeRendererCapture, writeRendererFailure } from "./renderer-failure.ts";
 import { RENDERER_PERFORMANCE_PROBE_SCRIPT } from "./renderer-probe.ts";
 import { waitForRendererReadiness, type RendererReadiness } from "./renderer-readiness.ts";
 import {
@@ -143,7 +143,7 @@ function inspectMeasuredUserTimingTrace(buffer: Buffer, cohortId: string): { eve
   };
 }
 
-async function startTarget(): Promise<{ baseUrl: string; server?: PreviewServer }> {
+async function startTarget(): Promise<{ baseUrl: string; server: PreviewServer }> {
   if (process.env.A26_BASE_URL !== undefined) {
     throw new Error("A26_BASE_URL is not supported; Canvas performance evidence must use the freshly built local renderer-acceptance bundle");
   }
@@ -424,6 +424,8 @@ async function main(): Promise<void> {
   const target = await startTarget();
   captureContext.phase = "browser-launch";
   let browser: CdpBrowser | undefined;
+  let captureError: Error | undefined;
+  let body: string;
   const cohorts: Array<Record<string, unknown>> = [];
   try {
     browser = new CdpBrowser({ headless: true, viewport: { width: 1600, height: 1000 } });
@@ -545,23 +547,29 @@ async function main(): Promise<void> {
       verdict: checks.some((check) => check.blocking && !check.ok) ? "failed" : authority === "hosted-report" ? "reported" : "passed",
       checks,
     };
-    const body = JSON.stringify(evidence, null, 2);
-    await writeFile(join(outputDirectory, "evidence.json"), body);
-    await mkdir(OUTPUT_ROOT, { recursive: true });
-    await writeFile(join(OUTPUT_ROOT, "latest.json"), body);
-
-    console.log(`\nCanvas performance gate  run=${runId}  authority=${authority}`);
-    console.log(`target=${target.baseUrl}  chromium=${browser.browserVersion}`);
-    for (const check of checks) {
-      const label = check.ok ? "PASS" : check.blocking ? "FAIL" : "REPORT";
-      console.log(`${label}  ${check.name}  —  ${check.detail}`);
-    }
-    console.log(`\nEvidence: ${join(outputDirectory, "evidence.json")}`);
-    if (checks.some((check) => check.blocking && !check.ok)) process.exitCode = 1;
+    body = JSON.stringify(evidence, null, 2);
+  } catch (error) {
+    captureError = error instanceof Error ? error : new Error(String(error));
+    throw captureError;
   } finally {
-    await browser?.close();
-    await target.server?.close();
+    if (captureError === undefined) captureContext.phase = "shutdown";
+    await closeRendererResources(browser, target.server, captureError);
   }
+
+  // Publish only after shutdown so a failed run cannot replace the last completed report.
+  captureContext.phase = "write-evidence";
+  await writeFile(join(outputDirectory, "evidence.json"), body);
+  await mkdir(OUTPUT_ROOT, { recursive: true });
+  await writeFile(join(OUTPUT_ROOT, "latest.json"), body);
+
+  console.log(`\nCanvas performance gate  run=${runId}  authority=${authority}`);
+  console.log(`target=${target.baseUrl}  chromium=${browser.browserVersion}`);
+  for (const check of checks) {
+    const label = check.ok ? "PASS" : check.blocking ? "FAIL" : "REPORT";
+    console.log(`${label}  ${check.name}  —  ${check.detail}`);
+  }
+  console.log(`\nEvidence: ${join(outputDirectory, "evidence.json")}`);
+  if (checks.some((check) => check.blocking && !check.ok)) process.exitCode = 1;
 }
 
 main().catch(async (error) => {
