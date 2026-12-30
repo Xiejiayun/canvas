@@ -69,7 +69,10 @@ and APIs for workflow and agent integrations.
   sandbox and select desktop/mobile viewports and device frames.
 - **Work across a canvas.** Keep Apps and diagrams together, organize recent
   canvases, compare drafts, and use Undo/Redo and Keep/history where supported
-  by the runtime. After panning or zooming, press `Enter` with a diagram selected
+  by the runtime. Press `Ctrl+K` (`⌘K` on Mac) to focus Canvas Chat. If you
+  move to a task recovery button, `Enter` activates that button and leaves
+  your unsent prompt intact.
+  After panning or zooming, press `Enter` with a diagram selected
   or double-click its title bar to center it again. The selection outline follows
   the selected card, not the last card you centered. **New Poster**, **New Scene**,
   and placing or forking a project resource select the new card unless you change

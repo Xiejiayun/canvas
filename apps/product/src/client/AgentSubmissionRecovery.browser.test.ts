@@ -178,7 +178,20 @@ it("recovers the original App Agent task across storage faults, lost receipts, r
     await page.screenshot({ path: resolve(output, "03-reloaded-result.png") });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.keyboard.press("Control+k"); await view.waitFor();
-    await view.focus(); await page.keyboard.press("Enter"); await expect.poll(async () => await view.isEnabled()).toBe(true);
+    await expect.poll(() => prompt.evaluate((input: HTMLTextAreaElement) => input === document.activeElement)).toBe(true);
+    // Exercise a second shortcut and a newer focus choice within one frame.
+    const focus = await view.evaluate(async (button: HTMLButtonElement) => {
+      const shortcut = new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true });
+      button.dispatchEvent(shortcut);
+      button.focus();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      return { handled: shortcut.defaultPrevented, kept: document.activeElement === button };
+    });
+    expect(focus).toEqual({ handled: true, kept: true });
+    const beforeEnter = observed.length;
+    await page.keyboard.press("Enter");
+    await expect.poll(() => observed.slice(beforeEnter)).toEqual(["task-1"]);
+    await expect.poll(async () => await view.isEnabled()).toBe(true);
     const bounds = await view.boundingBox(); assert.ok(bounds);
     expect(bounds.x).toBeGreaterThanOrEqual(0); expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
     expect(bounds.y).toBeGreaterThanOrEqual(0); expect(bounds.y + bounds.height).toBeLessThanOrEqual(844);
