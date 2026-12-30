@@ -176,7 +176,10 @@ receipts. Before merging or releasing, commit your changes and run the complete
 - These tests do not establish live Google OAuth, Copilot entitlement, or live
   model inference. Those require separately configured accounts.
 - Renderer output is a `hosted-report` measurement. It does not claim that
-  dedicated-runner performance budgets passed.
+  dedicated-runner performance budgets passed. The renderer publishes a new
+  report only after Chromium and the preview server close. If shutdown fails,
+  check the run’s `failure.json` for `cleanupErrors` and use the run ID to
+  distinguish partial traces from the previous completed report.
 - Source CI does not build or scan Linux container images. Publication must also
   validate the exact Product and Browser Runner image digests, including their
   existing smoke checks and vulnerability policy. Follow [local publication](LOCAL_RELEASE.md).
