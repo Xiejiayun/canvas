@@ -1473,6 +1473,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
   const [pendingCommentAnchor, setPendingCommentAnchor] = useState<CanvasCommentAnchor>();
   const [commentThreads, setCommentThreads] = useState<CanvasCommentThread[]>();
   const [activeCommentId, setActiveCommentId] = useState<string>();
+  const commentSelectionVersion = useRef(0);
   const [commentBusy, setCommentBusy] = useState<string>();
   const [commentMessage, setCommentMessage] = useState<string>();
   const [commentDirty, setCommentDirty] = useState(false);
@@ -1736,6 +1737,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     setCommentMessage(undefined);
   }, []);
   const handleSelectComment = useCallback((threadId: string) => {
+    commentSelectionVersion.current++;
     setActiveCommentId(threadId);
     setCommentsOpen(true);
     setCommentPlacementActive(false);
@@ -1779,7 +1781,6 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
       if (left.status !== right.status) return left.status === "open" ? -1 : 1;
       return right.updatedAt.localeCompare(left.updatedAt);
     }));
-    setActiveCommentId(thread.threadId);
   }, []);
   const refreshComments = useCallback(async () => {
     if (state.projectId === undefined) return;
@@ -1789,10 +1790,13 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
   }, [state.projectId, state.boardId]);
   const runComment = (key: string, action: () => Promise<CanvasCommentThread>, onSaved?: () => void) => {
     if (commentBusy !== undefined) return;
+    const selectionAtStart = commentSelectionVersion.current;
     setCommentBusy(key);
     setCommentMessage(undefined);
     void action().then(thread => {
       applyCommentThread(thread);
+      // Returning to the same thread while posting is still an explicit selection.
+      if (key === "create" && commentSelectionVersion.current === selectionAtStart) setActiveCommentId(thread.threadId);
       onSaved?.();
     }, (error: unknown) => {
       setCommentMessage(error instanceof Error ? error.message : "The comment could not be updated.");
@@ -2027,7 +2031,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     {collaborationAvailable && state.projectId !== undefined && ((view === "canvas" && commentsOpen) || commentDirty) ? <CanvasCommentsDrawer
       key={state.boardId ?? "canvas-comments"} visible={view === "canvas" && commentsOpen} onDirtyChange={setCommentDirty}
       threads={commentThreads} activeThreadId={activeCommentId} pendingAnchor={pendingCommentAnchor}
-      canComment={canComment} busy={commentBusy} message={commentMessage} prototypes={state.prototypes} onSelect={setActiveCommentId}
+      canComment={canComment} busy={commentBusy} message={commentMessage} prototypes={state.prototypes} onSelect={handleSelectComment}
       onStartPlacement={() => { setCommentPlacementActive(true); setCommentMessage(undefined); }}
       onCancelPlacement={() => { setCommentPlacementActive(false); setPendingCommentAnchor(undefined); }}
       onCreate={(body, onSaved) => {
