@@ -203,6 +203,11 @@
   display: none;
 }
 
+/* Keep the active selection visible on the canvas, below the editor and its preview. */
+.editing-html-app .selection-hud {
+  z-index: 19;
+}
+
 .html-app-inline-editor {
   position: absolute;
   grid-column: 1;
