@@ -139,6 +139,38 @@ it("selects a newly created comment only when the user has not chosen a thread s
   expect(errors).toEqual([]);
 }, 90_000);
 
+it("makes room for placement on a phone and restores the drawer on cancel, Escape or a canvas tap", async () => {
+  const { page, drawer, reply, create, respond, errors } = await openComments();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const place = drawer.getByRole("button", { name: "Place comment" });
+  const cancel = page.getByRole("button", { name: "Cancel comment placement" });
+  await reply.fill("Still editing");
+  await place.click();
+  await page.locator(".placing-comment").waitFor();
+  expect(await drawer.isVisible()).toBe(false);
+  await cancel.click();
+  expect(await reply.inputValue()).toBe("Still editing");
+  await drawer.getByLabel("Close comments").click();
+  await page.keyboard.press("c");
+  await cancel.waitFor();
+  await page.keyboard.press("Escape");
+  await place.waitFor();
+  expect(await reply.inputValue()).toBe("Still editing");
+  await place.click();
+  await cancel.waitFor();
+  const point = { x: 195, y: 420 };
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.matches(".react-flow__pane"), point)).toBe(true);
+  await page.mouse.click(point.x, point.y);
+  await create.fill("On the canvas");
+  expect(await cancel.isVisible()).toBe(false);
+  await drawer.getByRole("button", { name: "Post comment" }).click();
+  const request = await respond(thread("new", "On the canvas"), "On the canvas");
+  expect(request.postDataJSON().anchor).toMatchObject({ kind: "coordinate", x: expect.any(Number), y: expect.any(Number) });
+  await drawer.getByRole("button", { name: /First point/ }).click();
+  expect(await reply.inputValue()).toBe("Still editing");
+  expect(errors).toEqual([]);
+}, 90_000);
+
 it("retains the pending comment and its anchor until a matching success or an explicit cancel", async () => {
   const { page, drawer, open, create, respond, errors } = await openComments();
   const place = async (x: number) => {
