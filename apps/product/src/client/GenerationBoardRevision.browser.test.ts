@@ -175,9 +175,14 @@ it("submits an edit against the new board revision immediately after generating 
     await expect.poll(offset).toBeLessThan(1);
     const pane = await page.locator(".react-flow__pane").boundingBox();
     if (!pane) throw new Error("The diagram canvas is not visible.");
+    const viewportHint = () => page.locator(".infinite-canvas .react-flow__viewport").evaluate((el: Element) => getComputedStyle(el).willChange);
+    expect(await viewportHint()).toBe("auto");
     for (const refocus of [() => page.keyboard.press("Enter"), () => titleBar.dblclick()]) {
       await page.mouse.move(pane.x + 40, pane.y + 115); await page.mouse.down();
-      await page.mouse.move(pane.x + 265, pane.y + 115, { steps: 10 }); await page.mouse.up();
+      await page.mouse.move(pane.x + 265, pane.y + 115, { steps: 10 });
+      await expect.poll(viewportHint).toBe("transform");
+      await page.mouse.up();
+      await expect.poll(viewportHint).toBe("auto");
       await titleBar.click();
       expect(await offset()).toBeGreaterThan(200);
       await refocus();

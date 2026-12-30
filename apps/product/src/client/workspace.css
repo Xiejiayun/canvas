@@ -46,6 +46,8 @@
 
 /* React Flow canvas */
 .infinite-canvas { position: absolute; inset: 0; overflow: hidden; background: var(--ui-panel, #f5f6f4); }
+/* Limit the compositor hint to active panning so idle canvases can release the layer. */
+.infinite-canvas .react-flow__pane.dragging > .react-flow__viewport { will-change: transform; }
 .react-flow__node-prototype { width: auto; border: 0; background: transparent; }
 .react-flow__node-prototype.selected { box-shadow: none; }
 .react-flow__controls { right: 16px !important; bottom: 16px !important; overflow: hidden; border: 1px solid var(--ui-line, #e3e7e1) !important; border-radius: var(--ui-radius-md, 10px) !important; background: var(--ui-bg, #ffffff) !important; box-shadow: var(--ui-shadow-sm, 0 1px 2px rgb(22 28 24 / 4%), 0 4px 12px rgb(22 28 24 / 6%)) !important; }
