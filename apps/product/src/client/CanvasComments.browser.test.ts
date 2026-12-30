@@ -22,7 +22,7 @@ function thread(threadId: string, body: string, x = 100) {
   };
 }
 
-async function openComments() {
+async function openComments(handleList?: (route: Route) => Promise<void>) {
   const first = thread("a", "First point");
   const second = thread("b", "Second point", 280);
   // Keep the HTTP response pending while the user edits or switches panels.
@@ -30,6 +30,7 @@ async function openComments() {
   const { page, errors } = await openWorkspaceFixture(fixture, async browser => {
     await browser.route(/\/comments(?:[/?]|$)/, async route => {
       if (route.request().method() === "GET") {
+        if (handleList) return handleList(route);
         await route.fulfill({ json: { comments: [first, second] } });
       } else {
         pending = route;
@@ -54,9 +55,69 @@ async function openComments() {
     await drawer.locator('[aria-label="Refresh comments"]:enabled').waitFor();
     return request.request();
   };
-  await reply.waitFor();
+  if (handleList) await drawer.waitFor();
+  else await reply.waitFor();
   return { page, drawer, first, second, open, reply, post, create, select, respond, errors };
 }
+
+it("combines a late initial list with discussions saved while the request was in flight", async () => {
+  let pending: Route | undefined;
+  const { page, drawer, first, reply, post, create, respond, errors } = await openComments(async route => { pending = route; });
+  await expect.poll(() => pending !== undefined).toBe(true);
+  await drawer.getByRole("button", { name: "Place comment" }).click();
+  await page.locator(".placing-comment").waitFor();
+  await page.mouse.click(850, 520);
+  await create.fill("New point");
+  await drawer.getByRole("button", { name: "Post comment" }).click();
+  const created = thread("new", "New point");
+  await respond(created, "New point");
+  await reply.fill("First reply");
+  await post.click();
+  await respond({ ...created, messages: [...created.messages, { ...created.messages[0], messageId: "r", body: "First reply" }] }, "First reply");
+  await reply.fill("Next reply");
+  await pending!.fulfill({ json: { comments: [first] } });
+  await drawer.getByRole("button", { name: /First point/ }).waitFor();
+  expect(await drawer.locator(".comment-thread-list button").count()).toBe(2);
+  expect(await drawer.locator('[aria-pressed="true"] strong').textContent()).toBe("First reply");
+  expect(await reply.inputValue()).toBe("Next reply");
+  expect(errors).toEqual([]);
+}, 90_000);
+
+it("ends initial loading on failure and retries without reloading the workspace", async () => {
+  let reads = 0;
+  const { drawer, reply, errors } = await openComments(async route => {
+    if (++reads === 1) return route.fulfill({ status: 503, json: { rejection: { message: "Discussions offline" } } });
+    await route.fulfill({ json: { comments: [thread("a", "Retry succeeded")] } });
+  });
+  await drawer.getByRole("alert").waitFor();
+  expect(await drawer.innerText()).toContain("Discussions offline");
+  expect(await drawer.getByText(/^Loading (comments|discussions)/i).count()).toBe(0);
+  expect(await drawer.locator(".comments-loading").count()).toBe(0);
+  await drawer.getByRole("button", { name: "Retry loading comments" }).click();
+  await reply.waitFor();
+  expect(await drawer.innerText()).toContain("Retry succeeded");
+  expect(await drawer.getByRole("alert").count()).toBe(0);
+  expect(reads).toBe(2);
+  expect(errors).toEqual([]);
+}, 90_000);
+
+it("keeps the manual refresh when a slower automatic read fails", async () => {
+  let initial: Route | undefined;
+  const { page, drawer, reply, errors } = await openComments(async route => {
+    if (!initial) { initial = route; return; }
+    await route.fulfill({ json: { comments: [thread("current", "Fresh discussion")] } });
+  });
+  await expect.poll(() => initial !== undefined).toBe(true);
+  await drawer.getByLabel("Refresh comments").click();
+  await reply.fill("Still here");
+  await initial!.fulfill({ status: 503, json: { rejection: { message: "Earlier request failed" } } });
+  await (await initial!.request().response())?.finished();
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect(await drawer.getByRole("alert").count()).toBe(0);
+  expect(await drawer.innerText()).toContain("Fresh discussion");
+  expect(await reply.inputValue()).toBe("Still here");
+  expect(errors).toEqual([]);
+}, 90_000);
 
 it("clears only the reply acknowledged by its request and keeps drafts through failures and drawer changes", async () => {
   const { page, drawer, first, second, open, reply, post, select, respond, errors } = await openComments();

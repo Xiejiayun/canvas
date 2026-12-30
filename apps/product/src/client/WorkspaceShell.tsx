@@ -36,6 +36,7 @@ import {
   changeCanvasCommentStatus,
   createCanvasComment,
   loadCanvasComments,
+  mergeCommentThreads,
   replyToCanvasComment,
   type CanvasCommentAnchor,
   type CanvasCommentThread,
@@ -1296,6 +1297,7 @@ export function ProjectMembersDrawer({
 
 export function CanvasCommentsDrawer({
   threads,
+  loadError,
   activeThreadId,
   pendingAnchor,
   canComment,
@@ -1314,6 +1316,7 @@ export function CanvasCommentsDrawer({
   onClose,
 }: {
   threads?: CanvasCommentThread[];
+  loadError?: string;
   activeThreadId?: string;
   pendingAnchor?: CanvasCommentAnchor;
   canComment: boolean;
@@ -1337,6 +1340,7 @@ export function CanvasCommentsDrawer({
   useWorkspaceDraftGuard(draft.length > 0 || replies.size > 0 || busy === "create" || busy?.startsWith("reply:") === true, onDirtyChange);
   const active = threads?.find((thread) => thread.threadId === activeThreadId);
   const reply = active === undefined ? undefined : replies.get(active.threadId);
+  const unavailable = threads === undefined && loadError !== undefined;
   const openCount = threads?.filter((thread) => thread.status === "open").length ?? 0;
   const titleByElementId = useMemo(() => new Map(prototypes.flatMap((prototype) => prototype.boardElementId === undefined ? [] : [[prototype.boardElementId, prototype.title] as const])), [prototypes]);
   const anchorLabel = (anchor: CanvasCommentAnchor, orphaned = false) => {
@@ -1384,11 +1388,14 @@ export function CanvasCommentsDrawer({
     });
   };
   return <aside className="canvas-comments-drawer" role="dialog" aria-modal="false" aria-label="Canvas comments">
-    <header><div><span><MessageSquareText size={16} /></span><div><strong>Comments</strong><small>{threads === undefined ? "Loading discussions" : `${openCount} open · ${threads.length} total`}</small></div></div><div><button type="button" onClick={onRefresh} disabled={busy !== undefined} aria-label="Refresh comments"><RotateCcw size={14} /></button><button type="button" onClick={onClose} aria-label="Close comments"><X size={16} /></button></div></header>
+    <header><div><span><MessageSquareText size={16} /></span><div><strong>Comments</strong><small>{unavailable ? "Discussions unavailable" : threads === undefined ? "Loading discussions" : `${openCount} open · ${threads.length} total`}</small></div></div><div><button type="button" onClick={onRefresh} disabled={busy !== undefined} aria-label="Refresh comments"><RotateCcw size={14} /></button><button type="button" onClick={onClose} aria-label="Close comments"><X size={16} /></button></div></header>
     {pendingAnchor === undefined ? <div className="comment-place-callout"><div><strong>{canComment ? "Add feedback in context" : "Review workspace feedback"}</strong><small>{canComment ? "Pin a thread to a surface or any canvas location." : "Your Viewer role can read discussions but cannot write."}</small></div>{canComment ? <button type="button" onClick={onStartPlacement} disabled={busy !== undefined}><Plus size={13} />Place comment</button> : null}</div>
       : <form className="comment-new-thread" onSubmit={submitCreate}><header><div><strong>New comment</strong><small>{anchorLabel(pendingAnchor)}</small></div><button type="button" onClick={cancelDraft} aria-label="Cancel new comment"><X size={14} /></button></header><textarea autoFocus={desktopAutoFocus()} name="new-comment" autoComplete="off" maxLength={4000} value={draft} readOnly={!canComment} onChange={(event) => editDraft(event.target.value)} placeholder="What should collaborators notice or change…" aria-label="New comment" /><footer><span>{draft.length}/4000</span><button type="submit" disabled={!canComment || busy !== undefined || draft.trim().length === 0}>{busy === "create" ? <LoaderCircle size={13} /> : <MessageSquareText size={13} />}Post comment</button></footer></form>}
     <div className="comment-thread-list" aria-label="Comment threads">
-      {threads === undefined ? <div className="comments-loading"><LoaderCircle size={17} /><span>Loading comments…</span></div> : threads.length === 0 ? <div className="comments-empty"><MessageSquareText size={22} /><strong>No comments yet</strong><p>Place feedback directly where it belongs on the canvas.</p></div> : threads.map((thread, index) => <button type="button" key={thread.threadId} className={thread.threadId === activeThreadId ? "active" : ""} onClick={() => onSelect(thread.threadId)} aria-pressed={thread.threadId === activeThreadId}><span>{index + 1}</span><div><strong>{thread.messages.at(-1)?.body ?? "Comment"}</strong><small>{replies.has(thread.threadId) ? "Draft · " : null}{anchorLabel(thread.anchor, thread.orphaned)} · {thread.messages.length} message{thread.messages.length === 1 ? "" : "s"}</small></div><em className={`${thread.status}${thread.orphaned ? " orphaned" : ""}`}>{thread.orphaned ? "orphaned" : thread.status}</em></button>)}
+      {unavailable ? <div className="comments-empty">
+        <button type="button" onClick={onRefresh} disabled={busy !== undefined}><RotateCcw size={14} />Retry loading comments</button>
+      </div>
+        : threads === undefined ? <div className="comments-loading"><LoaderCircle size={17} /><span>Loading comments…</span></div> : threads.length === 0 ? <div className="comments-empty"><MessageSquareText size={22} /><strong>No comments yet</strong><p>Place feedback directly where it belongs on the canvas.</p></div> : threads.map((thread, index) => <button type="button" key={thread.threadId} className={thread.threadId === activeThreadId ? "active" : ""} onClick={() => onSelect(thread.threadId)} aria-pressed={thread.threadId === activeThreadId}><span>{index + 1}</span><div><strong>{thread.messages.at(-1)?.body ?? "Comment"}</strong><small>{replies.has(thread.threadId) ? "Draft · " : null}{anchorLabel(thread.anchor, thread.orphaned)} · {thread.messages.length} message{thread.messages.length === 1 ? "" : "s"}</small></div><em className={`${thread.status}${thread.orphaned ? " orphaned" : ""}`}>{thread.orphaned ? "orphaned" : thread.status}</em></button>)}
     </div>
     {active === undefined ? null : <section className="comment-thread-detail"><header><div><span>{(threads?.findIndex((thread) => thread.threadId === active.threadId) ?? 0) + 1}</span><div><strong>{anchorLabel(active.anchor, active.orphaned)}</strong><small>Started {UI_DATE_TIME_FORMATTER.format(new Date(active.createdAt))}</small></div></div>{canComment ? <button type="button" disabled={busy !== undefined || active.orphaned} onClick={() => onChangeStatus(active)}>{busy === `status:${active.threadId}` ? <LoaderCircle size={13} /> : active.status === "open" ? <Check size={13} /> : <RotateCcw size={13} />}{active.status === "open" ? "Resolve" : "Reopen"}</button> : null}</header>
       <div className="comment-message-list">{active.messages.map((entry) => <article key={entry.messageId}><span>{entry.author.displayName.slice(0, 1)}</span><div><header><strong>{entry.author.displayName}</strong><time dateTime={entry.createdAt}>{UI_DATE_TIME_FORMATTER.format(new Date(entry.createdAt))}</time></header><p>{entry.body}</p></div></article>)}</div>
@@ -1404,7 +1411,7 @@ export function CanvasCommentsDrawer({
         </footer>}
       </form> : <div className="comment-thread-closed"><Check size={14} /><span>{active.orphaned ? "The anchored element was deleted. This discussion remains as resolved history." : active.status === "resolved" ? "This discussion is resolved." : "Viewer access is read only."}</span></div>}
     </section>}
-    {message === undefined ? null : <p className="comment-error" role="alert">{message}</p>}
+    {message === undefined && loadError === undefined ? null : <p className="comment-error" role="alert">{message ?? loadError}</p>}
   </aside>;
 }
 
@@ -1472,6 +1479,8 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
   const [commentPlacementActive, setCommentPlacementActive] = useState(false);
   const [pendingCommentAnchor, setPendingCommentAnchor] = useState<CanvasCommentAnchor>();
   const [commentThreads, setCommentThreads] = useState<CanvasCommentThread[]>();
+  const pendingCommentRead = useRef<Map<string, CanvasCommentThread> | undefined>(undefined);
+  const [commentLoadError, setCommentLoadError] = useState<string>();
   const [activeCommentId, setActiveCommentId] = useState<string>();
   const commentSelectionVersion = useRef(0);
   const [commentBusy, setCommentBusy] = useState<string>();
@@ -1777,17 +1786,26 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
   if (workspaceAccessMessage !== undefined && dismissedToasts.access !== workspaceAccessMessage) {
     workspaceToasts.push({ id: "access", className: "workspace-access-error", message: workspaceAccessMessage, onDismiss: () => setDismissedToasts((current) => ({ ...current, access: workspaceAccessMessage })) });
   }
-  const applyCommentThread = useCallback((thread: CanvasCommentThread) => {
-    setCommentThreads((current) => current === undefined ? [thread] : [...current.filter((candidate) => candidate.threadId !== thread.threadId), thread].sort((left, right) => {
-      if (left.status !== right.status) return left.status === "open" ? -1 : 1;
-      return right.updatedAt.localeCompare(left.updatedAt);
-    }));
-  }, []);
-  const refreshComments = useCallback(async () => {
-    if (state.projectId === undefined) return;
-    const threads = await loadCanvasComments(state.projectId, state.boardId);
-    setCommentThreads(threads);
-    setActiveCommentId((current) => current !== undefined && threads.some((thread) => thread.threadId === current) ? current : threads.find((thread) => thread.status === "open")?.threadId ?? threads[0]?.threadId);
+  const refreshComments = useCallback(() => {
+    if (state.projectId === undefined) return Promise.resolve();
+    // The map belongs to this read only. A newer refresh supersedes both
+    // its response and any error, while writes stay available immediately.
+    const saved = new Map<string, CanvasCommentThread>();
+    pendingCommentRead.current = saved;
+    return loadCanvasComments(state.projectId, state.boardId).then(listed => {
+      if (pendingCommentRead.current !== saved) return;
+      const threads = saved.size === 0 ? listed : mergeCommentThreads(listed, saved.values());
+      setCommentLoadError(undefined);
+      setCommentThreads(threads);
+      setActiveCommentId(current => current !== undefined && threads.some(thread => thread.threadId === current)
+        ? current : threads.find(thread => thread.status === "open")?.threadId ?? threads[0]?.threadId);
+    }, (error: unknown) => {
+      if (pendingCommentRead.current === saved) {
+        setCommentLoadError(error instanceof Error ? error.message : "Comments could not be loaded.");
+      }
+    }).finally(() => {
+      if (pendingCommentRead.current === saved) pendingCommentRead.current = undefined;
+    });
   }, [state.projectId, state.boardId]);
   const runComment = (key: string, action: () => Promise<CanvasCommentThread>, onSaved?: () => void) => {
     if (commentBusy !== undefined) return;
@@ -1795,7 +1813,8 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     setCommentBusy(key);
     setCommentMessage(undefined);
     void action().then(thread => {
-      applyCommentThread(thread);
+      pendingCommentRead.current?.set(thread.threadId, thread);
+      setCommentThreads(current => mergeCommentThreads(current ?? [], [thread]));
       // Returning to the same thread while posting is still an explicit selection.
       if (key === "create" && commentSelectionVersion.current === selectionAtStart) setActiveCommentId(thread.threadId);
       onSaved?.();
@@ -1806,14 +1825,9 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
 
   useEffect(() => {
     if (!collaborationAvailable || state.projectId === undefined || workspaceAccess === undefined) return;
-    let active = true;
-    void loadCanvasComments(state.projectId, state.boardId).then((threads) => {
-      if (!active) return;
-      setCommentThreads(threads);
-      setActiveCommentId((current) => current !== undefined && threads.some((thread) => thread.threadId === current) ? current : threads.find((thread) => thread.status === "open")?.threadId ?? threads[0]?.threadId);
-    }, (error: unknown) => { if (active) setCommentMessage(error instanceof Error ? error.message : "Comments could not be loaded."); });
-    return () => { active = false; };
-  }, [collaborationAvailable, state.boardId, state.boardRevision, state.projectId, workspaceAccess]);
+    void refreshComments();
+    return () => { pendingCommentRead.current = undefined; };
+  }, [collaborationAvailable, refreshComments, state.boardRevision, state.projectId, workspaceAccess]);
 
   useEffect(() => {
     if (!serverFeaturesAvailable || !historyOpen || historyArtifactId === undefined) return;
@@ -2034,7 +2048,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
     {view !== "canvas" || !designReviewOpen || isHtmlPrototype(htmlEditorPrototype) || (selected?.kind !== "web" && selected?.kind !== "mobile") || isHtmlPrototype(selected) ? null : <ErrorBoundary title="设计评审面板" compact onDismiss={() => setDesignReviewOpen(false)}><PrototypeDesignReview prototype={selected} node={reviewNode} readOnly={readOnly || isHistoricalPrototype(selected)} onClose={() => setDesignReviewOpen(false)} onPreview={() => dispatch({ type: "openPreview", prototypeId: selected.id })} onSelect={(pageId, nodeId) => { dispatch({ type: "focusPrototype", prototypeId: selected.id }); dispatch({ type: "setActivePage", prototypeId: selected.id, pageId }); if (nodeId !== undefined) dispatch({ type: "selectNode", prototypeId: selected.id, pageId, nodeId, additive: false }); else dispatch({ type: "clearNodeSelection" }); }} onUpdateNode={(fields) => { if (reviewNode !== undefined && reviewPage !== undefined) dispatch({ type: "updateNode", prototypeId: selected.id, pageId: reviewPage.id, nodeId: reviewNode.id, fields }); }} onDeviceFrame={(deviceFrame) => dispatch({ type: "setDeviceFrame", prototypeId: selected.id, deviceFrame })} onUpdateExperience={(experience) => dispatch({ type: "updateUiExperience", prototypeId: selected.id, experience })} /></ErrorBoundary>}
     {collaborationAvailable && state.projectId !== undefined && ((view === "canvas" && commentsOpen) || commentDirty) ? <CanvasCommentsDrawer
       key={state.boardId ?? "canvas-comments"} visible={view === "canvas" && commentsOpen && !placingComment} onDirtyChange={setCommentDirty}
-      threads={commentThreads} activeThreadId={activeCommentId} pendingAnchor={pendingCommentAnchor}
+      threads={commentThreads} loadError={commentLoadError} activeThreadId={activeCommentId} pendingAnchor={pendingCommentAnchor}
       canComment={canComment} busy={commentBusy} message={commentMessage} prototypes={state.prototypes} onSelect={handleSelectComment}
       onStartPlacement={() => { setCommentPlacementActive(true); setCommentMessage(undefined); }}
       onCancelPlacement={() => { setCommentPlacementActive(false); setPendingCommentAnchor(undefined); }}
@@ -2049,7 +2063,8 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
         if (commentBusy !== undefined) return;
         setCommentBusy("refresh");
         setCommentMessage(undefined);
-        void refreshComments().catch((error: unknown) => setCommentMessage(error instanceof Error ? error.message : "Comments could not be refreshed.")).finally(() => setCommentBusy(undefined));
+        setCommentLoadError(undefined);
+        void refreshComments().finally(() => setCommentBusy(undefined));
       }}
       onClose={() => { setCommentsOpen(false); setCommentPlacementActive(false); }}
     /> : null}
