@@ -28,18 +28,66 @@ const APP_BRIDGE = String.raw`
       if (!event.defaultPrevented) send("canvas-html-escape", {});
     }, 0);
   });
+  function dataContentType(metadata) {
+    if (!metadata) return "text/plain;charset=US-ASCII";
+    const split = metadata.indexOf(";");
+    const media = split < 0 ? metadata : metadata.slice(0, split).trim();
+    const parameters = split < 0 ? "" : metadata.slice(split).replace(/^; *charset=/i, ";charset=");
+    if (!media) return "text/plain" + parameters;
+    if (!/^[\w!#$%&'*+.^\x60|~-]+\/[\w!#$%&'*+.^\x60|~-]+$/.test(media)) return "text/plain;charset=US-ASCII";
+    return media.toLowerCase() + parameters;
+  }
+  function hexDigit(code) {
+    if (code >= 48 && code <= 57) return code - 48; // 0-9
+    if (code >= 65 && code <= 70) return code - 55; // A-F
+    if (code >= 97 && code <= 102) return code - 87; // a-f
+    return -1;
+  }
+  function dataBytes(payload, base64, head) {
+    if (head && !base64) return null;
+    if (base64) {
+      try {
+        // Base64 is ASCII, so a malformed escape cannot produce valid input.
+        if (payload.includes("%")) payload = decodeURIComponent(payload);
+        if (!head && typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(payload);
+        payload = atob(payload);
+      } catch (cause) { throw new TypeError("Invalid embedded Base64 data.", {cause}); }
+      // HEAD still rejects invalid Base64 but needs no response buffer.
+      if (head) return null;
+    }
+    // Serialized URLs are ASCII. Decode valid escapes as bytes and keep literal percent signs.
+    const bytes = new Uint8Array(payload.length);
+    let size = 0;
+    for (let i = 0; i < payload.length; i++) {
+      if (!base64 && payload[i] === "%") {
+        const high = hexDigit(payload.charCodeAt(i + 1)), low = hexDigit(payload.charCodeAt(i + 2));
+        if (high >= 0 && low >= 0) {
+          bytes[size++] = high * 16 + low;
+          i += 2;
+          continue;
+        }
+      }
+      bytes[size++] = payload.charCodeAt(i);
+    }
+    return bytes.subarray(0, size);
+  }
   window.fetch = async (input, options) => {
     const reference = typeof input === "string" || input instanceof URL ? String(input) : input.url;
     const method = (options?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
     if (method !== "GET" && method !== "HEAD") throw new TypeError("This offline App supports local GET/HEAD fetch only.");
     if (options?.signal?.aborted) throw options.signal.reason;
-    if (/^data:/i.test(reference)) {
-      const comma=reference.indexOf(","); if(comma<0) throw new TypeError("Invalid embedded data URL.");
-      const metadata=reference.slice(5,comma), payload=reference.slice(comma+1);
-      const content=/;base64$/i.test(metadata) ? Uint8Array.from(atob(payload),character=>character.charCodeAt(0)) : decodeURIComponent(payload);
-      return new Response(method==="HEAD" ? null : content,{headers:{"Content-Type":metadata.replace(/;base64$/i,"") || "text/plain"}});
-    }
     const url = new URL(reference, sourceBase);
+    if (url.protocol === "data:") {
+      const href = url.href.split("#", 1)[0];
+      const comma = href.indexOf(",");
+      if (comma < 0) throw new TypeError("Invalid embedded data URL.");
+      const metadata = href.slice(5, comma).trim();
+      const type = metadata.replace(/; *base64$/i, "");
+      const body = dataBytes(href.slice(comma + 1), type !== metadata, method === "HEAD");
+      const response = new Response(body, {headers:{"Content-Type":dataContentType(type.trim())}});
+      Object.defineProperty(response, "url", {value:href});
+      return response;
+    }
     if (url.origin !== sourceBase.origin) throw new TypeError("Network requests are unavailable in this isolated offline App.");
     let path = decodeURIComponent(url.pathname.slice(1)); if (!path || path.endsWith("/")) path+="index.html";
     const item = Object.hasOwn(resources, path) ? resources[path] : undefined;

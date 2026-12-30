@@ -157,6 +157,41 @@ test("content editor selects authored text through the opaque wrapper while disa
   } finally { await browser.close(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
 
+test("offline fetch preserves embedded bytes, excludes fragments and rejects malformed Base64", { timeout: 60_000 }, async () => {
+  const browser = await chromium.launch({ headless: true, ...(executablePath() ? { executablePath: executablePath()! } : {}) });
+  try {
+    const page = await browser.newPage();
+    const read = `(async () => {
+      const results = [];
+      for (const url of [
+        "data:application/octet-stream,%00%01%02%FF",
+        "data:,100%25%ZZ+%23?query#ignored",
+        "data:;charset=UTF-8,测试%20%F0%9F%91%8B",
+        "data:TEXT/PLAIN;CHARSET=utf-8; Base64,QQ%3D%3D",
+        "data:application/octet-stream;base64,AAEC%2Fw%3D%3D%0A#fragment",
+        "data:;base64,AAEC/w", "data:;base64,JTIw", "data:;base64,", "data:,", "data:invalid,ok",
+        "data:;base64,B", "data:;base64,AA===", "data:;base64,%GG", "data:missing-comma",
+      ]) {
+        for (const method of ["GET", "HEAD"]) {
+          try {
+            const response = await fetch(new Request(url, { method }));
+            results.push([response.url, response.headers.get("Content-Type"), Array.from(new Uint8Array(await response.arrayBuffer()))]);
+          } catch (error) { results.push(error.name); }
+        }
+      }
+      return results;
+    })()`;
+    const native = await page.evaluate(read);
+    await page.setContent(renderHtmlPrototypeHtml(generateDemoHtmlPrototype({ kind: "mobile", prototypeId: "data-fetch", intent: "Embedded files", now: "2026-09-14" })));
+    await page.locator('#canvas-html-app[data-canvas-html-ready="true"]').waitFor();
+    const frame = await (await page.locator("#canvas-html-app").elementHandle())!.contentFrame(); assert.ok(frame);
+    assert.deepEqual(await frame.evaluate(read), native);
+    await frame.evaluate("Object.defineProperty(Uint8Array, 'fromBase64', { value: undefined, configurable: true })");
+    assert.deepEqual(await frame.evaluate(read), native, "The atob fallback must decode the same bytes");
+    await assert.rejects(frame.evaluate("fetch('data:,hello', { method: 'POST' })"), /local GET\/HEAD/);
+  } finally { await browser.close(); }
+});
+
 test("native source works in an opaque browser frame with modules, CSS imports, SVG, local fetch and page navigation", { timeout: 60_000 }, async () => {
   const document: HtmlPrototypeDocument = {
     schemaVersion: 1, kind: "html", prototypeId: "browser-native", name: "Browser native", preset: "web", defaultViewport: { width: 1200, height: 800 }, entrypoint: "pages/index.html", createdAt: "2026-09-14", updatedAt: "2026-09-14",
