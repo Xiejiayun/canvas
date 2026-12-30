@@ -142,7 +142,15 @@ export function HtmlAppEditor({ prototype, readOnly, saveStatus, projectId, visi
       if (document.kind === "html") downloadHtmlSourceZip(document);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "The source could not be exported."); }
   };
-  const close = () => { if (dirty) setError("Save changes or reset edits before closing the editor."); else onClose(); };
+  const close = () => {
+    if (!dirty) { onClose(); return; }
+    setError("Save changes or reset edits before closing the editor.");
+    // The warning can increase the footer height. Reveal it without moving keyboard focus.
+    if (inline) requestAnimationFrame(() => {
+      const panel = editor.current;
+      if (panel) panel.scrollTop = panel.scrollHeight;
+    });
+  };
   return <section ref={editor} className={`prototype-design-review html-app-editor html-app-${mode}-mode${inline && showPreview ? " html-app-inline-preview-open" : ""}`} aria-label="App editor" data-collapsed={inline && controlsCollapsed || undefined} data-inline-preview={inline && showPreview || undefined} onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Escape") { event.preventDefault(); close(); } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && onAskCanvas !== undefined) { event.preventDefault(); onAskCanvas(); } }}>
     <header>
       <button type="button" className="html-app-back-action" onClick={close} aria-label="Close App editor" title="Back to canvas"><ArrowLeft size={18} /><span>Back to canvas</span></button>

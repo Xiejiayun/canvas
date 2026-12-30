@@ -309,6 +309,27 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
         expect(await app.locator("#count").innerText()).toBe("1");
       }
     }
+    // Rotate the open phone editor. A textarea can have a box even when its scrollport is empty.
+    await editor.getByRole("button", { name: "Source", exact: true }).click();
+    const unmodified = await sourceField.inputValue();
+    const visibleAtCenter = (element: HTMLElement) => {
+      const rect = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+    };
+    for (const viewport of [{ width: 844, height: 390 }, { width: 568, height: 320 }]) {
+      await page.setViewportSize(viewport);
+      await sourceField.evaluate((field: HTMLTextAreaElement) => field.scrollIntoView({ block: "center" }));
+      expect(await sourceField.evaluate(visibleAtCenter), `Source input at ${viewport.width}×${viewport.height}`).toBe(true);
+      await sourceField.click();
+      await page.keyboard.press("ControlOrMeta+End");
+      await page.keyboard.insertText("<!-- landscape -->");
+      await editor.getByRole("button", { name: "Close App editor", exact: true }).click();
+      const warning = editor.getByRole("alert");
+      expect(await warning.innerText()).toContain("Save changes or reset edits");
+      await expect.poll(() => warning.evaluate(visibleAtCenter)).toBe(true);
+      await editor.getByRole("button", { name: "Reset edits", exact: true }).click();
+      expect(await sourceField.inputValue()).toBe(unmodified);
+    }
     expect(errors).toEqual([]);
   } finally { await browser.close(); await vite.close(); }
 }, 90_000);
