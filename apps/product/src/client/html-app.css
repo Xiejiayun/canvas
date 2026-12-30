@@ -295,7 +295,6 @@
 
 .editing-html-app.assistant-open .canvas-assistant {
   position: absolute;
-  z-index: 25;
   top: 12px;
   bottom: 12px;
   left: 12px;

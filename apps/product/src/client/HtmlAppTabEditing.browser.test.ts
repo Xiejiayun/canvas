@@ -20,7 +20,8 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
   const appDocument = { schemaVersion: 1, kind: "html", prototypeId: "tab-app", name: "Fieldnotes", preset: "mobile", purpose: "prototype", entrypoint: "index.html", defaultViewport: { width: 390, height: 680 }, createdAt: "2026-09-15", updatedAt: "2026-09-15", files: [{ path: "index.html", content: source }] };
   const code = `import React,{useReducer,useState}from'react';import{createRoot}from'react-dom/client';import{WorkspaceShell}from'/src/client/WorkspaceShell.tsx';import{initialOperatorState}from'/src/client/operator-state.ts';import{createInitialWorkspaceState,workspaceReducer}from'/src/client/workspace-state.ts';import{prototypeFromRevisionResponse,prototypeDocumentForContext}from'/src/client/product-adapter.ts';import'/src/client/styles.css';import'/src/client/home.css';
     const document=${JSON.stringify(appDocument)};const prototype=prototypeFromRevisionResponse({revisionId:'development:tab-app',revisionNumber:1,status:'draft',document});const initial=createInitialWorkspaceState({projectId:'project',projectName:'Fieldnotes',intent:'A personal mobile space',prototypes:[prototype],conversations:[]});initial.selection={prototypeId:prototype.id,nodeIds:[]};initial.promptScope='prototype';const noop=()=>{};
-    function Test(){const[state,dispatch]=useReducer(workspaceReducer,initial),[view,setView]=useState('canvas');window.canonical=prototypeDocumentForContext(state.prototypes[0]);window.currentState=state;window.dispatch=dispatch;return React.createElement(WorkspaceShell,{state,operator:initialOperatorState,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{edit:true,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:noop,onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(window.document.getElementById('root')).render(React.createElement(Test));`;
+    window.sentPrompts=[];
+    function Test(){const[state,dispatch]=useReducer(workspaceReducer,initial),[view,setView]=useState('canvas');window.canonical=prototypeDocumentForContext(state.prototypes[0]);window.currentState=state;window.dispatch=dispatch;return React.createElement(WorkspaceShell,{state,operator:initialOperatorState,workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',email:'owner@example.com',displayName:'Owner'},capabilities:{edit:true,comment:false,manageMembers:false}},view,dispatch,onViewChange:setView,onHome:noop,onPrompt:({prompt})=>{window.sentPrompts.push(prompt);return {retained:true}},onOrganizeCanvas:noop,onLoadArtifactHistory:noop,onRestoreArtifactRevision:noop,onGenerateVariants:noop,onKeep:noop,onRevert:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop});}createRoot(window.document.getElementById('root')).render(React.createElement(Test));`;
   const cacheRoot = resolve(root, "node_modules/.cache/canvas-tab-edit-tests");
   const { cacheDir, cleanup } = createIsolatedBrowserViteCache(cacheRoot);
   onTestFinished(cleanup);
@@ -335,6 +336,7 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
       const rect = element.getBoundingClientRect();
       return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
     };
+    const expectedPrompts: string[] = [];
     for (const viewport of [{ width: 844, height: 390 }, { width: 568, height: 320 }]) {
       await page.setViewportSize(viewport);
       await sourceField.evaluate((field: HTMLTextAreaElement) => field.scrollIntoView({ block: "center" }));
@@ -347,6 +349,19 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
       expect(await warning.innerText()).toContain("Save changes or reset edits");
       await expect.poll(() => warning.evaluate(visibleAtCenter)).toBe(true);
       await editor.getByRole("button", { name: "Reset edits", exact: true }).click();
+      expect(await sourceField.inputValue()).toBe(unmodified);
+
+      // In landscape the toolbar's Undo button can sit directly under Send.
+      await editor.getByRole("button", { name: "Ask Canvas", exact: true }).click();
+      const chat = page.getByRole("complementary", { name: "Canvas chat" });
+      const prompt = `Update the journal at ${viewport.width}px`;
+      await chat.getByRole("textbox", { name: /Ask Canvas/ }).fill(prompt);
+      const send = chat.getByRole("button", { name: "Send prompt", exact: true });
+      expect(await send.evaluate(visibleAtCenter), `Send at ${viewport.width}×${viewport.height}`).toBe(true);
+      await send.click();
+      expectedPrompts.push(prompt);
+      expect(await page.evaluate("window.sentPrompts")).toEqual(expectedPrompts);
+      await chat.getByRole("button", { name: "Close Canvas Chat" }).click();
       expect(await sourceField.inputValue()).toBe(unmodified);
     }
     expect(errors).toEqual([]);
