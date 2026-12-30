@@ -80,8 +80,10 @@ and APIs for workflow and agent integrations.
   before reviewing, since the canvas may show a different one.
 - **Comment on a canvas.** Closing Comments keeps unfinished replies and the
   new comment at its chosen location in this workspace. Sending clears only
-  the submitted draft. You can keep typing while it saves. Use **Cancel new
-  comment** to discard an unsent comment before choosing another location.
+  the submitted draft. You can keep typing or switch discussions while it
+  saves. A new comment opens when posted unless you selected a discussion
+  in the meantime. Use **Cancel new comment** to discard an unsent comment
+  before choosing another location.
 - **Edit Project Memory.** Closing the drawer keeps unsaved changes in the
   current workspace. You can keep typing while a revision saves. If another
   revision conflicts, copy your edits before choosing **Reset edits** to review

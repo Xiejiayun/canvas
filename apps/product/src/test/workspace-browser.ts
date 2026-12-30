@@ -1,8 +1,14 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium, type Page } from "playwright";
-import { onTestFinished } from "vitest";
+import { chromium, type Browser, type Page } from "playwright";
+import { afterAll, beforeAll, onTestFinished } from "vitest";
 import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "./browser-vite-harness";
+
+let browser: Browser;
+beforeAll(async () => {
+  browser = await chromium.launch({ executablePath: process.env["BROWSER_EXECUTABLE_PATH"] || undefined });
+});
+afterAll(async () => { await browser?.close(); });
 
 export async function openWorkspaceFixture(fixture: string, prepare?: (page: Page) => Promise<void>) {
   const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -23,9 +29,9 @@ export async function openWorkspaceFixture(fixture: string, prepare?: (page: Pag
   onTestFinished(() => vite.close());
   const address = vite.httpServer?.address();
   if (!address || typeof address === "string") throw new Error("Workspace fixture did not start");
-  const browser = await chromium.launch({ executablePath: process.env["BROWSER_EXECUTABLE_PATH"] || undefined });
-  onTestFinished(() => browser.close());
+  // Each page owns a fresh context. Keep only the Chromium process for the suite.
   const page = await browser.newPage({ viewport: { width: 1440, height: 920 } });
+  onTestFinished(() => page.close());
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await prepare?.(page);

@@ -52,6 +52,7 @@ async function openComments() {
       ? { status: 409, json: { rejection: { message: "Please refresh." } } }
       : { json: { comment, replayed: false } });
     await drawer.locator('[aria-label="Refresh comments"]:enabled').waitFor();
+    return request.request();
   };
   await reply.waitFor();
   return { page, drawer, first, second, open, reply, post, create, select, respond, errors };
@@ -90,6 +91,51 @@ it("clears only the reply acknowledged by its request and keeps drafts through f
   await page.getByLabel("Back to sessions").click();
   await open.waitFor({ state: "detached" });
   expect(warnings).toHaveLength(1);
+  expect(errors).toEqual([]);
+}, 90_000);
+
+it("applies late replies and status changes without moving the active discussion", async () => {
+  const { page, drawer, first, second, reply, post, select, respond, errors } = await openComments();
+  const selected = drawer.locator('[aria-pressed="true"] strong');
+  await reply.fill("For the first point");
+  await post.click();
+  await select("Second point");
+  await reply.fill("For the second point");
+  await respond({ ...first, messages: [...first.messages, { ...first.messages[0], messageId: "r", body: "For the first point" }] }, "For the first point");
+  expect(await selected.textContent()).toBe("Second point");
+  expect(await reply.inputValue()).toBe("For the second point");
+  await post.click();
+  const request = await respond(second, "For the second point");
+  expect(new URL(request.url()).pathname).toMatch(/\/comments\/b\/replies$/);
+  await drawer.getByRole("button", { name: "Resolve", exact: true }).click();
+  await drawer.getByLabel("Close comments").click();
+  await page.locator('[data-id="comment:a"]').getByRole("button", { name: /Open comment/ }).click();
+  await respond({ ...second, status: "resolved", resolvedAt: now, resolvedBy: actor });
+  expect(await selected.textContent()).toBe("For the first point");
+  expect(await drawer.getByRole("button", { name: /Second point/ }).textContent()).toContain("resolved");
+  expect(await drawer.locator(".comment-message-list").textContent()).toContain("For the first point");
+  expect(await drawer.getByRole("button", { name: "Resolve", exact: true }).isVisible()).toBe(true);
+  expect(errors).toEqual([]);
+}, 90_000);
+
+it("selects a newly created comment only when the user has not chosen a thread since posting", async () => {
+  const { page, drawer, create, select, respond, errors } = await openComments();
+  const selected = drawer.locator('[aria-pressed="true"] strong');
+  const postAt = async (x: number, body: string) => {
+    await drawer.getByRole("button", { name: "Place comment" }).click();
+    await page.locator(".placing-comment").waitFor();
+    await page.mouse.click(x, 520);
+    await create.fill(body);
+    await drawer.getByRole("button", { name: "Post comment" }).click();
+  };
+  await postAt(850, "Keep reading");
+  await select("Second point");
+  await select("First point");
+  await respond(thread("new", "Keep reading", 510));
+  expect(await selected.textContent()).toBe("First point");
+  await postAt(960, "Select on success");
+  await respond(thread("next", "Select on success", 610));
+  expect(await selected.textContent()).toBe("Select on success");
   expect(errors).toEqual([]);
 }, 90_000);
 
