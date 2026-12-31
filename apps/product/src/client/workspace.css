@@ -475,9 +475,10 @@
 .memory-rationale article { display: grid; gap: 7px; padding: 10px; border: 1px solid var(--ui-line, #e3e7e1); border-radius: var(--ui-radius-sm, 8px); background: var(--ui-bg, #ffffff); }
 .memory-rationale article > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
 .memory-rationale article button { display: grid; width: 34px; height: 34px; place-items: center; padding: 0; border: 1px solid var(--ui-danger-border, #f5c2c2); border-radius: var(--ui-radius-sm, 8px); background: var(--ui-bg, #ffffff); color: var(--ui-danger-fg, #b42318); cursor: pointer; }
-.memory-rationale article button:hover { background: var(--ui-danger-bg, #fef2f2); }
+.memory-rationale article button:hover:not(:disabled) { background: var(--ui-danger-bg, #fef2f2); }
 .memory-rationale > button { display: inline-flex; min-height: 34px; align-items: center; justify-content: center; gap: 6px; border: 1px dashed var(--ui-accent-line, #c5d7cb); border-radius: var(--ui-radius-sm, 8px); background: var(--ui-accent-soft, #eaf1ec); color: var(--ui-accent, #1f3a2e); font-size: var(--ui-text-sm, 12px); font-weight: 600; cursor: pointer; }
-.memory-rationale > button:hover { background: var(--ui-accent-soft-hover, #dde9e1); }
+.memory-rationale > button:hover:not(:disabled) { background: var(--ui-accent-soft-hover, #dde9e1); }
+.memory-rationale button:disabled { cursor: not-allowed; }
 .memory-accessibility { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .memory-accessibility legend { grid-column: 1 / -1; }
 .memory-accessibility > label { display: grid; gap: 4px; color: var(--ui-muted, #636d66); font-size: var(--ui-text-sm, 12px); }
