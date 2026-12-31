@@ -17,6 +17,8 @@ async function openLibrary({ fail = false, focus = false, scene = false } = {}) 
     window.oldList = Promise.withResolvers();
     window.oldVersions = Promise.withResolvers();
     window.lookup = Promise.withResolvers();
+    window.previews = [];
+    window.presented = [];
     window.posters = [];
     window.cameras = Promise.withResolvers();
     let failList = ${fail}, failVersions = ${fail};
@@ -28,6 +30,12 @@ async function openLibrary({ fail = false, focus = false, scene = false } = {}) 
         if (cursor === "page3") await window.oldList.promise;
         if (cursor) return { items: [resource("B", head), resource(cursor === "page3" ? "C" : "D", head)] };
         return { items: [resource("A", head), resource("B", head)], nextCursor: "page" + head };
+      },
+      async preview(source) {
+        const pending = Promise.withResolvers();
+        window.previews.push({ source, ...pending });
+        await pending.promise;
+        return source;
       },
       async readRevision(source) {
         window.reads.push("views:" + source.revisionId);
@@ -50,8 +58,11 @@ async function openLibrary({ fail = false, focus = false, scene = false } = {}) 
       },
       revisionUrl: () => undefined,
     };
-    createRoot(document.getElementById("root")).render(React.createElement(ResourceLibraryDrawer, {
+    const root = createRoot(document.getElementById("root"));
+    root.render(React.createElement(ResourceLibraryDrawer, {
       api, boardRevision: 1, readOnly: false, busy: false,
+      onClose: () => root.unmount(),
+      onPreview: (prototype) => window.presented.push(prototype.revisionId),
       onSceneToPoster: async (source) => window.posters.push(source),
       focusRequest: ${focus} ? { artifactId: "C", revisionId: "C2", key: 1 } : undefined,
     }));
@@ -63,6 +74,49 @@ async function openLibrary({ fail = false, focus = false, scene = false } = {}) 
   const versions = button("Load more versions");
   return { page, panel, button, refresh, more, versions, errors };
 }
+
+it("ignores a preview delivered after the drawer has closed", async () => {
+  const { page, panel, button, errors } = await openLibrary();
+  await button("Preview").click();
+  await expect.poll(() => page.evaluate("window.previews[0]?.source.revisionId")).toBe("A3");
+  await button("Close resource library").click();
+  await panel.waitFor({ state: "detached" });
+  await page.evaluate("window.previews[0].resolve()");
+  expect(await page.evaluate("window.presented")).toEqual([]);
+  expect(errors).toEqual([]);
+}, 90_000);
+
+it("keeps a preview request on its resource and revision without blocking a new choice", async () => {
+  const { page, panel, button, versions, errors } = await openLibrary();
+  const preview = button("Preview");
+  await preview.click();
+  await panel.getByRole("button", { name: /Resource B/ }).click();
+  await button("Place v3").waitFor();
+  expect(await preview.isEnabled()).toBe(true);
+  await preview.click();
+  await page.evaluate("window.previews[0].resolve()");
+  expect(await page.evaluate("window.presented")).toEqual([]);
+  expect(await preview.isDisabled()).toBe(true);
+  await page.evaluate("window.oldVersions.resolve()");
+  await versions.click();
+  await panel.getByRole("button", { name: /^v2 kept/ }).click();
+  await button("Place v2").waitFor();
+  expect(await preview.isEnabled()).toBe(true);
+  await preview.click();
+  await page.evaluate("window.previews[1].reject(new Error('Old revision failure'))");
+  expect(await preview.isDisabled()).toBe(true);
+  expect(await panel.innerText()).not.toContain("Old revision failure");
+  await page.evaluate("window.previews[2].reject(new Error('Current preview unavailable'))");
+  await panel.getByText("Current preview unavailable").waitFor();
+  await preview.click();
+  await panel.getByText("Loading preview…").waitFor();
+  expect(await panel.innerText()).not.toContain("Current preview unavailable");
+  await page.evaluate("window.previews[3].resolve()");
+  await expect.poll(() => page.evaluate("window.presented")).toEqual(["B2"]);
+  await expect.poll(() => preview.isEnabled()).toBe(true);
+  expect(await page.evaluate("window.previews.map(item => item.source.revisionId)")).toEqual(["A3", "B3", "B2", "B2"]);
+  expect(errors).toEqual([]);
+}, 90_000);
 
 it("waits for the current scene's cameras and scopes the chosen view to one revision", async () => {
   const { page, panel, button, versions, errors } = await openLibrary({ scene: true });
