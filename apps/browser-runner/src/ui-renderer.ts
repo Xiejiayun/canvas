@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 
 import type { HtmlAppInspection, HtmlAppInspectionRequest, UiRenderRequest, UiRenderResponse } from "@societas/browser-protocol";
 import { PDFDocument } from "pdf-lib";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type BrowserContext } from "playwright";
 
+import { withChromiumPage } from "./chromium-context.js";
 import { INSPECTION_FRAME_READY_SCRIPT, inspectHtmlApp, inspectionFillScript, inspectionProbePreparation, inspectionSelectScript, inspectionSource } from "./html-app-inspection.js";
 
 export const UI_RENDERER_VERSION = "canvas-playwright-renderer@1";
@@ -69,6 +70,11 @@ async function pdfFromPages(pages: readonly Buffer[]): Promise<Buffer> {
     objectsPerTick: Number.POSITIVE_INFINITY,
     updateFieldAppearances: false,
   }));
+}
+
+async function configureUiContext(context: BrowserContext): Promise<void> {
+  await context.route("**/*", route => route.abort("blockedbyclient"));
+  await context.routeWebSocket("**/*", () => undefined);
 }
 
 export class PlaywrightUiRenderer implements UiRenderer {
@@ -138,27 +144,8 @@ export class PlaywrightUiRenderer implements UiRenderer {
   }
 
   async #renderPages(input: UiRenderRequest, html: string, signal?: AbortSignal): Promise<RenderedPages> {
-    signal?.throwIfAborted();
-    const browser = await this.#browser();
-    signal?.throwIfAborted();
-    const context = await browser.newContext({
-      viewport: { width: input.viewportWidth, height: input.viewportHeight ?? 720 },
-      deviceScaleFactor: 1,
-      colorScheme: "light",
-      reducedMotion: "reduce",
-      acceptDownloads: false,
-      serviceWorkers: "block",
-      permissions: [],
-    });
-    let closing: Promise<void> | undefined;
-    const closeContext = () => closing ??= context.close();
-    const onAbort = () => { void closeContext().catch(() => undefined); };
-    signal?.addEventListener("abort", onAbort, { once: true });
-    try {
-      signal?.throwIfAborted();
-      await context.route("**/*", async (route) => route.abort("blockedbyclient"));
-      await context.routeWebSocket("**/*", () => undefined);
-      const page = await context.newPage();
+    const viewport = { width: input.viewportWidth, height: input.viewportHeight ?? 720 };
+    return withChromiumPage(() => this.#browser(), viewport, signal, configureUiContext, async (page, context) => {
       page.setDefaultTimeout(30_000);
       page.on("dialog", (dialog) => void dialog.dismiss());
       page.on("download", (download) => void download.cancel());
@@ -334,10 +321,7 @@ export class PlaywrightUiRenderer implements UiRenderer {
         widthPx: Math.max(1, Math.round(documentBounds.width)),
         heightPx: Math.max(1, Math.round(documentBounds.height)),
       };
-    } finally {
-      signal?.removeEventListener("abort", onAbort);
-      await closeContext().catch(() => undefined);
-    }
+    });
   }
 
   async render(input: UiRenderRequest, signal?: AbortSignal): Promise<UiRenderResponse> {
@@ -381,16 +365,8 @@ export class PlaywrightUiRenderer implements UiRenderer {
     const combined = AbortSignal.any([AbortSignal.timeout(60_000), ...(signal === undefined ? [] : [signal])]);
     combined.throwIfAborted();
     const release = await this.#acquire(combined);
-    let context: Awaited<ReturnType<Browser["newContext"]>> | undefined;
-    const abort = () => { void context?.close().catch(() => undefined); };
-    try {
-      combined.throwIfAborted();
-      context = await (await this.#browser()).newContext({ viewport: input.viewport, deviceScaleFactor: 1, colorScheme: "light", reducedMotion: "reduce", acceptDownloads: false, serviceWorkers: "block", permissions: [] });
-      combined.addEventListener("abort", abort, { once: true });
-      combined.throwIfAborted();
-      await context.route("**/*", route => route.abort("blockedbyclient"));
-      await context.routeWebSocket("**/*", () => undefined);
-      const page = await context.newPage(), errors: string[] = [];
+    return withChromiumPage(() => this.#browser(), input.viewport, combined, configureUiContext, async (page, context) => {
+      const errors: string[] = [];
       page.setDefaultTimeout(5_000);
       page.on("pageerror", error => { if (errors.length < 20) errors.push(error.message); });
       page.on("dialog", dialog => void dialog.dismiss());
@@ -454,10 +430,7 @@ export class PlaywrightUiRenderer implements UiRenderer {
         },
         runtimeErrors: () => errors,
       });
-    } finally {
-      combined.removeEventListener("abort", abort);
-      try { await context?.close(); } finally { release(); }
-    }
+    }).finally(release);
   }
 
   async close(): Promise<void> {
