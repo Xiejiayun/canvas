@@ -507,6 +507,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     return () => { for (const controller of monitors.values()) controller.abort(); monitors.clear(); };
   }, [adapter]);
   const [projectContext, setProjectContext] = useState<ProjectContextRevision>();
+  const projectContextRead = useRef<Promise<ProjectContextRevision> | undefined>(undefined);
   const [projectMemoryStatus, setProjectMemoryStatus] = useState<ProjectMemoryStatus>("idle");
   const [projectMemoryMessage, setProjectMemoryMessage] = useState<string>();
   const [canvasOrganizationPending, setCanvasOrganizationPending] = useState(false);
@@ -579,6 +580,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     dispatchOperator({ type: "context", boardId: "" });
     setCanvasOrganizationPending(false);
     setCanvasOrganizationMessage(undefined);
+    projectContextRead.current = undefined;
     setProjectContext(undefined);
     setProjectMemoryStatus("idle");
     setProjectMemoryMessage(undefined);
@@ -754,34 +756,37 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     return () => { active = false; };
   }, [authUser, initialWorkspaceAccess?.projectId, state.projectId]);
 
-  const reloadProjectContext = useCallback(() => {
-    setProjectMemoryStatus("loading");
-    setProjectMemoryMessage(undefined);
-    void adapter.loadProjectContext().then((context) => {
-      setProjectContext(context);
-      setProjectMemoryStatus("saved");
-    }, (error: unknown) => {
-      setProjectMemoryStatus("error");
-      setProjectMemoryMessage(error instanceof Error ? error.message : "Project Memory could not be loaded.");
-    });
-  }, [adapter]);
-
-  useEffect(() => {
-    if (state.stage !== "workspace" || state.projectId === undefined || state.contextRevisionId === undefined) return;
-    if (projectContext?.id === state.contextRevisionId) return;
-    let active = true;
-    void adapter.loadProjectContext().then((context) => {
-      if (!active) return;
+  // The drawer can open while the workspace is already fetching the same memory.
+  const loadProjectContext = useCallback(() => {
+    if (projectContextRead.current !== undefined) return;
+    const request = adapter.loadProjectContext();
+    projectContextRead.current = request;
+    void request.then((context) => {
+      if (projectContextRead.current !== request) return;
       setProjectContext(context);
       setProjectMemoryStatus("saved");
       setProjectMemoryMessage(undefined);
     }, (error: unknown) => {
-      if (!active) return;
+      if (projectContextRead.current !== request) return;
       setProjectMemoryStatus("error");
       setProjectMemoryMessage(error instanceof Error ? error.message : "Project Memory could not be loaded.");
+    }).finally(() => {
+      if (projectContextRead.current === request) projectContextRead.current = undefined;
     });
-    return () => { active = false; };
-  }, [adapter, projectContext?.id, state.contextRevisionId, state.projectId, state.stage]);
+  }, [adapter]);
+
+  const reloadProjectContext = useCallback(() => {
+    setProjectMemoryStatus("loading");
+    setProjectMemoryMessage(undefined);
+    loadProjectContext();
+  }, [loadProjectContext]);
+
+  const needsProjectContext = state.contextRevisionId !== undefined && projectContext?.id !== state.contextRevisionId;
+  const savingProjectContext = projectMemoryStatus === "saving";
+  useEffect(() => () => { projectContextRead.current = undefined; }, [adapter, state.projectId, state.contextRevisionId]);
+  useEffect(() => {
+    if (state.stage === "workspace" && state.projectId !== undefined && needsProjectContext && !savingProjectContext) loadProjectContext();
+  }, [loadProjectContext, needsProjectContext, savingProjectContext, state.contextRevisionId, state.projectId, state.stage]);
 
   useEffect(() => {
     if (state.boardId !== undefined) dispatchOperator({ type: "context", boardId: state.boardId });
@@ -1504,8 +1509,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
 
   const [variantGenerationSession, setVariantGenerationSession] = useState<string>();
   const variantGenerationAttempt = useRef<{ sessionId: string } | undefined>(undefined);
-  const variantWorkPending = resourceMutationPending || canvasOrganizationPending || projectMemoryStatus === "saving"
-    || state.contextRevisionId !== undefined && projectContext?.id !== state.contextRevisionId
+  const variantWorkPending = resourceMutationPending || canvasOrganizationPending || savingProjectContext || needsProjectContext
     || operator.busy !== undefined || ["created", "planning", "queued", "running"].includes(operator.selected?.task.task.status ?? "")
     || Object.values(operator.candidateActions).some(action => action.busy === "apply");
   const variantContext = useRef({ state, canEdit: effectiveWorkspaceAccess?.capabilities.edit === true, pending: variantWorkPending });
@@ -1837,6 +1841,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       setProjectMemoryMessage("Project Memory is not ready to save.");
       return;
     }
+    projectContextRead.current = undefined;
     setProjectMemoryStatus("saving");
     setProjectMemoryMessage(undefined);
     void adapter.saveProjectContext({

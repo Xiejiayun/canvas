@@ -850,9 +850,17 @@ export function ProjectMemoryDrawer({ context, status = "idle", message, visible
     setRaw((current) => ({ ...current, rationaleSources: { ...current.rationaleSources, [id]: parsed.join(", ") } }));
   };
   const canSave = onSave !== undefined && dirty && !revision.conflict && !invalidRationale && !invalidAccessibility && status !== "saving" && status !== "loading";
+  const contextLoadFailed = status === "error" && context === undefined;
+  const contextLabel = context === undefined
+    ? (contextLoadFailed ? "Context unavailable" : "Loading durable context")
+    : `revision ${context.revisionNumber} · ${context.id}`;
   return <aside className="project-memory-drawer" role="dialog" aria-modal="true" aria-label="Project memory">
-    <header><div><span><BookOpen size={16} /></span><div><strong>Project Memory</strong><small>{context === undefined ? "Loading durable context" : `revision ${context.revisionNumber} · ${context.id}`}</small></div></div><button type="button" onClick={onClose} aria-label="Close Project Memory"><X size={16} /></button></header>
-    {draft === undefined || effectiveDraft === undefined ? <div className="memory-loading"><LoaderCircle size={16} /><p>{message ?? "Loading Project Memory…"}</p><button type="button" onClick={onReload}>Retry</button></div> : <form onSubmit={(event) => {
+    <header><div><span><BookOpen size={16} /></span><div><strong>Project Memory</strong><small>{contextLabel}</small></div></div><button type="button" onClick={onClose} aria-label="Close Project Memory"><X size={16} /></button></header>
+    {draft === undefined || effectiveDraft === undefined ? <div className="memory-loading">
+      {contextLoadFailed
+        ? <><p role="alert">{message ?? "Project Memory could not be loaded."}</p><button type="button" onClick={onReload}>Retry</button></>
+        : <><LoaderCircle size={16} /><p role="status">Loading Project Memory…</p></>}
+    </div> : <form onSubmit={(event) => {
       event.preventDefault();
       if (!canSave) return;
       setDraft(effectiveDraft);

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { openWorkspaceFixture } from "../test/workspace-browser";
 
-async function openWorkspace() {
+async function openWorkspace(holdReads = false) {
   const fixture = `
     import React from "react";
     import { createRoot } from "react-dom/client";
@@ -15,9 +15,18 @@ async function openWorkspace() {
       projectName: "Memory test", intent: "", prototypes: [], conversations: []
     });
     window.saves = [];
+    window.reads = 0;
     const adapter = {
       ...store,
       async loadWorkspace() { return snapshot(); },
+      async loadProjectContext() {
+        window.reads++;
+        if (${holdReads}) {
+          const fail = await new Promise(resolve => { window.finishRead = resolve; });
+          if (fail) throw new Error("Memory unavailable");
+        }
+        return context;
+      },
       async saveProjectContext(request) {
         window.saves.push(request);
         const conflict = await new Promise(resolve => { window.finishSave = resolve; });
@@ -34,11 +43,42 @@ async function openWorkspace() {
   const open = async () => {
     await menu.click();
     await page.getByRole("button", { name: "Project Memory", exact: true }).click();
-    await goals.waitFor();
+    await drawer.waitFor();
+    if (!holdReads) await goals.waitFor();
   };
   await open();
   return { page, drawer, goals, open, errors, save: drawer.getByRole("button", { name: "Save revision" }) };
 }
+
+it("shares a pending read across drawer opens and only offers retry after failure", async () => {
+  const { page, drawer, goals, open, save, errors } = await openWorkspace(true);
+  const retry = drawer.getByRole("button", { name: "Retry" });
+  const reads = () => page.evaluate("window.reads");
+  expect(await reads()).toBe(1);
+  expect(await retry.count()).toBe(0);
+  await drawer.getByRole("button", { name: "Close Project Memory" }).click();
+  await open();
+  expect(await reads()).toBe(1);
+  await page.evaluate("window.finishRead(true)");
+  await retry.waitFor();
+  expect(await drawer.getByRole("alert").innerText()).toContain("Memory unavailable");
+  expect(await drawer.innerText()).not.toContain("Loading");
+  await retry.click();
+  await expect.poll(reads).toBe(2);
+  expect(await retry.count()).toBe(0);
+  await page.evaluate("window.finishRead(false)");
+  await goals.fill("First edit");
+  await save.click();
+  await drawer.getByRole("button", { name: "Saving" }).waitFor();
+  await goals.fill("Later edit");
+  expect(await drawer.locator('button[type="submit"]').isDisabled()).toBe(true);
+  await page.evaluate("window.finishSave(false)");
+  await drawer.getByText(/revision 2 ·/).waitFor();
+  expect(await goals.inputValue()).toBe("Later edit");
+  expect(await save.isEnabled()).toBe(true);
+  expect(await reads()).toBe(2);
+  expect(await errors).toEqual([]);
+}, 90_000);
 
 it("keeps changes made during a save and protects the draft when another revision wins", async () => {
   const { page, drawer, goals, errors, save } = await openWorkspace();
