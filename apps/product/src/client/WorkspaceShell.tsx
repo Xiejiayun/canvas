@@ -821,6 +821,7 @@ export function ProjectMemoryDrawer({ context, status = "idle", message, visible
 
   useWorkspaceDraftGuard(atRisk, onDirtyChange);
   if (!visible) return null;
+  const readOnly = onSave === undefined;
   const invalidRationale = effectiveDraft?.semanticRationale.some((entry) => entry.topic.trim() === "" || entry.rationale.trim() === "") ?? false;
   const invalidAccessibility = effectiveDraft === undefined
     || !Number.isFinite(effectiveDraft.accessibilityPolicy.minimumContrastRatio)
@@ -830,6 +831,7 @@ export function ProjectMemoryDrawer({ context, status = "idle", message, visible
     || effectiveDraft.accessibilityPolicy.minimumTargetSizePx <= 0;
   const updateListRaw = (field: MemoryListField, value: string) => setRaw((current) => ({ ...current, [field]: value }));
   const commitListField = (field: MemoryListField) => {
+    if (readOnly) return;
     const parsed = parseMemoryLines(raw[field]);
     setDraft((current) => current === undefined ? current : { ...current, [field]: parsed });
     setRaw((current) => ({ ...current, [field]: parsed.join("\n") }));
@@ -844,12 +846,12 @@ export function ProjectMemoryDrawer({ context, status = "idle", message, visible
   }));
   const commitRationaleSources = (id: string) => {
     const rawValue = raw.rationaleSources[id];
-    if (rawValue === undefined) return;
+    if (readOnly || rawValue === undefined) return;
     const parsed = parseMemoryCommaSeparated(rawValue);
     updateRationale(id, { sourceRefs: parsed });
     setRaw((current) => ({ ...current, rationaleSources: { ...current.rationaleSources, [id]: parsed.join(", ") } }));
   };
-  const canSave = onSave !== undefined && dirty && !revision.conflict && !invalidRationale && !invalidAccessibility && status !== "saving" && status !== "loading";
+  const canSave = !readOnly && dirty && !revision.conflict && !invalidRationale && !invalidAccessibility && status !== "saving" && status !== "loading";
   const contextLoadFailed = status === "error" && context === undefined;
   const contextLabel = context === undefined
     ? (contextLoadFailed ? "Context unavailable" : "Loading durable context")
@@ -868,29 +870,30 @@ export function ProjectMemoryDrawer({ context, status = "idle", message, visible
       setRevision({ base: durableJson, submitted: draftJson });
       onSave(effectiveDraft);
     }}>
+      {readOnly ? <p className="memory-message" role="status">Project Memory is read-only.{dirty ? " Your unsaved edits are still here. You can copy them." : ""}</p> : null}
       {revision.conflict ? <p role="alert" className="memory-message conflict">Project Memory changed. Your edits are still here. Copy them before resetting to the latest revision.</p>
         : message === undefined ? null : <p className={`memory-message ${status}`}>{message}</p>}
-      <label><span>Goals</span><small>One durable goal per line</small><textarea name="project-goals" autoComplete="off" rows={4} value={raw.projectGoals} onChange={(event) => updateListRaw("projectGoals", event.target.value)} onBlur={() => commitListField("projectGoals")} /></label>
-      <label><span>Audiences</span><small>Who the work is for</small><textarea name="project-audiences" autoComplete="off" rows={3} value={raw.targetAudiences} onChange={(event) => updateListRaw("targetAudiences", event.target.value)} onBlur={() => commitListField("targetAudiences")} /></label>
-      <label><span>Brand voice</span><small>Concise behavior and tone rules</small><textarea name="project-brand-voice" autoComplete="off" rows={3} value={raw.brandVoice} onChange={(event) => updateListRaw("brandVoice", event.target.value)} onBlur={() => commitListField("brandVoice")} /></label>
-      <fieldset className="memory-rationale"><legend>Semantic rationale</legend>{draft.semanticRationale.map((entry) => <article key={entry.id}><div><input name={`rationale-topic-${entry.id}`} autoComplete="off" value={entry.topic} onChange={(event) => updateRationale(entry.id, { topic: event.target.value })} aria-label="Rationale topic" placeholder="Decision topic…" /><button type="button" onClick={() => {
+      <label><span>Goals</span><small>One durable goal per line</small><textarea readOnly={readOnly} name="project-goals" autoComplete="off" rows={4} value={raw.projectGoals} onChange={(event) => updateListRaw("projectGoals", event.target.value)} onBlur={() => commitListField("projectGoals")} /></label>
+      <label><span>Audiences</span><small>Who the work is for</small><textarea readOnly={readOnly} name="project-audiences" autoComplete="off" rows={3} value={raw.targetAudiences} onChange={(event) => updateListRaw("targetAudiences", event.target.value)} onBlur={() => commitListField("targetAudiences")} /></label>
+      <label><span>Brand voice</span><small>Concise behavior and tone rules</small><textarea readOnly={readOnly} name="project-brand-voice" autoComplete="off" rows={3} value={raw.brandVoice} onChange={(event) => updateListRaw("brandVoice", event.target.value)} onBlur={() => commitListField("brandVoice")} /></label>
+      <fieldset className="memory-rationale"><legend>Semantic rationale</legend>{draft.semanticRationale.map((entry) => <article key={entry.id}><div><input readOnly={readOnly} name={`rationale-topic-${entry.id}`} autoComplete="off" value={entry.topic} onChange={(event) => updateRationale(entry.id, { topic: event.target.value })} aria-label="Rationale topic" placeholder="Decision topic…" /><button type="button" disabled={readOnly} onClick={() => {
         setDraft((current) => current === undefined ? current : { ...current, semanticRationale: current.semanticRationale.filter((item) => item.id !== entry.id) });
         setRaw((current) => {
           const nextSources = { ...current.rationaleSources };
           delete nextSources[entry.id];
           return { ...current, rationaleSources: nextSources };
         });
-      }} aria-label={`Remove ${entry.topic || "rationale"}`}><Trash2 size={13} /></button></div><textarea name={`rationale-text-${entry.id}`} autoComplete="off" rows={3} value={entry.rationale} onChange={(event) => updateRationale(entry.id, { rationale: event.target.value })} aria-label="Rationale" placeholder="Why this decision matters…" /><input name={`rationale-sources-${entry.id}`} autoComplete="off" value={raw.rationaleSources[entry.id] ?? entry.sourceRefs.join(", ")} onChange={(event) => updateRationaleSourcesRaw(entry.id, event.target.value)} onBlur={() => commitRationaleSources(entry.id)} aria-label="Rationale source references" placeholder="Source refs, comma separated…" /></article>)}<button type="button" onClick={() => {
+      }} aria-label={`Remove ${entry.topic || "rationale"}`}><Trash2 size={13} /></button></div><textarea readOnly={readOnly} name={`rationale-text-${entry.id}`} autoComplete="off" rows={3} value={entry.rationale} onChange={(event) => updateRationale(entry.id, { rationale: event.target.value })} aria-label="Rationale" placeholder="Why this decision matters…" /><input readOnly={readOnly} name={`rationale-sources-${entry.id}`} autoComplete="off" value={raw.rationaleSources[entry.id] ?? entry.sourceRefs.join(", ")} onChange={(event) => updateRationaleSourcesRaw(entry.id, event.target.value)} onBlur={() => commitRationaleSources(entry.id)} aria-label="Rationale source references" placeholder="Source refs, comma separated…" /></article>)}<button type="button" disabled={readOnly} onClick={() => {
         const nextId = nextClientId("memory-decision");
         setDraft((current) => current === undefined ? current : { ...current, semanticRationale: [...current.semanticRationale, { id: nextId, topic: "", rationale: "", sourceRefs: [] }] });
         setRaw((current) => ({ ...current, rationaleSources: { ...current.rationaleSources, [nextId]: "" } }));
       }}><Plus size={13} />Add rationale</button></fieldset>
-      <fieldset className="memory-accessibility"><legend>Accessibility policy</legend><label><span>Contrast ratio</span><input name="minimum-contrast-ratio" autoComplete="off" type="number" min="1" max="21" step="0.1" value={draft.accessibilityPolicy.minimumContrastRatio} onChange={(event) => setDraft((current) => current === undefined ? current : { ...current, accessibilityPolicy: { ...current.accessibilityPolicy, minimumContrastRatio: Number(event.target.value) } })} /></label><label><span>Minimum target</span><input name="minimum-target-size" autoComplete="off" type="number" min="1" step="1" value={draft.accessibilityPolicy.minimumTargetSizePx} onChange={(event) => setDraft((current) => current === undefined ? current : { ...current, accessibilityPolicy: { ...current.accessibilityPolicy, minimumTargetSizePx: Number(event.target.value) } })} /></label>{([
+      <fieldset className="memory-accessibility"><legend>Accessibility policy</legend><label><span>Contrast ratio</span><input readOnly={readOnly} name="minimum-contrast-ratio" autoComplete="off" type="number" min="1" max="21" step="0.1" value={draft.accessibilityPolicy.minimumContrastRatio} onChange={(event) => setDraft((current) => current === undefined ? current : { ...current, accessibilityPolicy: { ...current.accessibilityPolicy, minimumContrastRatio: Number(event.target.value) } })} /></label><label><span>Minimum target</span><input readOnly={readOnly} name="minimum-target-size" autoComplete="off" type="number" min="1" step="1" value={draft.accessibilityPolicy.minimumTargetSizePx} onChange={(event) => setDraft((current) => current === undefined ? current : { ...current, accessibilityPolicy: { ...current.accessibilityPolicy, minimumTargetSizePx: Number(event.target.value) } })} /></label>{([
         ["requireKeyboardNavigation", "Keyboard navigation"],
         ["respectReducedMotion", "Reduced motion"],
         ["requireAltText", "Alt text"],
-      ] as const).map(([field, label]) => <label className="memory-check" key={field}><input name={`accessibility-${field}`} type="checkbox" checked={draft.accessibilityPolicy[field]} onChange={(event) => setDraft((current) => current === undefined ? current : { ...current, accessibilityPolicy: { ...current.accessibilityPolicy, [field]: event.target.checked } })} /><span>{label}</span></label>)}</fieldset>
-      <label><span>Forbidden patterns</span><small>One hard constraint per line</small><textarea name="forbidden-patterns" autoComplete="off" rows={3} value={raw.forbiddenPatterns} onChange={(event) => updateListRaw("forbiddenPatterns", event.target.value)} onBlur={() => commitListField("forbiddenPatterns")} /></label>
+      ] as const).map(([field, label]) => <label className="memory-check" key={field}><input disabled={readOnly} name={`accessibility-${field}`} type="checkbox" checked={draft.accessibilityPolicy[field]} onChange={(event) => setDraft((current) => current === undefined ? current : { ...current, accessibilityPolicy: { ...current.accessibilityPolicy, [field]: event.target.checked } })} /><span>{label}</span></label>)}</fieldset>
+      <label><span>Forbidden patterns</span><small>One hard constraint per line</small><textarea readOnly={readOnly} name="forbidden-patterns" autoComplete="off" rows={3} value={raw.forbiddenPatterns} onChange={(event) => updateListRaw("forbiddenPatterns", event.target.value)} onBlur={() => commitListField("forbiddenPatterns")} /></label>
       <footer>
         <span>{revision.conflict ? "Revision changed" : dirty ? "Unsaved changes" : status === "saved" ? "Saved" : "Up to date"}</span>
         {dirty ? <button type="button" disabled={status === "saving" || status === "loading"} onClick={() => {

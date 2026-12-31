@@ -5,6 +5,7 @@ async function openWorkspace(holdReads = false) {
   const fixture = `
     import React from "react";
     import { createRoot } from "react-dom/client";
+    import { flushSync } from "react-dom";
     import { App } from "/src/client/App.tsx";
     import { createFixtureProductAdapter, ProductApiError } from "/src/client/product-adapter.ts";
     import "/src/client/styles.css";
@@ -35,7 +36,14 @@ async function openWorkspace(holdReads = false) {
         return context;
       }
     };
-    createRoot(document.getElementById("root")).render(React.createElement(App, { adapter, initialSnapshot: snapshot() }));
+    const root = createRoot(document.getElementById("root"));
+    window.renderRole = (role) => {
+      const actor = { actorId: "memory-user", email: "member@example.invalid", displayName: "Member" };
+      const capabilities = { read: true, edit: role === "owner" || role === "editor", comment: role !== "viewer", manageMembers: role === "owner" };
+      const initialWorkspaceAccess = { actor, projectId: context.projectId, role, capabilities };
+      flushSync(() => root.render(React.createElement(App, { adapter, initialSnapshot: snapshot(), initialWorkspaceAccess })));
+    };
+    window.renderRole("owner");
   `;
   const { page, menu, errors } = await openWorkspaceFixture(fixture);
   const drawer = page.getByRole("dialog", { name: "Project memory" });
@@ -49,6 +57,39 @@ async function openWorkspace(holdReads = false) {
   await open();
   return { page, drawer, goals, open, errors, save: drawer.getByRole("button", { name: "Save revision" }) };
 }
+
+it("protects the draft when Project Memory becomes read-only and allows editing again after access returns", async () => {
+  const { page, drawer, goals, errors, save } = await openWorkspace();
+  const role = (name: string) => page.evaluate("window.renderRole(" + JSON.stringify(name) + ")");
+  const add = drawer.getByRole("button", { name: "Add rationale" });
+  await role("viewer");
+  expect(await goals.isEditable()).toBe(false);
+  expect(await drawer.getByRole("button", { name: "Reload" }).isEnabled()).toBe(true);
+  expect(await add.isDisabled()).toBe(true);
+  await role("editor");
+  await goals.fill("Keep this draft");
+  await add.click();
+  await drawer.getByLabel("Rationale topic").fill("Clarity");
+  await drawer.getByLabel("Rationale", { exact: true }).fill("Use plain language");
+  expect(await save.isEnabled()).toBe(true);
+  await role("commenter");
+  expect(await drawer.getByText(/Project Memory is read-only/).isVisible()).toBe(true);
+  expect(await drawer.locator("input:read-write, textarea:read-write, input[type=checkbox]:enabled").count()).toBe(0);
+  expect(await drawer.getByRole("button", { name: "Remove Clarity" }).isDisabled()).toBe(true);
+  expect(await add.isDisabled()).toBe(true);
+  expect(await save.isDisabled()).toBe(true);
+  await goals.press("x");
+  expect(await goals.inputValue()).toBe("Keep this draft");
+  await drawer.locator("form").evaluate((form: HTMLFormElement) => form.requestSubmit());
+  expect(await page.evaluate("window.saves")).toEqual([]);
+  await role("owner");
+  expect(await goals.isEditable()).toBe(true);
+  expect(await goals.inputValue()).toBe("Keep this draft");
+  expect(await drawer.getByLabel("Rationale topic").inputValue()).toBe("Clarity");
+  expect(await add.isEnabled()).toBe(true);
+  expect(await save.isEnabled()).toBe(true);
+  expect(errors).toEqual([]);
+}, 90_000);
 
 it("shares a pending read across drawer opens and only offers retry after failure", async () => {
   const { page, drawer, goals, open, save, errors } = await openWorkspace(true);
