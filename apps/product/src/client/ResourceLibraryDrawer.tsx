@@ -56,11 +56,11 @@ function useLibraryPage<T>(query: LibraryQuery<T> | undefined) {
 }
 
 export function ResourceLibraryDrawer({ api, boardRevision, selected, focusRequest, readOnly, busy, onAction, onPreview, onSceneToPoster, onClose }: {
-  api: ResourceLibraryApi; boardRevision?: number; selected?: Prototype; focusRequest?: { artifactId: string; key: number }; readOnly: boolean; busy: boolean;
+  api: ResourceLibraryApi; boardRevision?: number; selected?: Prototype; focusRequest?: ResourceSource; readOnly: boolean; busy: boolean;
   onAction(action: ResourceAction): Promise<void>; onPreview(prototype: Prototype): void; onClose(): void;
   onSceneToPoster?(source: ResourceSource): Promise<void>;
 }) {
-  const [resourceId, setResourceId] = useState<string | undefined>(focusRequest?.artifactId);
+  const [target, setTarget] = useState<ResourceSource | undefined>(focusRequest);
   const [revisionId, setRevisionId] = useState<string>();
   const [sceneViews, setSceneViews] = useState<{ key: string; views: Array<{ id: string; name: string }> }>();
   const [selectedViewId, setSelectedViewId] = useState<string>();
@@ -76,12 +76,31 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
   }), [api, boardRevision]);
   const list = useLibraryPage(listQuery);
   const resources = list.page;
-  const resource = resources?.items.find((item) => item.artifactId === resourceId) ?? resources?.items.find((item) => item.artifactId === selected?.artifactId) ?? resources?.items[0];
-  const versionQuery = useMemo(() => resource === undefined ? undefined : ({
-    load: (cursor?: string) => api.revisions(resource.artifactId, cursor),
+  const listed = resources?.items.find((item) => item.artifactId === (target?.artifactId ?? selected?.artifactId));
+  // A version-history request can refer to a placement beyond the loaded pages.
+  // Resolve its known revision directly and never substitute the first resource.
+  const missing = resources !== undefined && listed === undefined ? target : undefined;
+  const lookup = useMemo(() => missing === undefined ? undefined : { api, source: missing }, [api, missing]);
+  const [resolved, setResolved] = useState<{ lookup: NonNullable<typeof lookup>; item?: LibraryResource; error?: string }>();
+  useEffect(() => {
+    if (lookup === undefined) return;
+    let active = true;
+    void lookup.api.readResource(lookup.source).then((item) => {
+      if (active) setResolved({ lookup, item });
+    }, (error: unknown) => {
+      if (active) setResolved({ lookup, error: error instanceof Error ? error.message : "The requested resource could not be loaded." });
+    });
+    return () => { active = false; };
+  }, [lookup]);
+  const offPage = resolved?.lookup === lookup ? resolved : undefined;
+  const resource = listed ?? (target === undefined ? resources?.items[0] : offPage?.item);
+  const resourceId = resource?.artifactId;
+  const versionQuery = useMemo(() => resourceId === undefined ? undefined : ({
+    head: resource?.headRevisionId,
+    load: (cursor?: string) => api.revisions(resourceId, cursor),
     id: (item: LibraryRevision) => item.revisionId,
     fallback: "Versions could not be loaded.",
-  }), [api, resource]);
+  }), [api, resourceId, resource?.headRevisionId]);
   const versions = useLibraryPage(versionQuery);
   const visibleVersions = versions.page;
   const revision = visibleVersions?.items.find((item) => item.revisionId === revisionId) ?? visibleVersions?.items.find((item) => item.revisionId === resource?.headRevisionId) ?? visibleVersions?.items[0];
@@ -96,7 +115,7 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
     : availableSceneViews.find((view) => view.id === "default")?.id ?? availableSceneViews[0]?.id;
   const pending = busy || previewPending;
 
-  const notice = list.error ?? versions.error ?? message;
+  const notice = list.error ?? offPage?.error ?? versions.error ?? message;
   const canReadViews = onSceneToPoster !== undefined && resource?.kind === "scene" && revision?.documentSupport === "editable" && revision.capabilities.read;
   useEffect(() => {
     if (!canReadViews || source === undefined) return;
@@ -111,7 +130,12 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
     });
     return () => { active = false; };
   }, [api, canReadViews, source]);
-  const choose = (artifactId: string) => { request.current++; setResourceId(artifactId); setRevisionId(undefined); setMessage(undefined); };
+  const choose = (item: LibraryResource) => {
+    request.current++;
+    if (target?.artifactId !== item.artifactId) setTarget({ artifactId: item.artifactId, revisionId: item.headRevisionId });
+    setRevisionId(undefined);
+    setMessage(undefined);
+  };
   const drag = (event: DragEvent, source: ResourceSource, allowed: boolean) => {
     if (readOnly || pending || !allowed) { event.preventDefault(); return; }
     event.dataTransfer.effectAllowed = "copy";
@@ -139,16 +163,18 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
     setMessage(undefined);
     list.reload();
   };
-  const rows = resources?.items.filter((item) => `${item.name} ${item.kind}`.toLowerCase().includes(query.toLowerCase())) ?? [];
+  const items = resources?.items ?? [];
+  const rows = (offPage?.item === undefined ? items : [offPage.item, ...items]).filter((item) => `${item.name} ${item.kind}`.toLowerCase().includes(query.toLowerCase()));
   return <aside className="artifact-history-drawer resource-library" aria-label="Project resource library">
     <header><div><span><Layers3 size={16} /></span><div><strong>Project resources</strong><small>Reusable across every canvas</small></div></div><button type="button" onClick={onClose} aria-label="Close resource library"><X size={16} /></button></header>
     <div className="resource-library-search"><Search size={15} /><input aria-label="Search loaded resources" placeholder="Search resources" value={query} onChange={(event) => setQuery(event.target.value)} /><button type="button" aria-label="Refresh resource library" disabled={pending} onClick={refresh}><RefreshCw size={14} /></button></div>
     <section className="resource-library-list" aria-label="Resources">
       {resources === undefined
         ? list.error === undefined ? <p><LoaderCircle size={16} /> Loading resources…</p> : <button type="button" onClick={refresh} disabled={pending}>Retry loading resources</button>
-        : rows.length === 0 ? <p>{query ? "No matching resource in the loaded list." : "Generated and saved resources will appear here."}</p> : rows.map((item) => <button type="button" key={item.artifactId} className={resource?.artifactId === item.artifactId ? "selected" : ""} aria-pressed={resource?.artifactId === item.artifactId} draggable={!readOnly && !pending && item.capabilities.place} onDragStart={(event) => drag(event, { artifactId: item.artifactId, revisionId: item.headRevisionId }, item.capabilities.place)} onClick={() => choose(item.artifactId)}><span className="resource-kind">{item.kind}</span><div><strong>{item.name}</strong><small>v{item.revisionNumber} · {item.placements.length} placement{item.placements.length === 1 ? "" : "s"}</small></div>{item.documentSupport === "editable" ? <Layers3 size={14} /> : <small>{item.documentSupport === "readonly" ? "Read only" : "Unsupported"}</small>}</button>)}
+        : rows.length === 0 ? <p>{query ? "No matching resource in the loaded list." : "Generated and saved resources will appear here."}</p> : rows.map((item) => <button type="button" key={item.artifactId} className={resource?.artifactId === item.artifactId ? "selected" : ""} aria-pressed={resource?.artifactId === item.artifactId} draggable={!readOnly && !pending && item.capabilities.place} onDragStart={(event) => drag(event, { artifactId: item.artifactId, revisionId: item.headRevisionId }, item.capabilities.place)} onClick={() => choose(item)}><span className="resource-kind">{item.kind}</span><div><strong>{item.name}</strong><small>v{item.revisionNumber} · {item.placements.length} placement{item.placements.length === 1 ? "" : "s"}</small></div>{item.documentSupport === "editable" ? <Layers3 size={14} /> : <small>{item.documentSupport === "readonly" ? "Read only" : "Unsupported"}</small>}</button>)}
       {resources?.nextCursor === undefined ? null : <button type="button" disabled={list.loadingMore} onClick={list.more}>Load more resources</button>}
     </section>
+    {lookup !== undefined && offPage === undefined ? <p className="resource-library-hint" role="status">Loading requested resource…</p> : null}
     {resource === undefined ? null : <section className="resource-library-detail"><header><strong>{resource.name}</strong><small>Resource versions</small></header>
       <div className="resource-version-list" aria-label="Resource versions">
         {visibleVersions === undefined

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { openDrawerFixture } from "../test/workspace-browser";
 
-async function openLibrary(fail = false) {
+async function openLibrary(fail = false, focus = false) {
   const { page, errors } = await openDrawerFixture(`
     import React from "react";
     import { createRoot } from "react-dom/client";
@@ -16,6 +16,7 @@ async function openLibrary(fail = false) {
     window.head = 3;
     window.oldList = Promise.withResolvers();
     window.oldVersions = Promise.withResolvers();
+    window.lookup = Promise.withResolvers();
     let failList = ${fail}, failVersions = ${fail};
     const api = {
       async list(cursor) {
@@ -25,6 +26,11 @@ async function openLibrary(fail = false) {
         if (cursor === "page3") await window.oldList.promise;
         if (cursor) return { items: [resource("B", head), resource(cursor === "page3" ? "C" : "D", head)] };
         return { items: [resource("A", head), resource("B", head)], nextCursor: "page" + head };
+      },
+      async readResource(source) {
+        window.reads.push("lookup:" + source.revisionId);
+        await window.lookup.promise;
+        return resource(source.artifactId, window.head);
       },
       async revisions(id, cursor) {
         const head = window.head;
@@ -38,6 +44,7 @@ async function openLibrary(fail = false) {
     };
     createRoot(document.getElementById("root")).render(React.createElement(ResourceLibraryDrawer, {
       api, boardRevision: 1, readOnly: false, busy: false,
+      focusRequest: ${focus} ? { artifactId: "C", revisionId: "C2", key: 1 } : undefined,
     }));
   `);
   const panel = page.getByLabel("Project resource library");
@@ -47,6 +54,48 @@ async function openLibrary(fail = false) {
   const versions = button("Load more versions");
   return { page, panel, button, refresh, more, versions, errors };
 }
+
+it("opens the requested history outside the first page without reading another resource's versions", async () => {
+  const { page, panel, button, refresh, more, errors } = await openLibrary(false, true);
+  await more.waitFor();
+  await expect.poll(() => page.evaluate("window.reads")).toEqual(["list:first", "lookup:C2"]);
+  expect(await panel.locator(".resource-library-actions").count()).toBe(0);
+  await page.evaluate("window.lookup.resolve()");
+  await button("Place v3").waitFor();
+  const title = panel.locator(".resource-library-detail header strong");
+  expect(await title.innerText()).toBe("Resource C");
+  await refresh.click();
+  await expect.poll(() => page.evaluate("window.reads")).toEqual([
+    "list:first", "lookup:C2", "C:first", "list:first", "lookup:C2", "C:first",
+  ]);
+  expect(await title.innerText()).toBe("Resource C");
+  await page.evaluate("window.oldList.resolve()");
+  await more.click();
+  await more.waitFor({ state: "detached" });
+  expect(await panel.getByRole("button", { name: /Resource C/ }).count()).toBe(1);
+  await panel.getByRole("button", { name: /Resource B/ }).click();
+  await refresh.click();
+  await expect.poll(() => title.innerText()).toBe("Resource B");
+  expect(errors).toEqual([]);
+}, 90_000);
+
+it("never substitutes a different resource for a failed or superseded history lookup", async () => {
+  const { page, panel, more, refresh, errors } = await openLibrary(false, true);
+  await more.waitFor();
+  await expect.poll(() => page.evaluate("window.reads.at(-1)")).toBe("lookup:C2");
+  await page.evaluate("window.lookup.reject(new Error('Missing resource'))");
+  await panel.getByText("Missing resource").waitFor();
+  expect(await panel.locator(".resource-library-actions").count()).toBe(0);
+  await page.evaluate("window.lookup = Promise.withResolvers()");
+  await refresh.click();
+  await expect.poll(() => page.evaluate("window.reads.length")).toBe(4);
+  await panel.getByRole("button", { name: /Resource A/ }).click();
+  await page.evaluate("window.lookup.resolve()");
+  await expect.poll(() => page.evaluate("window.reads.at(-1)")).toBe("A:first");
+  expect(await panel.locator(".resource-library-detail header strong").innerText()).toBe("Resource A");
+  expect(await panel.getByRole("status").count()).toBe(0);
+  expect(errors).toEqual([]);
+}, 90_000);
 
 it("discards previous resource and version pages and retains the refreshed cursors", async () => {
   const { page, panel, button, more, versions, refresh, errors } = await openLibrary();

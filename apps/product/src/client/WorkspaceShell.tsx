@@ -1469,7 +1469,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
   const [boardHistoryLoad, setBoardHistoryLoad] = useState<{ request: object; status: "ready" | "error" }>();
   const [boardHistoryLoadingMore, setBoardHistoryLoadingMore] = useState(false);
   const [resourcesOpen, setResourcesOpen] = useState(false);
-  const [resourceFocusRequest, setResourceFocusRequest] = useState<{ artifactId: string; key: number }>();
+  const [resourceFocusRequest, setResourceFocusRequest] = useState<{ artifactId: string; revisionId: string; key: number }>();
   const [resourceMessage, setResourceMessage] = useState<string>();
   const [membersOpen, setMembersOpen] = useState(false);
   const [shareLinksOpen, setShareLinksOpen] = useState(false);
@@ -1690,15 +1690,17 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
   };
   const toggleResources = () => {
     setBoardHistoryOpen(false);
+    setResourceFocusRequest(undefined);
     setResourcesOpen((open) => !open);
     setCommentsOpen(false); setCommentPlacementActive(false); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryOpen(false); setHistoryPreview(undefined);
   };
   const toggleHistory = () => {
     setBoardHistoryOpen(false);
     setCommentsOpen(false); setCommentPlacementActive(false); setShareLinksOpen(false); setMembersOpen(false); setMemoryOpen(false); setOrganizerOpen(false); setHistoryPreview(undefined);
-    if (nativeHistoryTarget !== undefined) {
+    if (nativeHistoryTarget?.artifactRevisionId !== undefined) {
       setHistoryOpen(false);
-      setResourceFocusRequest((current) => ({ artifactId: nativeHistoryTarget.artifactId, key: (current?.key ?? 0) + 1 }));
+      const { artifactId, artifactRevisionId: revisionId } = nativeHistoryTarget;
+      setResourceFocusRequest((current) => ({ artifactId, revisionId, key: (current?.key ?? 0) + 1 }));
       setResourcesOpen((open) => open && resourceFocusRequest?.artifactId === nativeHistoryTarget.artifactId ? false : true);
       return;
     }

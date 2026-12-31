@@ -30,6 +30,7 @@ export interface ResourceMutationReceipt { mutationId: string; boardRevision: nu
 export interface ResourceLibraryApi {
   list(cursor?: string): Promise<LibraryPage<LibraryResource>>;
   revisions(artifactId: string, cursor?: string): Promise<LibraryPage<LibraryRevision>>;
+  readResource(source: ResourceSource): Promise<LibraryResource>;
   preview(source: ResourceSource): Promise<Prototype>;
   readRevision(source: ResourceSource): Promise<EditableArtifactRevisionRecord>;
   revisionUrl(source: ResourceSource): string | undefined;
@@ -137,6 +138,7 @@ function createResourceLibraryClient(projectId: string, transport: ResourceLibra
       if (body["artifactId"] !== artifactId) throw new Error("Resource versions belong to another artifact.");
       return page(body, revision);
     },
+    async readResource(source) { return (await read(source)).artifact; },
     async preview(source) { const result = await read(source); return editable(result.selected, result.support); },
     async readRevision(source) {
       const result = await read(source);
