@@ -1,12 +1,14 @@
 import { expect, it } from "vitest";
 import { openDrawerFixture } from "../test/workspace-browser";
 
-async function openLibrary({ fail = false, focus = false, scene = false } = {}) {
+async function openLibrary({ fail = false, focus = false, scene = false, placementTitle = "Resource A" } = {}) {
   const { page, errors } = await openDrawerFixture(`
     import React from "react";
     import { createRoot } from "react-dom/client";
-    import { ResourceLibraryDrawer } from "/src/client/ResourceLibraryDrawer.tsx";
     import "/src/client/styles.css";
+    import "/src/client/workspace.css";
+    import "/src/client/workspace-theme.css";
+    import { ResourceLibraryDrawer } from "/src/client/ResourceLibraryDrawer.tsx";
 
     const common = { documentSupport: "editable", capabilities: { read: true, place: true, fork: true, pin: true } };
     const resource = (id, head) => ({ ...common, artifactId: id, name: "Resource " + id, kind: ${scene} ? "scene" : "blank",
@@ -61,6 +63,7 @@ async function openLibrary({ fail = false, focus = false, scene = false } = {}) 
     const root = createRoot(document.getElementById("root"));
     root.render(React.createElement(ResourceLibraryDrawer, {
       api, boardRevision: 1, readOnly: false, busy: false,
+      selected: ${scene} ? { boardElementId: "placement", artifactId: "A", artifactRevisionId: "A3", title: ${JSON.stringify(placementTitle)}, version: 3 } : undefined,
       onClose: () => root.unmount(),
       onPreview: (prototype) => window.presented.push(prototype.revisionId),
       onSceneToPoster: async (source) => window.posters.push(source),
@@ -74,6 +77,36 @@ async function openLibrary({ fail = false, focus = false, scene = false } = {}) 
   const versions = button("Load more versions");
   return { page, panel, button, refresh, more, versions, errors };
 }
+
+it("keeps resource controls reachable by wheel and keyboard on short screens", async () => {
+  const { page, panel, button, errors } = await openLibrary({ scene: true, placementTitle: "W".repeat(220) });
+  const camera = panel.getByRole("combobox", { name: "场景视角" });
+  const row = panel.getByRole("button", { name: /Resource A/ });
+  const remove = button("Remove from canvas");
+  const close = button("Close resource library");
+  const visible = (control: typeof remove) => control.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return [box.top + 2, box.bottom - 2].every((y) => element.contains(document.elementFromPoint(box.left + box.width / 2, y)));
+  });
+  await camera.waitFor();
+  for (const viewport of [{ width: 568, height: 320 }, { width: 844, height: 390 }, { width: 320, height: 568 }, { width: 320, height: 681 }]) {
+    await page.setViewportSize(viewport);
+    await close.hover();
+    await page.mouse.wheel(0, 1200);
+    await expect.poll(() => visible(remove)).toBe(true);
+    await expect.poll(() => visible(panel.locator("footer"))).toBe(true);
+    expect(await visible(close)).toBe(true);
+    await remove.click({ trial: true });
+    await button("Fork v3").focus();
+    await page.keyboard.press("Tab");
+    expect(await camera.evaluate((element) => element === document.activeElement)).toBe(true);
+    await expect.poll(() => visible(camera)).toBe(true);
+    await row.scrollIntoViewIfNeeded();
+    expect(await visible(row)).toBe(true);
+    expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  }
+  expect(errors).toEqual([]);
+}, 90_000);
 
 it("ignores a preview delivered after the drawer has closed", async () => {
   const { page, panel, button, errors } = await openLibrary();
