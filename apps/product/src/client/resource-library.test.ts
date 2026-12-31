@@ -39,6 +39,7 @@ describe("project resource library", () => {
     const api = createDesktopResourceLibraryApi("project", "local-session", storage);
     expect(await api.list()).toMatchObject({ items: [{ artifactId: "X", kind: "scene" }] });
     expect(await api.revisions("X", "older")).toMatchObject({ items: [{ revisionId: "r1" }] });
+    expect(await api.readResource({ artifactId: "X", revisionId: "r1" })).toEqual(native.artifact);
     const preview = await api.preview({ artifactId: "X", revisionId: "r1" });
     expect(preview.kind).toBe("scene");
     expect(await api.readRevision({ artifactId: "X", revisionId: "r1" })).toMatchObject({ artifactId: "X", projectId: "project", revisionId: "r1", document: { kind: "scene" } });
@@ -153,6 +154,7 @@ describe("project resource library", () => {
 
   it("rejects wrong resource reads, placement replies, forks and unresolved targets", async () => {
     const wrongRead = createResourceLibraryApi("project", "board", async () => ok({ ...exact, revision: { ...revision, artifactId: "other" } }));
+    await expect(wrongRead.readResource({ artifactId: "X", revisionId: "r1" })).rejects.toThrow("another request");
     await expect(wrongRead.preview({ artifactId: "X", revisionId: "r1" })).rejects.toThrow("another request");
     const fetcher = fixture((body) => ok({ schemaVersion: 1, operation: body["operation"], mutationId: body["mutationId"], placement: { id: "other", artifactId: "X", artifactRevisionId: "r1" } }));
     await expect(createResourceLibraryApi("project", "board", fetcher).mutate({ operation: "pin", target, revisionId: "r1" }, anchor)).rejects.toThrow("another placement");
