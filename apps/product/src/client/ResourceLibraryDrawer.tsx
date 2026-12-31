@@ -4,25 +4,86 @@ import type { Prototype } from "./model";
 import { RESOURCE_DRAG_TYPE, type LibraryPage, type LibraryResource, type LibraryRevision, type ResourceAction, type ResourceLibraryApi, type ResourceSource } from "./resource-library";
 import "./resource-library.css";
 
+interface LibraryQuery<T> {
+  load(cursor?: string): Promise<LibraryPage<T>>;
+  id(item: T): string;
+  fallback: string;
+}
+
+interface LibraryResult<T> {
+  query: LibraryQuery<T>;
+  page?: LibraryPage<T>;
+  error?: string;
+  loadingMore?: boolean;
+}
+
+// Each refresh or selection owns its pages, including the cursor and failures.
+function useLibraryPage<T>(query: LibraryQuery<T> | undefined) {
+  const [result, setResult] = useState<LibraryResult<T>>();
+  const [attempt, setAttempt] = useState(0);
+  const current = result?.query === query ? result : undefined;
+  const page = current?.page;
+  useEffect(() => {
+    if (query === undefined) return;
+    let active = true;
+    void query.load().then((page) => {
+      if (active) setResult({ query, page });
+    }, (error: unknown) => {
+      if (active) setResult({ query, error: error instanceof Error ? error.message : query.fallback });
+    });
+    return () => { active = false; };
+  }, [query, attempt]);
+
+  const reload = () => {
+    setResult(undefined);
+    setAttempt((value) => value + 1);
+  };
+  const more = () => {
+    if (query === undefined || page?.nextCursor === undefined || current?.loadingMore) return;
+    const pending = { query, page, loadingMore: true };
+    setResult(pending);
+    void query.load(page.nextCursor).then((next) => {
+      const seen = new Set(page.items.map(query.id));
+      const items = [...page.items, ...next.items.filter((item) => !seen.has(query.id(item)))];
+      setResult((latest) => latest === pending ? { query, page: { ...next, items } } : latest);
+    }, (error: unknown) => {
+      setResult((latest) => latest === pending
+        ? { query, page, error: error instanceof Error ? error.message : query.fallback }
+        : latest);
+    });
+  };
+  return { page, error: current?.error, reload, more, loadingMore: current?.loadingMore };
+}
+
 export function ResourceLibraryDrawer({ api, boardRevision, selected, focusRequest, readOnly, busy, onAction, onPreview, onSceneToPoster, onClose }: {
   api: ResourceLibraryApi; boardRevision?: number; selected?: Prototype; focusRequest?: { artifactId: string; key: number }; readOnly: boolean; busy: boolean;
   onAction(action: ResourceAction): Promise<void>; onPreview(prototype: Prototype): void; onClose(): void;
   onSceneToPoster?(source: ResourceSource): Promise<void>;
 }) {
-  const [resources, setResources] = useState<LibraryPage<LibraryResource>>();
   const [resourceId, setResourceId] = useState<string | undefined>(focusRequest?.artifactId);
   const [revisionId, setRevisionId] = useState<string>();
-  const [versions, setVersions] = useState<{ artifactId: string; page: LibraryPage<LibraryRevision> }>();
   const [sceneViews, setSceneViews] = useState<{ key: string; views: Array<{ id: string; name: string }> }>();
   const [selectedViewId, setSelectedViewId] = useState<string>();
   const [query, setQuery] = useState("");
   const [message, setMessage] = useState<string>();
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [reload, setReload] = useState(0);
   const [previewPending, setPreviewPending] = useState(false);
   const request = useRef(0);
+  const listQuery = useMemo(() => ({
+    boardRevision,
+    load: (cursor?: string) => api.list(cursor),
+    id: (item: LibraryResource) => item.artifactId,
+    fallback: "Resources could not be loaded.",
+  }), [api, boardRevision]);
+  const list = useLibraryPage(listQuery);
+  const resources = list.page;
   const resource = resources?.items.find((item) => item.artifactId === resourceId) ?? resources?.items.find((item) => item.artifactId === selected?.artifactId) ?? resources?.items[0];
-  const visibleVersions = versions !== undefined && versions.artifactId === resource?.artifactId ? versions.page : undefined;
+  const versionQuery = useMemo(() => resource === undefined ? undefined : ({
+    load: (cursor?: string) => api.revisions(resource.artifactId, cursor),
+    id: (item: LibraryRevision) => item.revisionId,
+    fallback: "Versions could not be loaded.",
+  }), [api, resource]);
+  const versions = useLibraryPage(versionQuery);
+  const visibleVersions = versions.page;
   const revision = visibleVersions?.items.find((item) => item.revisionId === revisionId) ?? visibleVersions?.items.find((item) => item.revisionId === resource?.headRevisionId) ?? visibleVersions?.items[0];
   const source = useMemo<ResourceSource | undefined>(
     () => (resource === undefined || revision === undefined ? undefined : { artifactId: resource.artifactId, revisionId: revision.revisionId }),
@@ -35,21 +96,10 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
     : availableSceneViews.find((view) => view.id === "default")?.id ?? availableSceneViews[0]?.id;
   const pending = busy || previewPending;
 
+  const notice = list.error ?? versions.error ?? message;
+  const canReadViews = onSceneToPoster !== undefined && resource?.kind === "scene" && revision?.documentSupport === "editable" && revision.capabilities.read;
   useEffect(() => {
-    let active = true;
-    void api.list().then((page) => { if (active) { setResources(page); setMessage(undefined); } }, (error: unknown) => { if (active) setMessage(error instanceof Error ? error.message : "Resources could not be loaded."); });
-    return () => { active = false; };
-  }, [api, boardRevision, reload]);
-  useEffect(() => {
-    if (resource === undefined) return;
-    let active = true;
-    void api.revisions(resource.artifactId).then((page) => { if (active) setVersions({ artifactId: resource.artifactId, page }); }, (error: unknown) => { if (active) setMessage(error instanceof Error ? error.message : "Versions could not be loaded."); });
-    return () => { active = false; };
-  }, [api, resource?.artifactId, resource?.headRevisionId, resource, reload]);
-  useEffect(() => {
-    if (resource?.kind !== "scene" || onSceneToPoster === undefined || source === undefined || revision?.documentSupport !== "editable" || !revision.capabilities.read) {
-      return;
-    }
+    if (!canReadViews || source === undefined) return;
     const key = `${source.artifactId}:${source.revisionId}`;
     let active = true;
     void api.readRevision(source).then((record) => {
@@ -60,7 +110,7 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
       if (active) setSceneViews({ key, views: [] });
     });
     return () => { active = false; };
-  }, [api, onSceneToPoster, resource?.kind, revision?.capabilities.read, revision?.documentSupport, source?.artifactId, source?.revisionId, source]);
+  }, [api, canReadViews, source]);
   const choose = (artifactId: string) => { request.current++; setResourceId(artifactId); setRevisionId(undefined); setMessage(undefined); };
   const drag = (event: DragEvent, source: ResourceSource, allowed: boolean) => {
     if (readOnly || pending || !allowed) { event.preventDefault(); return; }
@@ -70,7 +120,7 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
   const run = (action: ResourceAction) => {
     const current = ++request.current;
     setMessage(undefined);
-    void onAction(action).then(() => { if (request.current === current) { setReload((value) => value + 1); setMessage(action.operation === "remove" ? "Placement removed. The resource remains in this library." : action.operation === "pin" ? "This placement now uses the selected revision." : action.operation === "restore" ? "已恢复此版本为最新，并更新当前放置。" : action.operation === "fork" ? "Created an independent resource and placed it on this canvas." : "Added another placement to this canvas."); } }, (error: unknown) => { if (request.current === current) setMessage(error instanceof Error ? error.message : "The placement could not be changed."); });
+    void onAction(action).then(() => { if (request.current === current) { list.reload(); setMessage(action.operation === "remove" ? "Placement removed. The resource remains in this library." : action.operation === "pin" ? "This placement now uses the selected revision." : action.operation === "restore" ? "已恢复此版本为最新，并更新当前放置。" : action.operation === "fork" ? "Created an independent resource and placed it on this canvas." : "Added another placement to this canvas."); } }, (error: unknown) => { if (request.current === current) setMessage(error instanceof Error ? error.message : "The placement could not be changed."); });
   };
   const preview = () => {
     if (source === undefined) return;
@@ -83,35 +133,33 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
     const current = ++request.current;
     const posterSource: ResourceSource = effectiveViewId === undefined ? source : { ...source, viewId: effectiveViewId };
     setPreviewPending(true); setMessage(undefined);
-    void onSceneToPoster(posterSource).then(() => { if (request.current === current) setReload(value => value + 1); }, (error: unknown) => { if (request.current === current) setMessage(error instanceof Error ? error.message : "A poster could not be created from this saved scene."); }).finally(() => setPreviewPending(false));
+    void onSceneToPoster(posterSource).then(() => { if (request.current === current) list.reload(); }, (error: unknown) => { if (request.current === current) setMessage(error instanceof Error ? error.message : "A poster could not be created from this saved scene."); }).finally(() => setPreviewPending(false));
   };
-  const moreResources = () => {
-    if (resources?.nextCursor === undefined || loadingMore) return;
-    setLoadingMore(true);
-    void api.list(resources.nextCursor).then((next) => setResources((current) => ({ ...next, items: [...(current?.items ?? []), ...next.items.filter((item) => !current?.items.some((existing) => existing.artifactId === item.artifactId))] })), (error: unknown) => setMessage(error instanceof Error ? error.message : "More resources could not be loaded.")).finally(() => setLoadingMore(false));
-  };
-  const moreVersions = () => {
-    if (resource === undefined || visibleVersions?.nextCursor === undefined || loadingMore) return;
-    const artifactId = resource.artifactId;
-    setLoadingMore(true);
-    void api.revisions(artifactId, visibleVersions.nextCursor).then((next) => setVersions((current) => current?.artifactId === artifactId ? { artifactId, page: { ...next, items: [...current.page.items, ...next.items.filter((item) => !current.page.items.some((existing) => existing.revisionId === item.revisionId))] } } : current), (error: unknown) => setMessage(error instanceof Error ? error.message : "More versions could not be loaded.")).finally(() => setLoadingMore(false));
+  const refresh = () => {
+    setMessage(undefined);
+    list.reload();
   };
   const rows = resources?.items.filter((item) => `${item.name} ${item.kind}`.toLowerCase().includes(query.toLowerCase())) ?? [];
   return <aside className="artifact-history-drawer resource-library" aria-label="Project resource library">
     <header><div><span><Layers3 size={16} /></span><div><strong>Project resources</strong><small>Reusable across every canvas</small></div></div><button type="button" onClick={onClose} aria-label="Close resource library"><X size={16} /></button></header>
-    <div className="resource-library-search"><Search size={15} /><input aria-label="Search loaded resources" placeholder="Search resources" value={query} onChange={(event) => setQuery(event.target.value)} /><button type="button" aria-label="Refresh resource library" disabled={pending} onClick={() => setReload((value) => value + 1)}><RefreshCw size={14} /></button></div>
+    <div className="resource-library-search"><Search size={15} /><input aria-label="Search loaded resources" placeholder="Search resources" value={query} onChange={(event) => setQuery(event.target.value)} /><button type="button" aria-label="Refresh resource library" disabled={pending} onClick={refresh}><RefreshCw size={14} /></button></div>
     <section className="resource-library-list" aria-label="Resources">
-      {resources === undefined ? <p><LoaderCircle size={16} /> Loading resources…</p> : rows.length === 0 ? <p>{query ? "No matching resource in the loaded list." : "Generated and saved resources will appear here."}</p> : rows.map((item) => <button type="button" key={item.artifactId} className={resource?.artifactId === item.artifactId ? "selected" : ""} aria-pressed={resource?.artifactId === item.artifactId} draggable={!readOnly && !pending && item.capabilities.place} onDragStart={(event) => drag(event, { artifactId: item.artifactId, revisionId: item.headRevisionId }, item.capabilities.place)} onClick={() => choose(item.artifactId)}><span className="resource-kind">{item.kind}</span><div><strong>{item.name}</strong><small>v{item.revisionNumber} · {item.placements.length} placement{item.placements.length === 1 ? "" : "s"}</small></div>{item.documentSupport === "editable" ? <Layers3 size={14} /> : <small>{item.documentSupport === "readonly" ? "Read only" : "Unsupported"}</small>}</button>)}
-      {resources?.nextCursor === undefined ? null : <button type="button" disabled={loadingMore} onClick={moreResources}>Load more resources</button>}
+      {resources === undefined
+        ? list.error === undefined ? <p><LoaderCircle size={16} /> Loading resources…</p> : <button type="button" onClick={refresh} disabled={pending}>Retry loading resources</button>
+        : rows.length === 0 ? <p>{query ? "No matching resource in the loaded list." : "Generated and saved resources will appear here."}</p> : rows.map((item) => <button type="button" key={item.artifactId} className={resource?.artifactId === item.artifactId ? "selected" : ""} aria-pressed={resource?.artifactId === item.artifactId} draggable={!readOnly && !pending && item.capabilities.place} onDragStart={(event) => drag(event, { artifactId: item.artifactId, revisionId: item.headRevisionId }, item.capabilities.place)} onClick={() => choose(item.artifactId)}><span className="resource-kind">{item.kind}</span><div><strong>{item.name}</strong><small>v{item.revisionNumber} · {item.placements.length} placement{item.placements.length === 1 ? "" : "s"}</small></div>{item.documentSupport === "editable" ? <Layers3 size={14} /> : <small>{item.documentSupport === "readonly" ? "Read only" : "Unsupported"}</small>}</button>)}
+      {resources?.nextCursor === undefined ? null : <button type="button" disabled={list.loadingMore} onClick={list.more}>Load more resources</button>}
     </section>
     {resource === undefined ? null : <section className="resource-library-detail"><header><strong>{resource.name}</strong><small>Resource versions</small></header>
-      <div className="resource-version-list" aria-label="Resource versions">{visibleVersions === undefined ? <p>Loading versions…</p> : visibleVersions.items.map((item) => <div key={item.revisionId} className="resource-version-row" style={{ display: "grid", gap: 4 }}>
+      <div className="resource-version-list" aria-label="Resource versions">
+        {visibleVersions === undefined
+          ? versions.error === undefined ? <p>Loading versions…</p> : <button type="button" onClick={versions.reload} disabled={pending}>Retry loading versions</button>
+          : visibleVersions.items.map((item) => <div key={item.revisionId} className="resource-version-row" style={{ display: "grid", gap: 4 }}>
         <button type="button" aria-pressed={revision?.revisionId === item.revisionId} onClick={() => { request.current++; setRevisionId(item.revisionId); setMessage(undefined); }} draggable={!readOnly && !pending && item.capabilities.place} onDragStart={(event) => drag(event, { artifactId: resource.artifactId, revisionId: item.revisionId }, item.capabilities.place)}><strong>v{item.revisionNumber}</strong><span>{item.revisionId === resource.headRevisionId ? "Current head" : item.status}</span><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString()}</time></button>
         {selected?.artifactId === resource.artifactId && selected.boardElementId !== undefined && !readOnly && <div className="resource-version-row-actions" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           <button type="button" disabled={pending || !item.capabilities.pin || selected.artifactRevisionId === item.revisionId} onClick={() => run({ operation: "pin", target: structuredClone(selected), revisionId: item.revisionId })}><Pin size={12} />固定当前放置到此版</button>
           <button type="button" disabled={pending || !item.capabilities.pin || item.documentSupport !== "editable" || item.revisionId === resource.headRevisionId} onClick={() => run({ operation: "restore", target: structuredClone(selected), sourceRevisionId: item.revisionId, expectedHeadRevisionId: resource.headRevisionId })}><RotateCcw size={12} />恢复此版本为最新</button>
         </div>}
-      </div>)}{visibleVersions?.nextCursor === undefined ? null : <button type="button" disabled={loadingMore} onClick={moreVersions}>Load more versions</button>}</div>
+      </div>)}{visibleVersions?.nextCursor === undefined ? null : <button type="button" disabled={versions.loadingMore} onClick={versions.more}>Load more versions</button>}</div>
       {source === undefined || revision === undefined ? null : <><p className="resource-library-hint">{revision.documentSupport === "editable" ? "Place another instance, or fork an independent resource. Drag a version onto the canvas to choose its position." : "This version needs a compatible editor. Its original content remains available as JSON."}</p><div className="resource-library-actions">
         <button type="button" disabled={pending || readOnly || !revision.capabilities.place} onClick={() => run({ operation: "place", source })}><ArrowDownToLine size={14} />Place v{revision.revisionNumber}</button>
         <button type="button" disabled={pending || readOnly || !revision.capabilities.fork} onClick={() => run({ operation: "fork", source })}><GitBranch size={14} />Fork v{revision.revisionNumber}</button>
@@ -127,6 +175,6 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
       </>}</>}
     </section>}
     {selected?.boardElementId === undefined ? null : <section className="resource-selected-placement"><small>Selected placement</small><strong>{selected.title}</strong><small>Version {selected.version} on this canvas</small><button type="button" disabled={pending || readOnly} onClick={() => run({ operation: "remove", target: structuredClone(selected) })}><Trash2 size={14} />Remove from canvas</button><p>The resource and its versions stay in the project.</p></section>}
-    <footer>{pending ? <span><LoaderCircle size={14} /> Saving placement…</span> : <span>Each placement pins its own revision.</span>}{message === undefined ? null : <p role="status">{message}</p>}</footer>
+    <footer>{pending ? <span><LoaderCircle size={14} /> Saving placement…</span> : <span>Each placement pins its own revision.</span>}{notice === undefined ? null : <p role="status">{notice}</p>}</footer>
   </aside>;
 }
