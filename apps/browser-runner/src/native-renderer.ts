@@ -2,13 +2,14 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, firefox, type Browser, type BrowserContext } from 'playwright';
+import { chromium, firefox, type Browser } from 'playwright';
 import { parseNativeRenderRequest, parseNativeRenderResponse, type NativeRenderRequest, type NativeRenderResponse } from '@societas/browser-protocol';
 import { admitNativeArtifactResources, collectArtifactResourceRefs, validateEditableArtifactDocument } from '@societas/editable-artifact-contracts';
 import { canonicalNativeExportJson, selectNativeExportDiagnostics } from '@societas/editable-artifact-contracts/native-exports';
 import { createNodePosterFontValidator } from '@societas/poster-core/node';
 import type { NativeBrowserResult } from './native-render-entry.js';
 import { FirefoxRenderSession } from './firefox-ui-renderer.js';
+import { withChromiumPage } from './chromium-context.js';
 import { canonicalNativePng } from './native-png.js';
 
 export const NATIVE_RENDERER_VERSION = 'canvas-native-chromium@1';
@@ -198,16 +199,7 @@ export class PlaywrightNativeRenderer extends NativeRendererBase {
     return this.#renderAttempt(input, assets, signal);
   }
   async #renderAttempt(input: NativeRenderRequest, assets: Awaited<ReturnType<typeof loadAssets>>, signal: AbortSignal): Promise<NativeBrowserResult> {
-    let context: BrowserContext | undefined;
-    let closing: Promise<void> | undefined;
-    // Playwright's second close() may return before the first one finishes.
-    // Abort and finally must await the same cleanup before capacity is released.
-    const close = () => context ? closing ??= context.close() : Promise.resolve();
-    const abort = () => { void close().catch(() => undefined); };
-    try {
-      const browser = await this.#browser(); signal.throwIfAborted();
-      context = await browser.newContext({ viewport: { width: 2048, height: 2048 }, deviceScaleFactor: 1, colorScheme: 'light', reducedMotion: 'reduce', acceptDownloads: false, serviceWorkers: 'block', permissions: [] });
-      signal.addEventListener('abort', abort, { once: true }); signal.throwIfAborted();
+    return withChromiumPage(() => this.#browser(), { width: 2048, height: 2048 }, signal, async (context) => {
       await context.route('**/*', async route => {
         const request = route.request(), url = new URL(request.url());
         if (request.url() !== `${ORIGIN}${url.pathname}` || request.method() !== 'GET') return route.abort('blockedbyclient');
@@ -216,7 +208,8 @@ export class PlaywrightNativeRenderer extends NativeRendererBase {
         return asset ? route.fulfill({ contentType: asset.type, body: asset.bytes }) : route.abort('blockedbyclient');
       });
       await context.routeWebSocket('**/*', socket => socket.close({ code: 1008, reason: 'Native rendering is offline.' }));
-      const page = await context.newPage(), errors: string[] = [];
+    }, async (page, context, browser) => {
+      const errors: string[] = [];
       page.setDefaultTimeout(30_000);
       page.on('pageerror', error => { if (errors.length < 20) errors.push(error.message); });
       page.on('dialog', dialog => void dialog.dismiss()); page.on('download', download => void download.cancel());
@@ -231,7 +224,7 @@ export class PlaywrightNativeRenderer extends NativeRendererBase {
       signal.throwIfAborted(); await verifyLinuxSandbox(browser);
       if (result.ok && errors.length) throw new NativeRendererError('native_render_failed', errors[0]!);
       return result;
-    } finally { signal.removeEventListener('abort', abort); await close(); }
+    });
   }
   protected override async closeBrowser(): Promise<void> {
     const browser = await this.#browserPromise?.catch(() => undefined); this.#browserPromise = undefined; await browser?.close();

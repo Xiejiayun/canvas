@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import type { UiRenderRequest } from "@societas/browser-protocol";
 import { chromium, type Browser } from "playwright";
 
@@ -150,6 +150,139 @@ test("PlaywrightUiRenderer captures only format-required screenshots, recovers a
   }
 });
 
+function gate() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => { release = resolve; });
+  return { promise, release };
+}
+
+function holdFirstPage(t: TestContext, attachment: Promise<void>, cleanup?: Promise<void>) {
+  const opening = gate(), closing = gate();
+  const counts = { contexts: 0, closes: 0, loads: 0 };
+  const { browser } = createFakeUiBrowser({ onDocumentScreenshot: () => {}, onPageScreenshot: () => {} });
+  const newContext = browser.newContext.bind(browser);
+  t.mock.method(chromium, "launch", async () => browser);
+  t.mock.method(browser, "newContext", async () => {
+    const context = await newContext();
+    counts.contexts++;
+    const first = counts.contexts === 1;
+    const newPage = context.newPage.bind(context);
+    t.mock.method(context, "newPage", async () => {
+      if (first) {
+        opening.release();
+        await attachment;
+      }
+      const page = await newPage();
+      t.mock.method(page, "setContent", async () => { counts.loads++; });
+      return page;
+    });
+    t.mock.method(context, "close", async () => {
+      counts.closes++;
+      if (first) {
+        closing.release();
+        await cleanup;
+      }
+    });
+    return context;
+  });
+  return { opening: opening.promise, closing: closing.promise, counts };
+}
+
+test("Chromium cancellation lets a pending page attach, then closes it without loading content", async (t) => {
+  const attached = gate();
+  const { opening, counts } = holdFirstPage(t, attached.promise);
+  const renderer = new PlaywrightUiRenderer({ maximumConcurrentRenders: 1 });
+  const controller = new AbortController();
+  const reason = new Error("caller cancelled during attachment");
+  try {
+    const pending = renderer.render(uiRequest("png"), controller.signal);
+    const cancelled = assert.rejects(pending, error => error === reason);
+    await opening;
+    controller.abort(reason);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(counts.closes, 0, "closing before attachment can strand the Playwright page");
+    attached.release();
+    await cancelled;
+    assert.equal(counts.closes, 1);
+    assert.equal(counts.loads, 0);
+    assert.equal((await renderer.render(uiRequest("png"))).mediaType, "image/png");
+    assert.equal(counts.closes, 2);
+    assert.equal(counts.loads, 1);
+  } finally {
+    attached.release();
+    await renderer.close();
+  }
+});
+
+for (const operation of ["inspect", "render"] as const) {
+  test(`Chromium ${operation} cancellation frees the slot after cleanup even if newPage never settles`, async (t) => {
+    const finishClose = gate();
+    const { opening, closing, counts } = holdFirstPage(t, new Promise<never>(() => {}), finishClose.promise);
+    const renderer = new PlaywrightUiRenderer({ maximumConcurrentRenders: 1 });
+    const controller = new AbortController();
+    const reason = new Error("caller cancelled page creation");
+    const input = uiRequest("png");
+    try {
+      const pending = operation === "render" ? renderer.render(input, controller.signal) : renderer.inspect({
+        schemaVersion: 1, inspectionId: "cancel-page", viewport: { width: 600, height: 400 }, probes: [],
+        htmlBase64: input.htmlBase64, htmlBytes: input.htmlBytes, htmlContentHash: input.htmlSha256, maxOutputBytes: input.maxOutputBytes,
+      }, controller.signal);
+      await opening;
+      const results = Promise.allSettled([pending, renderer.render(input)]);
+      controller.abort(reason);
+      await closing;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(counts.contexts, 1, "the next render must wait for context cleanup");
+      finishClose.release();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(counts.contexts, 2, "the queued render must not wait for the abandoned page");
+      const [cancelled, recovered] = await results;
+      assert.equal(cancelled.status, "rejected");
+      assert.equal(cancelled.reason, reason);
+      assert.equal(recovered.status, "fulfilled");
+      assert.equal(recovered.value.mediaType, "image/png");
+      assert.equal(counts.closes, 2);
+    } finally {
+      finishClose.release();
+      await renderer.close();
+    }
+  });
+}
+
+function nativeFixture(t: TestContext) {
+  const assetDir = mkdtempSync(join(tmpdir(), "canvas-native-assets-"));
+  writeFileSync(join(assetDir, "entry.js"), "window.canvasNativeRender = async () => ({ ok: false, code: 'test', message: 'test' });", "utf8");
+  const renderer = new PlaywrightNativeRenderer({ maximumConcurrentRenders: 1, assetDirectory: assetDir });
+  const req = nativeRequest(sceneDocument(), { kind: "scene", format: "png", options: { width: 320, height: 240, viewId: "default" } });
+  t.after(async () => {
+    await renderer.close();
+    rmSync(assetDir, { recursive: true, force: true });
+  });
+  return { renderer, req };
+}
+
+test("Chromium native shutdown waits for cleanup even when page creation stalls", async (t) => {
+  const attached = gate(), finishClose = gate();
+  const { opening, closing, counts } = holdFirstPage(t, attached.promise, finishClose.promise);
+  const { renderer, req } = nativeFixture(t);
+  try {
+    const pending = renderer.render(req);
+    const rejected = assert.rejects(pending, { code: "native_renderer_closed" });
+    await opening;
+    let stopped = false;
+    const shutdown = renderer.close().then(() => { stopped = true; });
+    await closing;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(stopped, false);
+    finishClose.release();
+    await Promise.all([shutdown, rejected]);
+    assert.equal(counts.closes, 1);
+  } finally {
+    attached.release();
+    finishClose.release();
+  }
+});
+
 test("PlaywrightNativeRenderer clears browser cache on disconnected so crashes auto-recover", async (t) => {
   let launches = 0;
   let disconnect!: () => void;
@@ -165,24 +298,16 @@ test("PlaywrightNativeRenderer clears browser cache on disconnected so crashes a
     }) as unknown as Browser;
   });
 
-  const assetDir = mkdtempSync(join(tmpdir(), "canvas-native-assets-"));
-  writeFileSync(join(assetDir, "entry.js"), "window.canvasNativeRender = async () => ({ ok: false, code: 'test', message: 'test' });", "utf8");
-  const renderer = new PlaywrightNativeRenderer({ maximumConcurrentRenders: 1, assetDirectory: assetDir });
-  const req = nativeRequest(sceneDocument(), { kind: "scene", format: "png", options: { width: 320, height: 240, viewId: "default" } });
-  try {
-    await assert.rejects(renderer.render(req), /simulated context failure/u);
-    assert.equal(launches, 1);
+  const { renderer, req } = nativeFixture(t);
+  await assert.rejects(renderer.render(req), /simulated context failure/u);
+  assert.equal(launches, 1);
 
-    // Without disconnected, browser instance is reused (launch count stays 1).
-    await assert.rejects(renderer.render(req), /simulated context failure/u);
-    assert.equal(launches, 1);
+  // Without disconnected, browser instance is reused (launch count stays 1).
+  await assert.rejects(renderer.render(req), /simulated context failure/u);
+  assert.equal(launches, 1);
 
-    // After disconnected event, #browserPromise is cleared and next render launches a fresh browser.
-    disconnect();
-    await assert.rejects(renderer.render(req), /simulated context failure/u);
-    assert.equal(launches, 2);
-  } finally {
-    await renderer.close();
-    rmSync(assetDir, { recursive: true, force: true });
-  }
+  // After disconnected event, #browserPromise is cleared and next render launches a fresh browser.
+  disconnect();
+  await assert.rejects(renderer.render(req), /simulated context failure/u);
+  assert.equal(launches, 2);
 });
