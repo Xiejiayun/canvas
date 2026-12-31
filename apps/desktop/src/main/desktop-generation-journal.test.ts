@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { build } from "tsup";
 import { afterEach, expect, it, vi } from "vitest";
 import { LocalSessionStore } from "./local-session-store.js";
 import { createDesktopGenerationRecovery, DesktopGenerationJournal, type DesktopGenerationRequest } from "./desktop-generation-journal.js";
@@ -101,34 +103,64 @@ it("shares an active request, saves its result for the original account and with
   actor = "owner"; expect(await runner.resume(request())).toMatchObject({ status: "completed", replayed: true, result }); expect(generate).toHaveBeenCalledTimes(1);
 });
 
-async function child(directory: string, mode: string) {
-  const process = spawn(globalThis.process.execPath, ["--import", "tsx", fileURLToPath(new URL("./fixtures/desktop-generation-process.ts", import.meta.url)), directory, mode], { stdio: ["ignore", "pipe", "pipe", "ipc"], windowsHide: true });
-  let stderr = ""; process.stderr?.on("data", chunk => { stderr += String(chunk); });
-  let outcome: { event: string; pid?: number; outcome?: unknown } | undefined;
-  const stopped = new Promise<number | null>((done, fail) => { process.once("error", fail); process.once("exit", done); });
-  const message = new Promise<void>((done, fail) => {
-    process.on("message", value => { outcome = value as typeof outcome; done(); });
-    process.once("exit", () => { if (!outcome) fail(new Error(stderr || "Child exited without receipt")); });
-    process.once("error", fail);
+async function buildRecoveryFixture(directory: string) {
+  // Keep the four independent Node processes, but compile their shared fixture once.
+  // Repeating tsx's cold module loading in each process can exhaust its 30 s budget.
+  const outDir = join(directory, "runner");
+  await build({
+    config: false, silent: true, splitting: false,
+    entry: { "desktop-generation-process": fileURLToPath(new URL("./fixtures/desktop-generation-process.ts", import.meta.url)) },
+    platform: "node", target: "node24", format: "esm", outDir,
+    outExtension: () => ({ js: ".mjs" }),
+    // The temporary directory has no node_modules. As in the desktop build,
+    // bundled CommonJS parsers still need require for Node builtins.
+    noExternal: [/^@societas\//, "undici"],
+    banner: { js: 'import { createRequire as createBundledRequire } from "node:module"; const require = createBundledRequire(import.meta.url);' },
   });
-  const timeout = setTimeout(() => process.kill("SIGKILL"), 30_000);
+  return join(outDir, "desktop-generation-process.mjs");
+}
+
+async function child(entry: string, directory: string, mode: "complete" | "interrupt" | "reopen") {
+  const worker = spawn(process.execPath, [entry, directory, mode], { stdio: ["ignore", "ignore", "pipe", "ipc"], windowsHide: true });
+  let stderr = "", timedOut = false;
+  let outcome: { event: string; pid?: number; outcome?: unknown } | undefined;
+  worker.stderr?.on("data", chunk => { stderr += String(chunk); });
+  worker.once("message", value => {
+    outcome = value as typeof outcome;
+    if (mode === "interrupt" && outcome?.event === "provider-started") worker.kill("SIGKILL");
+  });
+  const timeout = setTimeout(() => { timedOut = true; worker.kill("SIGKILL"); }, 30_000);
   try {
-    await message;
-    if (mode === "interrupt") { expect(outcome?.event).toBe("provider-started"); process.kill("SIGKILL"); await stopped; }
-    else expect(await stopped, stderr).toBe(0);
+    // Wait for stderr and IPC to drain before deciding whether a receipt is missing.
+    await once(worker, "close");
+    const status = worker.signalCode ?? worker.exitCode;
+    if (timedOut) throw new Error(`Desktop ${mode} process timed out after 30 s (${status}). ${stderr}`);
+    if (!outcome) throw new Error(`Desktop ${mode} process exited without a receipt (${status}). ${stderr}`);
+    if (mode === "interrupt") {
+      expect(outcome.event).toBe("provider-started");
+      expect(worker.killed).toBe(true);
+    } else {
+      expect(worker.exitCode, stderr).toBe(0);
+      expect(outcome.event).toBe("result");
+    }
     return { ...outcome, stderr };
-  } finally { clearTimeout(timeout); if (process.exitCode === null && process.signalCode === null) { process.kill("SIGKILL"); await stopped; } }
+  } finally {
+    clearTimeout(timeout);
+    if (worker.exitCode === null && worker.signalCode === null) worker.kill("SIGKILL");
+  }
 }
 
 it("reopens a completed result in a separate process and leaves a killed provider call unconfirmed", async () => {
   const complete = fixture();
-  const first = await child(complete.directory, "complete"), reopened = await child(complete.directory, "reopen");
+  const entry = await buildRecoveryFixture(complete.directory);
+  const first = await child(entry, complete.directory, "complete"), reopened = await child(entry, complete.directory, "reopen");
   expect(first?.outcome, first.stderr).toMatchObject({ status: "completed", replayed: false });
   expect(reopened?.outcome).toMatchObject({ status: "completed", replayed: true });
   expect(reopened?.pid).not.toBe(first?.pid);
   expect(readFileSync(join(complete.directory, "provider-calls.txt"), "utf8")).toBe("called\n");
-  const interrupted = fixture(); await child(interrupted.directory, "interrupt");
-  const recovered = await child(interrupted.directory, "reopen");
+  const interrupted = fixture();
+  await child(entry, interrupted.directory, "interrupt");
+  const recovered = await child(entry, interrupted.directory, "reopen");
   expect(recovered?.outcome).toMatchObject({ status: "unconfirmed" });
   expect(readFileSync(join(interrupted.directory, "provider-calls.txt"), "utf8")).toBe("called\n");
   expect(interrupted.db.prepare("SELECT state FROM desktop_generation_receipt WHERE request_id='submission'").get()).toEqual({ state: "started" });
