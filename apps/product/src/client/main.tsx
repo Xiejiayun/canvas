@@ -41,3 +41,6 @@ createRoot(root).render(
     </ErrorBoundary>
   </StrictMode>,
 );
+
+// Signal startup before DOMContentLoaded. React's first commit can happen later.
+document.getElementById("startup-recovery")?.remove();
