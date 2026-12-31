@@ -39,7 +39,10 @@ describe("project resource library", () => {
     const api = createDesktopResourceLibraryApi("project", "local-session", storage);
     expect(await api.list()).toMatchObject({ items: [{ artifactId: "X", kind: "scene" }] });
     expect(await api.revisions("X", "older")).toMatchObject({ items: [{ revisionId: "r1" }] });
-    expect(await api.readResource({ artifactId: "X", revisionId: "r1" })).toEqual(native.artifact);
+    const lookup = await api.readResource({ artifactId: "X", revisionId: "r1" });
+    expect(lookup.item).toEqual(native.artifact);
+    expect(await lookup.readRevision()).toMatchObject({ revisionId: "r1", document: { kind: "scene" } });
+    expect(storage.getRevision).toHaveBeenCalledTimes(1);
     const preview = await api.preview({ artifactId: "X", revisionId: "r1" });
     expect(preview.kind).toBe("scene");
     expect(await api.readRevision({ artifactId: "X", revisionId: "r1" })).toMatchObject({ artifactId: "X", projectId: "project", revisionId: "r1", document: { kind: "scene" } });
@@ -148,6 +151,8 @@ describe("project resource library", () => {
       await expect(api.mutate({ operation: "place", source: { artifactId: "X", revisionId: "r1" } }, anchor)).rejects.toThrow("cannot place");
       await expect(api.preview({ artifactId: "X", revisionId: "r1" })).rejects.toThrow("editor");
       await expect(api.readRevision({ artifactId: "X", revisionId: "r1" })).rejects.toThrow("cannot be read");
+      const lookup = await api.readResource({ artifactId: "X", revisionId: "r1" });
+      await expect(lookup.readRevision()).rejects.toThrow("cannot be read");
       expect(fetcher.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
     }
   });

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { openDrawerFixture } from "../test/workspace-browser";
 
-async function openLibrary(fail = false, focus = false) {
+async function openLibrary({ fail = false, focus = false, scene = false } = {}) {
   const { page, errors } = await openDrawerFixture(`
     import React from "react";
     import { createRoot } from "react-dom/client";
@@ -9,7 +9,7 @@ async function openLibrary(fail = false, focus = false) {
     import "/src/client/styles.css";
 
     const common = { documentSupport: "editable", capabilities: { read: true, place: true, fork: true, pin: true } };
-    const resource = (id, head) => ({ ...common, artifactId: id, name: "Resource " + id, kind: "blank",
+    const resource = (id, head) => ({ ...common, artifactId: id, name: "Resource " + id, kind: ${scene} ? "scene" : "blank",
       headRevisionId: id + head, revisionNumber: head, placements: [] });
     const version = (id, n) => ({ ...common, revisionId: id + n, revisionNumber: n, status: "kept", createdAt: "2026-01-01" });
     window.reads = [];
@@ -17,6 +17,8 @@ async function openLibrary(fail = false, focus = false) {
     window.oldList = Promise.withResolvers();
     window.oldVersions = Promise.withResolvers();
     window.lookup = Promise.withResolvers();
+    window.posters = [];
+    window.cameras = Promise.withResolvers();
     let failList = ${fail}, failVersions = ${fail};
     const api = {
       async list(cursor) {
@@ -27,10 +29,16 @@ async function openLibrary(fail = false, focus = false) {
         if (cursor) return { items: [resource("B", head), resource(cursor === "page3" ? "C" : "D", head)] };
         return { items: [resource("A", head), resource("B", head)], nextCursor: "page" + head };
       },
+      async readRevision(source) {
+        window.reads.push("views:" + source.revisionId);
+        if (source.artifactId === "B") await window.cameras.promise;
+        const views = { default: { name: "Home" }, angle: { name: "Angle " + source.revisionId } };
+        return { document: { kind: "scene", content: { scene: { views } } } };
+      },
       async readResource(source) {
         window.reads.push("lookup:" + source.revisionId);
         await window.lookup.promise;
-        return resource(source.artifactId, window.head);
+        return { item: resource(source.artifactId, window.head), readRevision: () => api.readRevision(source) };
       },
       async revisions(id, cursor) {
         const head = window.head;
@@ -44,6 +52,7 @@ async function openLibrary(fail = false, focus = false) {
     };
     createRoot(document.getElementById("root")).render(React.createElement(ResourceLibraryDrawer, {
       api, boardRevision: 1, readOnly: false, busy: false,
+      onSceneToPoster: async (source) => window.posters.push(source),
       focusRequest: ${focus} ? { artifactId: "C", revisionId: "C2", key: 1 } : undefined,
     }));
   `);
@@ -55,8 +64,45 @@ async function openLibrary(fail = false, focus = false) {
   return { page, panel, button, refresh, more, versions, errors };
 }
 
+it("waits for the current scene's cameras and scopes the chosen view to one revision", async () => {
+  const { page, panel, button, versions, errors } = await openLibrary({ scene: true });
+  const camera = panel.getByRole("combobox", { name: "场景视角" });
+  const poster = button("Create Poster from v3");
+  await camera.selectOption("angle");
+  await panel.getByRole("button", { name: /Resource B/ }).click();
+  await expect.poll(() => page.evaluate("window.reads.at(-1)")).toBe("views:B3");
+  expect(await poster.isDisabled()).toBe(true);
+  await page.evaluate("window.cameras.reject(new Error('Cameras unavailable'))");
+  await panel.getByText("Cameras unavailable").waitFor();
+  expect(await poster.isDisabled()).toBe(true);
+  expect(await page.evaluate("window.posters")).toEqual([]);
+  await page.evaluate("window.cameras = Promise.withResolvers(); window.cameras.resolve()");
+  await button("Retry camera views").click();
+  await camera.waitFor();
+  expect(await page.evaluate("window.reads.slice(-2)")).toEqual(["views:B3", "views:B3"]);
+  expect(await camera.inputValue()).toBe("default");
+  await camera.selectOption("angle");
+  await page.evaluate("window.oldVersions.resolve()");
+  await versions.click();
+  await page.evaluate("window.cameras = Promise.withResolvers()");
+  await panel.getByRole("button", { name: /^v2 kept/ }).click();
+  await button("Create Poster from v2").waitFor();
+  await expect.poll(() => page.evaluate("window.reads.at(-1)")).toBe("views:B2");
+  await page.evaluate("window.cameras.reject(new Error('Older camera unavailable'))");
+  await panel.getByText("Older camera unavailable").waitFor();
+  await page.evaluate("window.cameras = Promise.withResolvers(); window.cameras.resolve()");
+  await button("Retry camera views").click();
+  await camera.waitFor();
+  expect(await page.evaluate("window.reads.slice(-2)")).toEqual(["views:B2", "views:B2"]);
+  expect(await camera.inputValue()).toBe("default");
+  await camera.selectOption("angle");
+  await button("Create Poster from v2").click();
+  expect(await page.evaluate("window.posters")).toEqual([{ artifactId: "B", revisionId: "B2", viewId: "angle" }]);
+  expect(errors).toEqual([]);
+}, 90_000);
+
 it("opens the requested history outside the first page without reading another resource's versions", async () => {
-  const { page, panel, button, refresh, more, errors } = await openLibrary(false, true);
+  const { page, panel, button, refresh, more, errors } = await openLibrary({ focus: true });
   await more.waitFor();
   await expect.poll(() => page.evaluate("window.reads")).toEqual(["list:first", "lookup:C2"]);
   expect(await panel.locator(".resource-library-actions").count()).toBe(0);
@@ -80,7 +126,7 @@ it("opens the requested history outside the first page without reading another r
 }, 90_000);
 
 it("never substitutes a different resource for a failed or superseded history lookup", async () => {
-  const { page, panel, more, refresh, errors } = await openLibrary(false, true);
+  const { page, panel, more, refresh, errors } = await openLibrary({ focus: true });
   await more.waitFor();
   await expect.poll(() => page.evaluate("window.reads.at(-1)")).toBe("lookup:C2");
   await page.evaluate("window.lookup.reject(new Error('Missing resource'))");
@@ -126,7 +172,7 @@ it("discards previous resource and version pages and retains the refreshed curso
 }, 90_000);
 
 it("ends failed loads, recovers on refresh and ignores a previous resource's late failure", async () => {
-  const { page, panel, button, versions, errors } = await openLibrary(true);
+  const { page, panel, button, versions, errors } = await openLibrary({ fail: true });
   await panel.getByText("List unavailable").waitFor();
   expect(await panel.innerText()).not.toContain("Loading resources");
   await button("Retry loading resources").click();

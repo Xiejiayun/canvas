@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { ArrowDownToLine, ExternalLink, GitBranch, Layers3, LoaderCircle, Pin, Play, RefreshCw, RotateCcw, Search, Trash2, X } from "lucide-react";
 import type { Prototype } from "./model";
-import { RESOURCE_DRAG_TYPE, type LibraryPage, type LibraryResource, type LibraryRevision, type ResourceAction, type ResourceLibraryApi, type ResourceSource } from "./resource-library";
+import { RESOURCE_DRAG_TYPE, type LibraryPage, type LibraryResource, type LibraryRevision, type ResourceAction, type ResourceLibraryApi, type ResourceLookup, type ResourceSource } from "./resource-library";
 import "./resource-library.css";
 
 interface LibraryQuery<T> {
@@ -55,6 +55,12 @@ function useLibraryPage<T>(query: LibraryQuery<T> | undefined) {
   return { page, error: current?.error, reload, more, loadingMore: current?.loadingMore };
 }
 
+type SceneViews = { source: ResourceSource } & (
+  | { status: "retry" }
+  | { status: "error"; message: string }
+  | { status: "ready"; views: Array<{ id: string; name: string }>; selectedId: string }
+);
+
 export function ResourceLibraryDrawer({ api, boardRevision, selected, focusRequest, readOnly, busy, onAction, onPreview, onSceneToPoster, onClose }: {
   api: ResourceLibraryApi; boardRevision?: number; selected?: Prototype; focusRequest?: ResourceSource; readOnly: boolean; busy: boolean;
   onAction(action: ResourceAction): Promise<void>; onPreview(prototype: Prototype): void; onClose(): void;
@@ -62,8 +68,7 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
 }) {
   const [target, setTarget] = useState<ResourceSource | undefined>(focusRequest);
   const [revisionId, setRevisionId] = useState<string>();
-  const [sceneViews, setSceneViews] = useState<{ key: string; views: Array<{ id: string; name: string }> }>();
-  const [selectedViewId, setSelectedViewId] = useState<string>();
+  const [sceneViews, setSceneViews] = useState<SceneViews>();
   const [query, setQuery] = useState("");
   const [message, setMessage] = useState<string>();
   const [previewPending, setPreviewPending] = useState(false);
@@ -81,19 +86,19 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
   // Resolve its known revision directly and never substitute the first resource.
   const missing = resources !== undefined && listed === undefined ? target : undefined;
   const lookup = useMemo(() => missing === undefined ? undefined : { api, source: missing }, [api, missing]);
-  const [resolved, setResolved] = useState<{ lookup: NonNullable<typeof lookup>; item?: LibraryResource; error?: string }>();
+  const [resolved, setResolved] = useState<{ lookup: NonNullable<typeof lookup>; record?: ResourceLookup; error?: string }>();
   useEffect(() => {
     if (lookup === undefined) return;
     let active = true;
-    void lookup.api.readResource(lookup.source).then((item) => {
-      if (active) setResolved({ lookup, item });
+    void lookup.api.readResource(lookup.source).then((record) => {
+      if (active) setResolved({ lookup, record });
     }, (error: unknown) => {
       if (active) setResolved({ lookup, error: error instanceof Error ? error.message : "The requested resource could not be loaded." });
     });
     return () => { active = false; };
   }, [lookup]);
   const offPage = resolved?.lookup === lookup ? resolved : undefined;
-  const resource = listed ?? (target === undefined ? resources?.items[0] : offPage?.item);
+  const resource = listed ?? (target === undefined ? resources?.items[0] : offPage?.record?.item);
   const resourceId = resource?.artifactId;
   const versionQuery = useMemo(() => resourceId === undefined ? undefined : ({
     head: resource?.headRevisionId,
@@ -104,32 +109,36 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
   const versions = useLibraryPage(versionQuery);
   const visibleVersions = versions.page;
   const revision = visibleVersions?.items.find((item) => item.revisionId === revisionId) ?? visibleVersions?.items.find((item) => item.revisionId === resource?.headRevisionId) ?? visibleVersions?.items[0];
+  const sourceRevisionId = revision?.revisionId;
   const source = useMemo<ResourceSource | undefined>(
-    () => (resource === undefined || revision === undefined ? undefined : { artifactId: resource.artifactId, revisionId: revision.revisionId }),
-    [resource, revision],
+    () => resourceId === undefined || sourceRevisionId === undefined ? undefined : { artifactId: resourceId, revisionId: sourceRevisionId },
+    [resourceId, sourceRevisionId],
   );
-  const sceneSourceKey = source === undefined ? undefined : `${source.artifactId}:${source.revisionId}`;
-  const availableSceneViews = resource?.kind === "scene" && sceneViews !== undefined && sceneViews.key === sceneSourceKey ? sceneViews.views : [];
-  const effectiveViewId = availableSceneViews.some((view) => view.id === selectedViewId)
-    ? selectedViewId
-    : availableSceneViews.find((view) => view.id === "default")?.id ?? availableSceneViews[0]?.id;
   const pending = busy || previewPending;
-
-  const notice = list.error ?? offPage?.error ?? versions.error ?? message;
   const canReadViews = onSceneToPoster !== undefined && resource?.kind === "scene" && revision?.documentSupport === "editable" && revision.capabilities.read;
+  const cameras = canReadViews && sceneViews?.source === source ? sceneViews : undefined;
+  const loadingViews = canReadViews && (cameras === undefined || cameras.status === "retry");
+  const canCreatePoster = !pending && !readOnly && revision?.capabilities.fork === true && cameras?.status === "ready";
+  const notice = list.error ?? offPage?.error ?? versions.error ?? (cameras?.status === "error" ? cameras.message : message);
   useEffect(() => {
-    if (!canReadViews || source === undefined) return;
-    const key = `${source.artifactId}:${source.revisionId}`;
+    if (!loadingViews || source === undefined) return;
     let active = true;
-    void api.readRevision(source).then((record) => {
-      if (!active || record.document.kind !== "scene") return;
+    // An off-page lookup already fetched the placement revision, which may differ from the head.
+    const cached = cameras === undefined && offPage?.lookup.source.artifactId === source.artifactId
+      && offPage.lookup.source.revisionId === source.revisionId ? offPage.record : undefined;
+    const read = cached === undefined ? api.readRevision(source) : cached.readRevision();
+    void read.then((record) => {
+      if (!active) return;
+      if (record.document.kind !== "scene") throw new Error("The saved revision is not a scene.");
       const views = Object.entries(record.document.content.scene.views).map(([id, view]) => ({ id, name: view.name || id }));
-      setSceneViews({ key, views });
-    }, () => {
-      if (active) setSceneViews({ key, views: [] });
+      const selected = views.find((view) => view.id === "default") ?? views[0];
+      if (selected === undefined) throw new Error("This scene has no saved camera views.");
+      setSceneViews({ source, status: "ready", views, selectedId: selected.id });
+    }).catch((error: unknown) => {
+      if (active) setSceneViews({ source, status: "error", message: error instanceof Error ? error.message : "Camera views could not be loaded." });
     });
     return () => { active = false; };
-  }, [api, canReadViews, source]);
+  }, [api, cameras, loadingViews, offPage, source]);
   const choose = (item: LibraryResource) => {
     request.current++;
     if (target?.artifactId !== item.artifactId) setTarget({ artifactId: item.artifactId, revisionId: item.headRevisionId });
@@ -153,9 +162,9 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
     void api.preview(source).then((prototype) => { if (request.current === current) onPreview(prototype); }, (error: unknown) => { if (request.current === current) setMessage(error instanceof Error ? error.message : "Preview could not be loaded."); }).finally(() => setPreviewPending(false));
   };
   const createPoster = () => {
-    if (source === undefined || onSceneToPoster === undefined || pending) return;
+    if (source === undefined || onSceneToPoster === undefined || !canCreatePoster) return;
     const current = ++request.current;
-    const posterSource: ResourceSource = effectiveViewId === undefined ? source : { ...source, viewId: effectiveViewId };
+    const posterSource = { ...source, viewId: cameras.selectedId };
     setPreviewPending(true); setMessage(undefined);
     void onSceneToPoster(posterSource).then(() => { if (request.current === current) list.reload(); }, (error: unknown) => { if (request.current === current) setMessage(error instanceof Error ? error.message : "A poster could not be created from this saved scene."); }).finally(() => setPreviewPending(false));
   };
@@ -164,7 +173,7 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
     list.reload();
   };
   const items = resources?.items ?? [];
-  const rows = (offPage?.item === undefined ? items : [offPage.item, ...items]).filter((item) => `${item.name} ${item.kind}`.toLowerCase().includes(query.toLowerCase()));
+  const rows = (offPage?.record?.item === undefined ? items : [offPage.record.item, ...items]).filter((item) => `${item.name} ${item.kind}`.toLowerCase().includes(query.toLowerCase()));
   return <aside className="artifact-history-drawer resource-library" aria-label="Project resource library">
     <header><div><span><Layers3 size={16} /></span><div><strong>Project resources</strong><small>Reusable across every canvas</small></div></div><button type="button" onClick={onClose} aria-label="Close resource library"><X size={16} /></button></header>
     <div className="resource-library-search"><Search size={15} /><input aria-label="Search loaded resources" placeholder="Search resources" value={query} onChange={(event) => setQuery(event.target.value)} /><button type="button" aria-label="Refresh resource library" disabled={pending} onClick={refresh}><RefreshCw size={14} /></button></div>
@@ -190,8 +199,12 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
         <button type="button" disabled={pending || readOnly || !revision.capabilities.place} onClick={() => run({ operation: "place", source })}><ArrowDownToLine size={14} />Place v{revision.revisionNumber}</button>
         <button type="button" disabled={pending || readOnly || !revision.capabilities.fork} onClick={() => run({ operation: "fork", source })}><GitBranch size={14} />Fork v{revision.revisionNumber}</button>
         {resource.kind === "scene" && onSceneToPoster !== undefined && <>
-          {availableSceneViews.length > 1 && <select aria-label="场景视角" value={effectiveViewId ?? ""} disabled={pending || readOnly || !revision.capabilities.fork || revision.documentSupport !== "editable"} onChange={(event) => setSelectedViewId(event.target.value)}>{availableSceneViews.map((view) => <option key={view.id} value={view.id}>{view.name}</option>)}</select>}
-          <button type="button" disabled={pending || readOnly || !revision.capabilities.fork || revision.documentSupport !== "editable"} title="Create a new poster from this saved scene version and the selected saved camera view." onClick={createPoster}>Create Poster from v{revision.revisionNumber}</button>
+          {loadingViews && <span className="resource-library-hint" role="status">Loading camera views…</span>}
+          {cameras?.status === "error" && <button type="button" disabled={pending} onClick={() => setSceneViews({ source, status: "retry" })}>Retry camera views</button>}
+          {cameras?.status === "ready" && cameras.views.length > 1 && <select aria-label="场景视角" value={cameras.selectedId} disabled={!canCreatePoster} onChange={(event) => setSceneViews({ ...cameras, selectedId: event.target.value })}>
+            {cameras.views.map((view) => <option key={view.id} value={view.id}>{view.name}</option>)}
+          </select>}
+          <button type="button" disabled={!canCreatePoster} title="Create a new poster from this saved scene version and the selected saved camera view." onClick={createPoster}>Create Poster from v{revision.revisionNumber}</button>
         </>}
         <button type="button" disabled={pending || revision.documentSupport !== "editable"} onClick={preview}><Play size={14} />Preview</button>
         {api.revisionUrl(source) === undefined ? null : <a href={api.revisionUrl(source)} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} />JSON</a>}
