@@ -70,3 +70,39 @@ it("scrolls from share targets to link controls and keeps the close button reach
   await drawer.waitFor({ state: "detached" });
   expect(errors).toEqual([]);
 }, 90_000);
+
+it("ends the loading state on a failed read and keeps known links during retry", async () => {
+  const methods: string[] = [];
+  const { page, errors } = await openDrawerFixture(drawerFixture, async (page) => {
+    await page.route("**/api/projects/project-1/share-links", (route) => {
+      methods.push(route.request().method());
+      return methods.length % 2 === 1
+        ? route.fulfill({ status: 503, json: { rejection: { message: "Share service offline" } } })
+        : route.fulfill({ json: { shareLinks: [link] } });
+    });
+  });
+  const panel = page.getByRole("complementary", { name: "Secure share links" });
+  const retry = panel.getByRole("button", { name: "Retry loading share links" });
+  const expiry = panel.getByLabel("Share link expiry");
+  const message = panel.getByText("Share service offline");
+  await message.waitFor();
+  expect(await panel.innerText()).not.toContain("Loading");
+  expect(await panel.getByText("No links yet").count()).toBe(0);
+  expect(await panel.getByRole("alert").textContent()).toContain("Share service offline");
+  await expiry.selectOption("24");
+  await retry.click();
+  const revoke = panel.getByRole("button", { name: "Revoke" });
+  await revoke.waitFor();
+  expect(await expiry.inputValue()).toBe("24");
+  expect(await message.count()).toBe(0);
+
+  await panel.getByRole("button", { name: "Refresh share links" }).click();
+  await message.waitFor();
+  expect(await revoke.isVisible()).toBe(true);
+  await retry.click();
+  await panel.getByText("1 total").waitFor();
+  await expect.poll(() => panel.getByRole("button", { name: "Refresh share links" }).isEnabled()).toBe(true);
+  expect(await message.count()).toBe(0);
+  expect(methods).toEqual(["GET", "GET", "GET", "GET"]);
+  expect(errors).toEqual([]);
+}, 90_000);

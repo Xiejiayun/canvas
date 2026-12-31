@@ -1214,27 +1214,18 @@ export function ProjectMembersDrawer({
   const [issuedSecret, setIssuedSecret] = useState<string>();
   const [secretCopied, setSecretCopied] = useState(false);
   const [revokeTokenId, setRevokeTokenId] = useState<string>();
-  const [busyKey, setBusyKey] = useState<string>();
+  const [busyKey, setBusyKey] = useState<string | undefined>("refresh");
   const [removeActorId, setRemoveActorId] = useState<string>();
   const [message, setMessage] = useState<string>();
 
-  const applySnapshot = useCallback((nextMembers: WorkspaceMember[], nextRequests: WorkspaceAccessRequest[], nextApiTokens: ProjectApiToken[]) => {
-    setMembers(nextMembers);
-    setRequests(nextRequests);
-    setApiTokens(nextApiTokens);
-    setMemberRoles(Object.fromEntries(nextMembers.map((member) => [member.actorId, member.role])));
-    setRequestRoles(Object.fromEntries(nextRequests.map((request) => [request.requestId, request.requestedRole])));
+  const [loadError, setLoadError] = useState<string>();
+  const [reload, setReload] = useState(0);
+  const refresh = () => {
+    setBusyKey("refresh");
     setMessage(undefined);
-  }, []);
-
-  const refresh = useCallback(async () => {
-    const [nextMembers, nextRequests, nextApiTokens] = await Promise.all([
-      loadWorkspaceMembers(projectId),
-      loadWorkspaceAccessRequests(projectId),
-      loadProjectApiTokens(projectId),
-    ]);
-    applySnapshot(nextMembers, nextRequests, nextApiTokens);
-  }, [applySnapshot, projectId]);
+    setLoadError(undefined);
+    setReload((value) => value + 1);
+  };
 
   useEffect(() => {
     let active = true;
@@ -1243,39 +1234,51 @@ export function ProjectMembersDrawer({
       loadWorkspaceAccessRequests(projectId),
       loadProjectApiTokens(projectId),
     ]).then(([nextMembers, nextRequests, nextApiTokens]) => {
-      if (active) applySnapshot(nextMembers, nextRequests, nextApiTokens);
+      if (!active) return;
+      setMembers(nextMembers);
+      setRequests(nextRequests);
+      setApiTokens(nextApiTokens);
+      setMemberRoles(Object.fromEntries(nextMembers.map((member) => [member.actorId, member.role])));
+      setRequestRoles(Object.fromEntries(nextRequests.map((request) => [request.requestId, request.requestedRole])));
+      setRemoveActorId(undefined);
     }, (error: unknown) => {
-      if (active) setMessage(error instanceof Error ? error.message : "Members could not be loaded.");
-    });
+      if (active) setLoadError(error instanceof Error ? error.message : "Members could not be loaded.");
+    }).finally(() => { if (active) setBusyKey(undefined); });
     return () => { active = false; };
-  }, [applySnapshot, projectId]);
+  }, [projectId, reload]);
 
   const run = (key: string, action: () => Promise<void>, actorId?: string) => {
     if (busyKey !== undefined) return;
     setBusyKey(key);
     setMessage(undefined);
-    void action().then(async () => {
+    void action().then(() => {
       if (actorId === currentActorId) {
         window.location.reload();
         return;
       }
-      await refresh();
-      setRemoveActorId(undefined);
+      refresh();
     }).catch((error: unknown) => {
       setMessage(error instanceof Error ? error.message : "Membership could not be updated.");
-    }).finally(() => setBusyKey(undefined));
+      setBusyKey(undefined);
+    });
   };
 
+  const placeholder = (label: string) => loadError === undefined
+    ? <div className="members-loading"><LoaderCircle size={17} /><span>Loading {label}…</span></div>
+    : <p className="members-empty">Could not load {label}.</p>;
   const pending = requests?.filter((request) => request.status === "pending") ?? [];
   const resolved = requests?.filter((request) => request.status !== "pending").slice(0, 5) ?? [];
+  const memberSummary = members === undefined
+    ? (loadError === undefined ? "Loading workspace roles" : "Workspace roles unavailable")
+    : `${members.length} member${members.length === 1 ? "" : "s"} · ${pending.length} pending`;
   return <aside className="project-members-drawer" role="dialog" aria-modal="true" aria-label="Project members">
-    <header><div><span><UserRound size={16} /></span><div><strong>Members & access</strong><small>{members === undefined ? "Loading workspace roles" : `${members.length} member${members.length === 1 ? "" : "s"} · ${pending.length} pending`}</small></div></div><button type="button" onClick={onClose} aria-label="Close members"><X size={16} /></button></header>
+    <header><div><span><UserRound size={16} /></span><div><strong>Members & access</strong><small>{memberSummary}</small></div></div><button type="button" onClick={onClose} aria-label="Close members"><X size={16} /></button></header>
     <div className="project-members-content">
-      <section className="access-request-list"><header><div><strong>Access requests</strong><small>Only Owners can approve or decline</small></div><button type="button" disabled={busyKey !== undefined} onClick={() => run("refresh", async () => undefined)} aria-label="Refresh members"><RotateCcw size={13} /></button></header>
-        {requests === undefined ? <div className="members-loading"><LoaderCircle size={17} /><span>Loading requests…</span></div> : pending.length === 0 ? <p className="members-empty">No pending requests.</p> : pending.map((request) => <article key={request.requestId} className="access-request-row"><span>{request.displayName.slice(0, 1)}</span><div><strong>{request.displayName}</strong><small>{request.email}</small><em>Requested {request.requestedRole} · {UI_DATE_TIME_FORMATTER.format(new Date(request.createdAt))}</em></div><select name={`access-request-role-${request.requestId}`} aria-label={`Role for ${request.displayName}`} value={requestRoles[request.requestId] ?? request.requestedRole} disabled={busyKey !== undefined} onChange={(event) => setRequestRoles((current) => ({ ...current, [request.requestId]: event.target.value as WorkspaceRole }))}>{["owner", "editor", "commenter", "viewer"].map((role) => <option key={role} value={role}>{role}</option>)}</select><div className="request-actions"><button type="button" disabled={busyKey !== undefined} onClick={() => run(`approve:${request.requestId}`, async () => { await resolveWorkspaceAccessRequest(projectId, request.requestId, { decision: "approve", role: requestRoles[request.requestId] ?? request.requestedRole, idempotencyKey: nextClientId("approve-access") }); })}>{busyKey === `approve:${request.requestId}` ? <LoaderCircle size={12} /> : <Check size={12} />}Approve</button><button type="button" disabled={busyKey !== undefined} onClick={() => run(`deny:${request.requestId}`, async () => { await resolveWorkspaceAccessRequest(projectId, request.requestId, { decision: "deny", idempotencyKey: nextClientId("deny-access") }); })}><X size={12} />Decline</button></div></article>)}
+      <section className="access-request-list"><header><div><strong>Access requests</strong><small>Only Owners can approve or decline</small></div><button type="button" disabled={busyKey !== undefined} onClick={refresh} aria-label="Refresh members"><RotateCcw size={13} /></button></header>
+        {requests === undefined ? placeholder("requests") : pending.length === 0 ? <p className="members-empty">No pending requests.</p> : pending.map((request) => <article key={request.requestId} className="access-request-row"><span>{request.displayName.slice(0, 1)}</span><div><strong>{request.displayName}</strong><small>{request.email}</small><em>Requested {request.requestedRole} · {UI_DATE_TIME_FORMATTER.format(new Date(request.createdAt))}</em></div><select name={`access-request-role-${request.requestId}`} aria-label={`Role for ${request.displayName}`} value={requestRoles[request.requestId] ?? request.requestedRole} disabled={busyKey !== undefined} onChange={(event) => setRequestRoles((current) => ({ ...current, [request.requestId]: event.target.value as WorkspaceRole }))}>{["owner", "editor", "commenter", "viewer"].map((role) => <option key={role} value={role}>{role}</option>)}</select><div className="request-actions"><button type="button" disabled={busyKey !== undefined} onClick={() => run(`approve:${request.requestId}`, async () => { await resolveWorkspaceAccessRequest(projectId, request.requestId, { decision: "approve", role: requestRoles[request.requestId] ?? request.requestedRole, idempotencyKey: nextClientId("approve-access") }); })}>{busyKey === `approve:${request.requestId}` ? <LoaderCircle size={12} /> : <Check size={12} />}Approve</button><button type="button" disabled={busyKey !== undefined} onClick={() => run(`deny:${request.requestId}`, async () => { await resolveWorkspaceAccessRequest(projectId, request.requestId, { decision: "deny", idempotencyKey: nextClientId("deny-access") }); })}><X size={12} />Decline</button></div></article>)}
       </section>
       <section className="member-list"><header><div><strong>Workspace members</strong><small>Role changes apply immediately</small></div></header>
-        {members === undefined ? <div className="members-loading"><LoaderCircle size={17} /><span>Loading members…</span></div> : members.map((member) => {
+        {members === undefined ? placeholder("members") : members.map((member) => {
           const selectedRole = memberRoles[member.actorId] ?? member.role;
           const removing = removeActorId === member.actorId;
           return <article key={member.actorId} className="member-row"><span>{member.displayName.slice(0, 1)}</span><div><strong>{member.displayName}{member.actorId === currentActorId ? " · you" : ""}</strong><small>{member.email}</small><em>Joined {UI_DATE_FORMATTER.format(new Date(member.createdAt))}</em></div><div className="member-role-control"><select name={`member-role-${member.actorId}`} aria-label={`Role for ${member.displayName}`} value={selectedRole} disabled={busyKey !== undefined} onChange={(event) => setMemberRoles((current) => ({ ...current, [member.actorId]: event.target.value as WorkspaceRole }))}>{["owner", "editor", "commenter", "viewer"].map((role) => <option key={role} value={role}>{role}</option>)}</select><button type="button" disabled={busyKey !== undefined || selectedRole === member.role} onClick={() => run(`role:${member.actorId}`, () => changeWorkspaceMemberRole(projectId, member.actorId, member.role, selectedRole, nextClientId("member-role")), member.actorId)}>{busyKey === `role:${member.actorId}` ? <LoaderCircle size={12} /> : <Check size={12} />}Save</button></div>{removing ? <div className="member-remove-confirm"><span>Remove access?</span><button type="button" disabled={busyKey !== undefined} onClick={() => setRemoveActorId(undefined)}>Cancel</button><button type="button" disabled={busyKey !== undefined} onClick={() => run(`remove:${member.actorId}`, () => removeWorkspaceMember(projectId, member.actorId, member.role, nextClientId("remove-member")), member.actorId)}>{busyKey === `remove:${member.actorId}` ? <LoaderCircle size={12} /> : <Trash2 size={12} />}Remove</button></div> : <button type="button" className="member-remove" disabled={busyKey !== undefined} onClick={() => setRemoveActorId(member.actorId)} aria-label={`Remove ${member.displayName}`}><Trash2 size={13} /></button>}</article>;
@@ -1298,11 +1301,18 @@ export function ProjectMembersDrawer({
           });
         }}><input name="api-token-name" autoComplete="off" aria-label="API token name" maxLength={80} value={tokenName} onChange={(event) => setTokenName(event.target.value)} placeholder="Token name, e.g. CI deploy…" /><select name="api-token-scope" aria-label="API token scope" value={tokenScope} onChange={(event) => setTokenScope(event.target.value as ProjectApiTokenScope)}><option value="read">Read</option><option value="write">Read & write</option></select><select name="api-token-lifetime" aria-label="API token lifetime" value={tokenLifetimeDays} onChange={(event) => setTokenLifetimeDays(Number(event.target.value))}><option value={30}>30 days</option><option value={90}>90 days</option><option value={365}>365 days</option></select><button type="submit" disabled={busyKey !== undefined || tokenName.trim().length === 0}>{busyKey === "api-token:create" ? <LoaderCircle size={12} /> : <Plus size={12} />}Create token</button></form>
         {issuedSecret === undefined ? null : <div className="api-token-secret" role="status"><div><strong>Copy this token now</strong><small>It is shown once and cannot be recovered.</small></div><input name="issued-api-token" autoComplete="off" aria-label="New API token secret" readOnly value={issuedSecret} /><div><button type="button" onClick={() => { void navigator.clipboard.writeText(issuedSecret).then(() => setSecretCopied(true), () => setMessage("API token could not be copied.")); }}><Copy size={12} />{secretCopied ? "Copied" : "Copy"}</button><button type="button" onClick={() => { setIssuedSecret(undefined); setSecretCopied(false); }}>Done</button></div></div>}
-        {apiTokens === undefined ? <div className="members-loading"><LoaderCircle size={17} /><span>Loading API tokens…</span></div> : apiTokens.length === 0 ? <p className="members-empty">No API tokens yet.</p> : <div className="api-token-list">{apiTokens.map((token) => <article key={token.tokenId} className="api-token-row"><span><KeyRound size={14} /></span><div><strong>{token.name}</strong><small>{token.scope === "write" ? "Read & write" : "Read only"} · expires {UI_DATE_FORMATTER.format(new Date(token.expiresAt))}</small><em>{token.lastUsedAt === undefined ? "Never used" : `Last used ${UI_DATE_TIME_FORMATTER.format(new Date(token.lastUsedAt))}`}</em></div><b className={token.status}>{token.status}</b>{token.status !== "active" ? null : revokeTokenId === token.tokenId ? <div className="api-token-revoke-confirm"><span>Revoke permanently?</span><button type="button" disabled={busyKey !== undefined} onClick={() => setRevokeTokenId(undefined)}>Cancel</button><button type="button" disabled={busyKey !== undefined} onClick={() => run(`api-token:revoke:${token.tokenId}`, async () => { await revokeProjectApiToken(projectId, token.tokenId); setRevokeTokenId(undefined); })}>{busyKey === `api-token:revoke:${token.tokenId}` ? <LoaderCircle size={12} /> : <Trash2 size={12} />}Revoke</button></div> : <button type="button" className="api-token-revoke" disabled={busyKey !== undefined} onClick={() => setRevokeTokenId(token.tokenId)} aria-label={`Revoke ${token.name}`}><Trash2 size={13} /></button>}</article>)}</div>}
+        {apiTokens === undefined ? placeholder("API tokens") : apiTokens.length === 0 ? <p className="members-empty">No API tokens yet.</p> : <div className="api-token-list">{apiTokens.map((token) => <article key={token.tokenId} className="api-token-row"><span><KeyRound size={14} /></span><div><strong>{token.name}</strong><small>{token.scope === "write" ? "Read & write" : "Read only"} · expires {UI_DATE_FORMATTER.format(new Date(token.expiresAt))}</small><em>{token.lastUsedAt === undefined ? "Never used" : `Last used ${UI_DATE_TIME_FORMATTER.format(new Date(token.lastUsedAt))}`}</em></div><b className={token.status}>{token.status}</b>{token.status !== "active" ? null : revokeTokenId === token.tokenId ? <div className="api-token-revoke-confirm"><span>Revoke permanently?</span><button type="button" disabled={busyKey !== undefined} onClick={() => setRevokeTokenId(undefined)}>Cancel</button><button type="button" disabled={busyKey !== undefined} onClick={() => run(`api-token:revoke:${token.tokenId}`, async () => { await revokeProjectApiToken(projectId, token.tokenId); setRevokeTokenId(undefined); })}>{busyKey === `api-token:revoke:${token.tokenId}` ? <LoaderCircle size={12} /> : <Trash2 size={12} />}Revoke</button></div> : <button type="button" className="api-token-revoke" disabled={busyKey !== undefined} onClick={() => setRevokeTokenId(token.tokenId)} aria-label={`Revoke ${token.name}`}><Trash2 size={13} /></button>}</article>)}</div>}
       </section>
       {resolved.length === 0 ? null : <section className="resolved-request-list"><header><strong>Recent decisions</strong></header>{resolved.map((request) => <div key={request.requestId}><span className={request.status}>{request.status}</span><strong>{request.displayName}</strong><small>{request.status === "approved" ? `as ${request.resolvedRole}` : request.requestedRole}</small></div>)}</section>}
     </div>
-    <footer><span>Every membership change is durable and idempotent.</span>{message === undefined ? null : <p role="alert">{message}</p>}</footer>
+    <footer>
+      <span>Every membership change is durable and idempotent.</span>
+      {loadError === undefined ? null : <div className="directory-retry">
+        <p role="alert">{loadError}</p>
+        <button type="button" disabled={busyKey !== undefined} onClick={refresh} aria-label="Retry loading members">Retry</button>
+      </div>}
+      {message === undefined ? null : <p role="alert">{message}</p>}
+    </footer>
   </aside>;
 }
 
@@ -2081,8 +2091,8 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
       }}
       onClose={() => { setCommentsOpen(false); setCommentPlacementActive(false); }}
     /> : null}
-    {collaborationAvailable && view === "canvas" && shareLinksOpen && state.projectId !== undefined ? <ErrorBoundary title="分享链接" compact onDismiss={() => setShareLinksOpen(false)}><ShareLinksDrawer projectId={state.projectId} boardId={state.boardId} boardRevision={state.boardRevision} selected={selected} canManage={workspaceAccess?.capabilities.edit === true} onClose={() => setShareLinksOpen(false)} /></ErrorBoundary> : null}
-    {collaborationAvailable && membersOpen && state.projectId !== undefined && workspaceAccess?.capabilities.manageMembers === true ? <ProjectMembersDrawer projectId={state.projectId} currentActorId={workspaceAccess.actor.actorId} onClose={() => setMembersOpen(false)} /> : null}
+    {collaborationAvailable && view === "canvas" && shareLinksOpen && state.projectId !== undefined ? <ErrorBoundary title="分享链接" compact onDismiss={() => setShareLinksOpen(false)}><ShareLinksDrawer key={state.projectId} projectId={state.projectId} boardId={state.boardId} boardRevision={state.boardRevision} selected={selected} canManage={workspaceAccess?.capabilities.edit === true} onClose={() => setShareLinksOpen(false)} /></ErrorBoundary> : null}
+    {collaborationAvailable && membersOpen && state.projectId !== undefined && workspaceAccess?.capabilities.manageMembers === true ? <ProjectMembersDrawer key={state.projectId} projectId={state.projectId} currentActorId={workspaceAccess.actor.actorId} onClose={() => setMembersOpen(false)} /> : null}
     {view !== "canvas" || !boardHistoryOpen || boardHistory === undefined ? null : <ErrorBoundary title="画布历史" compact onDismiss={() => setBoardHistoryOpen(false)}><BoardHistoryDrawer page={visibleBoardHistory} message={boardHistoryMessage} busy={resourceMutationPending || applyingCandidate || boardHistoryLoading || boardHistoryLoadingMore} readOnly={readOnly} onAction={applyBoardHistory} onReload={() => setBoardHistoryReload((value) => value + 1)} onMore={moreBoardHistory} onClose={() => setBoardHistoryOpen(false)} /></ErrorBoundary>}
     {view !== "canvas" || !resourcesOpen || resourceLibrary === undefined ? null : <ErrorBoundary title="项目资源" compact onDismiss={() => setResourcesOpen(false)}><ResourceLibraryDrawer key={resourceFocusRequest?.key ?? "resource-library"} api={resourceLibrary} boardRevision={state.boardRevision} selected={selected} focusRequest={resourceFocusRequest} readOnly={readOnly} busy={resourceMutationPending} onAction={runResourceAction} onPreview={setHistoryPreview} onSceneToPoster={createPosterFromScene} onClose={() => setResourcesOpen(false)} /></ErrorBoundary>}
     {organizerOpen ? <CanvasOrganizerDrawer state={state} pending={canvasOrganizationPending === true} message={canvasOrganizationMessage} dispatch={dispatch} onClose={() => setOrganizerOpen(false)} onOrganize={onOrganizeCanvas} onNavigate={navigateCanvas} /> : null}
