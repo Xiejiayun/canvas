@@ -574,6 +574,9 @@
 .resolved-request-list > div > span.approved { background: var(--ui-success-bg, #edf8f2); color: var(--ui-success-fg, #16653e); }
 .resolved-request-list > div strong { overflow: hidden; color: var(--ui-ink, #161c18); font-size: var(--ui-text-sm, 12px); text-overflow: ellipsis; white-space: nowrap; }
 .resolved-request-list > div small { color: var(--ui-muted, #636d66); font-size: var(--ui-text-xs, 11px); }
+.directory-retry { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.directory-retry > p { min-width: 0; overflow-wrap: anywhere; }
+.directory-retry > button { min-height: 34px; flex: 0 0 auto; padding: 0 12px; border: 1px solid var(--ui-input-border, #cfd6ce); border-radius: var(--ui-radius-sm, 8px); background: var(--ui-bg, #ffffff); color: var(--ui-ink, #161c18); font-size: var(--ui-text-sm, 12px); cursor: pointer; }
 .project-members-drawer > footer { display: grid; gap: 4px; padding: 11px 16px; border-top: 1px solid var(--ui-line, #e3e7e1); background: var(--ui-surface-subtle, #f9faf8); }
 .project-members-drawer > footer span { color: var(--ui-muted, #636d66); font-size: var(--ui-text-xs, 11px); }
 .project-members-drawer > footer p { margin: 0; color: var(--ui-warning-fg, #92530a); font-size: var(--ui-text-sm, 12px); }

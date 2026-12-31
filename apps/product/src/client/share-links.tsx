@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components -- the tested share-link decoder is the UI boundary */
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ArrowUpRight, Check, Clock3, Copy, ExternalLink, Link2, LoaderCircle, LockKeyhole, LogOut, RefreshCw, Share2, ShieldCheck, Trash2, X } from "lucide-react";
 
 import type { AuthUser } from "./auth-client";
@@ -226,23 +226,24 @@ export function ShareLinksDrawer({ projectId, boardId, boardRevision, selected, 
   const [copiedId, setCopiedId] = useState<string>();
   const [revokeId, setRevokeId] = useState<string>();
 
-  const refresh = useCallback(async () => {
+  const [loadError, setLoadError] = useState<string>();
+  const [reload, setReload] = useState(0);
+  const refresh = () => {
     setBusy("refresh");
     setMessage(undefined);
-    try { setLinks(await loadProjectShareLinks(projectId)); }
-    catch (error) { setMessage(error instanceof Error ? error.message : "Share links could not be loaded."); }
-    finally { setBusy(undefined); }
-  }, [projectId]);
+    setLoadError(undefined);
+    setReload((value) => value + 1);
+  };
 
   useEffect(() => {
     let active = true;
     void loadProjectShareLinks(projectId).then((next) => {
       if (active) setLinks(next);
     }, (error: unknown) => {
-      if (active) setMessage(error instanceof Error ? error.message : "Share links could not be loaded.");
+      if (active) setLoadError(error instanceof Error ? error.message : "Share links could not be loaded.");
     }).finally(() => { if (active) setBusy(undefined); });
     return () => { active = false; };
-  }, [projectId]);
+  }, [projectId, reload]);
 
   const create = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -280,6 +281,10 @@ export function ShareLinksDrawer({ projectId, boardId, boardRevision, selected, 
       .finally(() => setBusy(undefined));
   };
 
+  const unavailable = links === undefined && loadError !== undefined;
+  const linkCount = links === undefined
+    ? (unavailable ? "Unavailable" : "Loading…")
+    : `${links.length} ${loadError === undefined ? "total" : "shown"}`;
   return <aside className="share-links-drawer" aria-label="Secure share links">
     <header><div><span><Share2 size={17} /></span><div><strong>Share</strong><small>Authenticated, revision-pinned, read only</small></div></div><button type="button" onClick={onClose} aria-label="Close share links"><X size={16} /></button></header>
     <div className="share-links-body">
@@ -292,8 +297,9 @@ export function ShareLinksDrawer({ projectId, boardId, boardRevision, selected, 
         <div className="share-link-policy"><span><ShieldCheck size={14} />Project members</span><span><LockKeyhole size={14} />View only</span><label><Clock3 size={14} /><select name="share-link-expiry" value={expiryHours} onChange={(event) => setExpiryHours(event.target.value)} aria-label="Share link expiry"><option value="24">24 hours</option><option value="168">7 days</option><option value="720">30 days</option><option value="2160">90 days</option></select></label></div>
         <button type="submit" disabled={busy !== undefined || (targetKind === "artifact_revision" ? artifactTarget : boardTarget) === undefined}>{busy === "create" ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : <Link2 size={14} aria-hidden="true" />}Create link</button>
       </form> : <div className="share-link-readonly"><ShieldCheck size={16} aria-hidden="true" /><div><strong>Read-only link directory</strong><small>Your role can open active links but cannot create or revoke them.</small></div></div>}
-      <section className="share-link-list"><header><div><strong>Links</strong><small>{links === undefined ? "Loading…" : `${links.length} total`}</small></div><button type="button" disabled={busy !== undefined} onClick={() => void refresh()} aria-label="Refresh share links">{busy === "refresh" ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}</button></header>
-        {links === undefined ? <div className="share-links-loading"><LoaderCircle size={18} className="spin" aria-hidden="true" /><span>Loading secure links…</span></div> : links.length === 0 ? <div className="share-links-empty"><Link2 size={20} aria-hidden="true" /><strong>No links yet</strong><span>Create a revision-pinned view when a reviewer needs it.</span></div> : links.map((link) => <article className={`share-link-card ${link.status}`} key={link.linkId}>
+      <section className="share-link-list"><header><div><strong>Links</strong><small>{linkCount}</small></div><button type="button" disabled={busy !== undefined} onClick={refresh} aria-label="Refresh share links">{busy === "refresh" ? <LoaderCircle size={14} className="spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}</button></header>
+        {unavailable ? <div className="share-links-empty"><Link2 size={20} aria-hidden="true" /><strong>Share links could not be loaded.</strong></div>
+          : links === undefined ? <div className="share-links-loading"><LoaderCircle size={18} className="spin" aria-hidden="true" /><span>Loading secure links…</span></div> : links.length === 0 ? <div className="share-links-empty"><Link2 size={20} aria-hidden="true" /><strong>No links yet</strong><span>Create a revision-pinned view when a reviewer needs it.</span></div> : links.map((link) => <article className={`share-link-card ${link.status}`} key={link.linkId}>
           <header><span className={`share-status ${link.status}`}><i />{statusLabel(link.status)}</span><time dateTime={link.expiresAt}>{link.status === "revoked" ? `Revoked ${SHARE_DATE_TIME_FORMATTER.format(new Date(link.revokedAt!))}` : `Expires ${SHARE_DATE_TIME_FORMATTER.format(new Date(link.expiresAt))}`}</time></header>
           <div><strong>{targetDescription(link.target)}</strong><small>Created by {link.createdBy.displayName} · {SHARE_DATE_TIME_FORMATTER.format(new Date(link.createdAt))}</small></div>
           <dl><div><dt>Audience</dt><dd>Project members</dd></div><div><dt>Capability</dt><dd>View only</dd></div></dl>
@@ -301,7 +307,14 @@ export function ShareLinksDrawer({ projectId, boardId, boardRevision, selected, 
         </article>)}
       </section>
     </div>
-    <footer><span>Links never grant edit access and never bypass Project membership.</span>{message === undefined ? null : <p role="status">{message}</p>}</footer>
+    <footer>
+      <span>Links never grant edit access and never bypass Project membership.</span>
+      {loadError === undefined ? null : <div className="directory-retry">
+        <p role="alert">{loadError}</p>
+        <button type="button" disabled={busy !== undefined} onClick={refresh} aria-label="Retry loading share links">Retry</button>
+      </div>}
+      {message === undefined ? null : <p role="status">{message}</p>}
+    </footer>
   </aside>;
 }
 
