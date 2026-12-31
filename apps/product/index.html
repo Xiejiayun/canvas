@@ -10,7 +10,35 @@
     <title>Canvas</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <template id="startup-recovery">
+        <style>
+          /* Keep the notice usable even if the app stylesheet also failed. */
+          :where(.module-load-panel) { position: fixed; inset: 0; display: grid; place-items: center; overflow: auto; padding: 20px; font: 14px/1.6 system-ui, sans-serif; }
+          :where(.module-load-notice) { max-width: 480px; }
+          :where(.module-load-notice h1) { font-size: 18px; }
+          :where(.module-load-actions button) { min-height: 40px; padding: 8px 14px; font: inherit; }
+        </style>
+        <main class="module-load-panel" lang="zh-CN">
+          <div class="module-load-notice" role="alert">
+            <h1>Canvas 暂时无法加载</h1>
+            <p>请重新加载当前页面。如果问题仍然存在，请稍后再试。</p>
+            <div class="module-load-actions">
+              <button type="button" class="module-load-primary">重新加载页面</button>
+            </div>
+          </div>
+        </main>
+      </template>
+    </div>
+    <script>
+      // A failed entry or static import never reaches main.tsx to remove this template.
+      document.addEventListener("DOMContentLoaded", () => {
+        const recovery = document.getElementById("startup-recovery");
+        if (!recovery) return;
+        recovery.content.querySelector("button").addEventListener("click", () => window.location.reload());
+        recovery.replaceWith(recovery.content);
+      }, { once: true });
+    </script>
     <script type="module" src="/src/client/main.tsx"></script>
   </body>
 </html>

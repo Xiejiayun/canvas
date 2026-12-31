@@ -40,7 +40,7 @@
   background: transparent;
   box-shadow: none;
 }
-.module-load-notice h2 {
+.module-load-notice :is(h1, h2) {
   margin: 0 0 10px;
   color: var(--ui-ink, #161c18);
   font-size: 18px;
