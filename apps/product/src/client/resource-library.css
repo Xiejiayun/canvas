@@ -1,6 +1,20 @@
-.resource-library {
+.artifact-history-drawer.resource-library {
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  scroll-padding-top: 68px;
+  overflow-wrap: anywhere;
+}
+
+.resource-library > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: none;
+}
+
+.resource-library > .resource-library-hint {
+  margin-inline: 16px;
 }
 
 .resource-library-search {
@@ -37,6 +51,7 @@
 }
 
 .resource-library button,
+.resource-library select,
 .resource-library a {
   color: inherit;
   font: inherit;
@@ -65,8 +80,11 @@
 
 .resource-library-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  min-height: 88px;
   max-height: 28vh;
+  align-content: start;
   overflow: auto;
   padding: 12px 14px;
   border-bottom: 1px solid var(--ui-line, #e3e7e1);
@@ -158,7 +176,7 @@
 }
 
 .resource-library-detail {
-  min-height: 0;
+  min-height: 160px;
   overflow: auto;
   padding: 16px;
   scrollbar-color: var(--ui-line-strong, #c7d0c7) transparent;
@@ -181,7 +199,7 @@
 .resource-version-list {
   display: grid;
   gap: 6px;
-  max-height: 24vh;
+  max-height: max(120px, 24vh);
   overflow: auto;
   scrollbar-color: var(--ui-line-strong, #c7d0c7) transparent;
   scrollbar-width: thin;
@@ -236,7 +254,14 @@
   gap: 7px;
 }
 
+.resource-library-actions select {
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
 .resource-library-actions button,
+.resource-library-actions select,
 .resource-library-actions a,
 .resource-pin-action,
 .resource-selected-placement button {
@@ -256,6 +281,7 @@
 }
 
 .resource-library-actions button:hover:not(:disabled),
+.resource-library-actions select:hover:not(:disabled),
 .resource-library-actions a:hover,
 .resource-pin-action:hover:not(:disabled),
 .resource-selected-placement button:hover:not(:disabled) {
@@ -320,12 +346,12 @@
   color: var(--ui-danger-hover, #961c13);
 }
 
-.resource-library button:disabled {
+.resource-library :is(button, select):disabled {
   opacity: .5;
   cursor: not-allowed;
 }
 
-.resource-library :is(button, input, a):focus-visible {
+.resource-library :is(button, input, select, a):focus-visible {
   outline: 2px solid var(--ui-focus, #3d6b56);
   outline-offset: 2px;
 }
@@ -339,6 +365,21 @@
 @media (max-width: 720px) {
   .resource-library .resource-library-list {
     max-height: 23vh;
+  }
+}
+
+/* On short screens let the drawer scroll instead of squeezing each pane. */
+@media (max-height: 680px) {
+  .resource-library > * {
+    flex: none;
+  }
+
+  .resource-library .resource-library-list {
+    max-height: 156px;
+  }
+
+  .resource-library-detail {
+    overflow: visible;
   }
 }
 
