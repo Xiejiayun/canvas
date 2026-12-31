@@ -27,10 +27,14 @@ export type ResourceAction =
   | { operation: "remove"; target: Prototype }
   | { operation: "update"; target: Prototype; patch: { x: number; y: number } };
 export interface ResourceMutationReceipt { mutationId: string; boardRevision: number; transactionId: string | null; placementId?: string }
+export interface ResourceLookup {
+  item: LibraryResource;
+  readRevision(): Promise<EditableArtifactRevisionRecord>;
+}
 export interface ResourceLibraryApi {
   list(cursor?: string): Promise<LibraryPage<LibraryResource>>;
   revisions(artifactId: string, cursor?: string): Promise<LibraryPage<LibraryRevision>>;
-  readResource(source: ResourceSource): Promise<LibraryResource>;
+  readResource(source: ResourceSource): Promise<ResourceLookup>;
   preview(source: ResourceSource): Promise<Prototype>;
   readRevision(source: ResourceSource): Promise<EditableArtifactRevisionRecord>;
   revisionUrl(source: ResourceSource): string | undefined;
@@ -123,6 +127,15 @@ function createResourceLibraryClient(projectId: string, transport: ResourceLibra
     if (body["schemaVersion"] !== 1 || artifact.artifactId !== cleanSource.artifactId || selected["artifactId"] !== cleanSource.artifactId || selected["projectId"] !== projectId || selected["revisionId"] !== cleanSource.revisionId) throw new Error("Resource revision belongs to another request.");
     return { selected, artifact, capabilities: capabilities(selected["capabilities"]), support: support(selected["documentSupport"]) };
   };
+  const validatedRevision = async (result: Awaited<ReturnType<typeof read>>) => {
+    if (!result.capabilities.read || result.support !== "editable") throw new Error("This saved resource cannot be read with the current access or Canvas version.");
+    const revision = { ...result.selected };
+    delete revision["documentSupport"]; delete revision["capabilities"];
+    const contracts = await import("@societas/editable-artifact-contracts");
+    const validateRevision: (value: unknown) => asserts value is EditableArtifactRevisionRecord = contracts.validateEditableArtifactRevisionRecord;
+    validateRevision(revision);
+    return revision;
+  };
   const editable = (selected: Record<string, unknown>, documentSupport: LibraryResource["documentSupport"]): Prototype => {
     if (documentSupport !== "editable") throw new Error("This resource needs an editor that is not available in this Canvas version.");
     return prototypeFromRevisionResponse(selected);
@@ -138,18 +151,12 @@ function createResourceLibraryClient(projectId: string, transport: ResourceLibra
       if (body["artifactId"] !== artifactId) throw new Error("Resource versions belong to another artifact.");
       return page(body, revision);
     },
-    async readResource(source) { return (await read(source)).artifact; },
-    async preview(source) { const result = await read(source); return editable(result.selected, result.support); },
-    async readRevision(source) {
+    async readResource(source) {
       const result = await read(source);
-      if (!result.capabilities.read || result.support !== "editable") throw new Error("This saved resource cannot be read with the current access or Canvas version.");
-      const revision = { ...result.selected };
-      delete revision["documentSupport"]; delete revision["capabilities"];
-      const contracts = await import("@societas/editable-artifact-contracts");
-      const validateRevision: (value: unknown) => asserts value is EditableArtifactRevisionRecord = contracts.validateEditableArtifactRevisionRecord;
-      validateRevision(revision);
-      return revision;
+      return { item: result.artifact, readRevision: () => validatedRevision(result) };
     },
+    async preview(source) { const result = await read(source); return editable(result.selected, result.support); },
+    async readRevision(source) { return validatedRevision(await read(source)); },
     completeMutation(mutationId) { for (const [key, attempt] of attempts) if (attempt.body["mutationId"] === mutationId) attempts.delete(key); },
     async mutate(action, anchor) {
       const target = "target" in action ? action.target : undefined;
