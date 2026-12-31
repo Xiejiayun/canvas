@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { ArrowDownToLine, ExternalLink, GitBranch, Layers3, LoaderCircle, Pin, Play, RefreshCw, RotateCcw, Search, Trash2, X } from "lucide-react";
 import type { Prototype } from "./model";
 import { RESOURCE_DRAG_TYPE, type LibraryPage, type LibraryResource, type LibraryRevision, type ResourceAction, type ResourceLibraryApi, type ResourceLookup, type ResourceSource } from "./resource-library";
@@ -71,7 +71,8 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
   const [sceneViews, setSceneViews] = useState<SceneViews>();
   const [query, setQuery] = useState("");
   const [message, setMessage] = useState<string>();
-  const [previewPending, setPreviewPending] = useState(false);
+  const [previewSource, setPreviewSource] = useState<ResourceSource>();
+  const [posterPending, setPosterPending] = useState(false);
   const request = useRef(0);
   const listQuery = useMemo(() => ({
     boardRevision,
@@ -114,7 +115,8 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
     () => resourceId === undefined || sourceRevisionId === undefined ? undefined : { artifactId: resourceId, revisionId: sourceRevisionId },
     [resourceId, sourceRevisionId],
   );
-  const pending = busy || previewPending;
+  const previewPending = source !== undefined && previewSource === source;
+  const pending = busy || previewPending || posterPending;
   const canReadViews = onSceneToPoster !== undefined && resource?.kind === "scene" && revision?.documentSupport === "editable" && revision.capabilities.read;
   const cameras = canReadViews && sceneViews?.source === source ? sceneViews : undefined;
   const loadingViews = canReadViews && (cameras === undefined || cameras.status === "retry");
@@ -155,18 +157,28 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
     setMessage(undefined);
     void onAction(action).then(() => { if (request.current === current) { list.reload(); setMessage(action.operation === "remove" ? "Placement removed. The resource remains in this library." : action.operation === "pin" ? "This placement now uses the selected revision." : action.operation === "restore" ? "已恢复此版本为最新，并更新当前放置。" : action.operation === "fork" ? "Created an independent resource and placed it on this canvas." : "Added another placement to this canvas."); } }, (error: unknown) => { if (request.current === current) setMessage(error instanceof Error ? error.message : "The placement could not be changed."); });
   };
+  // Invalidate the read at commit, before a late result can open the parent's preview.
+  useLayoutEffect(() => {
+    if (!previewPending) return;
+    let active = true;
+    void api.preview(source).then((prototype) => {
+      if (active) onPreview(prototype);
+    }, (error: unknown) => {
+      if (active) setMessage(error instanceof Error ? error.message : "Preview could not be loaded.");
+    }).finally(() => { if (active) setPreviewSource(undefined); });
+    return () => { active = false; };
+  }, [api, onPreview, previewPending, source]);
   const preview = () => {
-    if (source === undefined) return;
-    const current = ++request.current;
-    setPreviewPending(true);
-    void api.preview(source).then((prototype) => { if (request.current === current) onPreview(prototype); }, (error: unknown) => { if (request.current === current) setMessage(error instanceof Error ? error.message : "Preview could not be loaded."); }).finally(() => setPreviewPending(false));
+    if (source === undefined || pending) return;
+    setMessage(undefined);
+    setPreviewSource(source);
   };
   const createPoster = () => {
     if (source === undefined || onSceneToPoster === undefined || !canCreatePoster) return;
     const current = ++request.current;
     const posterSource = { ...source, viewId: cameras.selectedId };
-    setPreviewPending(true); setMessage(undefined);
-    void onSceneToPoster(posterSource).then(() => { if (request.current === current) list.reload(); }, (error: unknown) => { if (request.current === current) setMessage(error instanceof Error ? error.message : "A poster could not be created from this saved scene."); }).finally(() => setPreviewPending(false));
+    setPosterPending(true); setMessage(undefined);
+    void onSceneToPoster(posterSource).then(() => { if (request.current === current) list.reload(); }, (error: unknown) => { if (request.current === current) setMessage(error instanceof Error ? error.message : "A poster could not be created from this saved scene."); }).finally(() => setPosterPending(false));
   };
   const refresh = () => {
     setMessage(undefined);
@@ -214,6 +226,6 @@ export function ResourceLibraryDrawer({ api, boardRevision, selected, focusReque
       </>}</>}
     </section>}
     {selected?.boardElementId === undefined ? null : <section className="resource-selected-placement"><small>Selected placement</small><strong>{selected.title}</strong><small>Version {selected.version} on this canvas</small><button type="button" disabled={pending || readOnly} onClick={() => run({ operation: "remove", target: structuredClone(selected) })}><Trash2 size={14} />Remove from canvas</button><p>The resource and its versions stay in the project.</p></section>}
-    <footer>{pending ? <span><LoaderCircle size={14} /> Saving placement…</span> : <span>Each placement pins its own revision.</span>}{notice === undefined ? null : <p role="status">{notice}</p>}</footer>
+    <footer>{pending ? <span><LoaderCircle size={14} /> {previewPending ? "Loading preview…" : posterPending ? "Creating poster…" : "Saving placement…"}</span> : <span>Each placement pins its own revision.</span>}{notice === undefined ? null : <p role="status">{notice}</p>}</footer>
   </aside>;
 }
