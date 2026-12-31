@@ -10,7 +10,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await browser?.close(); });
 
-export async function openWorkspaceFixture(fixture: string, prepare?: (page: Page) => Promise<void>) {
+export async function openDrawerFixture(fixture: string, prepare?: (page: Page) => Promise<void>) {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const { cacheDir, cleanup } = createIsolatedBrowserViteCache(resolve(root, "node_modules/.cache/workspace-drawer-tests"));
   onTestFinished(cleanup);
@@ -36,6 +36,11 @@ export async function openWorkspaceFixture(fixture: string, prepare?: (page: Pag
   page.on("pageerror", error => errors.push(error.message));
   await prepare?.(page);
   await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded" });
+  return { page, errors };
+}
+
+export async function openWorkspaceFixture(fixture: string, prepare?: (page: Page) => Promise<void>) {
+  const { page, errors } = await openDrawerFixture(fixture, prepare);
   const menu = page.getByLabel("More workspace tools");
   await menu.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
   return { page, menu, errors };
