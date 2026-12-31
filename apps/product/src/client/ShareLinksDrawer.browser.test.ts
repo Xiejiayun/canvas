@@ -1,0 +1,72 @@
+import { expect, it } from "vitest";
+import { openDrawerFixture } from "../test/workspace-browser";
+
+const drawerFixture = `
+  import React from "react";
+  import { createRoot } from "react-dom/client";
+  import "/src/client/styles.css";
+  import "/src/client/workspace.css";
+  import "/src/client/workspace-theme.css";
+  import { ShareLinksDrawer } from "/src/client/share-links.tsx";
+
+  const root = createRoot(document.getElementById("root"));
+  root.render(React.createElement(ShareLinksDrawer, {
+    projectId: "project-1", boardId: "board-1", boardRevision: 7, canManage: true,
+    selected: { artifactId: "A", artifactRevisionId: "r1", title: "W".repeat(100) },
+    onClose: () => root.unmount(),
+  }));
+`;
+
+const link = {
+  linkId: "link-1", projectId: "project-1", path: "/share/link-1",
+  target: { kind: "artifact_revision", artifactId: "A", revisionId: "r1", revisionNumber: 1, label: "W".repeat(100) },
+  audience: "project_members", capabilities: ["view"], status: "active",
+  createdBy: { actorId: "owner-1", displayName: "Author" },
+  createdAt: "2026-08-01T09:00:00.000Z", expiresAt: "2026-08-08T09:00:00.000Z",
+};
+
+it("scrolls from share targets to link controls and keeps the close button reachable", async () => {
+  let loads = 0;
+  const { page, errors } = await openDrawerFixture(drawerFixture, async (page) => {
+    await page.route("**/api/projects/project-1/share-links", (route) => {
+      if (route.request().method() === "POST") return route.fulfill({ status: 201, json: { shareLink: link, replayed: false } });
+      loads++;
+      return route.fulfill({ json: { shareLinks: [link] } });
+    });
+  });
+  const drawer = page.getByRole("complementary", { name: "Secure share links" });
+  const button = (name: string) => drawer.getByRole("button", { name, exact: true });
+  const visible = (control: typeof drawer) => control.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return [box.top + 2, box.bottom - 2].every((y) => element.contains(document.elementFromPoint(box.left + box.width / 2, y)));
+  });
+  const create = button("Create link");
+  const refresh = button("Refresh share links");
+  const close = button("Close share links");
+  await button("Revoke").waitFor();
+  await page.setViewportSize({ width: 568, height: 320 });
+  await drawer.getByText("Create secure link").hover();
+  const scroll = await create.evaluate((element) => element.getBoundingClientRect().top - innerHeight / 2);
+  await page.mouse.wheel(0, scroll);
+  await expect.poll(() => visible(create)).toBe(true);
+  await expect.poll(() => visible(refresh)).toBe(true);
+  await create.focus();
+  await page.keyboard.press("Tab");
+  expect(await refresh.evaluate((element) => element === document.activeElement)).toBe(true);
+  await refresh.click();
+  await expect.poll(() => loads).toBe(2);
+  await create.click();
+  const status = drawer.getByRole("status");
+  await status.waitFor();
+  expect(await status.textContent()).toBe("Secure read-only link created.");
+  expect(await visible(status)).toBe(true);
+  expect(await visible(close)).toBe(true);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await button("Revoke").click();
+  await button("Cancel").click();
+  expect(await visible(close)).toBe(true);
+  expect(await drawer.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await close.click();
+  await drawer.waitFor({ state: "detached" });
+  expect(errors).toEqual([]);
+}, 90_000);
