@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { openDrawerFixture } from "../test/workspace-browser";
+import { expectTabFocusInside, openDrawerFixture } from "../test/workspace-browser";
 
 const drawerFixture = `
   import React from "react";
@@ -111,6 +111,9 @@ it("keeps member identities and actions separate on narrow screens", async () =>
   const fits = () => content.evaluate((element) => element.scrollWidth <= element.clientWidth);
   const role = drawer.getByLabel("Role for Morgan Taylor");
   await role.waitFor();
+  await page.setViewportSize({ width: 568, height: 320 });
+  await drawer.getByLabel("Role for Alex Smith").focus();
+  await expectTabFocusInside(button("Approve"), ".project-members-content");
   for (const width of [1440, 501, 480, 360, 320]) {
     await page.setViewportSize({ width, height: 568 });
     expect(await fits(), `drawer width ${width}`).toBe(true);
