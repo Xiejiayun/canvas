@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium, type Browser, type Page } from "playwright";
-import { afterAll, beforeAll, onTestFinished } from "vitest";
+import { chromium, type Browser, type Locator, type Page } from "playwright";
+import { afterAll, beforeAll, expect, onTestFinished } from "vitest";
 import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "./browser-vite-harness";
 
 let browser: Browser;
@@ -9,6 +9,23 @@ beforeAll(async () => {
   browser = await chromium.launch({ executablePath: process.env["BROWSER_EXECUTABLE_PATH"] || undefined });
 });
 afterAll(async () => { await browser?.close(); });
+
+// A button may fit just inside the scrollport even when its focus outline would be clipped.
+export async function expectTabFocusInside(target: Locator, container: string) {
+  await target.evaluate((element, selector) => {
+    const panel = element.closest<HTMLElement>(selector)!;
+    panel.scrollTop += element.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom + 1;
+  }, container);
+  await target.page().keyboard.press("Tab");
+  const { focused, clearance } = await target.evaluate((element, selector) => {
+    const panel = element.closest(selector)!.getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    return { focused: element === document.activeElement, clearance: Math.min(box.top - panel.top, panel.bottom - box.bottom) };
+  }, container);
+  expect(focused, container).toBe(true);
+  // The workspace uses a 2px outline with a 2px offset.
+  expect(clearance, container).toBeGreaterThanOrEqual(4);
+}
 
 export async function openDrawerFixture(fixture: string, prepare?: (page: Page) => Promise<void>) {
   const root = fileURLToPath(new URL("../..", import.meta.url));

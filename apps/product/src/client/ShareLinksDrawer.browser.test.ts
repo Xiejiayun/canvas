@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { openDrawerFixture } from "../test/workspace-browser";
+import { expectTabFocusInside, openDrawerFixture } from "../test/workspace-browser";
 
 const drawerFixture = `
   import React from "react";
@@ -51,8 +51,7 @@ it("scrolls from share targets to link controls and keeps the close button reach
   await expect.poll(() => visible(create)).toBe(true);
   await expect.poll(() => visible(refresh)).toBe(true);
   await create.focus();
-  await page.keyboard.press("Tab");
-  expect(await refresh.evaluate((element) => element === document.activeElement)).toBe(true);
+  await expectTabFocusInside(refresh, ".share-links-body");
   await refresh.click();
   await expect.poll(() => loads).toBe(2);
   await create.click();
@@ -66,6 +65,9 @@ it("scrolls from share targets to link controls and keeps the close button reach
   await button("Cancel").click();
   expect(await visible(close)).toBe(true);
   expect(await drawer.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 320, height: 741 });
+  await refresh.focus();
+  await expectTabFocusInside(button("Copy"), ".share-link-list");
   await close.click();
   await drawer.waitFor({ state: "detached" });
   expect(errors).toEqual([]);
