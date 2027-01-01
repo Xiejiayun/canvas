@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { hashProjectApiTokenSecret, mintProjectApiTokenSecret } from "@societas/product-runtime";
 import type {
   GoogleAuthIdentity,
@@ -9,6 +9,7 @@ import type {
   GoogleAuthStore,
 } from "@societas/product-runtime";
 
+import { warmProductServer } from "../test/warm-product-server";
 import { createProductServer, type ProductApiHandlers } from "./app";
 import { createGoogleAuthService } from "./google-auth";
 
@@ -101,6 +102,8 @@ afterEach(async () => {
 });
 
 describe("Google authentication", () => {
+  beforeAll(warmProductServer);
+
   it("authenticates only a closed Project Bearer token without accepting it as a cookie", async () => {
     const store = new MemoryGoogleAuthStore();
     const secret = mintProjectApiTokenSecret(() => Buffer.alloc(32, 5));
