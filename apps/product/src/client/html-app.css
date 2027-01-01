@@ -608,6 +608,8 @@
   tab-size: 2;
   white-space: pre;
   overflow: auto;
+  /* Keep context before the caret when moving from a long line to a shorter one. */
+  scroll-padding-inline-start: 50%;
   font: 13px/1.65 var(--ui-font-mono, ui-monospace, "Cascadia Code", Consolas, monospace);
   background: var(--ui-surface-code, #111815);
   color: var(--ui-code-ink, #dce8e1);

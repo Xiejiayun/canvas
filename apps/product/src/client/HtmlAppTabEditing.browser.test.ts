@@ -198,6 +198,15 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     }
     await sourceField.press("ControlOrMeta+z");
     await expect.poll(() => sourceField.inputValue()).toBe(beforeTyping);
+    // Starting a short line from a horizontally scrolled one must leave its text visible.
+    const sourceLeft = () => sourceField.evaluate((field: HTMLTextAreaElement) => field.scrollLeft);
+    await sourceField.press("Control+End");
+    expect(await sourceLeft()).toBeGreaterThan(0);
+    await page.keyboard.insertText("\n<!-- ok -->");
+    expect(await sourceField.inputValue()).toBe(beforeTyping + "\n<!-- ok -->");
+    expect(await sourceLeft()).toBe(0);
+    await sourceField.press("ControlOrMeta+z");
+    await expect.poll(() => sourceField.inputValue()).toBe(beforeTyping);
     await expectRuntime();
     await editor.getByRole("button", { name: "Settings", exact: true }).click();
     const heightInput = editor.getByRole("spinbutton", { name: "App viewport height", exact: true });
