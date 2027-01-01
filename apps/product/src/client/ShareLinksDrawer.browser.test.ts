@@ -101,6 +101,37 @@ it("skips expired and revoked destinations when tabbing to an active link", asyn
   expect(errors).toEqual([]);
 }, 90_000);
 
+it.each(["expired", "revoked"] as const)("retires a pending revoke confirmation when refresh reports the link as %s", async (status) => {
+  let loads = 0;
+  const inactive = status === "revoked"
+    ? { ...link, status, revokedAt: "2026-08-02T09:00:00.000Z", revokedBy: link.createdBy }
+    : { ...link, status };
+  const { page, errors } = await openDrawerFixture(drawerFixture, async (page) => {
+    await page.route("**/api/projects/project-1/share-links", (route) => {
+      loads++;
+      return route.fulfill({ json: { shareLinks: [loads < 3 ? link : inactive] } });
+    });
+  });
+  const panel = page.getByRole("complementary", { name: "Secure share links" });
+  const revoke = panel.getByRole("button", { name: "Revoke", exact: true });
+  const refresh = panel.getByRole("button", { name: "Refresh share links" });
+  const confirmation = panel.getByText("Revoke this link?", { exact: true });
+  await revoke.click();
+  await confirmation.waitFor();
+  await refresh.click();
+  await expect.poll(() => loads).toBe(2);
+  await expect.poll(() => refresh.isEnabled()).toBe(true);
+  expect(await confirmation.isVisible()).toBe(true);
+
+  await refresh.click();
+  await panel.getByText(status === "revoked" ? "Revoked" : "Expired", { exact: true }).waitFor();
+  expect(await confirmation.count()).toBe(0);
+  expect(await revoke.count()).toBe(0);
+  expect(await panel.getByRole("button", { name: "Copy" }).isDisabled()).toBe(true);
+  expect(await panel.getByRole("link", { name: "Open" }).getAttribute("href")).toBeNull();
+  expect(errors).toEqual([]);
+}, 90_000);
+
 it("ends the loading state on a failed read and keeps known links during retry", async () => {
   const methods: string[] = [];
   const { page, errors } = await openDrawerFixture(drawerFixture, async (page) => {
