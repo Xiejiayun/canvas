@@ -1,14 +1,12 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished } from "vitest";
 import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
+import { openWorkspacePage } from "../test/workspace-browser";
 import { createWorkflowRunEvent, reconstructWorkflowRunSnapshot, type WorkflowGraphDocument, type WorkflowRun, type WorkflowRunEventInput } from "@societas/workflow-graph";
 import type { WorkflowBranchComparison } from "./workflow-api";
 import { workflowRunStorageKey } from "./workspace-browser-cache";
-
-const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 
 async function openWorkflowFixture(code: string) {
   const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -36,17 +34,14 @@ async function openWorkflowFixture(code: string) {
   onTestFinished(() => vite.close());
   const address = vite.httpServer?.address();
   if (!address || typeof address === "string") throw new Error("Workflow fixture did not start");
-  const executablePath = process.env["BROWSER_EXECUTABLE_PATH"] || undefined;
-  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
-  onTestFinished(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+  const page = await openWorkspacePage({ width: 1400, height: 1000 });
   page.setDefaultTimeout(10_000);
   const errors: string[] = [];
   page.on("pageerror", (error: Error) => errors.push(error.message));
   const requests = new Map<string, { startedAt: number; finishedAt?: number; failure?: string }>();
-  page.on("request", (request: { url(): string }) => requests.set(request.url(), { startedAt: Date.now() }));
-  page.on("requestfinished", (request: { url(): string }) => { const entry = requests.get(request.url()); if (entry) entry.finishedAt = Date.now(); });
-  page.on("requestfailed", (request: { url(): string; failure(): { errorText: string } | null }) => { const entry = requests.get(request.url()), failure = request.failure(); if (entry) { entry.finishedAt = Date.now(); if (failure) entry.failure = failure.errorText; } });
+  page.on("request", request => requests.set(request.url(), { startedAt: Date.now() }));
+  page.on("requestfinished", request => { const entry = requests.get(request.url()); if (entry) entry.finishedAt = Date.now(); });
+  page.on("requestfailed", request => { const entry = requests.get(request.url()), failure = request.failure(); if (entry) { entry.finishedAt = Date.now(); if (failure) entry.failure = failure.errorText; } });
   await page.goto(`http://127.0.0.1:${address.port}`, { waitUntil: "domcontentloaded" }).catch(async (error: unknown) => {
     const failureDirectory = resolve(root, `../../output/personal-workflow-models/live-run-recovery/startup-${Date.now()}`);
     mkdirSync(failureDirectory, { recursive: true });
@@ -285,6 +280,7 @@ it("keeps the full schedule form and list reachable on short and narrow screens"
   for (const viewport of [{ width: 812, height: 375 }, { width: 320, height: 568 }]) {
     await page.setViewportSize(viewport);
     const rect = await panel.boundingBox();
+    if (!rect) throw new Error("Expected a visible schedule panel before scrolling.");
     await page.mouse.move(rect.x + 40, rect.y + 100);
     await page.mouse.wheel(0, 2_000);
     await expect.poll(() => lastPause.evaluate(canHit)).toBe(true);
@@ -452,7 +448,7 @@ it("recovers live workflow events after a temporary read failure and catches up 
   await page.getByText("Controlled temporary event read failure", { exact: true }).waitFor();
   expect(await page.evaluate("window.fixture.failedReads")).toBeGreaterThan(0);
   expect(await panel.getByRole("button", { name: "Cancel run", exact: true }).isEnabled()).toBe(true);
-  const readsAtFailure = await page.evaluate("window.fixture.eventReads");
+  const readsAtFailure = await page.evaluate<number>("window.fixture.eventReads");
   await page.evaluate("window.fixture.failEvents=false");
   await expect.poll(() => page.evaluate("window.fixture.eventReads"), { timeout: 10_000 }).toBeGreaterThan(readsAtFailure);
   await expect.poll(() => page.getByText("Controlled temporary event read failure", { exact: true }).count()).toBe(0);

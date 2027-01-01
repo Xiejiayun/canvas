@@ -1,5 +1,17 @@
 import { expect, it } from "vitest";
-import { openWorkspaceFixture } from "./workspace-browser";
+import { openWorkspaceFixture, openWorkspacePage } from "./workspace-browser";
+
+it("shares a browser process but isolates each workspace fixture's cookies", async () => {
+  const viewport = { width: 800, height: 600 };
+  const first = (await openWorkspacePage(viewport)).context();
+  const url = "http://127.0.0.1/";
+  await first.addCookies([{ name: "fixture", value: "first", url }]);
+  const second = (await openWorkspacePage(viewport)).context();
+
+  expect(second.browser()).toBe(first.browser());
+  expect(await first.cookies(url)).toHaveLength(1);
+  expect(await second.cookies(url)).toEqual([]);
+});
 
 it("retains the failed workspace mount and reports script and page failures without exposing their contents", async () => {
   // Two identical controls trigger the real strict-locator failure without waiting for a timeout.
