@@ -2,7 +2,7 @@ import { GENERATION_REQUEST_BODY_LIMIT } from "./src/generation-request-limits";
 import { version as canvasVersion } from "../../package.json";
 
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { extname, join, resolve } from "node:path";
+import { extname, join, posix, resolve } from "node:path";
 import { promisify } from "node:util";
 import { brotliCompress as brotliCompressCallback, constants as zlibConstants, gzip as gzipCallback } from "node:zlib";
 import react from "@vitejs/plugin-react";
@@ -219,6 +219,48 @@ function precompressClientAssets(mode: string): Plugin {
   };
 }
 
+// A browser can keep a failed import in its module map until navigation.
+// Only recoverableLazy retries may request a fresh URL. Keep the original
+// import literal (for Vite's CSS preloading) and Rollup's export projection.
+function retryLazyChunks(): Plugin {
+  const lazyTargets = new Map<string, Set<string>>();
+  const helper = `
+function __canvasRetry(error, file) {
+  const href = new URL(file, import.meta.url).href;
+  const failed = Array.from(document.head.querySelectorAll("link[rel=modulepreload][data-canvas-retry]")).find(link => link.href === href);
+  const attempt = Number(failed?.dataset.canvasRetry);
+  if (!attempt) throw error;
+  return import(file + "?canvas-retry=" + attempt);
+}
+`;
+  return {
+    name: "canvas-retry-lazy-chunks",
+    apply: "build",
+    async resolveDynamicImport(source, importer) {
+      if (typeof source !== "string") return;
+      const code = this.getModuleInfo(importer)?.code;
+      if (!code?.includes("recoverableLazy")) return;
+      const loaders = code.matchAll(/\brecoverableLazy\s*\([^;]*?\bimport\s*\(\s*["']([^"']+)["']/gu);
+      if (![...loaders].some(match => match[1] === source)) return;
+      const resolved = await this.resolve(source, importer);
+      if (!resolved || resolved.external) return;
+      const ids = lazyTargets.get(importer) ?? new Set<string>();
+      ids.add(resolved.id);
+      lazyTargets.set(importer, ids);
+      return resolved;
+    },
+    renderDynamicImport({ chunk, targetChunk, format, moduleId, targetModuleId }) {
+      if (format !== "es" || !targetChunk || !targetModuleId || !lazyTargets.get(moduleId)?.has(targetModuleId)) return;
+      // Use only the emitted, hashed path. Never import a URL from an error message.
+      const file = "./" + posix.relative(posix.dirname(chunk.fileName), targetChunk.fileName);
+      return { left: "import(", right: ").catch(error => __canvasRetry(error, " + JSON.stringify(file) + "))" };
+    },
+    renderChunk(code) {
+      if (code.includes("__canvasRetry(")) return { code: helper + code, map: null };
+    },
+  };
+}
+
 function resolveManualChunk(id: string): string | undefined {
   const normalized = id.replaceAll("\\", "/");
   if (!normalized.includes("/node_modules/")) {
@@ -250,6 +292,7 @@ function resolveManualChunk(id: string): string | undefined {
 export default defineConfig(({ mode }) => ({
   base: mode === "desktop" ? "./" : "/",
   plugins: [
+    retryLazyChunks(),
     deduplicateWoff2CodecWasm(),
     react(),
     tailwindcss(),

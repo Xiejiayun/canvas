@@ -8,6 +8,7 @@ import { createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../t
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 interface TestRoute {
+  request(): { url(): string };
   fulfill(options: { status: number; contentType: string; body: string }): Promise<void>;
   continue(): Promise<void>;
   abort(error: string): Promise<void>;
@@ -95,19 +96,24 @@ it("keeps parent edits after a failed import until the user explicitly reloads, 
   } finally { writeFileSync(resolve(output, "import-diagnostics.json"), JSON.stringify({ requests, diagnostics: h.diagnostics, errors: h.errors }, null, 2)); await h.close(); }
 }, 120_000);
 
-it("retries failed split styles before rendering a production module, without refreshing parent edits", async () => {
+it.each(["css", "js"])("retries failed split %s before rendering a production module, without refreshing parent edits", async extension => {
   const { cacheDir, cleanup } = createIsolatedBrowserViteCache(resolve(root, "node_modules/.cache/module-load-tests"));
   let server: Awaited<ReturnType<typeof preview>> | undefined;
   let browser: { close(): Promise<void> } | undefined;
   try {
     writeFileSync(resolve(cacheDir, "index.html"), `<!doctype html><input aria-label="Draft"><div id="root"></div><script type="module">
       import React from 'react';import {createRoot} from 'react-dom/client';import {recoverableLazy} from 'test-loader';
-      const Panel = recoverableLazy(() => import('./panel.js'), {title:'测试面板'});
-      createRoot(document.getElementById('root')).render(React.createElement(Panel, null, React.createElement('output', null, '模块已载入')));
+      const Panel = recoverableLazy(() => import('./panel.js').then(m => ({default:m.Panel})), {title:'测试面板'});
+      function Host() {
+        const [show,setShow]=React.useState(true);
+        return React.createElement(React.Fragment,null,React.createElement('button',{onClick:()=>setShow(!show)},'Toggle'),
+          show&&React.createElement(Panel,null,React.createElement('output',null,'模块已载入')));
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(Host));
     </script>`);
-    writeFileSync(resolve(cacheDir, "panel.js"), "import './panel.css';export default function Panel(props){return props.children;}");
+    writeFileSync(resolve(cacheDir, "panel.js"), "import './panel.css';export function Panel(props){return props.children;}");
     writeFileSync(resolve(cacheDir, "panel.css"), "output { display: grid; }");
-    await build({ root: cacheDir, configFile: false, logLevel: "error", base: "./", esbuild: { jsx: "automatic" },
+    await build({ root: cacheDir, configFile: resolve(root, "vite.config.ts"), logLevel: "error", base: "./", build: { outDir: "dist" },
       resolve: { alias: { "test-loader": resolve(root, "src/client/recoverable-lazy.tsx") } } });
     server = await preview({ root: cacheDir, configFile: false, logLevel: "error", preview: { host: "127.0.0.1", port: 0 } });
     const address = server.httpServer.address();
@@ -115,40 +121,74 @@ it("retries failed split styles before rendering a production module, without re
     const launchedBrowser = await chromium.launch({ headless: true, ...(process.env.BROWSER_EXECUTABLE_PATH ? { executablePath: process.env.BROWSER_EXECUTABLE_PATH } : {}) });
     browser = launchedBrowser;
     const page = await launchedBrowser.newPage();
-    let requests = 0;
+    const asset = `**/assets/panel-*.${extension}*`;
+    const urls: string[] = [];
+    if (extension === "js") {
+      // Report the CSS failure first, then let the script fail after Vite has rejected.
+      await page.route("**/assets/panel-*.css", (route: TestRoute) => route.abort("failed"), { times: 1 });
+      await page.addInitScript(() => window.addEventListener("error", event => {
+        const link = event.target;
+        if (link instanceof HTMLLinkElement && link.rel === "modulepreload") link.dataset.testError = "true";
+      }, true));
+    }
     let releaseRetry!: () => void;
     const pendingRetry = new Promise<void>(resolve => { releaseRetry = resolve; });
-    await page.route("**/assets/panel-*.css", async (route: TestRoute) => {
-      const attempt = ++requests;
-      if (attempt === 2) await pendingRetry;
-      return attempt < 3 ? route.fulfill({ status: 503, contentType: "text/plain", body: "Style temporarily unavailable" }) : route.continue();
-    });
-    await page.goto(`http://127.0.0.1:${address.port}`);
     const retry = page.getByRole("button", { name: "重试加载" });
+    await page.route(asset, async (route: TestRoute) => {
+      const attempt = urls.push(route.request().url());
+      if (attempt === 1 && extension === "js") {
+        await retry.waitFor();
+        return route.abort("failed");
+      }
+      if (attempt === 2) await pendingRetry;
+      return attempt < 3 ? route.fulfill({ status: 503, contentType: "text/plain", body: "Asset temporarily unavailable" }) : route.continue();
+    });
+    await page.goto(`http://127.0.0.1:${address.port}`, { waitUntil: "domcontentloaded" });
+    if (extension === "js") await page.locator('link[href*="panel-"][data-test-error]').waitFor({ state: "attached" });
     const draft = page.getByLabel("Draft");
     await retry.waitFor();
     await draft.fill("unsaved edits");
-    expect(requests).toBe(1);
-    const response = page.waitForResponse("**/assets/panel-*.css");
+    const toggle = page.getByRole("button", { name: "Toggle" });
+    await toggle.click();
+    await toggle.click();
+    await retry.waitFor();
+    expect(urls).toHaveLength(1);
     await retry.press("Enter");
     try {
-      await expect.poll(() => requests).toBe(2);
+      await expect.poll(() => urls.length).toBe(2);
       expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-disabled"))).toBe("true");
       await page.keyboard.press("Enter");
     } finally {
       releaseRetry();
-      await response;
     }
+    await page.getByText(/重试仍未成功/).waitFor();
     await retry.waitFor();
-    expect(requests).toBe(2);
+    expect(urls).toHaveLength(2);
     expect(await page.locator("output").count()).toBe(0);
     expect(await retry.evaluate((button: HTMLElement) => button === document.activeElement)).toBe(true);
     await page.keyboard.press("Enter");
-    await page.getByText("模块已载入").waitFor();
-    expect(requests).toBe(3);
+    const loaded = page.getByText("模块已载入");
+    await loaded.waitFor();
+    await toggle.click();
+    await toggle.click();
+    await loaded.waitFor();
+    expect(urls).toHaveLength(3);
+    expect(new Set(urls.map(url => new URL(url).pathname)).size).toBe(1);
+    expect(new Set(urls).size).toBe(extension === "js" ? 3 : 1);
     expect(await page.locator("output").evaluate((element: HTMLElement) => getComputedStyle(element).display)).toBe("grid");
     expect(await page.locator('link[rel="stylesheet"][href*="panel-"]').count()).toBe(1);
     expect(await draft.inputValue()).toBe("unsaved edits");
+
+    if (extension === "js") {
+      // A successful fetch followed by an exception must not repeat module side effects.
+      await page.unroute(asset);
+      await page.route(asset, (route: TestRoute) => route.fulfill({ status: 200, contentType: "text/javascript",
+        body: "export function Panel(){}; window.runs = (window.runs ?? 0) + 1; throw new TypeError('evaluation failure');" }));
+      await page.reload();
+      await retry.press("Enter");
+      await page.getByText(/重试仍未成功/).waitFor();
+      expect(await page.evaluate("window.runs")).toBe(1);
+    }
   } finally {
     try { await browser?.close(); } finally {
       try { await server?.close(); } finally { cleanup(); }

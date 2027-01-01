@@ -12,16 +12,27 @@ interface LoadOptions<Props> {
 type Loaded<Props> = { default: ComponentType<Props> };
 type LoadState<Props> = { status: "loading" | "error"; retry?: boolean } | { status: "ready"; module: Loaded<Props> };
 
-async function retryStylesheet(link: HTMLLinkElement) {
-  if (!link.isConnected) throw new Error("The failed stylesheet is no longer available.");
+async function retryPreload(link: HTMLLinkElement, attempt: number) {
+  if (!link.isConnected) throw new Error("The failed resource is no longer available.");
   const replacement = link.cloneNode() as HTMLLinkElement;
+  const script = link.rel === "modulepreload";
+  if (script) {
+    const url = new URL(link.href);
+    url.searchParams.set("canvas-retry", String(attempt));
+    replacement.href = url.href;
+  }
   try {
     await new Promise<void>((resolve, reject) => {
       replacement.onload = () => resolve();
-      replacement.onerror = () => reject(new Error("The requested Canvas stylesheet failed to load."));
+      replacement.onerror = () => reject(new Error("The requested Canvas resource failed to load."));
       link.before(replacement);
     });
-    link.remove();
+    if (script) {
+      // Leave Vite's original link in place. The build hook reads only this
+      // number and imports the freshly preloaded version of its own chunk.
+      link.dataset.canvasRetry = String(attempt);
+      replacement.remove();
+    } else link.remove();
   } catch (error) {
     replacement.remove();
     throw error;
@@ -30,25 +41,35 @@ async function retryStylesheet(link: HTMLLinkElement) {
   }
 }
 
-/** Vite appends split CSS links synchronously and skips them on repeat imports.
- * Capture errors before Vite's own listener can settle the import and release the observers. */
-function withStylesheetRetry<Module>(load: () => Promise<Module>) {
-  const failedStyles = new Set<HTMLLinkElement>();
+/** Vite creates its preload links synchronously and skips them on later imports.
+ * Only a failed preload can opt into a fresh script URL. An exception thrown
+ * while evaluating a downloaded module must not trigger another evaluation. */
+function withPreloadRetry<Module>(load: () => Promise<Module>) {
+  const failed = new Set<HTMLLinkElement>();
+  let attempt = 0;
   return async () => {
-    for (const link of failedStyles) {
-      await retryStylesheet(link);
-      failedStyles.delete(link);
+    if (failed.size) attempt++;
+    for (const link of failed) {
+      await retryPreload(link, attempt);
+      failed.delete(link);
     }
     const links = document.head.getElementsByTagName("link");
     const start = links.length;
     const request = load();
-    if (links.length === start) return request;
-    const observer = new AbortController();
+    // A stylesheet can reject the import while its script is still in flight.
+    // Release each pair of listeners when that link settles.
     for (let index = start; index < links.length; index++) {
       const link = links.item(index);
-      if (link?.rel === "stylesheet") link.addEventListener("error", () => failedStyles.add(link), { capture: true, signal: observer.signal });
+      if (link?.rel !== "stylesheet" && link?.rel !== "modulepreload") continue;
+      const settle = (event: Event) => {
+        if (event.type === "error") failed.add(link);
+        link.removeEventListener("error", settle, true);
+        link.removeEventListener("load", settle, true);
+      };
+      link.addEventListener("error", settle, true);
+      link.addEventListener("load", settle, true);
     }
-    return request.finally(() => observer.abort());
+    return request;
   };
 }
 
@@ -57,7 +78,7 @@ function withStylesheetRetry<Module>(load: () => Promise<Module>) {
  * triggering unprompted reloads, while explicit Retry clears the failed latch
  * so transient chunk errors can recover without reloading the page. */
 export function recoverableLazy<Props extends object>(load: () => Promise<Loaded<Props>>, options: LoadOptions<Props>): ComponentType<Props> {
-  const importModule = withStylesheetRetry(load);
+  const importModule = withPreloadRetry(load);
   let loaded: Loaded<Props> | undefined;
   let failed = false;
   let pending: Promise<Loaded<Props>> | undefined;
