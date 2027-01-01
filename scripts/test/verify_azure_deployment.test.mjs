@@ -4,6 +4,17 @@ import test from "node:test";
 
 import { parseVerifierArgs, verifyAzureDeployment } from "../verify_azure_deployment.mjs";
 
+// Use the same cold-start allowance for all real loopback requests.
+const LOOPBACK_REQUEST_TIMEOUT_MS = 2_000;
+
+function retryClock() {
+  let time = 0;
+  return {
+    now: () => time,
+    sleep: async (milliseconds) => { time += milliseconds; },
+  };
+}
+
 async function listen(routes) {
   const server = createServer((request, response) => {
     const route = routes(request.url ?? "/");
@@ -73,14 +84,12 @@ test("accepts healthy Product, Google auth, and MCP contracts", async (context) 
   context.after(async () => Promise.all([product.close(), mcp.close()]));
 
   const logs = [];
-  // These assertions verify response contracts, not localhost startup latency.
-  // Leave room for cold fetch initialization on shared CI hosts.
   await verifyAzureDeployment({
     productUrl: product.url,
     mcpUrl: mcp.url,
     timeoutMs: 5_000,
     intervalMs: 10,
-    requestTimeoutMs: 2_000,
+    requestTimeoutMs: LOOPBACK_REQUEST_TIMEOUT_MS,
   }, { log: (message) => logs.push(message) });
   assert.match(logs.at(-1), /passed on attempt 1/u);
 });
@@ -99,7 +108,7 @@ test("retries while a revision is starting", async (context) => {
     mcpUrl: mcp.url,
     timeoutMs: 5_000,
     intervalMs: 5,
-    requestTimeoutMs: 2_000,
+    requestTimeoutMs: LOOPBACK_REQUEST_TIMEOUT_MS,
   }, { log() {} });
   assert.equal(readyAttempts, 2);
 });
@@ -112,12 +121,44 @@ for (const googleAccessRestricted of [false, true]) {
       : productRoute(path));
     const mcp = await listen(mcpRoute);
     context.after(async () => Promise.all([product.close(), mcp.close()]));
-    const options = { productUrl: product.url, mcpUrl: mcp.url, googleAccessRestricted, timeoutMs: 30, intervalMs: 5, requestTimeoutMs: 100 };
-    await verifyAzureDeployment(options, { log() {} });
+    const options = {
+      productUrl: product.url, mcpUrl: mcp.url, googleAccessRestricted,
+      timeoutMs: 30, intervalMs: 5, requestTimeoutMs: LOOPBACK_REQUEST_TIMEOUT_MS,
+    };
+    // Only retry sleeps advance the policy test's deadline. HTTP still runs over real sockets.
+    const dependencies = { ...retryClock(), log() {} };
+    await verifyAzureDeployment(options, dependencies);
+    assert.equal(dependencies.now(), 0);
     accessRestricted = !googleAccessRestricted;
-    await assert.rejects(verifyAzureDeployment(options, { log() {} }), /Google auth config.*accessRestricted=/u);
+    await assert.rejects(verifyAzureDeployment(options, dependencies), /Google auth config.*accessRestricted=/u);
+    assert.equal(dependencies.now(), options.timeoutMs);
   });
 }
+
+test("aborts all five pending requests at the configured request deadline", async (context) => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const signals = [];
+  const verification = verifyAzureDeployment({
+    productUrl: "https://product.example", mcpUrl: "https://mcp.example",
+    timeoutMs: 30, intervalMs: 5, requestTimeoutMs: 100,
+  }, {
+    log() {},
+    fetchImpl: (_url, { signal }) => new Promise((_, reject) => {
+      signals.push(signal);
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }),
+  });
+  assert.equal(signals.length, 5);
+  context.mock.timers.tick(99);
+  assert.ok(signals.every(signal => !signal.aborted));
+  context.mock.timers.tick(1);
+  assert.ok(signals.every(signal => signal.aborted));
+  await assert.rejects(verification, (error) => {
+    assert.match(error.message, /failed after 1 attempt/u);
+    assert.equal(error.message.match(/timed out after 100ms/gu)?.length, 5);
+    return true;
+  });
+});
 
 test("rejects disabled Google login, development auth, and malformed access policy in public mode", async () => {
   for (const overrides of [{ googleEnabled: false }, { developmentAuth: true }, { accessRestricted: undefined }, { accessRestricted: "false" }]) {
@@ -134,11 +175,7 @@ test("rejects disabled Google login, development auth, and malformed access poli
 });
 
 test("appends the 404 routing hint only when both Product /health and /ready return HTTP 404", async () => {
-  let time = 0;
-  const clock = {
-    now: () => time,
-    sleep: async (milliseconds) => { time += milliseconds; },
-  };
+  const clock = retryClock();
   const hint = "(hint: both /health and /ready returned HTTP 404; check custom domain binding, DNS/ingress routing, and active revision traffic weights)";
   await assert.rejects(
     verifyAzureDeployment({
