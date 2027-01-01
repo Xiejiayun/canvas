@@ -1,6 +1,6 @@
 {
   "name": "societas-canvas",
-  "version": "1.4.155",
+  "version": "1.4.156",
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "engines": {
