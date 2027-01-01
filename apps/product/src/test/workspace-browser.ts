@@ -2,7 +2,8 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { afterAll, beforeAll, expect, onTestFinished } from "vitest";
-import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "./browser-vite-harness";
+import { mountAppFixture } from "./app-mount";
+import { createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "./browser-vite-harness";
 
 let browser: Browser;
 beforeAll(async () => {
@@ -27,7 +28,7 @@ export async function expectTabFocusInside(target: Locator, container: string) {
   expect(clearance, container).toBeGreaterThanOrEqual(4);
 }
 
-export async function openDrawerFixture(fixture: string, prepare?: (page: Page) => Promise<void>) {
+async function prepareDrawerFixture(fixture: string, prepare?: (page: Page) => Promise<void>) {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const { cacheDir, cleanup } = createIsolatedBrowserViteCache(resolve(root, "node_modules/.cache/workspace-drawer-tests"));
   onTestFinished(cleanup);
@@ -52,13 +53,18 @@ export async function openDrawerFixture(fixture: string, prepare?: (page: Page) 
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await prepare?.(page);
-  await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded" });
+  return { page, errors, url: `http://127.0.0.1:${address.port}/` };
+}
+
+export async function openDrawerFixture(fixture: string, prepare?: (page: Page) => Promise<void>) {
+  const { page, errors, url } = await prepareDrawerFixture(fixture, prepare);
+  await page.goto(url, { waitUntil: "domcontentloaded" });
   return { page, errors };
 }
 
 export async function openWorkspaceFixture(fixture: string, prepare?: (page: Page) => Promise<void>) {
-  const { page, errors } = await openDrawerFixture(fixture, prepare);
+  const { page, errors, url } = await prepareDrawerFixture(fixture, prepare);
   const menu = page.getByLabel("More workspace tools");
-  await menu.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+  await mountAppFixture(url, menu);
   return { page, menu, errors };
 }

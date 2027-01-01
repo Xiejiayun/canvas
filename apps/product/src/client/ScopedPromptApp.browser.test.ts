@@ -4,7 +4,8 @@ import { createRequire } from "node:module";
 import { expect, it } from "vitest";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
-import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
+import { mountAppFixture } from "../test/app-mount";
+import { createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 const now = "2026-09-16T08:00:00.000Z";
@@ -105,9 +106,8 @@ it("keeps a rejected App edit intact until the user explicitly switches to creat
     const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
     const errors: string[] = [];
     page.on("pageerror", (error: Error) => errors.push(error.message));
-    await page.goto(`http://127.0.0.1:${address.port}/test?view=canvas`, { waitUntil: "domcontentloaded" });
     const prompt = page.locator('textarea[name="canvas-prompt"]');
-    await prompt.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+    await mountAppFixture(`http://127.0.0.1:${address.port}/test?view=canvas`, prompt);
     const sourcePaths = ["App.tsx", "WorkspaceShell.tsx", "workspace-state.ts"];
     const sourceHashes = Object.fromEntries(sourcePaths.map(path => [path, createHash("sha256").update(readFileSync(resolve(root, "src/client", path))).digest("hex")]));
     await page.getByLabel("Generation options", { exact: true }).click();
