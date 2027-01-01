@@ -132,6 +132,55 @@ it.each(["expired", "revoked"] as const)("retires a pending revoke confirmation 
   expect(errors).toEqual([]);
 }, 90_000);
 
+it("keeps the submitted revoke confirmation in place until the request settles", async () => {
+  const other = { ...link, linkId: "link-2", path: "/share/link-2" };
+  const revoked = { ...link, status: "revoked", revokedAt: "2026-08-02T09:00:00.000Z", revokedBy: link.createdBy };
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  let writes = 0;
+  const { page, errors } = await openDrawerFixture(drawerFixture, async (page) => {
+    await page.route("**/api/projects/project-1/share-links", (route) =>
+      route.fulfill({ json: { shareLinks: [link, other] } }));
+    await page.route("**/api/projects/project-1/share-links/link-1/revoke", async (route) => {
+      if (++writes === 1) {
+        await pending;
+        return route.fulfill({ status: 503, json: { rejection: { message: "Revoke unavailable" } } });
+      }
+      return route.fulfill({ json: { shareLink: revoked, replayed: false } });
+    });
+  });
+  const cards = page.getByRole("article");
+  const first = cards.first();
+  const second = cards.nth(1);
+  const revoke = first.getByRole("button", { name: "Revoke" });
+  const cancel = first.getByRole("button", { name: "Cancel" });
+  const switchLink = second.getByRole("button", { name: "Revoke" });
+  await revoke.click();
+  await cancel.waitFor();
+  try {
+    await revoke.click();
+    await expect.poll(() => writes).toBe(1);
+    expect(await revoke.isDisabled()).toBe(true);
+    expect(await cancel.isDisabled()).toBe(true);
+    expect(await switchLink.isDisabled()).toBe(true);
+    expect(await second.getByRole("button", { name: "Copy" }).isEnabled()).toBe(true);
+    expect(await second.getByRole("link", { name: "Open" }).getAttribute("href")).toBe(other.path);
+  } finally {
+    release();
+  }
+
+  await page.getByText("Revoke unavailable").waitFor();
+  await expect.poll(() => cancel.isEnabled()).toBe(true);
+  expect(await switchLink.isEnabled()).toBe(true);
+  await revoke.click();
+  await first.getByText("Revoked", { exact: true }).waitFor();
+  expect(await cancel.count()).toBe(0);
+  await switchLink.click();
+  await second.getByRole("button", { name: "Cancel" }).click();
+  expect(writes).toBe(2);
+  expect(errors).toEqual([]);
+}, 90_000);
+
 it("ends the loading state on a failed read and keeps known links during retry", async () => {
   const methods: string[] = [];
   const { page, errors } = await openDrawerFixture(drawerFixture, async (page) => {

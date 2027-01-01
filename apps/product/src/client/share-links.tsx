@@ -221,7 +221,7 @@ export function ShareLinksDrawer({ projectId, boardId, boardRevision, selected, 
   const [links, setLinks] = useState<ProjectShareLink[]>();
   const [targetKind, setTargetKind] = useState<"artifact_revision" | "board_snapshot">(artifactTarget === undefined ? "board_snapshot" : "artifact_revision");
   const [expiryHours, setExpiryHours] = useState("168");
-  const [busy, setBusy] = useState<string | undefined>("refresh");
+  const [busy, setBusy] = useState<"refresh" | "create" | "revoke" | undefined>("refresh");
   const [message, setMessage] = useState<string>();
   const [copiedId, setCopiedId] = useState<string>();
   const [revokeId, setRevokeId] = useState<string>();
@@ -272,7 +272,7 @@ export function ShareLinksDrawer({ projectId, boardId, boardRevision, selected, 
   const canRevoke = (link: ProjectShareLink) => canManage && link.status === "active";
   const revoke = (link: ProjectShareLink) => {
     if (!canRevoke(link) || busy !== undefined) return;
-    setBusy(`revoke:${link.linkId}`);
+    setBusy("revoke");
     setMessage(undefined);
     void revokeProjectShareLink(projectId, link.linkId, nextClientId("share-revoke")).then((revoked) => {
       setLinks((current) => current?.map((candidate) => candidate.linkId === revoked.linkId ? revoked : candidate));
@@ -308,9 +308,9 @@ export function ShareLinksDrawer({ projectId, boardId, boardRevision, selected, 
             <strong>Revoke this link?</strong>
             <p>Existing copies stop working. The pinned source is not deleted.</p>
             <div>
-              <button type="button" onClick={() => setRevokeId(undefined)}>Cancel</button>
+              <button type="button" disabled={busy === "revoke"} onClick={() => setRevokeId(undefined)}>Cancel</button>
               <button type="button" disabled={busy !== undefined} onClick={() => revoke(link)}>
-                {busy === `revoke:${link.linkId}` ? <LoaderCircle size={13} className="spin" aria-hidden="true" /> : <Trash2 size={13} aria-hidden="true" />}Revoke
+                {busy === "revoke" ? <LoaderCircle size={13} className="spin" aria-hidden="true" /> : <Trash2 size={13} aria-hidden="true" />}Revoke
               </button>
             </div>
           </div> : <footer>
@@ -320,7 +320,7 @@ export function ShareLinksDrawer({ projectId, boardId, boardRevision, selected, 
               : { role: "link", "aria-disabled": true })}>
               <ExternalLink size={13} aria-hidden="true" />Open
             </a>
-            {canRevoke(link) ? <button type="button" onClick={() => setRevokeId(link.linkId)}><Trash2 size={13} aria-hidden="true" />Revoke</button> : null}
+            {canRevoke(link) ? <button type="button" disabled={busy === "revoke"} onClick={() => setRevokeId(link.linkId)}><Trash2 size={13} aria-hidden="true" />Revoke</button> : null}
           </footer>}
         </article>)}
       </section>
