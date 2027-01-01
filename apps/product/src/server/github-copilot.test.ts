@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { GitHubCopilotConnectionService, GitHubCopilotOAuthError, type GitHubCopilotConnectionStorePort, type GitHubCopilotIntegration, type PublicGitHubCopilotConnection } from "@societas/product-runtime";
 
+import { warmProductServer } from "../test/warm-product-server";
 import { createProductServer, type ProductHttpBoundaryOptions, type ProductServerOptions } from "./app";
 import type { ProductAuthService, ProductRequestIdentity } from "./google-auth";
 
@@ -79,17 +80,7 @@ const MUTATIONS = [
 ] as const;
 
 describe("GitHub Copilot HTTP routes", () => {
-  beforeAll(async () => {
-    // Fastify loads schema compilers and the HTTP injector on first use in each worker.
-    // Keep this one-time setup out of the first route's timeout and close its server.
-    const app = await createProductServer({ serveStatic: false });
-    try {
-      const response = await app.inject({ method: "GET", url: "/health" });
-      expect(response.statusCode).toBe(200);
-    } finally {
-      await app.close();
-    }
-  });
+  beforeAll(warmProductServer);
 
   it("reports disabled integration without a runtime and rejects authorization attempts", async () => {
     const app = await server();
