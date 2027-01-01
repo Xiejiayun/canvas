@@ -864,6 +864,35 @@ describe("workspace reducer", () => {
     expect(reconciled.syncStatus).toBe("local");
   });
 
+  it("does not retarget a removed placement or undo a newer selection on refresh", () => {
+    const before = durableSnapshot();
+    const removed = before.prototypes[0]!;
+    const remaining = { ...createBlankPrototype("other", "Other", { x: 900, y: 0 }), artifactRevisionId: "revision-2" };
+    before.prototypes.push(remaining);
+    const initial = createInitialWorkspaceState(before);
+    expect(initial.selection.prototypeId).toBe(removed.id);
+    const focused = workspaceReducer(initial, { type: "focusPrototype", prototypeId: removed.id });
+    const editing = workspaceReducer(focused, { type: "setPromptScope", scope: "prototype" });
+    const refresh = {
+      type: "workspaceReconciled" as const,
+      basePrototypes: initial.prototypes,
+      snapshot: { ...before, prototypes: [remaining] },
+    };
+
+    const updated = workspaceReducer(editing, refresh);
+    expect(updated.prototypes.map((item) => item.id)).toEqual([remaining.id]);
+    expect(updated.selection).toEqual({ nodeIds: [] });
+    expect(updated.focusedPrototypeId).toBeUndefined();
+    expect(scopedPromptTargetError(updated)).toContain("Select an artifact to edit");
+
+    const cleared = workspaceReducer(editing, { type: "selectPrototype" });
+    expect(workspaceReducer(cleared, refresh).selection).toBe(cleared.selection);
+    const switched = workspaceReducer(editing, { type: "focusPrototype", prototypeId: remaining.id });
+    const afterSwitch = workspaceReducer(switched, refresh);
+    expect(afterSwitch.selection).toBe(switched.selection);
+    expect(afterSwitch.focusedPrototypeId).toBe(remaining.id);
+  });
+
   it("accepts authoritative deletions without restoring concurrent local deletions", () => {
     const snapshot = durableSnapshot();
     const remote = { ...createMobilePrototype("remote-deleted", "Remote deletion", { x: 900, y: 0 }), artifactRevisionId: "remote-revision" };
