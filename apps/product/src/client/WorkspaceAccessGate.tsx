@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Activity, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, CheckCircle2, Clock3, Eye, LoaderCircle, LockKeyhole, LogOut, MessageSquare, PencilLine, RefreshCw, XCircle } from "lucide-react";
 
 import type { AuthUser } from "./auth-client";
@@ -22,7 +22,12 @@ interface WorkspaceAccessGateProps {
 type GateState =
   | { status: "loading" }
   | { status: "ready"; access: WorkspaceEntryAccess }
-  | { status: "error"; message: string };
+  | { status: "error"; message: string; access?: WorkspaceEntryAccess };
+
+function accessFailure(current: GateState, message: string): GateState {
+  const access = current.status === "loading" ? undefined : current.access;
+  return access === undefined ? { status: "error", message } : { status: "error", message, access };
+}
 
 const ROLE_OPTIONS: Array<{
   role: RequestedWorkspaceRole;
@@ -134,20 +139,19 @@ export function WorkspaceAccessGate(props: WorkspaceAccessGateProps) {
 
 function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAccessGateProps) {
   const [state, setState] = useState<GateState>({ status: "loading" });
+  // AuthGate keeps the user object stable across healthy checks. A reconnect
+  // must verify membership before any editor effects or controls resume.
+  const [checkedUser, setCheckedUser] = useState(user);
   const [selectedRole, setSelectedRole] = useState<RequestedWorkspaceRole>("editor");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string>();
-  const mounted = useRef(true);
-  const inFlightRefresh = useRef<Promise<void> | undefined>(undefined);
+  const inFlightRefresh = useRef<Promise<boolean> | undefined>(undefined);
   const lastRefreshAt = useRef(0);
 
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      inFlightRefresh.current = undefined;
-    };
-  }, []);
+  useEffect(() => () => {
+    // Ignore polls started before the workspace was paused.
+    inFlightRefresh.current = undefined;
+  }, [user]);
 
   const applyReadyAccess = useCallback((access: WorkspaceEntryAccess) => {
     setState((current) => {
@@ -158,45 +162,39 @@ function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAcce
   }, []);
 
   const refresh = useCallback(async (failureMode: "screen" | "message" = "message"): Promise<boolean> => {
-    if (inFlightRefresh.current !== undefined && failureMode === "message") {
-      await inFlightRefresh.current;
+    if (inFlightRefresh.current !== undefined && failureMode === "message") return inFlightRefresh.current;
+    const operation = loadWorkspaceEntryAccess().then((access) => {
+      if (inFlightRefresh.current !== operation) return false;
+      lastRefreshAt.current = Date.now();
+      applyReadyAccess(access);
+      setMessage(undefined);
       return true;
-    }
-    let succeeded = false;
-    const operation = (async () => {
-      try {
-        const access = await loadWorkspaceEntryAccess();
-        lastRefreshAt.current = Date.now();
-        if (!mounted.current) return;
-        succeeded = true;
-        applyReadyAccess(access);
-        setMessage((current) => (current === undefined ? current : undefined));
-      } catch (error) {
-        if (!mounted.current) return;
-        const nextMessage = error instanceof Error ? error.message : "Workspace access could not be checked.";
-        if (failureMode === "message") setMessage(nextMessage);
-        else setState({ status: "error", message: nextMessage });
-      }
-    })().finally(() => {
+    }, (error: unknown) => {
+      if (inFlightRefresh.current !== operation) return false;
+      const nextMessage = error instanceof Error ? error.message : "Workspace access could not be checked.";
+      if (failureMode === "message") setMessage(nextMessage);
+      else setState((current) => accessFailure(current, nextMessage));
+      return false;
+    }).finally(() => {
       if (inFlightRefresh.current === operation) inFlightRefresh.current = undefined;
     });
     inFlightRefresh.current = operation;
-    await operation;
-    return succeeded;
+    return operation;
   }, [applyReadyAccess]);
 
   useEffect(() => {
     let active = true;
     void loadWorkspaceEntryAccess().then((access) => {
-      if (active) applyReadyAccess(access);
+      if (!active) return;
+      applyReadyAccess(access);
+      setCheckedUser(user);
     }, (error: unknown) => {
-      if (active) setState({
-        status: "error",
-        message: error instanceof Error ? error.message : "Workspace access could not be checked.",
-      });
+      if (!active) return;
+      setState((current) => accessFailure(current, error instanceof Error ? error.message : "Workspace access could not be checked."));
+      setCheckedUser(user);
     });
     return () => { active = false; };
-  }, [applyReadyAccess]);
+  }, [applyReadyAccess, user]);
 
   const checkAccess = () => {
     if (busy) return;
@@ -205,10 +203,11 @@ function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAcce
     void refresh("screen").finally(() => setBusy(false));
   };
 
-  const pending = state.status === "ready"
+  const checking = state.status === "loading" || checkedUser !== user;
+  const pending = !checking && state.status === "ready"
     && state.access.membership === undefined
     && state.access.accessRequests.some((request) => request.status === "pending");
-  const admitted = state.status === "ready" && state.access.membership !== undefined;
+  const admitted = !checking && state.status === "ready" && state.access.membership !== undefined;
   const pollIntervalMs = pending ? 10_000 : admitted ? 30_000 : undefined;
   useEffect(() => {
     if (pollIntervalMs === undefined) return;
@@ -281,13 +280,19 @@ function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAcce
     ).finally(() => setBusy(false));
   };
 
-  if (state.status === "loading") return <main className="access-shell"><div className="access-loading"><LoaderCircle size={23} className="spin" aria-hidden="true" /><strong>Checking workspace access…</strong></div></main>;
-  if (state.status === "error") return <main className="access-shell"><section className="access-card access-failure"><div className="access-intro"><span><XCircle size={22} aria-hidden="true" /></span><small>Access check unavailable</small><h1>Canvas could not verify membership</h1><p>{state.message}</p></div><footer><button type="button" className="access-refresh" disabled={busy} onClick={checkAccess}>{busy ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}Try again</button><button type="button" onClick={() => void onSignOut()}><LogOut size={15} aria-hidden="true" />Sign out</button></footer></section></main>;
+  const membership = state.status === "loading" ? undefined : state.access?.membership;
+  const workspace = membership?.actor.actorId !== user.actorId ? null : (
+    <Activity key={membership.projectId} mode={checking || state.status === "error" ? "hidden" : "visible"}>
+      {children(membership)}
+    </Activity>
+  );
+  if (checking) return <>{workspace}<main className="access-shell"><div className="access-loading"><LoaderCircle size={23} className="spin" aria-hidden="true" /><strong>Checking workspace access…</strong></div></main></>;
+  if (state.status === "error") return <>{workspace}<main className="access-shell"><section className="access-card access-failure"><div className="access-intro"><span><XCircle size={22} aria-hidden="true" /></span><small>Access check unavailable</small><h1>Canvas could not verify membership</h1><p>{state.message}</p></div><footer><button type="button" className="access-refresh" disabled={busy} onClick={checkAccess}>{busy ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}Try again</button><button type="button" onClick={() => void onSignOut()}><LogOut size={15} aria-hidden="true" />Sign out</button></footer></section></main></>;
   if (state.access.membership !== undefined) {
     if (state.access.membership.actor.actorId !== user.actorId) {
       return <main className="access-shell"><section className="access-card access-failure"><div className="access-intro"><span><LockKeyhole size={22} aria-hidden="true" /></span><small>Session updated</small><h1>Account changed</h1><p role="alert">Your Canvas account changed. Reload to open its workspace.</p></div><footer><button type="button" className="access-submit" onClick={() => window.location.reload()}><RefreshCw size={15} aria-hidden="true" />Reload Canvas</button></footer></section></main>;
     }
-    return children(state.access.membership);
+    return workspace;
   }
   return <AccessRequestScreen user={user} access={state.access} selectedRole={selectedRole} busy={busy} message={message} onRoleChange={setSelectedRole} onRequest={submit} onRefresh={checkAccess} onSignOut={() => void onSignOut()} />;
 }

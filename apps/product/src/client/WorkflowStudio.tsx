@@ -1156,6 +1156,9 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
   }, [api, projectId]);
 
   useEffect(() => {
+    // Reconnecting a paused workspace re-runs effects with the same request.
+    // Reloading the first graph here would replace unsaved edits.
+    if (graphLoad?.source === graphRequest) return;
     const { api, projectId } = graphRequest;
     let disposed = false;
     void api.listGraphs(projectId).then((loaded) => {
@@ -1169,7 +1172,7 @@ export function WorkflowStudio({ projectId, api: injectedApi, readOnly = false, 
       if (!disposed) setGraphLoad({ source: graphRequest, error: errorMessage(reason) });
     });
     return () => { disposed = true; };
-  }, [graphRequest, setSelectedBlockId]);
+  }, [graphLoad?.source, graphRequest, setSelectedBlockId]);
 
   useEffect(() => {
     const { api, projectId, graphId } = recoverySource;

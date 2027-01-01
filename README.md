@@ -106,6 +106,11 @@ and APIs for workflow and agent integrations.
 - **Keep work available.** Signed-in Web sessions use PostgreSQL; desktop
   sessions use local SQLite. Supported Web generation requests save checkpoints
   so interrupted work can be resumed from its last persisted step.
+  If a session check fails while you are editing on the web, keep the tab open.
+  After reconnecting, switch back to the tab to check access again. Canvas Chat,
+  Project Memory, and workflow drafts stay in that tab during a temporary outage
+  and resume only for the same account and project. Reloading or closing the tab
+  can discard unsaved changes.
   Home shows the four most recent canvases. Open **全部画布** for the full
   collection or **已收藏** for starred canvases. Press `Ctrl/Cmd+K` on Home to
   search, `Esc` to return to your draft, and `Ctrl/Cmd+Enter` to submit it.
