@@ -11,6 +11,13 @@ beforeAll(async () => {
 });
 afterAll(async () => { await browser?.close(); });
 
+// Share the process for this file, but give each fixture its own storage, clock and routes.
+export async function openWorkspacePage(viewport: { width: number; height: number }) {
+  const context = await browser.newContext({ viewport });
+  onTestFinished(() => context.close());
+  return context.newPage();
+}
+
 // A button may fit just inside the scrollport even when its focus outline would be clipped.
 export async function expectTabFocusInside(target: Locator, container: string) {
   await target.evaluate((element, selector) => {
@@ -47,9 +54,7 @@ async function prepareDrawerFixture(fixture: string, prepare?: (page: Page) => P
   onTestFinished(() => vite.close());
   const address = vite.httpServer?.address();
   if (!address || typeof address === "string") throw new Error("Workspace fixture did not start");
-  // Each page owns a fresh context. Keep only the Chromium process for the suite.
-  const page = await browser.newPage({ viewport: { width: 1440, height: 920 } });
-  onTestFinished(() => page.close());
+  const page = await openWorkspacePage({ width: 1440, height: 920 });
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await prepare?.(page);
