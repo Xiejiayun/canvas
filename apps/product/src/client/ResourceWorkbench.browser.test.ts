@@ -125,6 +125,8 @@ it("places, pins, forks, removes, drags and reverses real resource-panel request
     await expect.poll(() => placements.length).toBe(3);
     expect(artifacts.has("X")).toBe(true);
     await expect.poll(() => panel.getByRole("button", { name: /blank Shared resource v2 · 3 placements/ }).count()).toBe(1);
+    expect(await panel.getByRole("button", { name: "Remove from canvas", exact: true }).count()).toBe(0);
+    expect(await page.evaluate("window.currentState.selection.prototypeId")).toBeUndefined();
     await page.evaluate("window.dispatch({type:'selectPrototype',prototypeId:'B'})");
     await panel.getByRole("button", { name: /^v1 kept/ }).click();
     await panel.getByRole("button", { name: "Pin selected placement to v1", exact: true }).click();

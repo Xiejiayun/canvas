@@ -858,7 +858,7 @@ function reconcileWorkspace(state: WorkspaceState, snapshot: WorkspaceSnapshot, 
     }),
     ...[...preserved.values()].filter((prototype) => !incoming.has(prototype.id)),
   ].sort((left, right) => (currentOrder.get(left.id) ?? current.size) - (currentOrder.get(right.id) ?? current.size)));
-  const selectedId = state.selection.prototypeId;
+  const missingPlacement = (id: string | undefined) => id !== undefined && !prototypes.some((prototype) => prototype.id === id);
   const existingConversationIds = new Set(state.conversations.map((entry) => entry.id));
   const mergedConversations = snapshot.conversations.some((entry) => !existingConversationIds.has(entry.id))
     ? [...state.conversations, ...snapshot.conversations.filter((entry) => !existingConversationIds.has(entry.id))]
@@ -873,9 +873,9 @@ function reconcileWorkspace(state: WorkspaceState, snapshot: WorkspaceSnapshot, 
     prototypes,
     frames: structuredClone(snapshot.frames ?? []),
     conversations: mergedConversations,
-    selection: selectedId !== undefined && prototypes.some((prototype) => prototype.id === selectedId)
-      ? state.selection
-      : prototypes[0] === undefined ? { nodeIds: [] } : { prototypeId: prototypes[0].id, nodeIds: [] },
+    // A refresh must not redirect a pending edit or a repeated remove click to another placement.
+    selection: missingPlacement(state.selection.prototypeId) ? { nodeIds: [] } : state.selection,
+    focusedPrototypeId: missingPlacement(state.focusedPrototypeId) ? undefined : state.focusedPrototypeId,
     pendingSavePrototypeIds: state.pendingSavePrototypeIds.filter((id) => preserved.has(id)),
     editSequenceByPrototype: Object.fromEntries(Object.entries(state.editSequenceByPrototype).filter(([id]) => preserved.has(id))),
     saveInFlight: state.saveInFlight !== undefined && preserved.has(state.saveInFlight.prototypeId) ? state.saveInFlight : undefined,
@@ -1073,17 +1073,13 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       ) return state;
       let reconciled = reconcileWorkspace(state, action.snapshot, action.basePrototypes);
       const placed = action.newPlacement;
-      if (placed !== undefined) {
-        if (state.selection === placed.selectionAtStart && reconciled.prototypes.some((prototype) => prototype.id === placed.prototypeId)) {
-          reconciled = {
-            ...reconciled,
-            selection: { prototypeId: placed.prototypeId, nodeIds: [] },
-            promptScope: "prototype",
-            ...(placed.focus ? { focusedPrototypeId: placed.prototypeId } : {}),
-          };
-        } else if (state.selection.prototypeId === undefined) {
-          reconciled = { ...reconciled, selection: state.selection };
-        }
+      if (placed !== undefined && state.selection === placed.selectionAtStart && reconciled.prototypes.some((prototype) => prototype.id === placed.prototypeId)) {
+        reconciled = {
+          ...reconciled,
+          selection: { prototypeId: placed.prototypeId, nodeIds: [] },
+          promptScope: "prototype",
+          ...(placed.focus ? { focusedPrototypeId: placed.prototypeId } : {}),
+        };
       }
       return action.clearHistory === true && reconciled.pendingSavePrototypeIds.length === 0 && reconciled.saveInFlight === undefined && !reconciled.hasLocalOnlyChanges ? { ...reconciled, past: [], future: [] } : reconciled;
     }
@@ -1308,7 +1304,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
           return withFocusedPrototype({ ...reconciled, promptScope }, target.id);
         }
       }
-      return state.selection.prototypeId === undefined ? { ...reconciled, selection: state.selection } : reconciled;
+      return reconciled;
     }
     case "generationResumed": {
       const prototype = state.prototypes.find((item) => item.id === action.placeholderId);
