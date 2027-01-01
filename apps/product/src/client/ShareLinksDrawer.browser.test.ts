@@ -73,6 +73,34 @@ it("scrolls from share targets to link controls and keeps the close button reach
   expect(errors).toEqual([]);
 }, 90_000);
 
+it("skips expired and revoked destinations when tabbing to an active link", async () => {
+  const expired = { ...link, linkId: "old", path: "/share/old", status: "expired" };
+  const revoked = {
+    ...link, linkId: "revoked", path: "/share/revoked", status: "revoked",
+    revokedAt: "2026-08-02T09:00:00.000Z", revokedBy: link.createdBy,
+  };
+  const { page, errors } = await openDrawerFixture(drawerFixture, async (page) => {
+    await page.route("**/api/projects/project-1/share-links", (route) =>
+      route.fulfill({ json: { shareLinks: [expired, revoked, link] } }));
+  });
+  const panel = page.getByRole("complementary", { name: "Secure share links" });
+  await panel.getByText("3 total", { exact: true }).waitFor();
+  const inactive = panel.getByRole("link", { name: "Open", disabled: true });
+  const active = panel.getByRole("link", { name: "Open", disabled: false });
+  expect(await inactive.count()).toBe(2);
+  expect(await inactive.evaluateAll((items) => items.map((item) => item.getAttribute("href")))).toEqual([null, null]);
+
+  await panel.getByRole("button", { name: "Refresh share links" }).focus();
+  await page.keyboard.press("Tab");
+  expect(await panel.getByRole("button", { name: "Copy", disabled: false }).evaluate((item) => item === document.activeElement)).toBe(true);
+  await page.keyboard.press("Tab");
+  expect(await active.evaluate((item) => item === document.activeElement)).toBe(true);
+  expect(await active.getAttribute("href")).toBe(link.path);
+  expect(await active.getAttribute("target")).toBe("_blank");
+  expect(await active.getAttribute("rel")).toBe("noopener noreferrer");
+  expect(errors).toEqual([]);
+}, 90_000);
+
 it("ends the loading state on a failed read and keeps known links during retry", async () => {
   const methods: string[] = [];
   const { page, errors } = await openDrawerFixture(drawerFixture, async (page) => {

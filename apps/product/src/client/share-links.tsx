@@ -303,7 +303,15 @@ export function ShareLinksDrawer({ projectId, boardId, boardRevision, selected, 
           <header><span className={`share-status ${link.status}`}><i />{statusLabel(link.status)}</span><time dateTime={link.expiresAt}>{link.status === "revoked" ? `Revoked ${SHARE_DATE_TIME_FORMATTER.format(new Date(link.revokedAt!))}` : `Expires ${SHARE_DATE_TIME_FORMATTER.format(new Date(link.expiresAt))}`}</time></header>
           <div><strong>{targetDescription(link.target)}</strong><small>Created by {link.createdBy.displayName} · {SHARE_DATE_TIME_FORMATTER.format(new Date(link.createdAt))}</small></div>
           <dl><div><dt>Audience</dt><dd>Project members</dd></div><div><dt>Capability</dt><dd>View only</dd></div></dl>
-          {revokeId === link.linkId ? <div className="share-revoke-confirm"><strong>Revoke this link?</strong><p>Existing copies stop working. The pinned source is not deleted.</p><div><button type="button" onClick={() => setRevokeId(undefined)}>Cancel</button><button type="button" disabled={busy !== undefined} onClick={() => revoke(link)}>{busy === `revoke:${link.linkId}` ? <LoaderCircle size={13} className="spin" aria-hidden="true" /> : <Trash2 size={13} aria-hidden="true" />}Revoke</button></div></div> : <footer><button type="button" disabled={link.status !== "active"} onClick={() => copy(link)}>{copiedId === link.linkId ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}{copiedId === link.linkId ? "Copied" : "Copy"}</button><a href={link.path} target="_blank" rel="noopener noreferrer" aria-disabled={link.status !== "active"}><ExternalLink size={13} aria-hidden="true" />Open</a>{canManage && link.status === "active" ? <button type="button" onClick={() => setRevokeId(link.linkId)}><Trash2 size={13} aria-hidden="true" />Revoke</button> : null}</footer>}
+          {revokeId === link.linkId ? <div className="share-revoke-confirm"><strong>Revoke this link?</strong><p>Existing copies stop working. The pinned source is not deleted.</p><div><button type="button" onClick={() => setRevokeId(undefined)}>Cancel</button><button type="button" disabled={busy !== undefined} onClick={() => revoke(link)}>{busy === `revoke:${link.linkId}` ? <LoaderCircle size={13} className="spin" aria-hidden="true" /> : <Trash2 size={13} aria-hidden="true" />}Revoke</button></div></div> : <footer>
+            <button type="button" disabled={link.status !== "active"} onClick={() => copy(link)}>{copiedId === link.linkId ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}{copiedId === link.linkId ? "Copied" : "Copy"}</button>
+            <a {...(link.status === "active"
+              ? { href: link.path, target: "_blank", rel: "noopener noreferrer" }
+              : { role: "link", "aria-disabled": true })}>
+              <ExternalLink size={13} aria-hidden="true" />Open
+            </a>
+            {canManage && link.status === "active" ? <button type="button" onClick={() => setRevokeId(link.linkId)}><Trash2 size={13} aria-hidden="true" />Revoke</button> : null}
+          </footer>}
         </article>)}
       </section>
     </div>
