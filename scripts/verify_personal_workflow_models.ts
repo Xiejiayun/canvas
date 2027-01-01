@@ -233,13 +233,25 @@ async function main() {
           return button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
         }), "The open run inspector must not cover the catalog warning.");
       }
-      await page.getByRole("button", { name: "Cancel run", exact: true }).click();
+      const runPath = `${project}/workflow-runs/${encodeURIComponent(cancelRunId)}`;
+      // A click can finish before the server records cancellation. Keep the model
+      // paused until this run acknowledges it, even when the cancel POST is slow.
+      const [response] = await Promise.all([
+        page.waitForResponse(reply => reply.request().method() === "POST" && new URL(reply.url()).pathname === `${runPath}/cancel`),
+        page.getByRole("button", { name: "Cancel run", exact: true }).click(),
+      ]);
+      assert.equal(response.status(), 200);
+      const { snapshot } = await response.json() as { snapshot: WorkflowRunSnapshot };
+      assert.equal(snapshot.run.projectId, access.projectId);
+      assert.equal(snapshot.run.runId, cancelRunId);
+      assert.ok(snapshot.cancelRequestedAt, "The run must acknowledge cancellation before receiving the late model output.");
       holdList.release(); holdList = undefined;
       await page.getByRole("region", { name: "Workflow run status" }).getByText("cancelled", { exact: true }).waitFor();
       await page.locator('.react-flow__node[data-id="list"]').waitFor();
       await page.locator('.react-flow__node[data-id="table"]').waitFor();
-      const cancelled = await api<{ snapshot: WorkflowRunSnapshot }>("GET", `${project}/workflow-runs/${encodeURIComponent(cancelRunId)}`);
+      const cancelled = await api<{ snapshot: WorkflowRunSnapshot }>("GET", runPath);
       assert.equal(cancelled.snapshot.status, "cancelled");
+      assert.equal(cancelled.snapshot.cancelRequestedAt, snapshot.cancelRequestedAt);
       assert.ok(cancelled.snapshot.blocks.find(block => block.blockId === "list")!.attempts.every(attempt => attempt.outputs === undefined));
       await page.screenshot({ path: resolve(output, catalog === "model" ? "02-discovery-error-still-allows-cancel.png" : "03-research-error-still-allows-cancel.png") });
       await checkpoint(`${catalog}-catalog-failure-keeps-history-and-cancel`);
