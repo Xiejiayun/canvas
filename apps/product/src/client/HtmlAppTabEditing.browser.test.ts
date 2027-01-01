@@ -171,6 +171,19 @@ it("edits the current App tab in its mounted canvas while retaining runtime stat
     }));
     const draftSource = await sourceField.inputValue();
     expect(draftSource).toContain("<!-- preview draft -->");
+    // Reproduce Firefox stopping short of the final line without racing its native scroll.
+    const endScroll = await sourceField.evaluate((field: HTMLTextAreaElement) => {
+      const releaseEnd = (start: number) => {
+        field.setSelectionRange(start, field.textLength);
+        field.scrollTop = 0;
+        field.dispatchEvent(new KeyboardEvent("keyup", { key: "End", ctrlKey: true, bubbles: true }));
+        return field.scrollTop;
+      };
+      return { range: releaseEnd(0), caret: releaseEnd(field.textLength), bottom: field.scrollHeight - field.clientHeight };
+    });
+    expect(endScroll.bottom).toBeGreaterThan(0);
+    expect(endScroll.range).toBe(0);
+    expect(endScroll.caret).toBe(endScroll.bottom);
     await sourceField.evaluate((field: HTMLTextAreaElement) => {
       field.setSelectionRange(field.value.length - 75, field.value.length - 70);
       field.scrollTop = 500;

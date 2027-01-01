@@ -169,7 +169,28 @@ export function HtmlAppEditor({ prototype, readOnly, saveStatus, projectId, visi
       <div className="html-app-editor-pane">
         {inline && mode === "content" && edit?.contentOnly === false ? <p role="status">Save or reset source changes before editing content in the App.</p> : null}
         {mode === "content" ? <HtmlContentEditor key={`${resetVersion}:${activePagePath}`} prototype={prototype} html={draft} inline={inline} readOnly={readOnly || sourceChanged || (inline && edit?.contentOnly === false)} onContentChange={(path, id) => { const ids = changedContent.current.get(path) ?? new Set<string>(); ids.add(id); changedContent.current.set(path, ids); }} onChange={html => setDraft(html, true)} /> : null}
-        {mode === "source" ? <section className="html-app-source"><div className="html-app-source-heading"><h3><Code2 size={15} />Source files</h3><p>Edit HTML, CSS and JavaScript. Save to update the Canvas and preview.</p></div><div className="html-app-source-selectors"><label>Entry page<select aria-label="App entrypoint" value={draft.entrypoint} disabled={readOnly} onChange={(event) => { setDraft({ ...draft, entrypoint: event.target.value }); setSelectedPath(event.target.value); }}>{draft.files.filter((item) => /\.html?$/iu.test(item.path)).map((item) => <option value={item.path} key={item.path}>{item.path}</option>)}</select></label><label>File<select aria-label="App source file" value={file.path} onChange={(event) => setSelectedPath(event.target.value)}>{draft.files.map((item) => <option value={item.path} key={item.path}>{item.path}</option>)}</select></label></div><textarea className="html-app-code" aria-label={`Source for ${file.path}`} value={file.content} readOnly={readOnly} spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(event) => { const content = event.target.value; setDraft({ ...draft, files: draft.files.map((item) => item.path === file.path ? { ...item, content } : item) }); }} /></section> : null}
+        {mode === "source" ? <section className="html-app-source"><div className="html-app-source-heading"><h3><Code2 size={15} />Source files</h3><p>Edit HTML, CSS and JavaScript. Save to update the Canvas and preview.</p></div><div className="html-app-source-selectors"><label>Entry page<select aria-label="App entrypoint" value={draft.entrypoint} disabled={readOnly} onChange={(event) => { setDraft({ ...draft, entrypoint: event.target.value }); setSelectedPath(event.target.value); }}>{draft.files.filter((item) => /\.html?$/iu.test(item.path)).map((item) => <option value={item.path} key={item.path}>{item.path}</option>)}</select></label><label>File<select aria-label="App source file" value={file.path} onChange={(event) => setSelectedPath(event.target.value)}>{draft.files.map((item) => <option value={item.path} key={item.path}>{item.path}</option>)}</select></label></div>
+          <textarea
+            className="html-app-code"
+            aria-label={`Source for ${file.path}`}
+            value={file.content}
+            readOnly={readOnly}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            onKeyUp={(event) => {
+              // Firefox can leave the last line out of view on an immediate paste after Ctrl+End.
+              const field = event.currentTarget;
+              if (event.key === "End" && (event.ctrlKey || event.metaKey) && field.selectionStart === field.textLength) {
+                field.scrollTop = field.scrollHeight;
+              }
+            }}
+            onChange={(event) => {
+              const content = event.target.value;
+              setDraft({ ...draft, files: draft.files.map((item) => item.path === file.path ? { ...item, content } : item) });
+            }}
+          />
+        </section> : null}
         {mode === "settings" ? <div className="html-app-settings">
           {onDeviceFrame === undefined || prototype.kind !== "mobile" ? null : <section><h3>iPhone frames</h3><DeviceFramePicker value={prototype.deviceFrame} disabled={readOnly || prototype.locked} onChange={onDeviceFrame} /><p>Choose a model to replace the frame and screen size across this App. Page content stays editable.</p></section>}
           <section><h3>Canvas viewport</h3><div className="html-app-viewport-presets"><button type="button" disabled={readOnly} onClick={() => onResize({ width: 1440, height: 900 })}>Desktop</button><button type="button" disabled={readOnly} onClick={() => onResize({ width: 390, height: 844 })}>Mobile</button></div><div className="html-app-viewport-size">{(["width", "height"] as const).map((dimension) => <label key={`${dimension}:${viewport[dimension]}:${resetVersion}`}>{dimension === "width" ? "Width" : "Height"}<input type="number" min={240} max={4096} step={1} defaultValue={viewport[dimension]} disabled={readOnly} aria-label={`App viewport ${dimension}`} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} onBlur={(event) => commitViewportDimension(dimension, event.currentTarget)} /></label>)}</div></section>
