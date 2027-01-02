@@ -71,6 +71,8 @@ export interface GenerationSubmissionOutcome {
 }
 export interface GenerationSubmissionPorts {
   authorize(scope: SubmissionRecoveryScope): void;
+  /** Wait after committing the receipt, before rechecking access to present it. */
+  waitForDelivery?(): Promise<void>;
   loadWorkspace(scope: SubmissionRecoveryScope): Promise<WorkspaceSnapshot>;
   generate(scope: SubmissionRecoveryScope, request: RetainedGenerationRequest): Promise<PrototypeGenerationResult>;
 }
@@ -116,6 +118,7 @@ export function createGenerationSubmissionRecovery(store: SubmissionRecoveryStor
       return { record, error: message };
     }
     record = await store.advance(scope, id, record.revision, { phase: "completed", generationId: result.prototype.generationId });
+    await ports.waitForDelivery?.();
     ports.authorize(scope);
     return { record, result };
   };

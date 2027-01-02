@@ -91,6 +91,23 @@ describe("ordinary Canvas retained generation", () => {
     await expect(runner.resume(scope, request.placeholderId)).rejects.toThrow("Permission changed"); expect(f.generate).toHaveBeenCalledTimes(1);
   });
 
+  it("saves a completed receipt before waiting for access and checks permission again before delivery", async () => {
+    const f = await fixture();
+    let allowed = true;
+    const runner = createGenerationSubmissionRecovery(f.store, {
+      ...f,
+      authorize() { if (!allowed) throw new Error("Permission changed"); },
+      async waitForDelivery() {
+        const saved = await f.store.read(scope, request.placeholderId);
+        expect(saved?.checkpoint).toEqual({ phase: "completed", generationId: "original-generation" });
+        allowed = false;
+      },
+    });
+    await expect(runner.resume(scope, request.placeholderId)).rejects.toThrow("Permission changed");
+    expect(f.generate).toHaveBeenCalledTimes(1);
+    expect(f.loadWorkspace).not.toHaveBeenCalled();
+  });
+
   it("shares an active request for duplicate activation and rejects changed request metadata", async () => {
     const f = await fixture(); let release!: (value: PrototypeGenerationResult) => void;
     f.generate.mockImplementation(() => new Promise(resolve => { release = resolve; }));

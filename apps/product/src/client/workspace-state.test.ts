@@ -98,6 +98,22 @@ describe("workspace reducer", () => {
     expect(completed.prototypes.at(-1)?.retainedSubmissionId).toBeUndefined(); expect(completed.prototypes.at(-1)?.generationPlaceholderId).toBe("retained");
   });
 
+  it("preserves a newer selection when a retained generation completes after the user moves on", () => {
+    const initial = createInitialWorkspaceState(durableSnapshot());
+    const started = workspaceReducer(initial, { type: "generationStarted", placeholderId: "retained", anchor: { x: 800, y: 0 }, label: "Original", retainedSubmission: true });
+    const action = { type: "generationResolved" as const, placeholderId: "retained", prototype: createMobilePrototype("created", "Result", { x: 800, y: 0 }),
+      prompt: { id: "prompt", role: "user" as const, text: "Original", createdAt: "now" },
+      response: { id: "result", role: "assistant" as const, text: "Created", createdAt: "now" } };
+    expect(workspaceReducer(started, action).selection.prototypeId).toBe("created");
+    for (const prototypeId of [initial.prototypes[0]!.id, undefined]) {
+      const changed = workspaceReducer(started, { type: "selectPrototype", prototypeId });
+      const done = workspaceReducer(changed, action);
+      expect(done.selection).toEqual(changed.selection);
+      expect(done.busyGenerationIds).toEqual([]);
+      expect(done.prototypes.at(-1)?.id).toBe("created");
+    }
+  });
+
   it("retires unconfirmed placeholders only after a complete listing for the active session", () => {
     const initial = createInitialWorkspaceState(durableSnapshot());
     const start = { type: "generationStarted" as const, placeholderId: "original", anchor: { x: 800, y: 0 }, label: "Original", retainedSubmission: true };

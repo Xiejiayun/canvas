@@ -19,9 +19,16 @@ interface RunningSubmission {
   observer: GenerationRecoveryCallbacks;
   sending: boolean;
   progress?: GenerationProgressUpdate;
+  missedUpdate?: boolean;
   interactions: Map<string, GenerationInteraction>;
 }
 const keyFor = (scope: SubmissionRecoveryScope, id: string) => JSON.stringify([submissionRecoveryScopeKey(scope), id]);
+
+function replayUpdates(running: RunningSubmission) {
+  running.missedUpdate = false;
+  if (running.progress !== undefined) running.observer.progress(running.record, running.progress);
+  for (const interaction of running.interactions.values()) running.observer.interaction(running.record, interaction);
+}
 
 export function useGenerationSubmissionRecovery(options: {
   enabled: boolean;
@@ -32,7 +39,17 @@ export function useGenerationSubmissionRecovery(options: {
   const store = useMemo(() => createSubmissionRecoveryStore(), []);
   const current = useRef({ ...options, mounted: true });
   useLayoutEffect(() => { current.current = { ...options, mounted: true }; });
-  useEffect(() => () => { current.current.mounted = false; store.close(); }, [store]);
+  // Activity disconnects effects while the account and membership are rechecked.
+  // Only the original component can wake its callbacks. Each still checks scope.
+  const deliveries = useRef(new Set<() => void>());
+  useLayoutEffect(() => {
+    for (const resume of deliveries.current) resume();
+    deliveries.current.clear();
+    return () => { current.current.mounted = false; store.close(); };
+  }, [store]);
+  const waitForDelivery = useCallback(async () => {
+    while (!current.current.mounted) await new Promise<void>(resume => deliveries.current.add(resume));
+  }, []);
   const visible = useCallback((scope: SubmissionRecoveryScope) => {
     const active = current.current;
     return active.mounted && active.enabled && active.scope !== undefined && submissionRecoveryScopeKey(active.scope) === submissionRecoveryScopeKey(scope);
@@ -66,8 +83,13 @@ export function useGenerationSubmissionRecovery(options: {
     void refresh(); const onFocus = () => { void refresh(); };
     window.addEventListener("focus", onFocus); return () => window.removeEventListener("focus", onFocus);
   }, [options.enabled, scopeKey, refresh]);
+  useLayoutEffect(() => {
+    for (const running of active.current.values()) {
+      if (running.missedUpdate && current.current.canEdit && visible(running.record.scope)) replayUpdates(running);
+    }
+  }, [options.canEdit, options.enabled, scopeKey, visible]);
   const runner = useMemo(() => createGenerationSubmissionRecovery(store, {
-    authorize,
+    authorize, waitForDelivery,
     loadWorkspace: scope => createHttpProductAdapter({ projectId: scope.projectId, boardId: scope.boardId }).loadWorkspace(),
     generate: (scope, request) => {
       const running = active.current.get(keyFor(scope, request.placeholderId));
@@ -76,20 +98,24 @@ export function useGenerationSubmissionRecovery(options: {
       if (visible(scope)) running.observer.sending(running.record, request);
       return createHttpProductAdapter({ projectId: scope.projectId, boardId: scope.boardId }).generate({
         ...request,
-        onProgress(update) { running.progress = update; if (visible(scope)) running.observer.progress(running.record, update); },
+        onProgress(update) {
+          running.progress = update;
+          if (visible(scope)) running.observer.progress(running.record, update);
+          else running.missedUpdate = true;
+        },
         onInteraction(value) {
           running.interactions.set(value.id, value);
-          if (current.current.mounted) setWaitingIds(ids => ids.includes(running.record.id) ? ids : [...ids, running.record.id]);
-          if (visible(scope)) running.observer.interaction(running.record, value);
+          setWaitingIds(ids => ids.includes(running.record.id) ? ids : [...ids, running.record.id]);
+          if (visible(scope) && current.current.canEdit) running.observer.interaction(running.record, value);
+          else running.missedUpdate = true;
         },
-      });
+      }).finally(() => { running.missedUpdate = false; });
     },
-  }), [authorize, store, visible]);
+  }), [authorize, store, visible, waitForDelivery]);
   const attach = (running: RunningSubmission, observer: GenerationRecoveryCallbacks) => {
     running.observer = observer;
     if (running.sending) observer.sending(running.record, running.request);
-    if (running.progress !== undefined) observer.progress(running.record, running.progress);
-    for (const interaction of running.interactions.values()) observer.interaction(running.record, interaction);
+    replayUpdates(running);
   };
   const resume = async (record: SubmissionRecoveryRecord, observer: GenerationRecoveryCallbacks) => {
     authorize(record.scope);
@@ -102,14 +128,19 @@ export function useGenerationSubmissionRecovery(options: {
       const outcome = await runner.resume(record.scope, record.id);
       running.record = outcome.record;
       if (outcome.error !== undefined) throw new Error(outcome.error);
-      if (visible(record.scope)) running.observer.completed(outcome);
+      if (!current.current.mounted) await waitForDelivery();
+      authorize(record.scope);
+      running.observer.completed(outcome);
     } catch (error) {
+      if (!current.current.mounted) await waitForDelivery();
       const message = localizeSubmissionError(error, "原生成暂时无法读取，原请求仍保留。");
       failures.current.set(key, { revision: running.record.revision, message });
       if (visible(record.scope)) running.observer.failed(running.record, message);
     } finally {
       active.current.delete(key);
-      if (current.current.mounted) { setRunningIds(ids => ids.filter(id => id !== record.id)); setWaitingIds(ids => ids.filter(id => id !== record.id)); await refresh(); }
+      setRunningIds(ids => ids.filter(id => id !== record.id));
+      setWaitingIds(ids => ids.filter(id => id !== record.id));
+      await refresh();
     }
   };
   return {
@@ -125,7 +156,7 @@ export function useGenerationSubmissionRecovery(options: {
       finally { if (current.current.mounted) await refresh(); }
     },
     attachCurrent(observer: GenerationRecoveryCallbacks) {
-      if (current.current.scope === undefined) return;
+      if (current.current.scope === undefined || !current.current.canEdit) return;
       for (const running of active.current.values()) if (visible(running.record.scope)) attach(running, observer);
     },
     interactionAnswered(id: string) {
