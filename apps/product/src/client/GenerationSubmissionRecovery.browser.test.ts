@@ -178,7 +178,17 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
     const secondCard = page.getByRole("article", { name: `保留的提交：${second}`, exact: true });
     await expect.poll(async () => await secondCard.getByRole("button", { name: "打开原结果", exact: true }).isEnabled()).toBe(true);
     expect(await prompt.inputValue()).toBe(newer); expect(requests.length).toBe(3);
-    await page.getByRole("button", { name: "Back to sessions", exact: true }).click(); expect(await homePrompt.inputValue()).toBe("新的首页草稿");
+    const discardPromptAndLeave = async () => {
+      let confirmation: string | undefined;
+      page.once("dialog", async (dialog: import("playwright").Dialog) => {
+        confirmation = dialog.message();
+        await dialog.accept();
+      });
+      await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+      expect(confirmation).toMatch(/unsaved Canvas Chat/i);
+    };
+    await discardPromptAndLeave();
+    expect(await homePrompt.inputValue()).toBe("新的首页草稿");
     await page.locator("button.home-recent-card").filter({ hasText: "原画布" }).click(); expect(await question.count()).toBe(0);
     // An admitted failed run is opened with its saved failures. Inference only
     // resumes when the existing explicit Resume generation control is activated.
@@ -228,7 +238,7 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
         expect(await prompt.inputValue()).toBe("另一画布的新草稿");
         expect(await page.getByText("Result generated-1", { exact: true }).count()).toBe(0);
         await page.screenshot({ path: resolve(output, "06-other-canvas-after-delayed-result.png") });
-        await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+        await discardPromptAndLeave();
         await page.locator("button.home-recent-card").filter({ hasText: canvas.title }).click();
       }
       await view.waitFor(); await expect.poll(async () => await view.isEnabled()).toBe(true); expect(requests.length).toBe(4);

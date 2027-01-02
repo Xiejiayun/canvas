@@ -71,7 +71,9 @@ and APIs for workflow and agent integrations.
   canvases, compare drafts, and use Undo/Redo and Keep/history where supported
   by the runtime. Press `Ctrl+K` (`⌘K` on Mac) to focus Canvas Chat. If you
   move to a task recovery button, `Enter` activates that button and leaves
-  your unsent prompt intact.
+  your unsent prompt intact. If you return Home or sign out with unsent text,
+  images, or pinned references, Canvas asks before discarding them. Cancel to
+  keep the draft and its current target.
   After panning or zooming, press `Enter` with a diagram selected
   or double-click its title bar to center it again. The selection outline follows
   the selected card, not the last card you centered. **New Poster**, **New Scene**,

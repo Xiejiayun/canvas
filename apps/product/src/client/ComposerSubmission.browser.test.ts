@@ -81,7 +81,24 @@ try {
   await prompt.press("Enter"); await settle();
   const submissions = await page.evaluate("window.submissions");
   cases.push({ name: "ordinary-enter-submits-once", passed: submissions.length === 1 && submissions[0].prompt === draft && await prompt.inputValue() === "" });
+  const warnsOnUnload = () => page.evaluate(() => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  assert.equal(await warnsOnUnload(), false);
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  await prompt.fill("@Ref"); await page.getByRole("option", { name: /@Reference/ }).click();
+  await prompt.fill(""); await settle();
+  assert.equal(await warnsOnUnload(), true, "A pinned reference alone is an unsent draft");
+  await page.getByRole("button", { name: "Remove Reference", exact: true }).click(); await settle();
+  assert.equal(await warnsOnUnload(), false);
+  await page.locator('.generation-image-attachments input[type="file"]').setInputFiles({ name: "only.png", mimeType: "image/png", buffer: png });
+  const onlyImage = page.getByRole("button", { name: "Remove image only.png", exact: true });
+  await onlyImage.waitFor(); await settle();
+  assert.equal(await warnsOnUnload(), true, "An attached image alone is an unsent draft");
+  await onlyImage.click(); await settle();
+  assert.equal(await warnsOnUnload(), false);
   await prompt.fill("@Ref"); await page.getByRole("option", { name: /@Reference/ }).click();
   const original = "@Reference 原提交：请保留图片和所选引用。";
   await prompt.fill(original);
@@ -118,6 +135,7 @@ try {
   await send.click(); await settle();
   await page.evaluate(() => (window as unknown as ComposerFixtureWindow).resolveSubmission({ retained: true })); await settle();
   assert.equal(await prompt.inputValue(), ""); assert.equal(await newerImage.count(), 0);
+  assert.equal(await warnsOnUnload(), false, "A retained submission no longer needs an unload warning");
   cases.push({ name: "acknowledged-unchanged-draft-clears-once", passed: true });
   const passed = errors.length === 0 && cases.every(value => value.passed === true);
   await page.screenshot({ path: resolve(output, "composer.png") });

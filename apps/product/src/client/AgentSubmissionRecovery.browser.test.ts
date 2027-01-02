@@ -205,10 +205,26 @@ it("recovers the original App Agent task across storage faults, lost receipts, r
     expect(observed.length).toBe(observationCount); expect(await prompt.inputValue()).toBe(newer);
     await page.evaluate(() => { (window as unknown as AgentHarnessWindow).renderAccess(); });
     await expect.poll(async () => await view.isEnabled()).toBe(true);
-    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    const back = page.getByRole("button", { name: "Back to sessions", exact: true });
+    const prompts: string[] = [];
+    page.once("dialog", async (dialog: import("playwright").Dialog) => {
+      prompts.push(dialog.message());
+      await dialog.dismiss();
+    });
+    await back.click();
+    expect(prompts).toEqual([expect.stringMatching(/unsaved Canvas Chat/i)]);
+    expect(await prompt.inputValue()).toBe(newer);
+    expect(await view.isVisible()).toBe(true);
+    page.once("dialog", async (dialog: import("playwright").Dialog) => {
+      prompts.push(dialog.message());
+      await dialog.accept();
+    });
+    await back.click();
+    expect(prompts).toEqual([expect.stringMatching(/unsaved Canvas Chat/i), expect.stringMatching(/unsaved Canvas Chat/i)]);
     await page.locator("button.home-recent-card").filter({ hasText: "board-other" }).click(); await prompt.waitFor();
     expect(await recovery.count()).toBe(0); expect(creates.length).toBe(2);
-    await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+    expect(await prompt.inputValue()).toBe("");
+    await back.click();
     await page.locator("button.home-recent-card").filter({ hasText: "board-original" }).click(); await view.waitFor();
     await page.evaluate(() => { (window as unknown as AgentHarnessWindow).renderAccess(true, "another-owner"); });
     await prompt.waitFor(); await expect.poll(async () => await recovery.count()).toBe(0);
