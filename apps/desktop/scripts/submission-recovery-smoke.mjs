@@ -71,6 +71,26 @@ async function keepEditingThenClose(prompt, field = page.locator('textarea[name=
   });
   await close();
 }
+// Drive the application menu and preload, controlling only the synchronous
+// confirmation response in this isolated renderer.
+async function requestNewCanvas(discard, expectedMessage) {
+  await page.evaluate(discard => {
+    window.originalConfirm = window.confirm;
+    window.newCanvasConfirmations = [];
+    window.confirm = message => { window.newCanvasConfirmations.push(message); return discard; };
+  }, discard);
+  await application.evaluate(({ Menu }) => {
+    const file = Menu.getApplicationMenu().items.find(item => item.label === "File");
+    file.submenu.items.find(item => item.label === "New Canvas").click();
+  });
+  await page.waitForFunction(() => window.newCanvasConfirmations.length > 0);
+  const messages = await page.evaluate(() => {
+    window.confirm = window.originalConfirm;
+    return window.newCanvasConfirmations;
+  });
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], expectedMessage);
+}
 const recordCard = prompt => page.getByRole("article", { name: `本机提交：${prompt}`, exact: true });
 async function savedSession(predicate) {
   const deadline = Date.now() + 30000;
@@ -86,19 +106,8 @@ try {
   const home = page.getByRole("textbox", { name: "Creation prompt", exact: true });
   const homeBrief = "Unsent idea on Home";
   await home.fill(homeBrief);
-  // Drive File > New Canvas through the menu and preload. Control only the
-  // synchronous confirmation response in this isolated renderer.
   for (const discard of [false, true]) {
-    await page.evaluate(discard => {
-      window.homeConfirmation = undefined;
-      window.confirm = message => { window.homeConfirmation = message; return discard; };
-    }, discard);
-    await application.evaluate(({ Menu }) => {
-      const file = Menu.getApplicationMenu().items.find(item => item.label === "File");
-      file.submenu.items.find(item => item.label === "New Canvas").click();
-    });
-    await page.waitForFunction(() => window.homeConfirmation !== undefined);
-    assert.match(await page.evaluate(() => window.homeConfirmation), /首页/);
+    await requestNewCanvas(discard, /首页/);
     if (discard) await page.waitForFunction(() => window.document.querySelector('textarea[name="creation-prompt"]').value === "");
     assert.equal(await home.inputValue(), discard ? "" : homeBrief);
   }
@@ -141,6 +150,10 @@ try {
   await page.getByRole("button", { name: "Ask Canvas", exact: true }).click();
   const nextPrompt = page.locator('textarea[name="canvas-prompt"]');
   await nextPrompt.fill("Preserve my next unsent request");
+  await requestNewCanvas(false, /Canvas Chat/);
+  assert.equal(await nextPrompt.inputValue(), "Preserve my next unsent request");
+  assert.equal(await page.getByRole("textbox", { name: "Creation prompt", exact: true }).isVisible(), false);
+  check("cancelling New Canvas keeps the current workspace and its unsent chat draft");
 
   await recordCard("Unknown result").getByRole("button", { name: "检查原结果", exact: true }).click();
   await page.getByText("原请求已开始执行，尚无已保存结果。原输入仍保留，本次检查没有再次调用模型。", { exact: true }).waitFor();

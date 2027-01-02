@@ -1,7 +1,7 @@
 import { getDeviceFrame } from "@societas/prototype-artifacts/light";
 import { DeviceFramePicker, DevicePreviewStage } from "./DeviceFrame";
 import { useWorkspaceDraftGuard } from "./use-workspace-draft-guard";
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { ArrowUp, ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Copy, Cpu, Download, FolderPlus, GitBranch, History, Image, KeyRound, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, Minus, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Settings2, Shapes, Share2, Trash2, TriangleAlert, Type, Undo2, UserRound, X } from "lucide-react";
@@ -113,7 +113,10 @@ export interface PromptSubmission {
 
 export interface PromptSubmissionAcknowledgement { retained: true }
 
+export type WorkspaceLeaveGuard = (leave: () => void) => void;
+
 interface WorkspaceShellProps {
+  leaveWorkspaceRef?: RefObject<WorkspaceLeaveGuard | null>;
   nativeArtifacts?: NativeArtifactWorkspace;
   boardHistory?: BoardHistoryApi;
   onBoardHistoryAction?(entry: BoardHistoryEntry): Promise<void>;
@@ -1460,7 +1463,7 @@ function workspaceBadgeLabel(state: Pick<WorkspaceState, "syncStatus" | "boardId
   return canvasSaveLabels.saved;
 }
 
-export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHistory, onBoardHistoryAction, resourceLibrary, resourceMutationPending = false, onResourceAction, generationImageUpload, generationInteractions, onGenerationInteractionResponse, onResumeGeneration, onTakeOverGeneration, state, operator, view, authUser, workspaceAccess, workspaceAccessMessage, onSignOut, onOpenDesktopAccount, onOpenDesktopSettings, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, variantGenerationMessage, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
+export function WorkspaceShell({ leaveWorkspaceRef, submissionRecovery, nativeArtifacts, boardHistory, onBoardHistoryAction, resourceLibrary, resourceMutationPending = false, onResourceAction, generationImageUpload, generationInteractions, onGenerationInteractionResponse, onResumeGeneration, onTakeOverGeneration, state, operator, view, authUser, workspaceAccess, workspaceAccessMessage, onSignOut, onOpenDesktopAccount, onOpenDesktopSettings, projectContext, projectMemoryStatus, projectMemoryMessage, canvasOrganizationPending, canvasOrganizationMessage, workflowApi, dispatch, onViewChange, onHome, onPrompt, onSaveProjectContext, onReloadProjectContext, onOrganizeCanvas, onLoadArtifactHistory, onRestoreArtifactRevision, onGenerateVariants, variantGenerationMessage, onKeep, onRevert, onPreviewCandidate, onApplyCandidate, onRetryAgentTask, onCancelAgentTask, onInspectAgentArtifact }: WorkspaceShellProps) {
   const collaborationAvailable = !isCanvasDesktop();
   const serverFeaturesAvailable = collaborationAvailable;
   const promptRef = useRef<HTMLTextAreaElement>(null);
@@ -1560,6 +1563,7 @@ export function WorkspaceShell({ submissionRecovery, nativeArtifacts, boardHisto
       if (!drafts || window.confirm(`Discard unsaved ${drafts} changes and leave this workspace?`)) leave();
     }
   };
+  useImperativeHandle(leaveWorkspaceRef, () => leaveWorkspace);
   const reviewPage = designReviewOpen && (selected?.kind === "web" || selected?.kind === "mobile")
     ? selected.pages.find((page) => page.nodes.some((node) => state.selection.nodeIds.includes(node.id)))
     : undefined;
