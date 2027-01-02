@@ -10,7 +10,7 @@ import type { SubmissionRecoveryRecord } from "./submission-recovery-store";
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 const now = "2026-11-06T00:00:00.000Z";
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-interface HomeHarnessWindow extends Window { renderAccount(actor?: string, edit?: boolean, paused?: boolean): void }
+interface HomeHarnessWindow extends Window { signOuts: number; renderAccount(actor?: string, edit?: boolean, paused?: boolean): void }
 
 it("retains Home requests across receipt loss, reload and later navigation without replacing a newer brief", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -23,7 +23,7 @@ it("retains Home requests across receipt loss, reload and later navigation witho
   const user = { actorId: "home-owner", email: "home@example.invalid", displayName: "Home recovery", authMethod: "development" };
   const access = { projectId: context.projectId, actor: user, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
   const fixture = `import React from'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';import{App}from'/src/client/App.tsx';import'/src/client/styles.css';
-    const root=createRoot(document.getElementById('root'));window.renderAccount=(actor=${JSON.stringify(user.actorId)},edit=true,paused=false)=>flushSync(()=>root.render(React.createElement(React.Activity,{mode:paused?"hidden":"visible"},React.createElement(App,{authUser:{...${JSON.stringify(user)},actorId:actor},initialWorkspaceAccess:{...${JSON.stringify(access)},actor:{...${JSON.stringify(user)},actorId:actor},capabilities:{...${JSON.stringify(access.capabilities)},edit}}}))));window.renderAccount();`;
+    const root=createRoot(document.getElementById('root'));window.signOuts=0;window.renderAccount=(actor=${JSON.stringify(user.actorId)},edit=true,paused=false)=>flushSync(()=>root.render(React.createElement(React.Activity,{mode:paused?"hidden":"visible"},React.createElement(App,{onSignOut:async()=>{window.signOuts++},authUser:{...${JSON.stringify(user)},actorId:actor},initialWorkspaceAccess:{...${JSON.stringify(access)},actor:{...${JSON.stringify(user)},actorId:actor},capabilities:{...${JSON.stringify(access.capabilities)},edit}}}))));window.renderAccount();`;
   const creations: Array<Record<string, unknown>> = [], generations: Array<Record<string, unknown>> = [];
   const canvases = new Map<string, Record<string, unknown>>();
   const savedDiagrams = new Map<string, Record<string, unknown>>();
@@ -115,15 +115,69 @@ it("retains Home requests across receipt loss, reload and later navigation witho
     const prompt = page.getByRole("textbox", { name: "Creation prompt", exact: true }), create = page.getByRole("button", { name: "Create session", exact: true });
     await prompt.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
     const recovery = page.getByRole("region", { name: "保留的提交", exact: true });
+    const warnsOnUnload = () => page.evaluate(() => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    const menu = page.getByRole("button", { name: "展开导航菜单", exact: true });
+    const fresh = page.getByRole("button", { name: "新建画布", exact: true });
+    const choose = async (action: "new" | "sign-out", discard: boolean) => {
+      if (!await fresh.isVisible()) await menu.click();
+      const messages: string[] = [];
+      const confirm = async (dialog: import("playwright").Dialog) => {
+        messages.push(dialog.message());
+        if (discard) await dialog.accept();
+        else await dialog.dismiss();
+      };
+      page.on("dialog", confirm);
+      try {
+        const button = action === "new" ? fresh : page.getByRole("button", { name: "Sign out", exact: true });
+        await button.press("Enter");
+      } finally { page.off("dialog", confirm); }
+      return messages;
+    };
+    expect(await warnsOnUnload()).toBe(false);
+    await prompt.fill("保留我的首页草稿");
+    await expect.poll(warnsOnUnload).toBe(true);
+    expect(await choose("new", false)).toEqual([expect.stringContaining("首页")]);
+    expect(await prompt.inputValue()).toBe("保留我的首页草稿");
+    expect(await choose("sign-out", false)).toEqual([expect.stringContaining("首页")]);
+    expect(await page.evaluate(() => (window as unknown as HomeHarnessWindow).signOuts)).toBe(0);
+    expect(await prompt.inputValue()).toBe("保留我的首页草稿");
+    expect(await choose("new", true)).toHaveLength(1);
+    await expect.poll(() => prompt.inputValue()).toBe("");
+    await expect.poll(warnsOnUnload).toBe(false);
+    expect(await choose("new", false)).toEqual([]);
+    expect(creations).toEqual([]);
     const brief = "创建架构图，保留原需求与参考图片。";
-    await prompt.fill(brief);
-    await page.locator('.generation-image-actions input[type="file"]').setInputFiles({ name: "reference.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+    let releaseUpload!: () => void;
+    const uploading = new Promise<void>(resolve => { releaseUpload = resolve; });
+    await page.route("**/image-assets/uploads", async (route: import("playwright").Route) => {
+      await uploading;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await page.locator('.generation-image-actions input[type="file"]').setInputFiles({ name: "reference.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+      await page.getByRole("button", { name: "Preparing image", exact: true }).waitFor();
+      await expect.poll(warnsOnUnload).toBe(true);
+      await menu.click();
+      expect(await fresh.isDisabled()).toBe(true);
+      expect(await choose("sign-out", false)).toHaveLength(1);
+      expect(await page.evaluate(() => (window as unknown as HomeHarnessWindow).signOuts)).toBe(0);
+    } finally { releaseUpload(); }
     await page.getByRole("button", { name: "Remove image reference.png", exact: true }).waitFor();
+    await expect.poll(warnsOnUnload).toBe(true);
+    expect(await choose("new", false)).toHaveLength(1);
+    expect(await page.getByRole("button", { name: "Remove image reference.png", exact: true }).isVisible()).toBe(true);
+    await prompt.fill(brief);
     for (let attempt = 1; attempt <= 2; attempt++) {
       await create.click();
       await expect.poll(() => creations.length).toBe(attempt);
       await expect.poll(async () => await recovery.getByRole("button", { name: "继续原提交", exact: true }).isEnabled()).toBe(true);
       expect(await prompt.inputValue()).toBe(brief);
+      // This exact draft now has a recoverable record, including the image.
+      await expect.poll(warnsOnUnload).toBe(false);
       expect(await recovery.getByRole("img", { name: "reference.png", exact: true }).isVisible()).toBe(true);
     }
     expect(canvases.size).toBe(1); expect(creations[1]).toEqual(creations[0]); expect(generations).toEqual([]); expect(uploads).toBe(1);
@@ -153,6 +207,7 @@ it("retains Home requests across receipt loss, reload and later navigation witho
     releaseGeneration!();
     await expect.poll(async () => await recovery.count()).toBe(0);
     expect(await prompt.inputValue()).toBe(newerBrief); expect(await create.isEnabled()).toBe(true);
+    await expect.poll(warnsOnUnload).toBe(true);
     await page.screenshot({ path: resolve(output, "new-draft-after-original-completes.png") });
     await page.locator('.generation-image-actions input[type="file"]').setInputFiles({ name: "new-reference.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
     await page.getByRole("button", { name: "Remove image new-reference.png", exact: true }).waitFor();
@@ -163,6 +218,7 @@ it("retains Home requests across receipt loss, reload and later navigation witho
     });
     await create.click();
     await page.getByText("Controlled submission storage-full fault", { exact: true }).waitFor();
+    expect(await warnsOnUnload()).toBe(true);
     expect(creations.length).toBe(3); expect(generations.length).toBe(2);
     expect(await prompt.inputValue()).toBe(newerBrief);
     expect(await page.getByRole("button", { name: "Remove image new-reference.png", exact: true }).isVisible()).toBe(true);
@@ -342,6 +398,7 @@ it("retains Home requests across receipt loss, reload and later navigation witho
     await expect.poll(() => failure.allTextContents()).toEqual([unavailable]);
     expect(await create.isEnabled()).toBe(true);
     expect(await prompt.inputValue()).toBe(offlineBrief);
+    expect(await warnsOnUnload()).toBe(true);
     expect(await retainedFor(offlineBrief)).toBeUndefined();
     expect(creations.length).toBe(6); expect(generations.length).toBe(3);
     for (const late of [false, true]) {
@@ -365,6 +422,7 @@ it("retains Home requests across receipt loss, reload and later navigation witho
       await expect.poll(() => create.isEnabled()).toBe(true);
       await expect.poll(() => retry.isEnabled()).toBe(true);
       expect(await card.getByRole("status").textContent()).toBe("原请求已保存在本机，尚未发送。");
+      await expect.poll(warnsOnUnload).toBe(false);
       const retained = await retainedFor(original);
       expect(retained?.draft).toMatchObject({ prompt: original, images: [{ name: imageName, base64: png }] });
       expect(await prompt.inputValue()).toBe(original); expect(await remove.isVisible()).toBe(true);
@@ -380,8 +438,10 @@ it("retains Home requests across receipt loss, reload and later navigation witho
       await page.getByText("Created a durable diagram Draft.", { exact: true }).waitFor();
       await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
       expect(await prompt.inputValue()).toBe(late ? original : nextBrief);
+      await expect.poll(warnsOnUnload).toBe(!late);
       expect(await card.count()).toBe(0);
       await remove.click();
+      await expect.poll(warnsOnUnload).toBe(true);
     }
     // A result, an interaction or a create receipt may arrive while the
     // workspace is hidden for revalidation. Only a real navigation detaches it.
@@ -414,6 +474,7 @@ it("retains Home requests across receipt loss, reload and later navigation witho
       expect(await recovery.count()).toBe(0);
       expect(creations.length).toBe(createCount + 1); expect(generations.length).toBe(generationCount + 1);
       await leave();
+      await expect.poll(warnsOnUnload).toBe(false);
     }
 
     // Reopening a saved result after a permission change must preserve the
@@ -524,6 +585,27 @@ it("retains Home requests across receipt loss, reload and later navigation witho
     expect(answers.slice(answerCount)).toEqual([{ id: "paused-question", body: { kind: "answer", answer: "两种服务都保留", wasFreeform: true } }]);
     releaseGeneration!(); await completed.waitFor();
     expect(generations.length).toBe(askCount + 1);
+    await leave();
+    // A delayed local save acknowledges only the original input. Removing a
+    // retained submission must not silence the warning for a newer draft.
+    const previousInput = "先保留这份架构图需求。";
+    await prompt.fill(previousInput);
+    holdContext = true; contextHeld = false;
+    await create.click(); await expect.poll(() => contextHeld).toBe(true);
+    await prompt.fill(nextBrief);
+    await renderSession(true);
+    releaseContext!(); releaseContext = undefined;
+    await expect.poll(async () => (await retainedFor(previousInput))?.checkpoint.phase).toBe("prepared");
+    await renderSession(false);
+    const previousCard = recovery.getByRole("article", { name: `保留的提交：${previousInput}`, exact: true });
+    await previousCard.waitFor();
+    expect(await prompt.inputValue()).toBe(nextBrief);
+    await expect.poll(warnsOnUnload).toBe(true);
+    await previousCard.getByRole("button", { name: "放弃此记录", exact: true }).click();
+    await previousCard.waitFor({ state: "detached" });
+    expect(await warnsOnUnload()).toBe(true);
+    expect(await choose("sign-out", true)).toHaveLength(1);
+    expect(await page.evaluate(() => (window as unknown as HomeHarnessWindow).signOuts)).toBe(1);
     expect(failures).toEqual([]); expect(errors).toEqual([]);
     writeFileSync(resolve(output, "result.json"), JSON.stringify({ status: "passed", scope: "Actual App, real Chromium/IndexedDB, controlled HTTP fixtures; no database or live model", creations, generations, uploads, answers, preparedPrompts, rawOriginal, rawAfter, errors, failures }, null, 2));
   } catch (error) { await page.screenshot({ path: resolve(output, "failure.png") }); writeFileSync(resolve(output, "failure-dom.txt"), await page.locator("body").innerText()); throw error; }

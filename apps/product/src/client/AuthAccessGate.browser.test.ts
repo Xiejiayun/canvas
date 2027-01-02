@@ -11,6 +11,7 @@ const fixture = `import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthGate, resetAuthConfigCache } from '/src/client/auth-client.tsx';
 import { WorkspaceAccessGate } from '/src/client/WorkspaceAccessGate.tsx';
+import { HomeDraftReporter } from '/src/client/use-workspace-draft-guard.ts';
 
 window.requests = [];
 window.accessRenderRefs = [];
@@ -71,9 +72,12 @@ window.resetAuthCache = resetAuthConfigCache;
 
 function Child({ access, onSignOut }) {
   window.accessRenderRefs.push(access);
+  const reportHome = React.useContext(HomeDraftReporter);
+  const [draft, setDraft] = useState('');
+  React.useLayoutEffect(() => { reportHome(!!draft); }, [draft, reportHome]);
   return React.createElement('div', { id: 'admitted' },
     React.createElement('span', { id: 'role' }, access.role),
-    React.createElement('input', { 'aria-label': 'Draft' }),
+    React.createElement('input', { 'aria-label': 'Draft', value: draft, onChange: event => setDraft(event.target.value) }),
     React.createElement('button', { id: 'sign-out', onClick: () => void onSignOut() }, 'Sign out'),
   );
 }
@@ -139,7 +143,14 @@ describe("AuthGate and WorkspaceAccessGate network storm prevention", () => {
       await page.goto(url);
       const draft = page.getByLabel("Draft");
       await draft.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+      const warnsOnUnload = () => page.evaluate(() => {
+        const event = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+      expect(await warnsOnUnload()).toBe(false);
       await draft.fill("Keep my edits");
+      await expect.poll(warnsOnUnload).toBe(true);
       const refresh = async (offline: boolean, actorId = "actor-1") => {
         await page.clock.fastForward(2_000);
         await page.evaluate(({ offline, actorId }: { offline: boolean; actorId: string }) => {
@@ -152,6 +163,7 @@ describe("AuthGate and WorkspaceAccessGate network storm prevention", () => {
       await refresh(true);
       await page.getByRole("alert").waitFor();
       expect(await draft.isVisible()).toBe(false);
+      expect(await warnsOnUnload()).toBe(true);
       await page.evaluate(() => {
         const harness = window as unknown as { pendingAccess: Promise<void>; releaseAccess(): void };
         harness.pendingAccess = new Promise<void>((resolve) => { harness.releaseAccess = resolve; });
@@ -171,6 +183,7 @@ describe("AuthGate and WorkspaceAccessGate network storm prevention", () => {
       await refresh(false, "actor-2");
       await draft.waitFor();
       expect(await draft.inputValue()).toBe("");
+      await expect.poll(warnsOnUnload).toBe(false);
     } finally {
       await page.close();
     }

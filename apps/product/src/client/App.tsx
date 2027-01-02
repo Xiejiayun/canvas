@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
+import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent } from "react";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { recoverableLazy } from "./recoverable-lazy";
 import { diagramTypeForIntent } from "@societas/prototype-artifacts/light";
@@ -43,7 +43,8 @@ import { variantGenerationUnavailableReason, variantSourceStillCurrent } from ".
 import { useHomeSubmissionRecovery, type HomeRecoveryCallbacks } from "./use-home-submission-recovery";
 import { SubmissionRecoveryPanel } from "./SubmissionRecoveryPanel";
 import { localizeSubmissionError } from "./submission-error-locale";
-import type { SubmissionRecoveryRecord } from "./submission-recovery-store";
+import { sameSubmissionDraft, type SubmissionRecoveryRecord } from "./submission-recovery-store";
+import { guardHomeSignOut, HomeDraftReporter, useWorkspaceDraftGuard } from "./use-workspace-draft-guard";
 import type { AgentTaskObservation } from "./agent-submission-recovery";
 import { useAgentSubmissionRecovery } from "./use-agent-submission-recovery";
 import { useGenerationSubmissionRecovery, type GenerationRecoveryCallbacks } from "./use-generation-submission-recovery";
@@ -367,25 +368,30 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const homeVisit = useRef(0);
   // Match the normalized brief retained for retry, including during preparation.
   const entryBrief = entryIntent.trim();
-  const entryDraft = useRef({ intent: entryBrief, images: entryImages, output: entryPurpose });
-  const entryOutputSubmitted = useRef(false);
-  useLayoutEffect(() => { entryDraft.current = { intent: entryBrief, images: entryImages, output: entryPurpose }; }, [entryBrief, entryImages, entryPurpose]);
+  const draft = useMemo(() => ({ intent: entryBrief, images: entryImages, output: entryPurpose }), [entryBrief, entryImages, entryPurpose]);
+  const entryDraft = useRef(draft);
+  useLayoutEffect(() => { entryDraft.current = draft; }, [draft]);
+  const [submittedEntry, setSubmittedEntry] = useState<{ draft: typeof draft; id?: string }>();
+  const entryAtRisk = entryImagesBusy || (entryBrief !== "" || entryImages.length > 0) && submittedEntry?.draft !== draft;
+  const reportHomeDraft = useContext(HomeDraftReporter);
+  useLayoutEffect(() => { reportHomeDraft?.(entryAtRisk); }, [entryAtRisk, reportHomeDraft]);
+  useWorkspaceDraftGuard(reportHomeDraft === undefined && entryAtRisk);
   const activeHomeSubmission = useRef<string | undefined>(undefined);
   const dispatchEntry = useCallback((action: Parameters<typeof workspaceReducer>[1]) => {
     if (action.type === "setIntent") {
       setEntryPreparationError(undefined);
       // Keep an unchanged retained draft retryable, but do not carry its output
       // override into a new brief. A fresh explicit choice belongs to that brief.
-      if (entryOutputSubmitted.current && action.value.trim() !== entryDraft.current.intent.trim()) {
-        entryOutputSubmitted.current = false;
+      if (submittedEntry !== undefined && action.value.trim() !== submittedEntry.draft.intent) {
+        setSubmittedEntry(undefined);
         setEntryPurpose("auto");
       }
       setEntryIntent(action.value);
     }
     else dispatch(action);
-  }, []);
+  }, [submittedEntry]);
   const changeEntryPurpose = useCallback((value: GenerationOutputChoice) => {
-    entryOutputSubmitted.current = false;
+    setSubmittedEntry(undefined);
     setEntryPurpose(value);
   }, []);
   useEffect(() => {
@@ -595,7 +601,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   }, []);
   const desktopBridge = typeof window === "undefined" ? undefined : window.canvasDesktop;
   const effectiveSignOut = authUser !== undefined
-    ? onSignOut
+    ? onSignOut === undefined ? undefined : guardHomeSignOut(onSignOut, reportHomeDraft === undefined && entryAtRisk)
     : desktopAccountState?.account === undefined || desktopBridge === undefined
       ? undefined
       : async () => { setDesktopAccountState(await desktopBridge.accounts.disconnect()); };
@@ -963,7 +969,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     return () => window.clearTimeout(timer);
   }, [adapter, effectiveWorkspaceAccess, state.sessionId, state.projectId, state.boardId, state.editSequenceByPrototype, state.pendingSavePrototypeIds, state.prototypes, state.saveErrorPrototypeIds, state.saveInFlight]);
 
-  const homeRecoveryCallbacks = (onPrepared?: () => void): HomeRecoveryCallbacks => {
+  const homeRecoveryCallbacks = (): HomeRecoveryCallbacks => {
     let visit = homeVisit.current;
     let foreground = false;
     let inPlace = false;
@@ -972,11 +978,16 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     let prepared: SubmissionRecoveryRecord;
     const ownsNavigation = () => foreground && visit === homeVisit.current && activeHomeSubmission.current === prepared.id;
     return {
+      retained(record) {
+        const current = entryDraft.current;
+        if (current.intent === record.draft.prompt && sameSubmissionDraft(record.draft, {
+          prompt: current.intent, images: current.images, outputChoice: current.output, artifactReferences: [],
+        })) setSubmittedEntry({ draft: current, id: record.id });
+      },
       prepared(record, request) {
         prepared = record;
         // A navigation during local preparation must not reopen the old request.
         if (visit !== homeVisit.current) return;
-        onPrepared?.();
         foreground = true;
         activeHomeSubmission.current = record.id;
         setNavigationMessage(undefined);
@@ -1075,7 +1086,9 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
 
   const dismissHomeSubmission = (record: SubmissionRecoveryRecord) => {
     if (openingSession || homeRecovery.preparing || pendingCanvasChanges || !homeCanEdit) return;
-    void homeRecovery.dismiss(record).catch((error: unknown) => {
+    void homeRecovery.dismiss(record).then(() => {
+      setSubmittedEntry(previous => previous?.id === record.id ? undefined : previous);
+    }).catch((error: unknown) => {
       setNavigationMessage(localizeSubmissionError(error, "暂时无法移除该恢复记录。"));
     });
   };
@@ -1098,9 +1111,8 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     const selectedOutput = generationOutputSelection(entryPurpose, inferredPreset === "custom" ? nativeKindForIntent(intent) ?? inferredDiagramType ?? "diagram" : inferredPreset);
     const preset: EntryPreset = selectedOutput.kind === "web" || selectedOutput.kind === "mobile" ? selectedOutput.kind : "custom";
     const nativeKind = selectedOutput.kind === "poster" || selectedOutput.kind === "scene" ? selectedOutput.kind : undefined;
-    const submittedDraft = entryDraft.current;
     const markEntryOutputSubmitted = () => {
-      if (entryDraft.current === submittedDraft) entryOutputSubmitted.current = true;
+      if (entryDraft.current === draft) setSubmittedEntry({ draft });
     };
     if (usesWebCanvases) {
       const visit = homeVisit.current;
@@ -1117,7 +1129,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
             ...(entryImages.length === 0 ? {} : { referenceImages: entryImages, imageReferences: generationImageReferences(entryImages) }),
           },
         };
-      }, homeRecoveryCallbacks(markEntryOutputSubmitted), { allowUnreadableHomeRecords }).catch((error: unknown) => {
+      }, homeRecoveryCallbacks(), { allowUnreadableHomeRecords }).catch((error: unknown) => {
         if (visit === homeVisit.current) setEntryPreparationError(localizeSubmissionError(error, "未能保留本次提交，原输入仍在。"));
       });
       return;
@@ -2040,12 +2052,19 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   };
 
   const newSession = useCallback(() => {
+    if (openingSession || entryImagesBusy) return false;
+    if (usesWebCanvases && pendingCanvasChanges) {
+      setNavigationMessage("请先打开当前画布并完成保存，再创建新画布。");
+      return false;
+    }
+    if (entryAtRisk && !window.confirm("新建画布会丢弃首页尚未提交的文字和图片。确定新建吗？")) return false;
+    const resetEntry = () => {
+      setEntryPreparationError(undefined);
+      setSubmittedEntry(undefined);
+      setEntryIntent(""); setEntryImages([]); setEntryPurpose("auto");
+      dispatch({ type: "newSession" });
+    };
     if (usesWebCanvases) {
-      if (openingSession) return;
-      if (pendingCanvasChanges) {
-        setNavigationMessage("请先打开当前画布并完成保存，再创建新画布。");
-        return;
-      }
       invalidateCanvasNavigation();
       setNavigationMessage(undefined);
       const url = new URL(window.location.href);
@@ -2054,35 +2073,35 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       window.history.replaceState(window.history.state, "", url);
       setProjectContext(undefined);
       setWorkspaceView("canvas");
-      setEntryIntent(""); setEntryImages([]); setEntryPurpose("auto");
-      dispatch({ type: "newSession" });
+      resetEntry();
       return;
     }
     candidateApplyRequest.current += 1;
     candidateApplyInFlight.current = undefined;
-    desktopSessionLoadRequest.current += 1;
+    const request = ++desktopSessionLoadRequest.current;
+    const original = entryDraft.current;
     void flushDesktopSession().then(() => {
+      if (request !== desktopSessionLoadRequest.current || entryDraft.current !== original) return;
       lastPersistedDesktopSnapshot.current = undefined;
       scheduledDesktopSnapshot.current = undefined;
       latestDesktopSave.current = undefined;
       setActiveDesktopSession(undefined);
       setNavigationMessage(undefined);
       setWorkspaceView("canvas");
-      setEntryIntent(""); setEntryImages([]); setEntryPurpose("auto");
-      dispatch({ type: "newSession" });
+      resetEntry();
     }).catch((error: unknown) => {
       setNavigationMessage(error instanceof Error ? error.message : "保存当前画布失败，无法新建空白画布。");
     });
-  }, [flushDesktopSession, usesWebCanvases, openingSession, pendingCanvasChanges, invalidateCanvasNavigation]);
+  }, [flushDesktopSession, usesWebCanvases, openingSession, entryImagesBusy, entryAtRisk, pendingCanvasChanges, invalidateCanvasNavigation]);
 
   useEffect(() => {
     const lifecycle = window.canvasDesktop?.lifecycle;
     if (lifecycle === undefined) return;
     const dispose = [
       lifecycle.onNewSession(() => {
+        if (newSession() === false) return;
         setModelSettingsOpen(false);
         setDesktopAccountOpen(false);
-        newSession();
       }),
       lifecycle.onOpenModelSettings(openModelSettings),
       lifecycle.onOpenAccount(openDesktopAccount),
