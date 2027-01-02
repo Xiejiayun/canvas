@@ -10,6 +10,19 @@ describe("desktop close coordinator", () => {
     draft.resolve(); await closing;
     expect(send.mock.calls).toEqual([["app:close-ready", "close-1"]]);
   });
+  it("asks once about unsent input only after successful saves, without forwarding the draft", async () => {
+    const send = vi.fn(), coordinator = createCloseCoordinator(send), snapshot = deferred();
+    coordinator.register(async () => "confirm-discard" as const);
+    coordinator.register(async () => "confirm-discard" as const);
+    coordinator.register(() => snapshot.promise);
+    const closing = coordinator.flush("close-dirty");
+    await Promise.resolve(); await Promise.resolve(); expect(send).not.toHaveBeenCalled();
+    snapshot.resolve(); await closing;
+    expect(send.mock.calls).toEqual([["app:close-ready", "close-dirty", "confirm-discard"]]);
+    coordinator.register(async () => { throw new Error("Save failed"); });
+    await coordinator.flush("close-failed");
+    expect(send.mock.calls.slice(1)).toEqual([["app:close-failed", "close-failed", "Save failed"]]);
+  });
   it("reports failed draft persistence and waits for remaining writes before cancellation", async () => {
     const send = vi.fn(), coordinator = createCloseCoordinator(send), snapshot = deferred();
     coordinator.register(async () => { throw new Error("IME input is not committed"); }); coordinator.register(() => snapshot.promise);

@@ -35,7 +35,7 @@ contextBridge.exposeInMainWorld("canvasDesktop", Object.freeze({
   }),
   lifecycle: Object.freeze({
     ready: (): void => ipcRenderer.send("app:renderer-ready"),
-    onBeforeClose: (handler: () => Promise<void>): (() => void) => closeCoordinator.register(handler),
+    onBeforeClose: closeCoordinator.register,
     onNewSession: (handler: () => void): (() => void) => {
       ipcRenderer.on("app:new-session", handler);
       return () => ipcRenderer.removeListener("app:new-session", handler);

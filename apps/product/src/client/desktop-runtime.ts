@@ -83,7 +83,7 @@ export interface CanvasDesktopBridge {
   };
   readonly lifecycle: {
     ready(): void;
-    onBeforeClose(handler: () => Promise<void>): () => void;
+    onBeforeClose(handler: () => Promise<void | "confirm-discard">): () => void;
     onNewSession(handler: () => void): () => void;
     onOpenModelSettings(handler: () => void): () => void;
     onOpenAccount(handler: () => void): () => void;

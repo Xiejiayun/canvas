@@ -201,14 +201,27 @@ function createWindow(): BrowserWindow {
       else if (!window.isDestroyed()) window.close();
     });
   };
-  const closeReady = (event: Electron.IpcMainEvent, requestId: unknown) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || requestId !== closeRequestId || closeRequestId === undefined) return;
-    completeClose();
-  };
-  const cancelClose = (message: string) => {
+  const cancelClose = (message?: string) => {
     if (closeFallback !== undefined) clearTimeout(closeFallback);
     closeFallback = undefined; closeRequestId = undefined; quitRequested = false;
-    if (!window.isDestroyed()) void dialog.showMessageBox(window, { type: "error", title: "Canvas could not save before closing", message: "The window remains open so your edits can be recovered.", detail: message, buttons: ["Keep editing"] });
+    if (message !== undefined && !window.isDestroyed()) void dialog.showMessageBox(window, { type: "error", title: "Canvas could not save before closing", message: "The window remains open so your edits can be recovered.", detail: message, buttons: ["Keep editing"] });
+  };
+  const closeReady = (event: Electron.IpcMainEvent, requestId: unknown, action: unknown) => {
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || requestId !== closeRequestId || closeRequestId === undefined || closeFallback === undefined) return;
+    if (action !== "confirm-discard") { completeClose(); return; }
+    // The save timeout does not apply to a user's decision. Keep the request
+    // active so another Close or Quit cannot start a second confirmation.
+    clearTimeout(closeFallback);
+    closeFallback = undefined;
+    void dialog.showMessageBox(window, {
+      type: "warning", title: "Canvas", message: "Discard unsaved changes?",
+      detail: "Closing this window will discard unsent text, images and references.",
+      buttons: ["Keep editing", "Discard and close"], defaultId: 0, cancelId: 0, noLink: true,
+    }).then(({ response }) => {
+      if (window.isDestroyed() || closeRequestId !== requestId) return;
+      if (response === 1) completeClose();
+      else cancelClose();
+    }, () => cancelClose("Canvas could not confirm whether to discard your unsaved changes."));
   };
   const closeFailed = (event: Electron.IpcMainEvent, requestId: unknown, message: unknown) => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || requestId !== closeRequestId || closeRequestId === undefined) return;
@@ -219,7 +232,7 @@ function createWindow(): BrowserWindow {
   window.on("close", (event) => {
     if (closeApproved || window.webContents.isDestroyed() || !state.rendererReady) return;
     event.preventDefault();
-    if (closeFallback !== undefined) return;
+    if (closeRequestId !== undefined) return;
     closeRequestId = randomUUID();
     window.webContents.send("app:before-close", closeRequestId);
     closeFallback = setTimeout(() => cancelClose("Saving has not completed. Retry after the editor finishes, or export the draft before closing."), 30_000);

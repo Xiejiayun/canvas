@@ -48,6 +48,29 @@ async function close() {
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
   await closed; application = undefined;
 }
+async function keepEditingThenClose(prompt) {
+  // Control only the OS dialog response. Exercise the actual renderer,
+  // preload flush, window close, cancellation and second close request.
+  const first = await application.evaluate(({ BrowserWindow, dialog }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    return new Promise((resolve, reject) => {
+      const timeout = globalThis.setTimeout(() => reject(new Error("No native discard confirmation")), 10000);
+      dialog.showMessageBox = async (parent, options) => {
+        const call = { sameWindow: parent === window, buttons: options.buttons, cancelId: options.cancelId, defaultId: options.defaultId, message: options.message };
+        globalThis.clearTimeout(timeout);
+        resolve(call);
+        return { response: options.cancelId };
+      };
+      window.close();
+    });
+  });
+  assert.deepEqual(first, { sameWindow: true, buttons: ["Keep editing", "Discard and close"], cancelId: 0, defaultId: 0, message: "Discard unsaved changes?" });
+  assert.equal(await page.locator('textarea[name="canvas-prompt"]').inputValue(), prompt);
+  await application.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async (_parent, options) => ({ response: options.buttons.indexOf("Discard and close") });
+  });
+  await close();
+}
 const recordCard = prompt => page.getByRole("article", { name: `本机提交：${prompt}`, exact: true });
 async function savedSession(predicate) {
   const deadline = Date.now() + 30000;
@@ -139,7 +162,9 @@ try {
   assert.equal(newRecord.input.model.connection.model, "controlled-new-model");
   assert.equal(await nextPrompt.inputValue(), "Preserve my next unsent request");
   check("an explicit independent retry uses the current model and a new identity while preserving the unknown original and the next unsent prompt");
-  await close(); await launch();
+  await keepEditingThenClose("Preserve my next unsent request");
+  check("a real window close keeps the draft on cancel and closes on explicit discard");
+  await launch();
   assert.equal(await recordCard("Saved original request").count(), 0);
   assert.equal(await recordCard("Prepared original request").count(), 0);
   await recordCard("Unknown result").waitFor();
@@ -202,6 +227,7 @@ try {
   assert.equal(stopped.snapshot.prototypes.filter(item => item.generationId !== undefined).length, 3);
   assert.equal(report.modelCalls, beforeRecoveryCalls + 2);
   check("controlled IPC question survives recovered execution until the user's answer; stopped recovery releases the busy placeholder and retains existing results");
+  await keepEditingThenClose("Next request after interrupted recovery");
   assert.deepEqual(report.pageErrors, []);
   await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2));
 } catch (error) {
