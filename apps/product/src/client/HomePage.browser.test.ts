@@ -724,6 +724,36 @@ describe("home canvas library in the browser", () => {
     } finally { await page.close(); }
   }, 60_000);
 
+  it.each([
+    { action: "open", trigger: ".home-menu-toggle", initial: "关闭导航菜单", target: ".home-sign-out" },
+    { action: "close", trigger: ".home-sidebar-close", initial: "展开导航菜单", target: ".home-composer textarea" },
+    { action: "new canvas", trigger: ".new-session", initial: "Creation prompt", target: ".home-menu-toggle" },
+  ])("preserves the next keyboard target after Home menu action $action", async ({ action, trigger, initial, target }) => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(url);
+      const menu = page.locator(".home-menu-toggle");
+      await menu.waitFor({ timeout: 20_000 });
+      if (action !== "open") {
+        await menu.click();
+        await expect.poll(() => page.evaluate("document.activeElement?.classList.contains('home-sidebar-close')")).toBe(true);
+      }
+      // Move focus after React commits the menu change but before the next
+      // frame. A delayed autofocus would redirect Enter to the wrong action.
+      const focus = await page.evaluate(async ({ trigger, target }: { trigger: string; target: string }) => {
+        document.querySelector<HTMLButtonElement>(trigger)!.click();
+        await Promise.resolve();
+        const initial = document.activeElement?.getAttribute("aria-label");
+        const next = document.querySelector<HTMLElement>(target)!;
+        next.focus();
+        const moved = document.activeElement === next;
+        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        return { initial, moved, retained: document.activeElement === next };
+      }, { trigger, target });
+      expect(focus).toEqual({ initial, moved: true, retained: true });
+    } finally { await page.close(); }
+  }, 60_000);
+
   it("keeps all nine canvases reachable at 390px and provides keyboard-safe mobile navigation", async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     try {
