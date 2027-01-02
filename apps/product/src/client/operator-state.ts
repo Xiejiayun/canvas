@@ -54,7 +54,7 @@ export type OperatorAction =
   | { type: "candidateConflict"; candidateSetId: string; report: CandidateConflictReport }
   | { type: "candidateActionRejected"; candidateSetId: string; code: string; message: string }
   | { type: "rejected"; code: string; message: string }
-  | { type: "idle" };
+  | { type: "idle"; disconnectedTaskId?: string };
 
 export const initialOperatorState: OperatorState = {
   boardId: "board-demo",
@@ -288,6 +288,12 @@ export function operatorReducer(state: OperatorState, action: OperatorAction): O
     case "rejected":
       return { ...state, busy: undefined, rejection: { code: action.code, message: action.message } };
     case "idle":
+      // A disconnected monitor cannot refresh Working or Cancel. Keep the
+      // receipt in recovery without claiming that the server task stopped.
+      if (action.disconnectedTaskId !== undefined && state.selected?.task.task.id === action.disconnectedTaskId
+        && ["created", "planning", "queued", "running"].includes(state.selected.task.task.status)) {
+        return { ...initialOperatorState, boardId: state.boardId };
+      }
       return { ...state, busy: undefined };
   }
 }

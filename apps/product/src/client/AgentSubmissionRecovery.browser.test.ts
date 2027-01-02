@@ -31,6 +31,8 @@ it("recovers the original App Agent task across storage faults, lost receipts, r
   const fixture = `import React from'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';import{App}from'/src/client/App.tsx';import'/src/client/styles.css';
     const root=createRoot(document.getElementById('root'));window.renderAccess=(edit=true,actorId=${JSON.stringify(user.actorId)},paused=false)=>flushSync(()=>root.render(React.createElement(React.Activity,{mode:paused?"hidden":"visible"},React.createElement(App,{authUser:{...${JSON.stringify(user)},actorId},initialWorkspaceAccess:{...${JSON.stringify(access)},actor:{...${JSON.stringify(user)},actorId},capabilities:{...${JSON.stringify(access.capabilities)},edit}}}))));window.renderAccess();`;
   const creates: CreateTaskInput[] = [], tasks = new Map<string, DurableTaskAttempt>(), observed: string[] = [], failures: string[] = [];
+  let runningTask: string | undefined;
+  let holdCandidates = false, releaseCandidates: (() => void) | undefined;
   let lostReceipt = true, failEvents = true, failCandidates = false, uploads = 0;
   const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "agent-recovery-test", resolveId(id) { if (id === "virtual:agent-recovery") return "\0agent-recovery"; }, load(id) { if (id === "\0agent-recovery") return fixture; }, configureServer(server) {
@@ -75,10 +77,21 @@ it("recovers the original App Agent task across storage faults, lost receipts, r
             }
             if (path.endsWith("/orchestration-runs")) { json({ runs: [] }); return; }
             if (path.endsWith("/candidate-sets")) {
+              if (holdCandidates) {
+                holdCandidates = false;
+                await new Promise<void>(done => { releaseCandidates = done; });
+              }
               if (failCandidates) { failCandidates = false; response.statusCode = 503; json({ rejection: { code: "candidate_unavailable", message: "Controlled saved result read failure" } }); return; }
               json({ candidateSets: [{ id: `candidate-${taskId}`, taskId, baseSnapshotId: "base", baseBoardSequence: 7, visibility: "private", completeness: "complete", previewModeHint: "overlay", state: "ready", revisionIds: ["candidate-revision"] }] }); return;
             }
-            observed.push(taskId); json({ taskAttempt }); return;
+            observed.push(taskId);
+            if (taskId === runningTask) {
+              const active = structuredClone(taskAttempt);
+              active.task.task.status = "running";
+              active.attempt.attempt.status = "running";
+              json({ taskAttempt: active }); return;
+            }
+            json({ taskAttempt }); return;
           }
           response.statusCode = 404; json({ rejection: { code: "fixture_endpoint_unused", message: "Outside this controlled browser fixture." } });
         } catch (error) { failures.push(String(error)); response.statusCode = 500; json({ rejection: { code: "fixture_error", message: String(error) } }); }
@@ -273,17 +286,124 @@ it("recovers the original App Agent task across storage faults, lost receipts, r
     expect(creates.length).toBe(2); expect(await prompt.inputValue()).toBe(revokedDraft);
     expect(await revoked.getByRole("button", { name: "继续原提交", exact: true }).isDisabled()).toBe(true);
     await page.screenshot({ path: resolve(output, "04-permission-changed-during-retention.png") });
-    const records: SubmissionRecoveryRecord[] = await page.evaluate(async () => {
+    const readRecords = (): Promise<SubmissionRecoveryRecord[]> => page.evaluate(async () => {
       const opening = indexedDB.open("canvas-submission-recovery", 1);
       const db = await new Promise<IDBDatabase>((done, fail) => { opening.onsuccess = () => done(opening.result); opening.onerror = () => fail(opening.error); });
       const request = db.transaction("submissions").objectStore("submissions").getAll();
       const stored = await new Promise<Array<{ value: SubmissionRecoveryRecord }>>((done, fail) => { request.onsuccess = () => done(request.result); request.onerror = () => fail(request.error); }); db.close(); return stored.map(item => item.value);
     });
+    const records = await readRecords();
     expect(records.find(record => record.id === creates[0]!.idempotencyKey)).toMatchObject({ request: { input: creates[0] }, checkpoint: { phase: "completed", taskId: "task-1" }, draft: { images: [{ base64: png }] } });
     expect(records.find(record => record.draft.prompt === revokedDraft)?.checkpoint.phase).toBe("prepared");
+    const renderSession = async (paused: boolean, edit = true) => {
+      await page.evaluate(({ paused, edit }: { paused: boolean; edit: boolean }) => (window as unknown as AgentHarnessWindow).renderAccess(edit, undefined, paused), { paused, edit });
+      await prompt.waitFor({ state: paused ? "hidden" : "visible" });
+    };
+    await renderSession(false);
+    // Commit the receipt in IndexedDB with the App hidden. The original task
+    // must not be read until both the account and membership are visible again.
+    const receiveWhilePaused = async (goal: string, taskId?: string) => {
+      const count = creates.length, reads = observed.length;
+      let deliver!: () => void;
+      const held = new Promise<void>(resolve => { deliver = resolve; });
+      await page.route("**/agent-tasks", async (route: import("playwright").Route) => {
+        const response = await route.fetch();
+        await held;
+        await route.fulfill({ response });
+      }, { times: 1 });
+      try {
+        await prompt.fill(goal); await send.click();
+        await expect.poll(() => creates.length).toBe(count + 1);
+        await prompt.fill(newer);
+        await renderSession(true);
+      } finally { deliver(); }
+      const checkpoint = async () => (await readRecords()).find(record => record.draft.prompt === goal)?.checkpoint;
+      await expect.poll(checkpoint).toMatchObject(taskId === undefined ? { phase: "unconfirmed" } : { phase: "observing", taskId });
+      expect(observed.length).toBe(reads);
+      return recovery.getByRole("article", { name: `保留的提交：${goal}`, exact: true });
+    };
+    const admitted = await receiveWhilePaused("断线时收到原任务编号。", "task-2");
+    await renderSession(false);
+    const readTask = admitted.getByRole("button", { name: "查看原任务", exact: true });
+    await expect.poll(() => observed.filter(id => id === "task-2")).toEqual(["task-2"]);
+    await expect.poll(() => readTask.isEnabled()).toBe(true);
+    expect(await admitted.getByRole("alert").count()).toBe(0);
+    expect(await prompt.inputValue()).toBe(newer);
+    expect(await send.isEnabled()).toBe(true);
+    expect(creates.length).toBe(3);
+
+    // A paused monitor loses its HTTP connection without closing the task.
+    // Read the same ID again without a new create or a retry action.
+    holdCandidates = true;
+    await readTask.click();
+    await expect.poll(() => releaseCandidates !== undefined).toBe(true);
+    try { await renderSession(true); } finally { releaseCandidates!(); }
+    await renderSession(false);
+    await expect.poll(() => observed.filter(id => id === "task-2")).toHaveLength(3);
+    await expect.poll(() => readTask.isEnabled()).toBe(true);
+    expect(await admitted.getByRole("alert").count()).toBe(0);
+    expect(await prompt.inputValue()).toBe(newer);
+    expect(await send.isEnabled()).toBe(true);
+    expect(creates.length).toBe(3);
+
+    // Without a readable receipt an explicit retry is required.
+    lostReceipt = true;
+    const unknown = await receiveWhilePaused("不确定是否接收，不要自动重发。");
+    await renderSession(false);
+    const retryUnknown = unknown.getByRole("button", { name: "继续原提交", exact: true });
+    await expect.poll(() => retryUnknown.isEnabled()).toBe(true);
+    expect(await unknown.getByRole("alert").count()).toBe(1);
+    expect(await prompt.inputValue()).toBe(newer);
+    expect(await send.isEnabled()).toBe(true);
+    expect(creates.length).toBe(4);
+    const noAccess = await receiveWhilePaused("接收原任务期间变为只读。", "task-4");
+    await renderSession(false, false);
+    const readAfterRevocation = noAccess.getByRole("button", { name: "查看原任务", exact: true });
+    await readAfterRevocation.waitFor();
+    expect(await readAfterRevocation.isDisabled()).toBe(true);
+    expect(await send.isDisabled()).toBe(true);
+    expect(observed).not.toContain("task-4");
+    expect(creates.length).toBe(5);
+    await renderSession(false);
+    await expect.poll(() => readAfterRevocation.isEnabled()).toBe(true);
+    expect(observed).not.toContain("task-4");
+    await readAfterRevocation.press("Enter");
+    await expect.poll(() => observed.filter(id => id === "task-4")).toEqual(["task-4"]);
+    await expect.poll(() => readAfterRevocation.isEnabled()).toBe(true);
+    expect(await noAccess.getByRole("alert").count()).toBe(0);
+    expect(await prompt.inputValue()).toBe(newer);
+    expect(creates.length).toBe(5);
+
+    // Losing access during an active poll must not leave stale Working or
+    // Cancel controls once the task is no longer being observed.
+    runningTask = "task-5";
+    const runningGoal = "跟踪任务时切换为只读。";
+    await prompt.fill(runningGoal); await send.click();
+    const cancel = page.getByRole("button", { name: "Cancel task", exact: true });
+    await cancel.waitFor();
+    await prompt.fill(newer);
+    await renderSession(true);
+    runningTask = undefined;
+    const reads = observed.length;
+    await renderSession(false, false);
+    const interrupted = recovery.getByRole("article", { name: `保留的提交：${runningGoal}`, exact: true });
+    await interrupted.getByRole("alert").waitFor();
+    expect(await send.isDisabled()).toBe(true);
+    await renderSession(false);
+    const recheck = interrupted.getByRole("button", { name: "查看原任务", exact: true });
+    await expect.poll(() => recheck.isEnabled()).toBe(true);
+    expect(observed.length).toBe(reads);
+    expect(await cancel.count()).toBe(0);
+    expect(await send.isEnabled()).toBe(true);
+    await recheck.press("Enter");
+    await expect.poll(() => observed.slice(reads)).toEqual(["task-5"]);
+    await expect.poll(() => recheck.isEnabled()).toBe(true);
+    expect(await interrupted.getByRole("alert").count()).toBe(0);
+    expect(await prompt.inputValue()).toBe(newer);
+    expect(creates.length).toBe(6);
     expect(errors).toEqual([]); expect(failures).toEqual([]);
     writeFileSync(resolve(output, "result.json"), JSON.stringify({ status: "passed", scope: "Actual App and Chromium/IndexedDB, controlled HTTP fixture; no database/provider execution claim", creates, observed, uploads, records, errors, failures }, null, 2));
   } catch (error) {
     await page.screenshot({ path: resolve(output, "failure.png") }); writeFileSync(resolve(output, "failure-dom.txt"), await page.locator("body").innerText()); throw error;
-  } finally { await browser.close(); await vite.close(); cleanup(); }
+  } finally { releaseCandidates?.(); await browser.close(); await vite.close(); cleanup(); }
 }, 120_000);

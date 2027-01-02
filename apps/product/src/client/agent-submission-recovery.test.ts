@@ -107,6 +107,25 @@ describe("Agent submission receipt and observation", () => {
     expect(f.createTask).toHaveBeenCalledTimes(1); expect(observeTask).toHaveBeenCalledExactlyOnceWith(scope.boardId, "task-original");
   });
 
+  it("commits the task ID before waiting for access and rechecks permission before reading", async () => {
+    const f = await fixture();
+    const observeTask = vi.fn(async (): Promise<AgentTaskObservation> => "terminal");
+    let allowed = true;
+    const runner = createAgentSubmissionRecovery(f.store, {
+      ...f, observeTask,
+      authorize() { if (!allowed) throw new Error("Edit access revoked"); },
+      async waitForObservation() {
+        expect((await f.store.read(scope, input.idempotencyKey))?.checkpoint).toMatchObject({ phase: "observing", taskId: "task-original" });
+        allowed = false;
+      },
+    });
+    const outcome = await runner.resume(scope, input.idempotencyKey);
+    expect(outcome.error).toBe("Edit access revoked");
+    expect(outcome.record.checkpoint).toMatchObject({ phase: "observing", taskId: "task-original" });
+    expect(observeTask).not.toHaveBeenCalled();
+    expect(f.createTask).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps observation incomplete if authority changes while reading the task", async () => {
     const f = await fixture(); let currentActor = scope.actorId;
     const authorize = () => { if (currentActor !== scope.actorId) throw new Error("Account changed"); };

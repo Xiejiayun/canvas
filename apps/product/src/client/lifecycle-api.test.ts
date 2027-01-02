@@ -320,6 +320,15 @@ describe("Agent lifecycle API and reducer", () => {
     });
   });
 
+  it("releases only a disconnected active task, never another selection or a terminal outcome", () => {
+    const active = operatorReducer({ ...initialOperatorState, boardId: "board-1" }, { type: "taskLoaded", taskAttempt: taskAttempt("running") });
+    expect(operatorReducer(active, { type: "idle" }).selected).toEqual(active.selected);
+    expect(operatorReducer(active, { type: "idle", disconnectedTaskId: "task-2" }).selected).toEqual(active.selected);
+    expect(operatorReducer(active, { type: "idle", disconnectedTaskId: "task-1" })).toEqual({ ...initialOperatorState, boardId: "board-1" });
+    const terminal = operatorReducer(active, { type: "taskLoaded", taskAttempt: taskAttempt("failed") });
+    expect(operatorReducer(terminal, { type: "idle", disconnectedTaskId: "task-1" }).selected).toEqual(terminal.selected);
+  });
+
   it("sends the exact selected task version for retry and cancel", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const api = createLifecycleApi(async (input, init) => {

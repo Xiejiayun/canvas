@@ -4,6 +4,7 @@ import type { GenerationProgressUpdate } from "./model";
 import { createHttpProductAdapter } from "./product-adapter";
 import { localizeSubmissionError } from "./submission-error-locale";
 import { createGenerationSubmissionRecovery, prepareGenerationSubmission, readGenerationSubmissionRequest, type GenerationSubmissionOutcome, type RetainedGenerationRequest } from "./generation-submission-recovery";
+import { useSubmissionActivity } from "./use-submission-activity";
 import { createSubmissionRecoveryStore, submissionRecoveryScopeKey, type SubmissionRecoveryDraft, type SubmissionRecoveryRecord, type SubmissionRecoveryScope } from "./submission-recovery-store";
 
 export interface GenerationRecoveryCallbacks {
@@ -37,26 +38,14 @@ export function useGenerationSubmissionRecovery(options: {
   reconcileUnconfirmed(ids: string[]): void;
 }) {
   const store = useMemo(() => createSubmissionRecoveryStore(), []);
-  const current = useRef({ ...options, mounted: true });
-  useLayoutEffect(() => { current.current = { ...options, mounted: true }; });
-  // Activity disconnects effects while the account and membership are rechecked.
-  // Only the original component can wake its callbacks. Each still checks scope.
-  const deliveries = useRef(new Set<() => void>());
-  useLayoutEffect(() => {
-    for (const resume of deliveries.current) resume();
-    deliveries.current.clear();
-    return () => { current.current.mounted = false; store.close(); };
-  }, [store]);
-  const waitForDelivery = useCallback(async () => {
-    while (!current.current.mounted) await new Promise<void>(resume => deliveries.current.add(resume));
-  }, []);
+  const { current, waitUntilActive: waitForDelivery } = useSubmissionActivity(options, store);
   const visible = useCallback((scope: SubmissionRecoveryScope) => {
     const active = current.current;
     return active.mounted && active.enabled && active.scope !== undefined && submissionRecoveryScopeKey(active.scope) === submissionRecoveryScopeKey(scope);
-  }, []);
+  }, [current]);
   const authorize = useCallback((scope: SubmissionRecoveryScope) => {
     if (!visible(scope) || !current.current.canEdit) throw new Error("请返回原账户和画布，并确认仍有编辑权限。原生成请求保留在本机。");
-  }, [visible]);
+  }, [current, visible]);
   const scopeKey = options.scope === undefined ? undefined : submissionRecoveryScopeKey(options.scope);
   const [listing, setListing] = useState<{ key?: string; records: SubmissionRecoveryRecord[]; message?: string }>({ records: [] });
   const [runningIds, setRunningIds] = useState<string[]>([]), [waitingIds, setWaitingIds] = useState<string[]>([]);
@@ -78,7 +67,7 @@ export function useGenerationSubmissionRecovery(options: {
     } catch (error) {
       if (visible(scope) && read === reads.current) setListing(previous => ({ key, records: previous.key === key ? previous.records : [], message: error instanceof Error ? error.message : "无法读取本机原生成请求。" }));
     }
-  }, [store, visible]);
+  }, [current, store, visible]);
   useEffect(() => {
     void refresh(); const onFocus = () => { void refresh(); };
     window.addEventListener("focus", onFocus); return () => window.removeEventListener("focus", onFocus);
@@ -87,7 +76,7 @@ export function useGenerationSubmissionRecovery(options: {
     for (const running of active.current.values()) {
       if (running.missedUpdate && current.current.canEdit && visible(running.record.scope)) replayUpdates(running);
     }
-  }, [options.canEdit, options.enabled, scopeKey, visible]);
+  }, [current, options.canEdit, options.enabled, scopeKey, visible]);
   const runner = useMemo(() => createGenerationSubmissionRecovery(store, {
     authorize, waitForDelivery,
     loadWorkspace: scope => createHttpProductAdapter({ projectId: scope.projectId, boardId: scope.boardId }).loadWorkspace(),
@@ -111,7 +100,7 @@ export function useGenerationSubmissionRecovery(options: {
         },
       }).finally(() => { running.missedUpdate = false; });
     },
-  }), [authorize, store, visible, waitForDelivery]);
+  }), [authorize, current, store, visible, waitForDelivery]);
   const attach = (running: RunningSubmission, observer: GenerationRecoveryCallbacks) => {
     running.observer = observer;
     if (running.sending) observer.sending(running.record, running.request);
