@@ -75,7 +75,10 @@ and APIs for workflow and agent integrations.
   images, or pinned references, Canvas asks before discarding them. Cancel to
   keep the draft and its current target. When you close the desktop window,
   Canvas saves the workspace first, then asks whether to discard unsent input.
-  Choose **Keep editing** to return to the draft.
+  Choose **Keep editing** to return to the draft. **File → New Canvas**
+  (`Ctrl+N` or `⌘N`) also checks for unsent changes. Cancel to stay on the
+  current canvas. Close an open native editor or resolve unsaved HTML edits
+  before switching.
   After panning or zooming, press `Enter` with a diagram selected
   or double-click its title bar to center it again. The selection outline follows
   the selected card, not the last card you centered. **New Poster**, **New Scene**,
