@@ -783,6 +783,11 @@ function useWorkspaceDraftGuard(atRisk: boolean, onDirtyChange?: (dirty: boolean
   useLayoutEffect(() => { onDirtyChange?.(atRisk); }, [atRisk, onDirtyChange]);
   useEffect(() => {
     if (!atRisk) return;
+    // Electron closes through the main process after all draft saves settle.
+    // A second Chromium beforeunload prompt can strand an approved window.
+    if (window.canvasDesktop !== undefined) {
+      return window.canvasDesktop.lifecycle.onBeforeClose(async () => "confirm-discard" as const);
+    }
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);

@@ -73,7 +73,9 @@ and APIs for workflow and agent integrations.
   move to a task recovery button, `Enter` activates that button and leaves
   your unsent prompt intact. If you return Home or sign out with unsent text,
   images, or pinned references, Canvas asks before discarding them. Cancel to
-  keep the draft and its current target.
+  keep the draft and its current target. When you close the desktop window,
+  Canvas saves the workspace first, then asks whether to discard unsent input.
+  Choose **Keep editing** to return to the draft.
   After panning or zooming, press `Enter` with a diagram selected
   or double-click its title bar to center it again. The selection outline follows
   the selected card, not the last card you centered. **New Poster**, **New Scene**,
