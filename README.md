@@ -114,8 +114,10 @@ and APIs for workflow and agent integrations.
   sessions use local SQLite. Supported Web generation requests save checkpoints
   so interrupted work can be resumed from its last persisted step.
   If Canvas cannot reach the service or read a complete session response on
-  the web, keep the tab open. Switch back to the tab after reconnecting to
-  check access again. Canvas hides the workspace and keeps Home, Canvas Chat,
+  the web, keep the tab open. Choose **Retry session check** after reconnecting
+  or switch back to the tab to check access again. You can also retry if the
+  initial session or sign-in settings check fails. Canvas hides the workspace
+  and keeps Home, Canvas Chat,
   Project Memory, and workflow drafts in that tab until it verifies the same
   account and project. During a check, the browser can still warn before
   you close the tab. If membership verification fails, cancel **Sign out**

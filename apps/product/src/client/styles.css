@@ -260,6 +260,27 @@ button {
 .google-sign-in:hover > svg { color: var(--ui-accent); transform: translateX(2px); }
 .auth-policy { color: var(--ui-muted); font-size: var(--ui-text-sm); line-height: 1.5; text-align: center; }
 .auth-error { padding: 11px 13px; border: 1px solid var(--ui-danger-border); border-radius: var(--ui-radius-md); margin: 0; background: var(--ui-danger-bg); color: var(--ui-danger-fg); font-size: var(--ui-text-sm); line-height: 1.55; }
+.auth-retry {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  cursor: pointer;
+  font-weight: 600;
+}
+.auth-retry:hover { background: var(--ui-accent-hover); }
+.auth-retry:active { background: var(--ui-accent-active); }
+@media (max-height: 420px) {
+  .auth-card { gap: 12px; padding: 16px 20px; }
+  .auth-card > header { padding-bottom: 10px; }
+  .auth-intro h1 { font-size: 24px; }
+}
 .auth-loading { display: grid; min-height: 180px; place-items: center; gap: 10px; color: var(--ui-muted); }
 .auth-loading svg { color: var(--ui-accent); animation: authSpin .9s linear infinite; }
 
