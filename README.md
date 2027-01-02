@@ -113,8 +113,10 @@ and APIs for workflow and agent integrations.
   If a session check fails while you are editing on the web, keep the tab open.
   After reconnecting, switch back to the tab to check access again. Canvas Chat,
   Project Memory, and workflow drafts stay in that tab during a temporary outage
-  and resume only for the same account and project. Reloading or closing the tab
-  can discard unsaved changes.
+  and resume only for the same account and project. If you were attaching images
+  in Canvas Chat or on Home, wait for the upload to finish before sending.
+  Confirmed images stay attached. If an upload fails, add the missing images
+  again. Reloading or closing the tab can discard unsaved changes.
   Home shows the four most recent canvases. Open **全部画布** for the full
   collection or **已收藏** for starred canvases. Press `Ctrl/Cmd+K` on Home to
   search, `Esc` to return to your draft, and `Ctrl/Cmd+Enter` to submit it.

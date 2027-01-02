@@ -20,13 +20,16 @@ it("releases parent busy on unmount and prevents old uploads from changing a new
   const code = `import React,{useState,useCallback} from 'react';import{createRoot}from'react-dom/client';import{GenerationImageAttachments}from'/src/client/GenerationImageAttachments.tsx';
     import{WorkflowApiError}from'/src/client/workflow-api.ts';
     window.uploads=[];window.busyEvents=[];window.commits=[];
-    function Test(){const[shown,show]=useState(true),[scope,setScope]=useState('A'),[images,setImages]=useState([]),[busy,setBusy]=useState(false);
+    function Test(){const[paused,pause]=useState(false),[disabled,disable]=useState(false),[shown,show]=useState(true),[scope,setScope]=useState('A'),[images,setImages]=useState([]),[busy,setBusy]=useState(false);
       const upload=useCallback(file=>new Promise((resolve,reject)=>window.uploads.push({scope,name:file.name,finish:()=>resolve({revisionId:scope+':'+file.name}),fail:()=>reject(new WorkflowApiError('image_upload_unconfirmed','Connection lost',0))})),[scope]);
       const onBusy=useCallback(value=>{window.busyEvents.push(value);setBusy(value)},[]);
       const onChange=useCallback(value=>{window.commits.push({scope,ids:value.map(image=>image.revisionId)});setImages(value)},[scope]);
       return React.createElement(React.Fragment,null,React.createElement('output',{id:'busy'},String(busy)),React.createElement('output',{id:'images'},images.map(image=>image.revisionId).join(',')),
         React.createElement('button',{id:'toggle',onClick:()=>show(value=>!value)},'Toggle attachments'),React.createElement('button',{id:'scope',onClick:()=>{setScope(value=>value==='A'?'B':'A');setImages([])}},'Change Project'),
-        React.createElement('button',{id:'generate',disabled:busy},'Generate'),shown?React.createElement(GenerationImageAttachments,{images,onChange,onBusyChange:onBusy,upload}):null);}
+        React.createElement('button',{id:'pause',onClick:()=>pause(value=>!value)},'Pause workspace'),
+        React.createElement('button',{id:'readonly',onClick:()=>disable(value=>!value)},'Toggle editing'),
+        React.createElement('button',{id:'generate',disabled:busy},'Generate'),
+        shown?React.createElement(React.Activity,{mode:paused?'hidden':'visible'},React.createElement(GenerationImageAttachments,{images,onChange,onBusyChange:onBusy,upload,disabled})):null);}
     createRoot(document.getElementById('root')).render(React.createElement(Test));`;
   const vite = await startWarmBrowserViteServer({ root: resolve(root), cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
     plugins: [{ name: "attachment-lifecycle-test", resolveId(id) { if (id === "virtual:attachment-test") return "\0attachment-test"; }, load(id) { if (id === "\0attachment-test") return code; },
@@ -89,6 +92,63 @@ it("releases parent busy on unmount and prevents old uploads from changing a new
     expect(await page.locator("#busy").textContent()).toBe("false");
     expect(await page.locator("#images").textContent()).toBe("");
     expect(await page.getByRole("button", { name: "Attach image", exact: true }).isEnabled()).toBe(true);
+
+    // React Activity disconnects effects while identity and Project membership
+    // are checked. A response may arrive on either side of that check.
+    const togglePause = () => page.locator("#pause").click();
+    const settle = () => page.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    const upload = (name: string) => ({ name, mimeType: "image/png", buffer: png });
+    const input = page.locator('input[type="file"]');
+    await input.setInputFiles([upload("one.png"), upload("two.png")]);
+    await page.waitForFunction("window.uploads.length === 5");
+    await togglePause();
+    await page.evaluate("window.uploads[4].finish()");
+    await settle();
+    expect(await page.evaluate("window.uploads.length")).toBe(5);
+    expect(await page.locator("#images").textContent()).toBe("");
+    await togglePause();
+    await expect.poll(() => page.locator("#images").textContent()).toBe("B:one.png");
+    await page.waitForFunction("window.uploads.length === 6");
+    await togglePause(); await togglePause();
+    expect(await page.locator("#generate").isEnabled()).toBe(false);
+    expect(await input.isDisabled()).toBe(true);
+    await page.evaluate("window.uploads[5].finish()");
+    await expect.poll(() => page.locator("#images").textContent()).toBe("B:one.png,B:two.png");
+    expect(await page.locator("#generate").isEnabled()).toBe(true);
+    expect(await input.isEnabled()).toBe(true);
+    expect(await page.evaluate("window.uploads.slice(4).map(file=>file.name)")).toEqual(["one.png", "two.png"]);
+
+    await input.setInputFiles(upload("interrupted.png"));
+    await page.waitForFunction("window.uploads.length === 7");
+    await togglePause();
+    await page.evaluate("window.uploads[6].fail()");
+    await settle(); await togglePause();
+    await expect.poll(() => page.getByRole("alert").textContent()).toContain("Connection lost");
+    expect(await page.locator("#images").textContent()).toBe("B:one.png,B:two.png");
+    expect(await input.isEnabled()).toBe(true);
+
+    await input.setInputFiles(upload("old-project.png"));
+    await page.waitForFunction("window.uploads.length === 8");
+    await togglePause();
+    await page.evaluate("window.uploads[7].finish()");
+    await settle(); await page.locator("#scope").click(); await togglePause();
+    await settle();
+    expect(await page.locator("#images").textContent()).toBe("");
+    expect(await page.locator("#generate").isEnabled()).toBe(true);
+    expect(await input.isEnabled()).toBe(true);
+    expect(await page.evaluate("window.commits.length")).toBe(3);
+
+    // A paused decoder must not start another upload if edit access changed.
+    await page.evaluate("window.finishDecode=undefined;window.createImageBitmap=async(...args)=>{const image=await window.originalBitmap(...args);return new Promise(resolve=>{window.finishDecode=()=>resolve(image)})}");
+    await input.setInputFiles(upload("read-only.png"));
+    await page.waitForFunction("typeof window.finishDecode === 'function'");
+    await togglePause(); await page.locator("#readonly").click();
+    await page.evaluate("window.finishDecode()");
+    await settle(); await togglePause();
+    await expect.poll(() => page.getByRole("alert").textContent()).toContain("when editing is available");
+    expect(await page.evaluate("window.uploads.length")).toBe(8);
+    await page.locator("#readonly").click();
+    expect(await input.isEnabled()).toBe(true);
   } finally { await browser.close(); await vite.close(); }
 }, 60_000);
 
