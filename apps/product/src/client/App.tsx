@@ -311,6 +311,12 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const [openingSession, setOpeningSession] = useState(false);
   const canvasListRequest = useRef(0);
   const canvasNavigationRequest = useRef(0);
+  const nextCanvasNavigation = useCallback(() => {
+    // The previous read's finally block no longer owns Home once its request
+    // is invalidated. Release the controls even if that read never settles.
+    setOpeningSession(false);
+    return ++canvasNavigationRequest.current;
+  }, []);
   const generationOpenRequest = useRef(0);
   const [desktopAccountState, setDesktopAccountState] = useState<DesktopAccountState>();
   const effectiveAuthUser = authUser ?? desktopAccountState?.account;
@@ -394,11 +400,16 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     setSubmittedEntry(undefined);
     setEntryPurpose(value);
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (accountActorId === undefined || accountProjectId === undefined || isCanvasDesktop()) return;
     return () => {
       canvasListRequest.current += 1;
-      canvasNavigationRequest.current += 1;
+      nextCanvasNavigation();
+    };
+  }, [accountActorId, accountProjectId, nextCanvasNavigation]);
+  useEffect(() => {
+    if (accountActorId === undefined || accountProjectId === undefined || isCanvasDesktop()) return;
+    return () => {
       try { clearWorkspaceBrowserCache(accountProjectId, window.localStorage); } catch { /* Storage may be unavailable. */ }
       try { preserveGitHubCopilotSettingsIntent(window.sessionStorage, false); } catch { /* Storage may be unavailable. */ }
     };
@@ -597,8 +608,8 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     setProjectContext(undefined);
     setProjectMemoryStatus("idle");
     setProjectMemoryMessage(undefined);
-    return ++canvasNavigationRequest.current;
-  }, []);
+    return nextCanvasNavigation();
+  }, [nextCanvasNavigation]);
   const desktopBridge = typeof window === "undefined" ? undefined : window.canvasDesktop;
   const effectiveSignOut = authUser !== undefined
     ? onSignOut === undefined ? undefined : guardHomeSignOut(onSignOut, reportHomeDraft === undefined && entryAtRisk)

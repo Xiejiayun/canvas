@@ -11,7 +11,10 @@ const now = "2026-09-16T08:00:00.000Z";
 const actor = { actorId: "owner-1", email: "owner@example.com", displayName: "Canvas designer", authMethod: "google" };
 const access = { projectId: "project-1", actor, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
 const fixture = `import React from'react';import{createRoot}from'react-dom/client';import{App}from'/src/client/App.tsx';import'/src/client/styles.css';
-  createRoot(document.getElementById('root')).render(React.createElement(App,{authUser:${JSON.stringify(actor)},initialWorkspaceAccess:${JSON.stringify(access)}}));`;
+  const root=createRoot(document.getElementById('root'));
+  window.pauseLibrary=hidden=>root.render(React.createElement(React.Activity,{mode:hidden?'hidden':'visible'},
+    React.createElement(App,{authUser:${JSON.stringify(actor)},initialWorkspaceAccess:${JSON.stringify(access)}})));
+  window.pauseLibrary(false);`;
 
 const firstCanvas = { canvasId: "example-1", projectId: "project-1", title: "Canvas version 1", intent: "Design my service", prototypeCount: 1, createdAt: now, updatedAt: now };
 const revisedCanvas = { ...firstCanvas, title: "Canvas version 2", updatedAt: "2026-09-16T08:01:00.000Z" };
@@ -218,6 +221,63 @@ describe("canvas library through App and the HTTP session client", () => {
       } else if (selection === "cleared") expect(await hud.count()).toBe(0);
       else expect(await hud.textContent()).toBe(`Untitled ${kind}`);
     } finally { release(); await page.unrouteAll({ behavior: "wait" }); await page.close(); }
+  }, 60_000);
+
+  it.each(["early response", "late response", "late failure"])("releases Home on reconnect and ignores an interrupted canvas open (%s)", async order => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const draft = "继续编辑我的首页想法";
+    const prompt = page.getByRole("textbox", { name: "Creation prompt", exact: true });
+    const first = page.locator('.home-recent-card[title="未完成的画布"]');
+    const next = page.locator('.home-recent-card[title="保留的画布"]');
+    const back = page.getByRole("button", { name: "Back to sessions", exact: true });
+    const pause = (hidden: boolean) => page.evaluate((hidden: boolean) => (window as unknown as { pauseLibrary(hidden: boolean): void }).pauseLibrary(hidden), hidden);
+    const path = "**/api/projects/project-1/workspace*boardId=default-canvas";
+    let release!: () => void;
+    const pending = new Promise<void>(done => { release = done; });
+    const finish = async () => {
+      const response = page.waitForResponse(path);
+      release();
+      const result = await response;
+      expect(result.status()).toBe(order === "late failure" ? 503 : 200);
+      await result.finished();
+    };
+    try {
+      await page.goto(url);
+      await first.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+      await prompt.fill(draft);
+      await page.route(path, async (route: import("playwright").Route) => {
+        await pending;
+        if (order === "late failure") await route.fulfill({ status: 503, json: { rejection: { message: "Stale read failed" } } });
+        else await route.continue();
+      }, { times: 1 });
+      const requested = page.waitForRequest(path);
+      await first.click();
+      await requested;
+      expect(await prompt.isDisabled()).toBe(true);
+      expect(await next.isDisabled()).toBe(true);
+      await pause(true);
+      await prompt.waitFor({ state: "hidden" });
+      if (order === "early response") await finish();
+      await pause(false);
+      await prompt.waitFor();
+      await expect.poll(() => prompt.isEditable()).toBe(true);
+      expect(await prompt.inputValue()).toBe(draft);
+      expect(await page.getByRole("button", { name: "Create session", exact: true }).isEnabled()).toBe(true);
+      expect(await page.locator(".home-composer").getAttribute("aria-busy")).toBe("false");
+      expect(await first.isEnabled()).toBe(true);
+      expect(await next.isEnabled()).toBe(true);
+      expect(new URL(page.url()).searchParams.has("canvasId")).toBe(false);
+      const retry = order === "early response";
+      await (retry ? first : next).press("Enter");
+      await back.waitFor();
+      if (!retry) await finish();
+      expect(await page.locator(".session-meta h1").textContent()).toBe(retry ? "未完成的画布" : "保留的画布");
+      expect(new URL(page.url()).searchParams.get("canvasId")).toBe(retry ? "default-canvas" : "retained-canvas");
+      await back.click();
+      await prompt.waitFor();
+      expect(await prompt.inputValue()).toBe(draft);
+      expect(await page.getByText("Stale read failed", { exact: true }).count()).toBe(0);
+    } finally { release(); await page.close(); }
   }, 60_000);
 
   it("loads a refreshed canvas cover without waiting for the previous revision", async () => {
