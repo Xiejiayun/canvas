@@ -191,10 +191,12 @@ it("retains an unsaved workflow across Canvas visits and guards actions that wou
       const [state,dispatch] = useReducer(workspaceReducer, initial);
       const [view,setView] = useState('workflow');
       const [exit,setExit] = useState('');
-      return exit ? <p>{exit}</p> : <WorkspaceShell state={state} dispatch={dispatch} operator={initialOperatorState}
+      const [paused,setPaused] = useState(false);
+      window.setPaused = setPaused;
+      return exit ? <p>{exit}</p> : <React.Activity mode={paused ? 'hidden' : 'visible'}><WorkspaceShell state={state} dispatch={dispatch} operator={initialOperatorState}
         workspaceAccess={{projectId:'project',role:'owner',actor,capabilities:{edit:true,comment:false,manageMembers:false}}}
         authUser={actor} view={view} onViewChange={setView} workflowApi={api}
-        onHome={()=>setExit('Home reached')} onSignOut={async()=>setExit('Signed out')} />;
+        onHome={()=>setExit('Home reached')} onSignOut={async()=>setExit('Signed out')} /></React.Activity>;
     }
     createRoot(document.getElementById('root')).render(<Test/>);`);
   const input = page.getByRole("textbox", { name: "Input text" });
@@ -205,6 +207,12 @@ it("retains an unsaved workflow across Canvas visits and guards actions that wou
   const create = page.getByRole("button", { name: "New", exact: true });
   await input.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
   await input.fill("Keep my draft");
+  await input.blur();
+  await page.evaluate(() => (window as unknown as { setPaused(value: boolean): void }).setPaused(true));
+  await input.waitFor({ state: "hidden" });
+  await page.evaluate(() => (window as unknown as { setPaused(value: boolean): void }).setPaused(false));
+  await input.waitFor();
+  expect(await input.inputValue()).toBe("Keep my draft");
   await canvas.click();
   expect(await input.isVisible()).toBe(false);
   expect(await page.getByText("Workflow unsaved", { exact: true }).count()).toBe(1);

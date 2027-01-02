@@ -29,6 +29,8 @@ window.fetch = async (input, init) => {
   }
   if (url === '/api/auth/me') {
     window.requests.push('me');
+    if (window.authState.offline) throw new TypeError("Network unavailable");
+    if (window.authState.unavailable) return new Response("Unavailable", { status: 503 });
     if (!window.authState.authenticated) {
       return new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401, headers: { 'content-type': 'application/json' } });
     }
@@ -44,6 +46,8 @@ window.fetch = async (input, init) => {
   if (url === '/api/workspace-access') {
     window.requests.push('workspace-access');
     const role = window.accessRole;
+    if (window.pendingAccess) await window.pendingAccess;
+    if (window.failAccess) return new Response("Unavailable", { status: 503 });
     return new Response(JSON.stringify({
       projectId: 'project-1',
       membership: {
@@ -69,6 +73,7 @@ function Child({ access, onSignOut }) {
   window.accessRenderRefs.push(access);
   return React.createElement('div', { id: 'admitted' },
     React.createElement('span', { id: 'role' }, access.role),
+    React.createElement('input', { 'aria-label': 'Draft' }),
     React.createElement('button', { id: 'sign-out', onClick: () => void onSignOut() }, 'Sign out'),
   );
 }
@@ -77,7 +82,7 @@ function Harness() {
   const [mounted, setMounted] = useState(true);
   window.setMounted = setMounted;
   if (!mounted) return null;
-  return React.createElement(AuthGate, null, (user, signOut) =>
+  return React.createElement(AuthGate, { retainWorkspaceOnDisconnect: true }, (user, signOut) =>
     React.createElement(WorkspaceAccessGate, { user, onSignOut: signOut }, (access) =>
       React.createElement(Child, { access, onSignOut: signOut })
     )
@@ -126,6 +131,107 @@ describe("AuthGate and WorkspaceAccessGate network storm prevention", () => {
     await vite?.close();
     cleanupCache?.();
   }, 30_000);
+
+  it("pauses drafts during a connection failure and rechecks membership before showing them again", async () => {
+    const page = await browser.newPage();
+    try {
+      await page.clock.install();
+      await page.goto(url);
+      const draft = page.getByLabel("Draft");
+      await draft.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+      await draft.fill("Keep my edits");
+      const refresh = async (offline: boolean, actorId = "actor-1") => {
+        await page.clock.fastForward(2_000);
+        await page.evaluate(({ offline, actorId }: { offline: boolean; actorId: string }) => {
+          const harness = window as unknown as { authState: { authenticated: boolean; offline: boolean; actorId: string } };
+          harness.authState = { authenticated: true, offline, actorId };
+          window.dispatchEvent(new Event("focus"));
+        }, { offline, actorId });
+      };
+
+      await refresh(true);
+      await page.getByRole("alert").waitFor();
+      expect(await draft.isVisible()).toBe(false);
+      await page.evaluate(() => {
+        const harness = window as unknown as { pendingAccess: Promise<void>; releaseAccess(): void };
+        harness.pendingAccess = new Promise<void>((resolve) => { harness.releaseAccess = resolve; });
+      });
+      await refresh(false);
+      await page.getByText("Checking workspace access…", { exact: true }).waitFor();
+      expect(await draft.isVisible()).toBe(false);
+      await page.evaluate(() => (window as unknown as { releaseAccess(): void }).releaseAccess());
+      await draft.waitFor();
+      expect(await draft.inputValue()).toBe("Keep my edits");
+      expect(await page.evaluate(() => (window as unknown as { requests: string[] }).requests)).toEqual([
+        "config", "me", "workspace-access", "me", "me", "workspace-access",
+      ]);
+
+      await refresh(true);
+      await page.getByRole("alert").waitFor();
+      await refresh(false, "actor-2");
+      await draft.waitFor();
+      expect(await draft.inputValue()).toBe("");
+    } finally {
+      await page.close();
+    }
+  }, 60_000);
+
+  it("does not revive a stale poll or show a paused draft on a failed membership check", async () => {
+    const page = await browser.newPage();
+    try {
+      await page.clock.install();
+      await page.goto(url);
+      const draft = page.getByLabel("Draft");
+      await draft.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+      await draft.fill("Local draft");
+      await page.evaluate(() => {
+        const harness = window as unknown as { pendingAccess?: Promise<void>; releasePoll(): void };
+        harness.pendingAccess = new Promise<void>((resolve) => { harness.releasePoll = resolve; });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await expect.poll(() => page.evaluate(() => (window as unknown as { requests: string[] }).requests.length)).toBe(4);
+      await page.clock.fastForward(2_000);
+      await page.evaluate(() => {
+        const harness = window as unknown as { authState: { unavailable: boolean }; pendingAccess?: Promise<void> };
+        delete harness.pendingAccess;
+        harness.authState.unavailable = true;
+        window.dispatchEvent(new Event("focus"));
+      });
+      await page.getByRole("alert").waitFor();
+      await page.evaluate(() => {
+        const harness = window as unknown as { authState: { unavailable: boolean }; accessRole: string; failAccess: boolean };
+        harness.authState.unavailable = false;
+        harness.accessRole = "viewer";
+        harness.failAccess = true;
+        window.dispatchEvent(new Event("focus"));
+      });
+      const retry = page.getByRole("button", { name: "Try again", exact: true });
+      await retry.waitFor();
+      expect(await draft.isVisible()).toBe(false);
+      await page.evaluate(() => {
+        const harness = window as unknown as { failAccess: boolean; releasePoll(): void };
+        harness.failAccess = false;
+        harness.releasePoll();
+      });
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      expect(await retry.isVisible()).toBe(true);
+      expect(await draft.isVisible()).toBe(false);
+      await retry.click();
+      await draft.waitFor();
+      expect(await draft.inputValue()).toBe("Local draft");
+      expect(await page.locator("#role").innerText()).toBe("viewer");
+
+      await page.clock.fastForward(2_000);
+      await page.evaluate(() => {
+        (window as unknown as { authState: { authenticated: boolean } }).authState.authenticated = false;
+        window.dispatchEvent(new Event("focus"));
+      });
+      await page.getByText("Continue with Google").waitFor();
+      expect(await page.locator("#admitted").count()).toBe(0);
+    } finally {
+      await page.close();
+    }
+  }, 60_000);
 
   it("caches /api/auth/config, dedupes focus+pageshow+visibility storms, and keeps WorkspaceAccess object identity stable", async () => {
     const page = await browser.newPage();

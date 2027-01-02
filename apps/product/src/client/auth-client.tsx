@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Activity, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, LoaderCircle } from "lucide-react";
 import { CanvasBrandIcon } from "./CanvasBrandIcon";
 import { workspaceUrlAfterAccountChange } from "./workspace-browser-cache";
@@ -20,7 +20,7 @@ type AuthState =
   | { status: "loading" }
   | { status: "authenticated"; user: AuthUser }
   | { status: "anonymous"; config: AuthConfig; message?: string }
-  | { status: "error"; message: string };
+  | { status: "error"; message: string; pausedUser?: AuthUser };
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -65,6 +65,27 @@ async function json(response: Response): Promise<unknown> {
   return body;
 }
 
+class SessionUnavailable extends Error {}
+
+async function loadSessionUser(): Promise<AuthUser | undefined> {
+  const response = await fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin" }).catch((cause: unknown) => {
+    throw new SessionUnavailable("Could not reach Canvas to check your session.", { cause });
+  });
+  if (response.status === 401) return undefined;
+  if (response.status === 408 || response.status === 429 || response.status >= 500) {
+    throw new SessionUnavailable(`Authentication request failed with HTTP ${response.status}`);
+  }
+  const user = authUser(await json(response));
+  if (user === undefined) throw new Error("Authenticated user response is invalid");
+  return user;
+}
+
+function workspaceUser(state: AuthState): AuthUser | undefined {
+  if (state.status === "authenticated") return state.user;
+  if (state.status === "error") return state.pausedUser;
+  return undefined;
+}
+
 function callbackMessage(): string | undefined {
   if (typeof window === "undefined") return undefined;
   const url = new URL(window.location.href);
@@ -91,7 +112,7 @@ function authStateEqual(left: AuthState, right: AuthState): boolean {
   if (left.status !== right.status) return false;
   if (left.status === "authenticated" && right.status === "authenticated") return authUserEqual(left.user, right.user);
   if (left.status === "anonymous" && right.status === "anonymous") return authConfigEqual(left.config, right.config) && left.message === right.message;
-  if (left.status === "error" && right.status === "error") return left.message === right.message;
+  if (left.status === "error" && right.status === "error") return left.message === right.message && left.pausedUser === right.pausedUser;
   return true;
 }
 
@@ -123,7 +144,8 @@ export function resetAuthConfigCache(): void {
   inFlightAuthConfig = undefined;
 }
 
-export function AuthGate({ children, anonymous }: {
+export function AuthGate({ children, anonymous, retainWorkspaceOnDisconnect = false }: {
+  retainWorkspaceOnDisconnect?: boolean;
   children(user: AuthUser, signOut: () => Promise<void>): ReactNode;
   anonymous?: (signIn?: () => void) => ReactNode;
 }) {
@@ -146,12 +168,7 @@ export function AuthGate({ children, anonymous }: {
       if (Date.now() - lastRefreshAt.current < SESSION_REFRESH_COOLDOWN_MS) return;
     }
     const request = ++latestRequest.current;
-    const operation = Promise.all([
-      loadAuthConfig(),
-      fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin" }),
-    ]).then(async ([config, meResponse]) => {
-      const user = meResponse.status === 401 ? undefined : authUser(await json(meResponse));
-      if (meResponse.status !== 401 && user === undefined) throw new Error("Authenticated user response is invalid");
+    const operation = Promise.all([loadAuthConfig(), loadSessionUser()]).then(([config, user]) => {
       if (request !== latestRequest.current) return;
       lastRefreshAt.current = Date.now();
       updateAccountNavigation(user?.actorId);
@@ -161,18 +178,21 @@ export function AuthGate({ children, anonymous }: {
       setState((previous) => (authStateEqual(previous, nextState) ? previous : nextState));
     }).catch((error: unknown) => {
       if (request === latestRequest.current) {
-        const nextState: AuthState = {
-          status: "error",
-          message: error instanceof Error ? error.message : "Authentication is unavailable.",
-        };
-        setState((previous) => (authStateEqual(previous, nextState) ? previous : nextState));
+        const message = error instanceof Error ? error.message : "Authentication is unavailable.";
+        setState((previous) => {
+          const user = workspaceUser(previous);
+          const nextState: AuthState = error instanceof SessionUnavailable && retainWorkspaceOnDisconnect && user !== undefined
+            ? { status: "error", message, pausedUser: user }
+            : { status: "error", message };
+          return authStateEqual(previous, nextState) ? previous : nextState;
+        });
       }
     }).finally(() => {
       if (inFlightRefresh.current === operation) inFlightRefresh.current = undefined;
     });
     inFlightRefresh.current = operation;
     return operation;
-  }, [updateAccountNavigation]);
+  }, [retainWorkspaceOnDisconnect, updateAccountNavigation]);
 
   useEffect(() => {
     void refreshSession({ force: true });
@@ -210,13 +230,18 @@ export function AuthGate({ children, anonymous }: {
     if (request === latestRequest.current) setState({ status: "anonymous", config });
   };
 
-  // eslint-disable-next-line react-hooks/refs -- children receives a sign-out event handler; it does not call it while rendering.
-  if (state.status === "authenticated") return children(state.user, signOut);
   if (state.status === "anonymous" && anonymous !== undefined) {
     return anonymous(state.config.googleEnabled ? () => { window.location.assign("/api/auth/google/start"); } : undefined);
   }
 
-  return <main className="auth-shell">
+  // Disconnect effects and hide the entire workspace until this account is verified again.
+  const user = workspaceUser(state);
+  // eslint-disable-next-line react-hooks/refs -- children receives a sign-out event handler; it does not call it while rendering.
+  const content = user === undefined ? null : children(user, signOut);
+  const workspace = user === undefined ? null : (
+    <Activity key={user.actorId} mode={state.status === "authenticated" ? "visible" : "hidden"}>{content}</Activity>
+  );
+  const screen = state.status === "authenticated" ? null : <main className="auth-shell">
     <section className="auth-card" aria-live="polite">
       <header><span><CanvasBrandIcon size={42} /></span><div><strong>Canvas</strong><small>Secure AI workspace</small></div></header>
       {state.status === "loading" ? <div className="auth-loading"><LoaderCircle size={22} /><strong>Checking your session…</strong></div> : <>
@@ -228,4 +253,5 @@ export function AuthGate({ children, anonymous }: {
       </>}
     </section>
   </main>;
+  return <>{workspace}{screen}</>;
 }
