@@ -1344,7 +1344,8 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         contextRevisionId: staleBoardMetadata ? state.contextRevisionId : action.contextRevisionId ?? state.contextRevisionId,
         conversations: [...state.conversations.filter((entry) => entry.id !== response.id), ...(state.conversations.some((entry) => entry.id === prompt.id) ? [] : [prompt]), response],
         busyGenerationIds: state.busyGenerationIds.filter((id) => id !== action.placeholderId),
-        selection: { prototypeId: completed.id, nodeIds: [] },
+        selection: pending.retainedSubmissionId === action.placeholderId && state.selection.prototypeId !== action.placeholderId
+          ? state.selection : { prototypeId: completed.id, nodeIds: [] },
       }, prototypes, "Generated structured draft");
     }
     case "artifactEditResolved": {

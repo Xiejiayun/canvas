@@ -9,7 +9,7 @@ import type { SubmissionRecoveryRecord } from "./submission-recovery-store";
 
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 const now = "2026-11-06T00:00:00.000Z", png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-interface GenerationHarnessWindow extends Window { restoreSubmissionStorage(): void; renderAccess(edit?: boolean, actorId?: string): void }
+interface GenerationHarnessWindow extends Window { restoreSubmissionStorage(): void; renderAccess(edit?: boolean, actorId?: string, paused?: boolean): void }
 interface SavedRun { request: Record<string, unknown>; generationId: string; prototypeId: string; status: "running" | "failed" | "completed" }
 const revision = (prototypeId: string, name: string) => ({ revisionId: `revision-${prototypeId}`, revisionNumber: 1, status: "draft", document: { schemaVersion: 1, kind: "diagram", prototypeId, name, diagramType: "architecture", nodeOrder: ["client"], nodes: { client: { id: "client", type: "service", label: "Client", x: 40, y: 40, width: 160, height: 80 } }, edgeOrder: [], edges: {}, createdAt: now, updatedAt: now } });
 
@@ -25,7 +25,7 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
   const otherCanvas = { ...canvas, canvasId: "board-other", title: "另一画布" };
   const seed = { elementId: "original-element", transform: { x: 42, y: 84 }, width: 600, height: 300, revision: revision("original", "原作品") };
   const fixture = `import React from'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';import{App}from'/src/client/App.tsx';import'/src/client/styles.css';
-    const root=createRoot(document.getElementById('root'));window.renderAccess=(edit=true,actorId=${JSON.stringify(user.actorId)})=>flushSync(()=>root.render(React.createElement(App,{authUser:{...${JSON.stringify(user)},actorId},initialWorkspaceAccess:{...${JSON.stringify(access)},actor:{...${JSON.stringify(user)},actorId},capabilities:{...${JSON.stringify(access.capabilities)},edit}}})));window.renderAccess();`;
+    const root=createRoot(document.getElementById('root'));window.renderAccess=(edit=true,actorId=${JSON.stringify(user.actorId)},paused=false)=>flushSync(()=>root.render(React.createElement(React.Activity,{mode:paused?"hidden":"visible"},React.createElement(App,{authUser:{...${JSON.stringify(user)},actorId},initialWorkspaceAccess:{...${JSON.stringify(access)},actor:{...${JSON.stringify(user)},actorId},capabilities:{...${JSON.stringify(access.capabilities)},edit}}}))));window.renderAccess();`;
   const requests: Record<string, unknown>[] = [], runs = new Map<string, SavedRun>(), answers: Record<string, unknown>[] = [], failures: string[] = [];
   let failAdmission = true, loseCompletion = true, uploads = 0, resumes = 0;
   let workspaceUnavailable = false, failedWorkspaceReads = 0;
@@ -267,10 +267,11 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
     expect(await page.getByRole("button", { name: "Remove image revoked.png", exact: true }).isVisible()).toBe(true);
     expect(await page.getByRole("button", { name: "Remove 原作品", exact: true }).isVisible()).toBe(true);
     await page.screenshot({ path: resolve(output, "07-permission-changed-during-retention.png") });
-    const records: SubmissionRecoveryRecord[] = await page.evaluate(async () => {
+    const readRecords = (): Promise<SubmissionRecoveryRecord[]> => page.evaluate(async () => {
       const opening = indexedDB.open("canvas-submission-recovery", 1); const db = await new Promise<IDBDatabase>((done, fail) => { opening.onsuccess = () => done(opening.result); opening.onerror = () => fail(opening.error); });
       const request = db.transaction("submissions").objectStore("submissions").getAll(); const values = await new Promise<Array<{ value: SubmissionRecoveryRecord }>>((done, fail) => { request.onsuccess = () => done(request.result); request.onerror = () => fail(request.error); }); db.close(); return values.map(value => value.value);
     });
+    const records = await readRecords();
     expect(records).toHaveLength(4); expect(records.filter(record => record.checkpoint.phase === "completed")).toHaveLength(3);
     expect(records.find(record => record.draft.prompt === revokedDraft)).toMatchObject({ checkpoint: { phase: "prepared" }, draft: { images: [{ base64: png }], artifactReferences: [{ label: "原作品" }] } });
     expect(records[0]!.draft.images[0]!.base64).toBe(png); expect(records[0]!.request.generation).toMatchObject({ currentPrototype: { id: "original-element", artifactRevisionId: "revision-original" }, scope: "generate-here", contextRevisionId: "context-original" });
@@ -333,6 +334,95 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
     await finishSecond();
     expect(await selectedTitles()).toEqual([]);
     expect(await prompt.inputValue()).toBe(newer); expect(requests.length).toBe(5); expect(runs.size).toBe(3); expect(resumes).toBe(1);
+    const pause = async (paused: boolean) => {
+      await page.evaluate((paused: boolean) => (window as unknown as GenerationHarnessWindow).renderAccess(true, undefined, paused), paused);
+      await prompt.waitFor({ state: paused ? "hidden" : "visible" });
+    };
+    // Hold the actual HTTP reply until Activity has disconnected the App's
+    // effects. Read IndexedDB before restoring access to order the race.
+    for (const outcome of ["failed", "complete"] as const) {
+      const text = `断线期间收到生成回执 ${outcome}`;
+      const count = requests.length;
+      mode = outcome;
+      let deliver!: () => void;
+      const held = new Promise<void>(resolve => { deliver = resolve; });
+      await page.route((url: URL) => url.pathname.endsWith("/generations"), async (route: import("playwright").Route) => {
+        const response = await route.fetch();
+        await held;
+        await route.fulfill({ response });
+      }, { times: 1 });
+      try {
+        await prompt.fill(text); await send.click();
+        await expect.poll(() => requests.length).toBe(count + 1);
+        await prompt.fill(newer);
+        expect(await send.isDisabled()).toBe(true);
+        await page.locator(".infinite-canvas .react-flow__pane").click({ position: { x: 80, y: 105 } });
+        await expect.poll(selectedTitles).toEqual([]);
+        await pause(true);
+      } finally { deliver(); }
+      await expect.poll(async () => (await readRecords()).find(record => record.draft.prompt === text)?.checkpoint.phase)
+        .toBe(outcome === "complete" ? "completed" : "unconfirmed");
+      await pause(false);
+      await expect.poll(() => send.isEnabled()).toBe(true);
+      expect(await prompt.inputValue()).toBe(newer);
+      const card = page.getByRole("article", { name: `保留的提交：${text}`, exact: true });
+      const action = card.getByRole("button", { name: outcome === "complete" ? "打开原结果" : "继续原提交", exact: true });
+      await action.waitFor();
+      expect(await action.isEnabled()).toBe(true);
+      expect(await card.getByRole("button", { name: "放弃此记录", exact: true }).isEnabled()).toBe(true);
+      await expect.poll(selectedTitles).toEqual([]);
+      if (outcome === "complete") {
+        const saved = runs.get(String(requests[count]!["idempotencyKey"]));
+        assert.ok(saved);
+        const title = `Result ${saved.prototypeId}`;
+        await page.locator(".prototype-chrome strong").filter({ hasText: title }).waitFor();
+        await action.click();
+        await expect.poll(selectedTitles).toEqual([title]);
+      } else {
+        await card.getByText("Original unfinished validation must remain visible", { exact: true }).waitFor();
+        await action.click();
+        await card.getByRole("button", { name: "查看原生成", exact: true }).waitFor();
+      }
+      expect(requests.length).toBe(count + 1);
+      expect(resumes).toBe(1);
+      expect(await prompt.inputValue()).toBe(newer);
+    }
+    // Disconnect on receipt of a specific stream event, before the product's
+    // interaction handler runs. Restore the parser before rendering the pause.
+    mode = "stream";
+    const waiting = "生成过程中等待我确认原提问。", beforeQuestion = requests.length;
+    await prompt.fill(waiting); await send.click();
+    await expect.poll(() => requests.length).toBe(beforeQuestion + 1);
+    await prompt.fill(newer);
+    await page.evaluate(() => {
+      const parse = JSON.parse;
+      JSON.parse = (text, reviver) => {
+        const event: unknown = parse(text, reviver);
+        if (text.includes('"paused-question"')) {
+          JSON.parse = parse;
+          (window as unknown as GenerationHarnessWindow).renderAccess(true, undefined, true);
+        }
+        return event;
+      };
+    });
+    interaction!({ id: "paused-question", kind: "question", question: "这张图应包含哪些角色？", allowFreeform: true });
+    await prompt.waitFor({ state: "hidden" });
+    await pause(false);
+    await expect.poll(() => question.count()).toBe(1);
+    const answer = question.getByRole("textbox", { name: "Your answer", exact: true });
+    await answer.fill("产品经理");
+    await pause(true); await pause(false);
+    expect(await question.count()).toBe(1);
+    expect(await answer.inputValue()).toBe("产品经理");
+    expect(answers).toHaveLength(1);
+    await question.getByRole("button", { name: "Send answer", exact: true }).click();
+    await expect.poll(() => answers.length).toBe(2);
+    expect(answers[1]).toEqual({ kind: "answer", answer: "产品经理", wasFreeform: true });
+    release!();
+    await page.getByRole("article", { name: `保留的提交：${waiting}`, exact: true }).getByRole("button", { name: "打开原结果", exact: true }).waitFor();
+    expect(await prompt.inputValue()).toBe(newer);
+    expect(await send.isEnabled()).toBe(true);
+    expect(requests.length).toBe(beforeQuestion + 1);
     expect(errors).toEqual([]); expect(failures).toEqual([]);
     writeFileSync(resolve(output, "result.json"), JSON.stringify({ status: "passed", scope: "Actual App, real Chromium/IndexedDB and controlled HTTP; not server/database proof", requests, uploads, resumes, answers, records, errors, failures }, null, 2));
   } catch (error) { await page.screenshot({ path: resolve(output, "failure.png") }); writeFileSync(resolve(output, "failure-dom.txt"), await page.locator("body").innerText()); throw error; }
