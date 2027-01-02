@@ -39,15 +39,34 @@ function trackAttachmentSource(file: File, attachment: GenerationImageAttachment
 function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabled = false, pasteTargetRef, compact = false, locale = "en" }: GenerationImageAttachmentsProps) {
   const zh = locale === "zh";
   const input = useRef<HTMLInputElement>(null), mounted = useRef(true), sequence = useRef(0);
-  const pending = useRef<{ id: number; release?: (busy: boolean) => void } | undefined>(undefined);
+  const pending = useRef<{ id: number; reportBusy?: (busy: boolean) => void; resume?: () => void } | undefined>(undefined);
+  const disabledRef = useRef(disabled);
+  useLayoutEffect(() => { disabledRef.current = disabled; }, [disabled]);
   const [busy, setBusy] = useState(false), [error, setError] = useState<string>(), [role, setRole] = useState<GenerationImageAttachment["role"]>("reference");
   useLayoutEffect(() => {
     mounted.current = true;
+    const active = pending.current;
+    if (active) {
+      active.reportBusy?.(true);
+      active.resume?.();
+      active.resume = undefined;
+    }
     return () => {
       mounted.current = false;
-      const active = pending.current; pending.current = undefined;
-      active?.release?.(false);
+      pending.current?.reportBusy?.(false);
     };
+  }, []);
+  // Activity disconnects effects while access is checked. Only this keyed
+  // instance can reconnect. Don't advance a batch, commit a receipt or report
+  // a failure to the parent until that happens.
+  const inScope = useCallback(async <T,>(step: Promise<T>) => {
+    try { return await step; }
+    finally {
+      const active = pending.current;
+      if (active && !mounted.current) {
+        await new Promise<void>(resolve => { active.resume = resolve; });
+      }
+    }
   }, []);
   useEffect(() => {
     const activeIds = new Set(images.map((item) => item.revisionId));
@@ -57,21 +76,24 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
     }
   }, [images]);
   const prepare = useCallback(async (file: File, purpose: GenerationImageAttachment["role"], current: () => boolean, retained: readonly GenerationImageAttachment[], existingByRole?: Partial<Record<GenerationImageAttachment["role"], GenerationImageAttachment>>) => {
-    const image = await prepareGenerationImage(file, purpose);
+    const image = await inScope(prepareGenerationImage(file, purpose));
     if (!current()) return undefined;
     if (retained.reduce((total, item) => total + generationImageBytes(item), generationImageBytes(image)) > 6 * 1024 * 1024) throw new Error(zh
       ? "图片总大小不能超过 6 MiB。请移除一些已添加的图片，或缩小这张图片后再添加。"
       : "Attached images must total at most 6 MiB. Remove an existing image or reduce this image's size before adding it again.");
-    if (upload !== undefined) image.revisionId = (await upload(generationImageFile(image))).revisionId;
+    if (upload !== undefined) {
+      if (disabledRef.current) throw new Error(zh ? "目前无法上传图片，请在恢复编辑后重新添加。" : "Image upload is unavailable. Attach the image again when editing is available.");
+      image.revisionId = (await inScope(upload(generationImageFile(image)))).revisionId;
+    }
     if (!current()) return undefined;
     trackAttachmentSource(file, image, existingByRole);
     return image;
-  }, [upload, zh]);
+  }, [inScope, upload, zh]);
   const add = useCallback(async (files: File[]) => {
     if (disabled || pending.current || files.length === 0) return;
     if (images.length + files.length > 4) { setError(zh ? "最多添加 4 张图片。" : "Attach at most four images."); return; }
     const id = ++sequence.current;
-    pending.current = { id, release: onBusyChange }; setBusy(true); onBusyChange?.(true); setError(undefined);
+    pending.current = { id, reportBusy: onBusyChange }; setBusy(true); onBusyChange?.(true); setError(undefined);
     const current = () => mounted.current && pending.current?.id === id;
     let activeFile: File | undefined;
     try {
@@ -92,7 +114,7 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
           : `Could not attach “${activeFile.name}”. Attached images were kept; add any remaining images again. ${detail}`);
       }
     }
-    finally { if (current()) { const active = pending.current; pending.current = undefined; setBusy(false); active?.release?.(false); } }
+    finally { if (current()) { const active = pending.current; pending.current = undefined; setBusy(false); active?.reportBusy?.(false); } }
   }, [disabled, images, onBusyChange, onChange, prepare, role, zh]);
   useEffect(() => {
     const target = pasteTargetRef?.current;
@@ -132,14 +154,14 @@ function ScopedImageAttachments({ images, onChange, onBusyChange, upload, disabl
       return;
     }
     const id = ++sequence.current;
-    pending.current = { id, release: onBusyChange }; setBusy(true); onBusyChange?.(true); setError(undefined);
+    pending.current = { id, reportBusy: onBusyChange }; setBusy(true); onBusyChange?.(true); setError(undefined);
     const current = () => mounted.current && pending.current?.id === id;
     try {
       const prepared = await prepare(sourceFile ?? generationImageFile(image), purpose, current, retainedOthers, tracked?.byRole);
       if (prepared !== undefined && current()) onChange(images.map(item => item === image ? prepared : item));
     }
     catch (failure) { if (current()) setError(imageFailureMessage(failure, zh)); }
-    finally { if (current()) { const active = pending.current; pending.current = undefined; setBusy(false); active?.release?.(false); } }
+    finally { if (current()) { const active = pending.current; pending.current = undefined; setBusy(false); active?.reportBusy?.(false); } }
   };
   return <div className={`generation-image-attachments${compact ? " generation-image-attachments-compact" : ""}`}>
     <div className="generation-image-actions"><input ref={input} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden disabled={disabled || busy} onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ""; void add(files); }} />
