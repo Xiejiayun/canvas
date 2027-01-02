@@ -544,6 +544,24 @@ describe("workspace reducer", () => {
     expect(reopened).toMatchObject({ stage: "workspace", boardId: empty.boardId, boardRevision: 0, prototypes: [], syncStatus: "saved" });
   });
 
+  it("restarts a failed Home placeholder only in its original workspace, preserving the session", () => {
+    const initial = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 } });
+    const bound = workspaceReducer(initial, { type: "canvasCreated", placeholderId: "pending", projectId: "project-1", boardId: "board-1" });
+    const failed = workspaceReducer(bound, { type: "workspaceFailed", placeholderId: "pending", message: "Generation failed" });
+    const retry = { type: "generationStarted" as const, placeholderId: "pending", anchor: { x: 0, y: 0 }, label: "Retry", retryHomeOnBoard: "board-1" };
+    const restarted = workspaceReducer(failed, retry);
+    expect(restarted).toMatchObject({ sessionId: failed.sessionId, boardId: "board-1", busyGenerationIds: ["pending"], prototypes: [{ id: "pending", status: "generating" }] });
+    expect(workspaceReducer(restarted, retry)).toBe(restarted);
+    expect(workspaceReducer(failed, { ...retry, retryHomeOnBoard: "board-2" })).toBe(failed);
+    const saved = { ...failed, prototypes: failed.prototypes.map(prototype => ({ ...prototype, artifactRevisionId: "saved" })) };
+    expect(workspaceReducer(saved, retry)).toBe(saved);
+    const populated = { ...failed, prototypes: durableSnapshot().prototypes };
+    const continued = workspaceReducer(populated, retry);
+    expect(continued.sessionId).toBe(populated.sessionId);
+    expect(continued.prototypes.slice(0, -1)).toEqual(populated.prototypes);
+    expect(continued.prototypes.at(-1)?.id).toBe("pending");
+  });
+
   it("does not discard durable generation recovery or unsaved edits when reopening", () => {
     const started = workspaceReducer(createInitialWorkspaceState(), { type: "enterWorkspace", placeholderId: "pending", anchor: { x: 0, y: 0 } });
     const bound = workspaceReducer(started, { type: "canvasCreated", placeholderId: "pending", projectId: "project-1", boardId: "board-1" });

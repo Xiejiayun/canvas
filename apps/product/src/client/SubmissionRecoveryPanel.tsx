@@ -29,7 +29,7 @@ function submissionStatus(record: SubmissionRecoveryRecord, running: boolean, wa
   if (entry === "generation") {
     return checkpoint.generationId === undefined ? "尚未确认生成接收结果，继续将先查找原生成，再使用原请求。" : "原生成已接收，打开后可查看保存的进度、结果或恢复选项。";
   }
-  return checkpoint.canvasId === undefined ? "尚未确认创建结果，重试将继续原来的创建请求。" : "原画布已创建，继续确认这次生成的结果。";
+  return checkpoint.canvasId === undefined ? "尚未确认创建结果，重试将继续原来的创建请求。" : "继续时将使用已创建的画布。";
 }
 
 export function SubmissionRecoveryPanel({ records, runningIds, waitingIds, disabled, message, onRetry, onDismiss, onRefresh, onCreateWithUnreadableRecords, createDisabled }: SubmissionRecoveryPanelProps) {

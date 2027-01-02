@@ -108,6 +108,77 @@ async function createFixture() {
 }
 
 describe("Home submission recovery handoff, dismiss and localization", () => {
+  it("does not start a canvas POST if a session check interrupted local admission", async () => {
+    const f = await createFixture();
+    const runner = createHomeSubmissionRecovery(f.store, { ...f, canSubmit: () => false });
+    const outcome = await runner.resume(scope, request.generation.placeholderId);
+    expect(outcome.record.checkpoint.phase).toBe("unconfirmed");
+    expect(outcome.record.checkpoint.canvasId).toBeUndefined();
+    expect(f.createCanvas).not.toHaveBeenCalled();
+    expect(f.generate).not.toHaveBeenCalled();
+  });
+
+  it("only reopens the confirmed generation and checks access again after reading it", async () => {
+    const f = await createFixture();
+    const id = request.generation.placeholderId;
+    const runner = createHomeSubmissionRecovery(f.store, f);
+    const { record } = await runner.resume(scope, id);
+    expect(record.checkpoint.phase).toBe("completed");
+    const saved = { ...f.emptySnapshot, prototypes: [f.completedResult.prototype] };
+    const other = { ...f.completedResult.prototype, generationId: "other", generationPlaceholderId: "other" };
+    f.loadWorkspace.mockResolvedValueOnce({ ...saved, prototypes: [other] });
+    await expect(runner.resume(scope, id)).rejects.toThrow("未重新生成");
+    f.loadWorkspace.mockResolvedValueOnce(saved);
+    expect((await runner.resume(scope, id)).snapshot).toEqual(saved);
+    f.loadWorkspace.mockImplementationOnce(async () => {
+      f.authorize.mockImplementation(() => { throw new Error("Permission changed"); });
+      return saved;
+    });
+    await expect(runner.resume(scope, id)).rejects.toThrow("Permission changed");
+    expect(await f.store.read(scope, id)).toEqual(record);
+    expect(f.createCanvas).toHaveBeenCalledTimes(1);
+    expect(f.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("stores the received canvas before waiting and requires explicit generation after an interruption", async () => {
+    const f = await createFixture();
+    const id = request.generation.placeholderId;
+    let allowed = true;
+    f.createCanvas.mockImplementationOnce(async input => {
+      allowed = false;
+      return { ...input, projectId: scope.projectId, prototypeCount: 0, createdAt: now, updatedAt: now };
+    });
+    const runner = createHomeSubmissionRecovery(f.store, { ...f, canSubmit: () => allowed });
+    const first = await runner.resume(scope, id);
+    expect(first.record.checkpoint).toMatchObject({ canvasId: request.canvas.canvasId, phase: "unconfirmed" });
+    expect(first.error).toContain("尚未发送");
+    expect(f.generate).not.toHaveBeenCalled();
+    allowed = true;
+    const second = await runner.resume(scope, id);
+    expect(second.record.checkpoint.phase).toBe("completed");
+    expect(f.loadWorkspace).toHaveBeenCalledExactlyOnceWith(request.canvas.canvasId);
+    expect(f.createCanvas).toHaveBeenCalledTimes(1);
+    expect(f.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("persists the generation before waiting and rejects delivery after permission is lost", async () => {
+    const f = await createFixture();
+    const id = request.generation.placeholderId;
+    let finished = false;
+    f.generate.mockImplementationOnce(async () => { finished = true; return structuredClone(f.completedResult); });
+    const runner = createHomeSubmissionRecovery(f.store, {
+      ...f,
+      async waitForDelivery() {
+        if (!finished) return;
+        expect((await f.store.read(scope, id))?.checkpoint).toMatchObject({ phase: "completed", generationId: "generation:porsche" });
+        f.authorize.mockImplementation(() => { throw new Error("Permission changed"); });
+      },
+    });
+    await expect(runner.resume(scope, id)).rejects.toThrow("Permission changed");
+    expect(f.generate).toHaveBeenCalledTimes(1);
+    expect(f.createCanvas).toHaveBeenCalledTimes(1);
+  });
+
   it("hands off to Canvas and marks Home record completed when POST /generations fails after server admission", async () => {
     const f = await createFixture();
     const admittedFailure: WorkspaceSnapshot = {

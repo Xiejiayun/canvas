@@ -148,7 +148,7 @@ export type WorkspaceAction =
   | { type: "clearNodeSelection" }
   | { type: "movePrototype"; prototypeId: string; x: number; y: number }
   | { type: "moveNode"; prototypeId: string; pageId?: string; nodeId: string; x: number; y: number }
-  | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string; size?: Size; kind?: PrototypeKind | DiagramType; retainedSubmission?: boolean }
+  | { type: "generationStarted"; placeholderId: string; anchor: Point; label: string; size?: Size; kind?: PrototypeKind | DiagramType; retainedSubmission?: boolean; retryHomeOnBoard?: string }
   | { type: "generationSubmissionsListed"; sessionId: string; unconfirmedIds: string[] }
   | { type: "generationSubmissionObserved"; sessionId: string; placeholderId: string; snapshot: WorkspaceSnapshot; basePrototypes: Prototype[];
       open?: { generationId: string; selectionAtStart: SelectionState } }
@@ -1252,7 +1252,10 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     }
     case "generationStarted": {
       const existing = state.prototypes.find(prototype => prototype.id === action.placeholderId);
-      if (state.busyGenerationIds.includes(action.placeholderId) || existing !== undefined && (existing.retainedSubmissionId !== action.placeholderId || existing.artifactRevisionId !== undefined)) return state;
+      if (state.busyGenerationIds.includes(action.placeholderId)) return state;
+      if (action.retryHomeOnBoard !== undefined) {
+        if (action.retryHomeOnBoard !== state.boardId || existing !== undefined && !canReloadFailedInitialGeneration(state)) return state;
+      } else if (existing !== undefined && (existing.retainedSubmissionId !== action.placeholderId || existing.artifactRevisionId !== undefined)) return state;
       const placeholder = createPlaceholder(action.placeholderId, action.anchor, action.label, action.size, action.kind);
       if (action.retainedSubmission) { placeholder.retainedSubmissionId = action.placeholderId; placeholder.generationPlaceholderId = action.placeholderId; }
       return withComputedSyncStatus({

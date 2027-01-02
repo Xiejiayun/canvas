@@ -26,6 +26,7 @@ it("retains Home requests across receipt loss, reload and later navigation witho
     const root=createRoot(document.getElementById('root'));window.renderAccount=(actor=${JSON.stringify(user.actorId)},edit=true,paused=false)=>flushSync(()=>root.render(React.createElement(React.Activity,{mode:paused?"hidden":"visible"},React.createElement(App,{authUser:{...${JSON.stringify(user)},actorId:actor},initialWorkspaceAccess:{...${JSON.stringify(access)},actor:{...${JSON.stringify(user)},actorId:actor},capabilities:{...${JSON.stringify(access.capabilities)},edit}}}))));window.renderAccount();`;
   const creations: Array<Record<string, unknown>> = [], generations: Array<Record<string, unknown>> = [];
   const canvases = new Map<string, Record<string, unknown>>();
+  const savedDiagrams = new Map<string, Record<string, unknown>>();
   let lostCanvasReceipts = 2, contextReads = 0, uploads = 0;
   let releaseGeneration: (() => void) | undefined;
   let generationResponse: "fail" | "complete" = "fail";
@@ -48,7 +49,7 @@ it("retains Home requests across receipt loss, reload and later navigation witho
           if (path.endsWith("/canvases") && request.method === "GET") { json({ canvases: [...canvases.values()] }); return; }
           if (path.endsWith("/workspace")) {
             const id = url.searchParams.get("boardId") ?? "board-home";
-            json({ boardId: id, board: { boardRevision: 1, contextRevisionId: context.id }, prototypes: [], ...(canvases.has(id) ? { canvas: canvases.get(id) } : {}) }); return;
+            json({ boardId: id, board: { boardRevision: 1, contextRevisionId: context.id }, prototypes: [], ...savedDiagrams.get(id), ...(canvases.has(id) ? { canvas: canvases.get(id) } : {}) }); return;
           }
           if (path.startsWith("/api/account/generation-interactions/") && request.method === "POST") {
             let source = ""; for await (const chunk of request) source += chunk.toString();
@@ -89,6 +90,12 @@ it("retains Home requests across receipt loss, reload and later navigation witho
                 nodeOrder: ["client", "service"], nodes: { client: { id: "client", type: "service", label: "Client", x: 40, y: 40, width: 160, height: 80 }, service: { id: "service", type: "service", label: "Service", x: 260, y: 40, width: 160, height: 80 } },
                 edgeOrder: ["request"], edges: { request: { id: "request", sourceNodeId: "client", targetNodeId: "service", kind: "dependency" } }, createdAt: now, updatedAt: now } },
             }] };
+            const draft = result.drafts[0]!;
+            savedDiagrams.set(result.boardId!, {
+              board: { boardRevision: result.boardRevision, contextRevisionId: result.contextRevisionId },
+              prototypes: [{ ...draft.placement, revision: draft.revision }],
+              generations: [{ generationId: draft.generationId, idempotencyKey: body["idempotencyKey"], prototypeId: id, kind: "diagram", status: "completed", intent: body["intent"], createdAt: now, updatedAt: now }],
+            });
             if (streaming) {
               response.write(`${JSON.stringify({ type: "progress", progress: { steps: [{ id: "plan", label: "Retained original planning", status: "complete" }], sources: [] } })}\n`);
               response.end(`${JSON.stringify({ type: "result", statusCode: 201, body: result })}\n`);
@@ -376,6 +383,147 @@ it("retains Home requests across receipt loss, reload and later navigation witho
       expect(await card.count()).toBe(0);
       await remove.click();
     }
+    // A result, an interaction or a create receipt may arrive while the
+    // workspace is hidden for revalidation. Only a real navigation detaches it.
+    const chat = page.locator('textarea[name="canvas-prompt"]');
+    const send = page.getByRole("button", { name: "Send prompt", exact: true });
+    const back = page.getByRole("button", { name: "Back to sessions", exact: true });
+    const pauseWorkspace = async (paused: boolean, edit = true) => {
+      await page.evaluate(({ hidden, edit }: { hidden: boolean; edit: boolean }) => (window as unknown as HomeHarnessWindow).renderAccount("home-reconnected", edit, hidden), { hidden: paused, edit });
+      await chat.waitFor({ state: paused ? "hidden" : "visible" });
+    };
+    const completed = page.getByText("Created a durable diagram Draft.", { exact: true });
+    const leave = async () => {
+      await chat.fill("");
+      await back.click(); await prompt.waitFor();
+    };
+    for (const late of [false, true]) {
+      const original = `已提交架构图，${late ? "恢复后" : "断线期间"}返回生成结果。`;
+      const createCount = creations.length, generationCount = generations.length;
+      await prompt.fill(original); await create.click();
+      await expect.poll(() => generations.length).toBe(generationCount + 1);
+      await chat.fill(nextBrief);
+      await pauseWorkspace(true);
+      if (late) await pauseWorkspace(false);
+      releaseGeneration!();
+      await expect.poll(async () => (await retainedFor(original))?.checkpoint.phase).toBe("completed");
+      if (!late) await pauseWorkspace(false);
+      await expect.poll(() => completed.count()).toBe(1);
+      expect(await chat.inputValue()).toBe(nextBrief);
+      await expect.poll(() => send.isEnabled()).toBe(true);
+      expect(await recovery.count()).toBe(0);
+      expect(creations.length).toBe(createCount + 1); expect(generations.length).toBe(generationCount + 1);
+      await leave();
+    }
+
+    // Reopening a saved result after a permission change must preserve the
+    // current composer. A pre-admission failure can also be retried in place.
+    const restricted = "更改权限后打开原架构图。";
+    const beforeRestricted = generations.length;
+    await prompt.fill(restricted); await create.click();
+    await expect.poll(() => generations.length).toBe(beforeRestricted + 1);
+    await chat.fill(nextBrief);
+    await pauseWorkspace(true);
+    releaseGeneration!();
+    await expect.poll(async () => (await retainedFor(restricted))?.checkpoint.phase).toBe("completed");
+    await pauseWorkspace(false, false);
+    const reopen = recovery.getByRole("button", { name: "打开原结果", exact: true });
+    await reopen.waitFor();
+    expect(await reopen.isDisabled()).toBe(true);
+    expect(await send.isDisabled()).toBe(true);
+    expect(await chat.inputValue()).toBe(nextBrief);
+    await pauseWorkspace(true, false); await pauseWorkspace(false);
+    await expect.poll(() => reopen.isEnabled()).toBe(true);
+    await reopen.press("Enter");
+    await expect.poll(() => recovery.count()).toBe(0);
+    await page.getByText("Created an editable Draft.", { exact: true }).waitFor();
+    expect(await chat.inputValue()).toBe(nextBrief);
+    await expect.poll(() => send.isEnabled()).toBe(true);
+    expect(generations.length).toBe(beforeRestricted + 1);
+    await leave();
+
+    const retryable = "生成请求未接收，手动继续原架构图。";
+    const beforeRetry = generations.length, beforeRetryCanvas = creations.length;
+    generationResponse = "fail";
+    await prompt.fill(retryable); await create.click();
+    await expect.poll(() => generations.length).toBe(beforeRetry + 1);
+    await chat.fill(nextBrief);
+    await pauseWorkspace(true);
+    releaseGeneration!();
+    await pauseWorkspace(false);
+    const retry = recovery.getByRole("button", { name: "继续原提交", exact: true });
+    await expect.poll(() => retry.isEnabled()).toBe(true);
+    expect(await chat.inputValue()).toBe(nextBrief);
+    expect(generations.length).toBe(beforeRetry + 1);
+    generationResponse = "complete";
+    await retry.press("Enter");
+    await expect.poll(() => generations.length).toBe(beforeRetry + 2);
+    expect(generations.at(-1)).toEqual(generations.at(-2));
+    expect(await chat.inputValue()).toBe(nextBrief);
+    releaseGeneration!();
+    await completed.waitFor();
+    await expect.poll(() => send.isEnabled()).toBe(true);
+    expect(await chat.inputValue()).toBe(nextBrief);
+    expect(creations.length).toBe(beforeRetryCanvas + 1);
+    await leave();
+
+    const interrupted = "重新连接时仅画布已创建，请等待我确认生成。";
+    const beforeCreation = creations.length, beforeGeneration = generations.length;
+    let deliverCanvas!: () => void;
+    const delayedCanvas = new Promise<void>(resolve => { deliverCanvas = resolve; });
+    await page.route("**/canvases", async (route: import("playwright").Route) => {
+      if (route.request().method() !== "POST") { await route.continue(); return; }
+      const response = await route.fetch();
+      await delayedCanvas;
+      await route.fulfill({ response });
+    });
+    try {
+      await prompt.fill(interrupted); await create.click();
+      await expect.poll(() => creations.length).toBe(beforeCreation + 1);
+      await chat.waitFor();
+      await pauseWorkspace(true);
+    } finally { deliverCanvas(); }
+    const admitted = creations.at(-1)!["canvasId"];
+    await expect.poll(async () => (await retainedFor(interrupted))?.checkpoint.canvasId).toBe(admitted);
+    await renderSession(false);
+    await page.unroute("**/canvases");
+    const resume = recovery.getByRole("article", { name: `保留的提交：${interrupted}`, exact: true }).getByRole("button", { name: "继续原提交", exact: true });
+    await expect.poll(() => resume.isEnabled()).toBe(true);
+    expect(await prompt.inputValue()).toBe(interrupted);
+    await expect.poll(() => page.getByText("生成请求尚未发送。请点击「继续原提交」。", { exact: true }).count()).toBe(1);
+    expect(await recovery.getByRole("status").textContent()).toBe("继续时将使用已创建的画布。");
+    expect(generations.length).toBe(beforeGeneration);
+    await prompt.fill(nextBrief); await resume.press("Enter");
+    await expect.poll(() => generations.length).toBe(beforeGeneration + 1);
+    expect(generations.at(-1)!["idempotencyKey"]).toBe((await retainedFor(interrupted))?.id);
+    releaseGeneration!();
+    await completed.waitFor();
+    expect(creations.length).toBe(beforeCreation + 1);
+    expect(new URL(page.url()).searchParams.get("canvasId")).toBe(admitted);
+    await leave();
+    expect(await prompt.inputValue()).toBe(nextBrief);
+
+    streamGeneration = true;
+    const askCount = generations.length, answerCount = answers.length;
+    await prompt.fill("重新连接后恢复尚未回答的架构图问题。"); await create.click();
+    await expect.poll(() => generations.length).toBe(askCount + 1);
+    await page.getByText("Retained original planning", { exact: true }).first().waitFor();
+    await pauseWorkspace(true);
+    emitInteraction!({ id: "paused-question", kind: "question", question: "需要保留哪项服务？", choices: ["文件服务", "检索服务"], allowFreeform: true });
+    await pauseWorkspace(false);
+    await question.getByText("需要保留哪项服务？", { exact: true }).waitFor();
+    const answer = question.getByRole("textbox", { name: "Your answer", exact: true });
+    await answer.fill("两种服务都保留");
+    await pauseWorkspace(true); await pauseWorkspace(false);
+    expect(await question.count()).toBe(1);
+    expect(await answer.inputValue()).toBe("两种服务都保留");
+    await question.getByRole("button", { name: "Send answer", exact: true }).click();
+    await expect.poll(() => question.count()).toBe(0);
+    await pauseWorkspace(true); await pauseWorkspace(false);
+    expect(await question.count()).toBe(0);
+    expect(answers.slice(answerCount)).toEqual([{ id: "paused-question", body: { kind: "answer", answer: "两种服务都保留", wasFreeform: true } }]);
+    releaseGeneration!(); await completed.waitFor();
+    expect(generations.length).toBe(askCount + 1);
     expect(failures).toEqual([]); expect(errors).toEqual([]);
     writeFileSync(resolve(output, "result.json"), JSON.stringify({ status: "passed", scope: "Actual App, real Chromium/IndexedDB, controlled HTTP fixtures; no database or live model", creations, generations, uploads, answers, preparedPrompts, rawOriginal, rawAfter, errors, failures }, null, 2));
   } catch (error) { await page.screenshot({ path: resolve(output, "failure.png") }); writeFileSync(resolve(output, "failure-dom.txt"), await page.locator("body").innerText()); throw error; }
