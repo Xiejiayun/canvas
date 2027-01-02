@@ -48,7 +48,7 @@ async function close() {
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
   await closed; application = undefined;
 }
-async function keepEditingThenClose(prompt) {
+async function keepEditingThenClose(prompt, field = page.locator('textarea[name="canvas-prompt"]')) {
   // Control only the OS dialog response. Exercise the actual renderer,
   // preload flush, window close, cancellation and second close request.
   const first = await application.evaluate(({ BrowserWindow, dialog }) => {
@@ -65,7 +65,7 @@ async function keepEditingThenClose(prompt) {
     });
   });
   assert.deepEqual(first, { sameWindow: true, buttons: ["Keep editing", "Discard and close"], cancelId: 0, defaultId: 0, message: "Discard unsaved changes?" });
-  assert.equal(await page.locator('textarea[name="canvas-prompt"]').inputValue(), prompt);
+  assert.equal(await field.inputValue(), prompt);
   await application.evaluate(({ dialog }) => {
     dialog.showMessageBox = async (_parent, options) => ({ response: options.buttons.indexOf("Discard and close") });
   });
@@ -82,6 +82,29 @@ async function savedSession(predicate) {
   throw new Error("The expected original Canvas state was not persisted.");
 }
 try {
+  await launch();
+  const home = page.getByRole("textbox", { name: "Creation prompt", exact: true });
+  const homeBrief = "Unsent idea on Home";
+  await home.fill(homeBrief);
+  // Drive File > New Canvas through the menu and preload. Control only the
+  // synchronous confirmation response in this isolated renderer.
+  for (const discard of [false, true]) {
+    await page.evaluate(discard => {
+      window.homeConfirmation = undefined;
+      window.confirm = message => { window.homeConfirmation = message; return discard; };
+    }, discard);
+    await application.evaluate(({ Menu }) => {
+      const file = Menu.getApplicationMenu().items.find(item => item.label === "File");
+      file.submenu.items.find(item => item.label === "New Canvas").click();
+    });
+    await page.waitForFunction(() => window.homeConfirmation !== undefined);
+    assert.match(await page.evaluate(() => window.homeConfirmation), /首页/);
+    if (discard) await page.waitForFunction(() => window.document.querySelector('textarea[name="creation-prompt"]').value === "");
+    assert.equal(await home.inputValue(), discard ? "" : homeBrief);
+  }
+  await home.fill(homeBrief);
+  await keepEditingThenClose(homeBrief, home);
+  check("a Home draft survives cancelling New Canvas and window close, and clears only after approval");
   await launch();
   await page.evaluate(async baseUrl => {
     const api = window.canvasDesktop;

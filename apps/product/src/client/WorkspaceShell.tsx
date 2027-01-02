@@ -1,5 +1,6 @@
 import { getDeviceFrame } from "@societas/prototype-artifacts/light";
 import { DeviceFramePicker, DevicePreviewStage } from "./DeviceFrame";
+import { useWorkspaceDraftGuard } from "./use-workspace-draft-guard";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import * as Tooltip from "@radix-ui/react-tooltip";
@@ -779,21 +780,6 @@ function memoryDraft(context: ProjectContextRevision): ProjectMemoryDraft {
 }
 
 type MemoryListField = "projectGoals" | "targetAudiences" | "brandVoice" | "forbiddenPatterns";
-
-function useWorkspaceDraftGuard(atRisk: boolean, onDirtyChange?: (dirty: boolean) => void) {
-  useLayoutEffect(() => { onDirtyChange?.(atRisk); }, [atRisk, onDirtyChange]);
-  useEffect(() => {
-    if (!atRisk) return;
-    // Electron closes through the main process after all draft saves settle.
-    // A second Chromium beforeunload prompt can strand an approved window.
-    if (window.canvasDesktop !== undefined) {
-      return window.canvasDesktop.lifecycle.onBeforeClose(async () => "confirm-discard" as const);
-    }
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [atRisk]);
-}
 
 export function ProjectMemoryDrawer({ context, status = "idle", message, visible = true, onDirtyChange, onClose, onSave, onReload }: {
   visible?: boolean;

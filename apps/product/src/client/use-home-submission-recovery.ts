@@ -9,6 +9,7 @@ import { useSubmissionActivity } from "./use-submission-activity";
 import { createSubmissionRecoveryStore, sameSubmissionDraft, submissionRecoveryScopeKey, type SubmissionRecoveryDraft, type SubmissionRecoveryRecord, type SubmissionRecoveryScope } from "./submission-recovery-store";
 
 export interface HomeRecoveryCallbacks {
+  retained(record: SubmissionRecoveryRecord): void;
   prepared(record: SubmissionRecoveryRecord, request: HomeSubmissionRequest): void;
   canvasReady(canvasId: string, record: SubmissionRecoveryRecord): void;
   generating(request: HomeSubmissionRequest): void;
@@ -238,6 +239,7 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
         // Search durable records before reading a newer context or allocating IDs.
         const previous = stored.records.find(record => record.entry === "home" && record.checkpoint.phase !== "completed" && sameSubmissionDraft(record.draft, draft));
         const record = previous ?? await prepareHomeSubmission(store, scope, await makeRequest(), draft, options);
+        observer.retained(record);
         // A context read or local save may finish after reconnection. Keep
         // the captured request for explicit continuation in either order.
         if (pauses.current !== initialPauses) return;
@@ -252,6 +254,7 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
     async resume(record: SubmissionRecoveryRecord, observer: HomeRecoveryCallbacks) {
       if (scope === undefined) return;
       authorize(record.scope);
+      observer.retained(record);
       await run(record, observer);
     },
     async dismiss(record: SubmissionRecoveryRecord) {

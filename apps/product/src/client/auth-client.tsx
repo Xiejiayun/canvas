@@ -1,4 +1,5 @@
 import { Activity, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { guardHomeSignOut, HomeDraftReporter, useWorkspaceDraftGuard } from "./use-workspace-draft-guard";
 import { ArrowRight, LoaderCircle } from "lucide-react";
 import { CanvasBrandIcon } from "./CanvasBrandIcon";
 import { workspaceUrlAfterAccountChange } from "./workspace-browser-cache";
@@ -144,9 +145,21 @@ export function resetAuthConfigCache(): void {
   inFlightAuthConfig = undefined;
 }
 
+type WorkspaceContent = (user: AuthUser, signOut: () => Promise<void>) => ReactNode;
+
+function SessionWorkspace({ user, active, children, signOut }: {
+  user: AuthUser; active: boolean; children: WorkspaceContent; signOut(): Promise<void>;
+}) {
+  const [homeDirty, setHomeDirty] = useState(false);
+  useWorkspaceDraftGuard(homeDirty);
+  return <HomeDraftReporter value={setHomeDirty}>
+    <Activity mode={active ? "visible" : "hidden"}>{children(user, guardHomeSignOut(signOut, homeDirty))}</Activity>
+  </HomeDraftReporter>;
+}
+
 export function AuthGate({ children, anonymous, retainWorkspaceOnDisconnect = false }: {
   retainWorkspaceOnDisconnect?: boolean;
-  children(user: AuthUser, signOut: () => Promise<void>): ReactNode;
+  children: WorkspaceContent;
   anonymous?: (signIn?: () => void) => ReactNode;
 }) {
   const [state, setState] = useState<AuthState>({ status: "loading" });
@@ -236,10 +249,8 @@ export function AuthGate({ children, anonymous, retainWorkspaceOnDisconnect = fa
 
   // Disconnect effects and hide the entire workspace until this account is verified again.
   const user = workspaceUser(state);
-  // eslint-disable-next-line react-hooks/refs -- children receives a sign-out event handler; it does not call it while rendering.
-  const content = user === undefined ? null : children(user, signOut);
   const workspace = user === undefined ? null : (
-    <Activity key={user.actorId} mode={state.status === "authenticated" ? "visible" : "hidden"}>{content}</Activity>
+    <SessionWorkspace key={user.actorId} user={user} active={state.status === "authenticated"} signOut={signOut}>{children}</SessionWorkspace>
   );
   const screen = state.status === "authenticated" ? null : <main className="auth-shell">
     <section className="auth-card" aria-live="polite">

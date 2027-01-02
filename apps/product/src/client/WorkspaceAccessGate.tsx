@@ -1,4 +1,5 @@
-import { Activity, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Activity, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { HomeDraftReporter } from "./use-workspace-draft-guard";
 import { ArrowRight, CheckCircle2, Clock3, Eye, LoaderCircle, LockKeyhole, LogOut, MessageSquare, PencilLine, RefreshCw, XCircle } from "lucide-react";
 
 import type { AuthUser } from "./auth-client";
@@ -281,6 +282,11 @@ function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAcce
   };
 
   const membership = state.status === "loading" ? undefined : state.access?.membership;
+  const reportHomeDraft = useContext(HomeDraftReporter);
+  useLayoutEffect(() => {
+    // A revoked membership removes the workspace. A transient error keeps it.
+    if (membership?.actor.actorId !== user.actorId) reportHomeDraft?.(false);
+  }, [membership, reportHomeDraft, user.actorId]);
   const workspace = membership?.actor.actorId !== user.actorId ? null : (
     <Activity key={membership.projectId} mode={checking || state.status === "error" ? "hidden" : "visible"}>
       {children(membership)}

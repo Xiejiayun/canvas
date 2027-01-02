@@ -29,7 +29,7 @@ export interface HomePageProps {
   onSignOut?(): Promise<void>;
   sessions?: HomeSession[];
   activeSessionId?: string;
-  onNewSession?(): void;
+  onNewSession?(): void | false;
   onOpenSettings?(): void;
   modelConfigured?: boolean;
   onConnectGoogle?(): void;
@@ -357,7 +357,10 @@ function HomeScreen({ preparingSubmission = false, preparationError, submissionR
     setMetadata(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => !keySet.has(key))));
     setPreviewAttempts(previous => ({ ...previous, ...Object.fromEntries(keys.map(key => [key, (previous[key] ?? 0) + 1])) }));
   };
-  const startNew = () => { navigate("home"); onNewSession?.(); window.requestAnimationFrame(() => composer.current?.focus()); };
+  const startNew = () => {
+    if (onNewSession?.() === false) { closeMenu(); return; }
+    focusComposer();
+  };
   const toggleFavorite = useCallback((sessionId: string) => {
     setFavorites(current => {
       const next = current.includes(sessionId) ? current.filter(id => id !== sessionId) : [...current, sessionId];
