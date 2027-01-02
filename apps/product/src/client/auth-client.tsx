@@ -1,5 +1,5 @@
-import { Activity, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { guardHomeSignOut, HomeDraftReporter, useWorkspaceDraftGuard } from "./use-workspace-draft-guard";
+import { Activity, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { guardSessionSignOut, SessionDraftReporter, useWorkspaceDraftGuard, type SessionSignOut } from "./use-workspace-draft-guard";
 import { ArrowRight, LoaderCircle } from "lucide-react";
 import { CanvasBrandIcon } from "./CanvasBrandIcon";
 import { workspaceUrlAfterAccountChange } from "./workspace-browser-cache";
@@ -150,16 +150,18 @@ export function resetAuthConfigCache(): void {
   inFlightAuthConfig = undefined;
 }
 
-type WorkspaceContent = (user: AuthUser, signOut: () => Promise<void>) => ReactNode;
+type WorkspaceContent = (user: AuthUser, signOut: SessionSignOut) => ReactNode;
 
 function SessionWorkspace({ user, active, children, signOut }: {
   user: AuthUser; active: boolean; children: WorkspaceContent; signOut(): Promise<void>;
 }) {
   const [homeDirty, setHomeDirty] = useState(false);
-  useWorkspaceDraftGuard(homeDirty);
-  return <HomeDraftReporter value={setHomeDirty}>
-    <Activity mode={active ? "visible" : "hidden"}>{children(user, guardHomeSignOut(signOut, homeDirty))}</Activity>
-  </HomeDraftReporter>;
+  const [workspaceDirty, setWorkspaceDirty] = useState(false);
+  const reporter = useMemo(() => ({ home: setHomeDirty, workspace: setWorkspaceDirty }), []);
+  useWorkspaceDraftGuard(homeDirty || workspaceDirty);
+  return <SessionDraftReporter value={reporter}>
+    <Activity mode={active ? "visible" : "hidden"}>{children(user, guardSessionSignOut(signOut, homeDirty, workspaceDirty))}</Activity>
+  </SessionDraftReporter>;
 }
 
 export function AuthGate({ children, anonymous, retainWorkspaceOnDisconnect = false }: {

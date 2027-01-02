@@ -44,7 +44,7 @@ import { useHomeSubmissionRecovery, type HomeRecoveryCallbacks } from "./use-hom
 import { SubmissionRecoveryPanel } from "./SubmissionRecoveryPanel";
 import { localizeSubmissionError } from "./submission-error-locale";
 import { sameSubmissionDraft, type SubmissionRecoveryRecord } from "./submission-recovery-store";
-import { guardHomeSignOut, HomeDraftReporter, useWorkspaceDraftGuard } from "./use-workspace-draft-guard";
+import { guardSessionSignOut, SessionDraftReporter, useWorkspaceDraftGuard } from "./use-workspace-draft-guard";
 import type { AgentTaskObservation } from "./agent-submission-recovery";
 import { useAgentSubmissionRecovery } from "./use-agent-submission-recovery";
 import { useGenerationSubmissionRecovery, type GenerationRecoveryCallbacks } from "./use-generation-submission-recovery";
@@ -379,9 +379,12 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   useLayoutEffect(() => { entryDraft.current = draft; }, [draft]);
   const [submittedEntry, setSubmittedEntry] = useState<{ draft: typeof draft; id?: string }>();
   const entryAtRisk = entryImagesBusy || (entryBrief !== "" || entryImages.length > 0) && submittedEntry?.draft !== draft;
-  const reportHomeDraft = useContext(HomeDraftReporter);
-  useLayoutEffect(() => { reportHomeDraft?.(entryAtRisk); }, [entryAtRisk, reportHomeDraft]);
-  useWorkspaceDraftGuard(reportHomeDraft === undefined && entryAtRisk);
+  const draftReporter = useContext(SessionDraftReporter);
+  useLayoutEffect(() => {
+    draftReporter?.home(entryAtRisk);
+    if (state.stage === "entry") draftReporter?.workspace(false);
+  }, [entryAtRisk, draftReporter, state.stage]);
+  useWorkspaceDraftGuard(draftReporter === undefined && entryAtRisk);
   const activeHomeSubmission = useRef<string | undefined>(undefined);
   const dispatchEntry = useCallback((action: Parameters<typeof workspaceReducer>[1]) => {
     if (action.type === "setIntent") {
@@ -612,7 +615,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   }, [nextCanvasNavigation]);
   const desktopBridge = typeof window === "undefined" ? undefined : window.canvasDesktop;
   const effectiveSignOut = authUser !== undefined
-    ? onSignOut === undefined ? undefined : guardHomeSignOut(onSignOut, reportHomeDraft === undefined && entryAtRisk)
+    ? onSignOut === undefined ? undefined : guardSessionSignOut(onSignOut, draftReporter === undefined && entryAtRisk)
     : desktopAccountState?.account === undefined || desktopBridge === undefined
       ? undefined
       : async () => { setDesktopAccountState(await desktopBridge.accounts.disconnect()); };

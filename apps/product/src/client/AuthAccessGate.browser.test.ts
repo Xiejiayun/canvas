@@ -11,7 +11,7 @@ const fixture = `import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AuthGate, resetAuthConfigCache } from '/src/client/auth-client.tsx';
 import { WorkspaceAccessGate } from '/src/client/WorkspaceAccessGate.tsx';
-import { HomeDraftReporter } from '/src/client/use-workspace-draft-guard.ts';
+import { SessionDraftReporter } from '/src/client/use-workspace-draft-guard.ts';
 
 window.requests = [];
 window.accessRenderRefs = [];
@@ -77,7 +77,7 @@ window.resetAuthCache = resetAuthConfigCache;
 
 function Child({ access, onSignOut }) {
   window.accessRenderRefs.push(access);
-  const reportHome = React.useContext(HomeDraftReporter);
+  const reportHome = React.useContext(SessionDraftReporter).home;
   const [draft, setDraft] = useState('');
   React.useLayoutEffect(() => { reportHome(!!draft); }, [draft, reportHome]);
   return React.createElement('div', { id: 'admitted' },
@@ -87,13 +87,28 @@ function Child({ access, onSignOut }) {
   );
 }
 
+const Workspace = React.lazy(async () => {
+  const [{ WorkspaceShell }, { createInitialWorkspaceState }, { initialOperatorState }] = await Promise.all([
+    import('/src/client/WorkspaceShell.tsx'), import('/src/client/workspace-state.ts'), import('/src/client/operator-state.ts'),
+    import('/src/client/styles.css'),
+  ]);
+  const state = { ...createInitialWorkspaceState(), stage: 'workspace', syncStatus: 'saved' };
+  const noop = () => {};
+  return { default: ({ access, onSignOut }) => React.createElement(WorkspaceShell, {
+    state, operator: initialOperatorState, workspaceAccess: access, authUser: access.actor, view: 'canvas',
+    onSignOut, dispatch: noop, onViewChange: noop, onHome: noop, onPrompt: noop,
+  }) };
+});
+
 function Harness() {
   const [mounted, setMounted] = useState(true);
   window.setMounted = setMounted;
   if (!mounted) return null;
   return React.createElement(AuthGate, { retainWorkspaceOnDisconnect: true }, (user, signOut) =>
     React.createElement(WorkspaceAccessGate, { user, onSignOut: signOut }, (access) =>
-      React.createElement(Child, { access, onSignOut: signOut })
+      location.hash === '#workspace'
+        ? React.createElement(React.Suspense, { fallback: null }, React.createElement(Workspace, { access, onSignOut: signOut }))
+        : React.createElement(Child, { access, onSignOut: signOut })
     )
   );
 }
@@ -224,6 +239,60 @@ describe("AuthGate and WorkspaceAccessGate network storm prevention", () => {
       expect(await page.evaluate(() => (window as unknown as { requests: string[] }).requests)).toEqual([
         "config", "me", "workspace-access", "me", "me", "workspace-access",
       ]);
+    } finally {
+      await page.close();
+    }
+  }, 60_000);
+
+  it("guards unsent chat while session and membership checks suspend the workspace", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      const dialogs: string[] = [];
+      page.on("dialog", async (dialog: import("playwright").Dialog) => {
+        dialogs.push(dialog.message());
+        await dialog.dismiss();
+      });
+      const warnsOnUnload = () => page.evaluate(() => {
+        const event = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+      await page.clock.install();
+      await page.goto(url + "#workspace");
+      const prompt = page.locator('textarea[name="canvas-prompt"]');
+      const ask = page.getByRole("button", { name: "Ask Canvas", exact: true });
+      await ask.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+      if (!await prompt.isVisible()) await ask.click();
+      await prompt.fill("Keep this chat");
+      await expect.poll(warnsOnUnload).toBe(true);
+      await page.clock.fastForward(2_000);
+      await page.evaluate(() => {
+        (window as unknown as { authState: { offline: boolean } }).authState.offline = true;
+        window.dispatchEvent(new Event("focus"));
+      });
+      await page.getByRole("alert").waitFor();
+      expect(await prompt.isVisible()).toBe(false);
+      expect(await warnsOnUnload()).toBe(true);
+
+      await page.evaluate(() => {
+        const harness = window as unknown as { authState: { offline: boolean }; failAccess: boolean };
+        harness.authState.offline = false;
+        harness.failAccess = true;
+        window.dispatchEvent(new Event("focus"));
+      });
+      const failure = page.locator(".access-failure");
+      await failure.waitFor();
+      expect(await warnsOnUnload()).toBe(true);
+      await failure.getByRole("button", { name: "Sign out", exact: true }).click();
+      expect(dialogs).toEqual([expect.stringContaining("工作区")]);
+      expect(await page.evaluate(() => (window as unknown as { requests: string[] }).requests)).not.toContain("logout");
+
+      await page.evaluate(() => { (window as unknown as { failAccess: boolean }).failAccess = false; });
+      await failure.getByRole("button", { name: "Try again" }).click();
+      await prompt.waitFor();
+      expect(await prompt.inputValue()).toBe("Keep this chat");
+      await prompt.fill("");
+      await expect.poll(warnsOnUnload).toBe(false);
     } finally {
       await page.close();
     }

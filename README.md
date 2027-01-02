@@ -117,7 +117,10 @@ and APIs for workflow and agent integrations.
   the web, keep the tab open. Switch back to the tab after reconnecting to
   check access again. Canvas hides the workspace and keeps Home, Canvas Chat,
   Project Memory, and workflow drafts in that tab until it verifies the same
-  account and project. Signing out, losing access, or switching accounts
+  account and project. During a check, the browser can still warn before
+  you close the tab. If membership verification fails, cancel **Sign out**
+  and choose **Try again** to keep editing after access is confirmed.
+  Signing out, losing access, or switching accounts
   clears those unsent drafts. If you were attaching images
   in Canvas Chat or on Home, wait for the upload to finish before sending.
   Confirmed images stay attached. If an upload fails, add the missing images
