@@ -123,6 +123,9 @@ and APIs for workflow and agent integrations.
   Home shows the four most recent canvases. Open **全部画布** for the full
   collection or **已收藏** for starred canvases. Press `Ctrl/Cmd+K` on Home to
   search, `Esc` to return to your draft, and `Ctrl/Cmd+Enter` to submit it.
+  In the Home menu, use `Tab` or `Shift+Tab` to choose an action and `Enter`
+  to activate it. `Esc` returns focus to the menu button. **新建画布** places
+  focus in the creation prompt once you confirm any draft discard.
   Home cards show saved Poster and Scene previews using their actual resources.
   Previews follow the selected category and saved revision; a failed preview has
   a separate retry action, while unfinished generation remains visible.

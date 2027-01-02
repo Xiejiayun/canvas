@@ -142,6 +142,7 @@ function HomeScreen({ preparingSubmission = false, preparationError, submissionR
   const searchOrigin = useRef<HTMLElement | null>(null);
   const main = useRef<HTMLElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
+  const menuReturnFocus = useRef<"opener" | "composer" | undefined>(undefined);
   const sidebar = useRef<HTMLElement>(null);
   useEffect(() => {
     if (exampleOpen || exampleFocus.current === undefined) return;
@@ -207,10 +208,15 @@ function HomeScreen({ preparingSubmission = false, preparationError, submissionR
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
   }, []);
-  useEffect(() => {
-    if (!menuOpen) return;
-    const focusFrame = window.requestAnimationFrame(() => sidebar.current?.querySelector<HTMLButtonElement>("button")?.focus());
-    return () => window.cancelAnimationFrame(focusFrame);
+  useLayoutEffect(() => {
+    // Move focus with the inert/hidden change. Waiting a frame can steal
+    // focus back from a control the user has already selected.
+    if (menuOpen) sidebar.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    else if (menuReturnFocus.current !== undefined) {
+      const target = menuReturnFocus.current === "composer" ? composer.current : menuButton.current;
+      menuReturnFocus.current = undefined;
+      target?.focus();
+    }
   }, [menuOpen]);
 
   const loadPreview = useCallback((sessionId: string) => {
@@ -335,8 +341,8 @@ function HomeScreen({ preparingSubmission = false, preparationError, submissionR
     return () => { cancelled = true; };
   }, [pendingCategories, loadPreview]);
   const closeMenu = () => {
+    menuReturnFocus.current = "opener";
     setMenuOpen(false);
-    window.requestAnimationFrame(() => menuButton.current?.focus());
   };
   const navigate = (next: LibraryView) => {
     setView(next);
@@ -346,7 +352,11 @@ function HomeScreen({ preparingSubmission = false, preparationError, submissionR
     if (menuOpen) closeMenu();
     main.current?.scrollTo({ top: 0 });
   };
-  const focusComposer = () => { navigate("home"); window.requestAnimationFrame(() => composer.current?.focus()); };
+  const focusComposer = () => {
+    navigate("home");
+    if (menuOpen) menuReturnFocus.current = "composer";
+    else window.requestAnimationFrame(() => composer.current?.focus());
+  };
   const retryPreviews = () => {
     const keys = failedPreviews.map(session => sessionPreviewKeys.get(session.sessionId) ?? previewKey(session));
     const keySet = new Set(keys);
