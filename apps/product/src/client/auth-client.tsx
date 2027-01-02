@@ -47,7 +47,7 @@ function authUser(value: unknown): AuthUser | undefined {
   const item = record(record(value)?.["user"]);
   if (
     item === undefined
-    || typeof item["actorId"] !== "string"
+    || typeof item["actorId"] !== "string" || item["actorId"].trim() === ""
     || typeof item["email"] !== "string"
     || typeof item["displayName"] !== "string"
     || (item["authMethod"] !== "google" && item["authMethod"] !== "development")
@@ -60,13 +60,18 @@ function authUser(value: unknown): AuthUser | undefined {
   };
 }
 
-async function json(response: Response): Promise<unknown> {
-  const body = await response.json() as unknown;
-  if (!response.ok) throw new Error(`Authentication request failed with HTTP ${response.status}`);
-  return body;
-}
-
 class SessionUnavailable extends Error {}
+
+async function json(response: Response): Promise<unknown> {
+  // A refusal is definitive even when the server sends a non-JSON error.
+  // A broken success body cannot tell us whether the account changed.
+  if (!response.ok) throw new Error(`Authentication request failed with HTTP ${response.status}`);
+  try {
+    return await response.json() as unknown;
+  } catch (cause) {
+    throw new SessionUnavailable("Canvas could not read the sign-in response. Please try again.", { cause });
+  }
+}
 
 async function loadSessionUser(): Promise<AuthUser | undefined> {
   const response = await fetch("/api/auth/me", { cache: "no-store", credentials: "same-origin" }).catch((cause: unknown) => {
@@ -77,7 +82,7 @@ async function loadSessionUser(): Promise<AuthUser | undefined> {
     throw new SessionUnavailable(`Authentication request failed with HTTP ${response.status}`);
   }
   const user = authUser(await json(response));
-  if (user === undefined) throw new Error("Authenticated user response is invalid");
+  if (user === undefined) throw new SessionUnavailable("Canvas could not verify your account details. Please try again.");
   return user;
 }
 

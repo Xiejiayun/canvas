@@ -30,6 +30,11 @@ window.fetch = async (input, init) => {
   }
   if (url === '/api/auth/me') {
     window.requests.push('me');
+    if (window.sessionReply) {
+      const { body, status } = window.sessionReply;
+      delete window.sessionReply;
+      return new Response(body, { status });
+    }
     if (window.authState.offline) throw new TypeError("Network unavailable");
     if (window.authState.unavailable) return new Response("Unavailable", { status: 503 });
     if (!window.authState.authenticated) {
@@ -184,6 +189,41 @@ describe("AuthGate and WorkspaceAccessGate network storm prevention", () => {
       await draft.waitFor();
       expect(await draft.inputValue()).toBe("");
       await expect.poll(warnsOnUnload).toBe(false);
+    } finally {
+      await page.close();
+    }
+  }, 60_000);
+
+  it.each([
+    { problem: "truncated JSON", status: 200, body: '{"user":', restore: true },
+    { problem: "missing identity fields", status: 200, body: '{"user":{"actorId":"actor-1"}}', restore: true },
+    { problem: "empty account identifier", status: 200, body: JSON.stringify({ user: { actorId: " ", email: "user@example.com", displayName: "User One", authMethod: "google" } }), restore: true },
+    { problem: "unreadable refusal", status: 403, body: 'Forbidden', restore: false },
+  ])("checks the account and membership again after $problem", async ({ status, body, restore }) => {
+    const page = await browser.newPage();
+    try {
+      await page.clock.install();
+      await page.goto(url);
+      const draft = page.getByLabel("Draft");
+      await draft.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+      await draft.fill("Unsent changes");
+      await page.clock.fastForward(2_000);
+      await page.evaluate((reply: { status: number; body: string }) => {
+        (window as unknown as { sessionReply: typeof reply }).sessionReply = reply;
+        window.dispatchEvent(new Event("focus"));
+      }, { status, body });
+      const alert = page.getByRole("alert");
+      await alert.waitFor();
+      expect(await draft.isVisible()).toBe(false);
+      expect(await page.locator("#admitted").count()).toBe(restore ? 1 : 0);
+      expect(await alert.innerText()).not.toMatch(/SyntaxError|JSON|Forbidden/);
+
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await draft.waitFor();
+      expect(await draft.inputValue()).toBe(restore ? "Unsent changes" : "");
+      expect(await page.evaluate(() => (window as unknown as { requests: string[] }).requests)).toEqual([
+        "config", "me", "workspace-access", "me", "me", "workspace-access",
+      ]);
     } finally {
       await page.close();
     }
