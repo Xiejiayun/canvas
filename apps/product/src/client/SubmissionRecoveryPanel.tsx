@@ -21,7 +21,7 @@ function submissionStatus(record: SubmissionRecoveryRecord, running: boolean, wa
     if (entry === "agent") return "正在读取原任务进度。";
     return waiting ? "原提交正在等待你的回答，请打开后继续。" : "正在处理原提交，可以打开查看进度。";
   }
-  if (entry !== "home" && checkpoint.phase === "prepared") return "原请求已保存在本机，尚未发送。";
+  if (checkpoint.phase === "prepared") return "原请求已保存在本机，尚未发送。";
   if (entry === "agent") {
     return checkpoint.taskId === undefined ? "尚未确认任务接收结果，继续将使用原请求。" : "原任务已接收，打开将读取同一任务的进度与结果。";
   }

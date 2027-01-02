@@ -5,6 +5,7 @@ import { createCanvasSessionsClient, type CanvasSession } from "./canvas-session
 import { createHttpProductAdapter, type PrototypeGenerationResult } from "./product-adapter";
 import { localizeSubmissionError } from "./submission-error-locale";
 import { createHomeSubmissionRecovery, prepareHomeSubmission, readHomeSubmissionRequest, type HomeSubmissionRequest } from "./home-submission-recovery";
+import { useSubmissionActivity } from "./use-submission-activity";
 import { createSubmissionRecoveryStore, sameSubmissionDraft, submissionRecoveryScopeKey, type SubmissionRecoveryDraft, type SubmissionRecoveryRecord, type SubmissionRecoveryScope } from "./submission-recovery-store";
 
 export interface HomeRecoveryCallbacks {
@@ -31,12 +32,11 @@ const deliveryKey = (record: SubmissionRecoveryRecord) => JSON.stringify([submis
 /** The full original request is committed locally before the UI leaves Home. */
 export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit }: { enabled: boolean; actorId?: string; projectId: string; canEdit: boolean }) {
   const store = useMemo(() => createSubmissionRecoveryStore(), []);
-  const current = useRef({ enabled, actorId, projectId, canEdit, mounted: true });
-  useLayoutEffect(() => { current.current = { enabled, actorId, projectId, canEdit, mounted: true }; }, [enabled, actorId, projectId, canEdit]);
+  const { current, pauses } = useSubmissionActivity({ enabled, actorId, projectId, canEdit }, store);
   const authorize = useCallback((scope: SubmissionRecoveryScope) => {
     const active = current.current;
     if (!active.mounted || !active.enabled || !active.canEdit || active.actorId !== scope.actorId || active.projectId !== scope.projectId || scope.boardId !== undefined) throw new Error("请返回原账户与项目，并确认仍有编辑权限后重试。原请求保留在本机。");
-  }, []);
+  }, [current]);
   const scope = useMemo<SubmissionRecoveryScope | undefined>(() => enabled && actorId !== undefined ? { actorId, projectId } : undefined, [enabled, actorId, projectId]);
   const scopeKey = scope === undefined ? undefined : submissionRecoveryScopeKey(scope);
   const [listState, setListState] = useState<{ key?: string; records: SubmissionRecoveryRecord[]; message?: string; unreadable?: number }>({ records: [] });
@@ -50,7 +50,7 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
   const visible = useCallback((record: SubmissionRecoveryRecord) => {
     const active = current.current;
     return active.mounted && active.enabled && active.actorId === record.scope.actorId && active.projectId === record.scope.projectId;
-  }, []);
+  }, [current]);
   const refresh = useCallback(async () => {
     const read = ++listRead.current;
     if (scope === undefined || !current.current.mounted) return;
@@ -66,7 +66,7 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
     } catch (error) {
       if (current.current.mounted && read === listRead.current) setListState(previous => ({ key: scopeKey, records: previous.key === scopeKey ? previous.records : [], message: error instanceof Error ? error.message : "本机提交恢复暂时不可用。" }));
     }
-  }, [scope, scopeKey, store]);
+  }, [current, scope, scopeKey, store]);
   const refreshCurrent = useRef(refresh);
   useLayoutEffect(() => { refreshCurrent.current = refresh; }, [refresh]);
   useEffect(() => {
@@ -75,7 +75,6 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
     window.addEventListener("focus", onFocus);
     return () => { window.removeEventListener("focus", onFocus); };
   }, [refresh]);
-  useEffect(() => () => { current.current.mounted = false; store.close(); }, [store]);
 
   const runner = useMemo(() => createHomeSubmissionRecovery(store, {
     authorize,
@@ -105,7 +104,7 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
         },
       });
     },
-  }), [authorize, store, visible]);
+  }), [authorize, current, store, visible]);
 
   const reconcileSessions = useCallback(async (sessions: readonly CanvasSession[]) => {
     if (scopeKey === undefined || listState.key !== scopeKey || !current.current.mounted || !current.current.canEdit || listState.records.length === 0) return;
@@ -128,7 +127,7 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
       }
     }
     if (changed && current.current.mounted) await refreshCurrent.current();
-  }, [listState.key, listState.records, runner, scopeKey, visible]);
+  }, [current, listState.key, listState.records, runner, scopeKey, visible]);
 
   const deliver = async (active: RunningHomeSubmission, observer: HomeRecoveryCallbacks) => {
     try {
@@ -204,20 +203,26 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
     async start(draft: SubmissionRecoveryDraft, makeRequest: () => Promise<HomeSubmissionRequest>, observer: HomeRecoveryCallbacks, options?: { allowUnreadableHomeRecords?: boolean }) {
       if (scope === undefined || preparation.current) return;
       authorize(scope);
+      const initialPauses = pauses.current;
       preparation.current = true; setPreparing(true);
       try {
         const stored = await store.list(scope);
+        if (pauses.current !== initialPauses) throw new Error("准备过程已中断，请核对当前输入和保留的提交后再试。");
         authorize(scope);
         if (stored.unreadable > 0 && options?.allowUnreadableHomeRecords !== true) throw new Error("部分本机提交记录无法读取，暂时不能确认是否已提交。原输入与记录仍保留，请重试读取，或选择保留旧记录并继续创建。");
         // A second ordinary Create click with unchanged inputs is an exact retry.
         // Search durable records before reading a newer context or allocating IDs.
         const previous = stored.records.find(record => record.entry === "home" && record.checkpoint.phase !== "completed" && sameSubmissionDraft(record.draft, draft));
         const record = previous ?? await prepareHomeSubmission(store, scope, await makeRequest(), draft, options);
+        // A context read or local save may finish after reconnection. Keep
+        // the captured request for explicit continuation in either order.
+        if (pauses.current !== initialPauses) return;
         authorize(scope);
         void run(record, observer);
       } finally {
         preparation.current = false;
-        if (current.current.mounted) { setPreparing(false); void refresh(); }
+        setPreparing(false);
+        void refreshCurrent.current();
       }
     },
     async resume(record: SubmissionRecoveryRecord, observer: HomeRecoveryCallbacks) {

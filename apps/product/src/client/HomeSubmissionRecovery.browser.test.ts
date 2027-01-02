@@ -10,7 +10,7 @@ import type { SubmissionRecoveryRecord } from "./submission-recovery-store";
 const { chromium } = createRequire(new URL("../../../browser-runner/package.json", import.meta.url))("playwright");
 const now = "2026-11-06T00:00:00.000Z";
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-interface HomeHarnessWindow extends Window { renderAccount(actor?: string, edit?: boolean): void }
+interface HomeHarnessWindow extends Window { renderAccount(actor?: string, edit?: boolean, paused?: boolean): void }
 
 it("retains Home requests across receipt loss, reload and later navigation without replacing a newer brief", async () => {
   const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -23,7 +23,7 @@ it("retains Home requests across receipt loss, reload and later navigation witho
   const user = { actorId: "home-owner", email: "home@example.invalid", displayName: "Home recovery", authMethod: "development" };
   const access = { projectId: context.projectId, actor: user, role: "owner", capabilities: { read: true, edit: true, comment: true, manageMembers: true } };
   const fixture = `import React from'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';import{App}from'/src/client/App.tsx';import'/src/client/styles.css';
-    const root=createRoot(document.getElementById('root'));window.renderAccount=(actor=${JSON.stringify(user.actorId)},edit=true)=>flushSync(()=>root.render(React.createElement(App,{authUser:{...${JSON.stringify(user)},actorId:actor},initialWorkspaceAccess:{...${JSON.stringify(access)},actor:{...${JSON.stringify(user)},actorId:actor},capabilities:{...${JSON.stringify(access.capabilities)},edit}}})));window.renderAccount();`;
+    const root=createRoot(document.getElementById('root'));window.renderAccount=(actor=${JSON.stringify(user.actorId)},edit=true,paused=false)=>flushSync(()=>root.render(React.createElement(React.Activity,{mode:paused?"hidden":"visible"},React.createElement(App,{authUser:{...${JSON.stringify(user)},actorId:actor},initialWorkspaceAccess:{...${JSON.stringify(access)},actor:{...${JSON.stringify(user)},actorId:actor},capabilities:{...${JSON.stringify(access.capabilities)},edit}}}))));window.renderAccount();`;
   const creations: Array<Record<string, unknown>> = [], generations: Array<Record<string, unknown>> = [];
   const canvases = new Map<string, Record<string, unknown>>();
   let lostCanvasReceipts = 2, contextReads = 0, uploads = 0;
@@ -295,6 +295,87 @@ it("retains Home requests across receipt loss, reload and later navigation witho
     }, rawOriginal!.key);
     expect(rawAfter).toEqual(rawOriginal);
     await page.screenshot({ path: resolve(output, "unreadable-record-preserved-after-explicit-create.png") });
+    // Exercise the two orders of a session reconnect and local preparation.
+    // A fresh actor keeps this independent of the deliberately unreadable row.
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const renderSession = async (paused: boolean) => {
+      await page.evaluate((hidden: boolean) => (window as unknown as HomeHarnessWindow).renderAccount("home-reconnected", true, hidden), paused);
+      await prompt.waitFor({ state: paused ? "hidden" : "visible" });
+    };
+    const retainedFor = (brief: string) => page.evaluate(async (brief: string) => {
+      const open = indexedDB.open("canvas-submission-recovery", 1);
+      const db = await new Promise<IDBDatabase>((done, fail) => { open.onsuccess = () => done(open.result); open.onerror = () => fail(open.error); });
+      try {
+        const read = db.transaction("submissions").objectStore("submissions").getAll();
+        const rows = await new Promise<Array<{ value: SubmissionRecoveryRecord }>>((done, fail) => { read.onsuccess = () => done(read.result); read.onerror = () => fail(read.error); });
+        return rows.find(row => row.value.draft.prompt === brief)?.value;
+      } finally { db.close(); }
+    }, brief);
+    await renderSession(false);
+    // A failed preparation has no recovery card. Report it with the draft
+    // even when the response was delivered while the session was hidden.
+    const offlineBrief = "中断前读取项目记忆失败，保留输入。";
+    const unavailable = "暂时无法读取项目记忆，请重试。";
+    await prompt.fill(offlineBrief);
+    let deliverError!: () => void;
+    const pendingError = new Promise<void>(resolve => { deliverError = resolve; });
+    let requested = false;
+    await page.route("**/context", async (route: import("playwright").Route) => {
+      requested = true;
+      await pendingError;
+      await route.fulfill({ status: 503, json: { rejection: { code: "unavailable", message: unavailable } } });
+    }, { times: 1 });
+    try {
+      await create.click();
+      await expect.poll(() => requested).toBe(true);
+      await renderSession(true);
+    } finally { deliverError(); }
+    await renderSession(false);
+    const failure = page.locator(".home-composer").getByRole("alert");
+    await expect.poll(() => failure.allTextContents()).toEqual([unavailable]);
+    expect(await create.isEnabled()).toBe(true);
+    expect(await prompt.inputValue()).toBe(offlineBrief);
+    expect(await retainedFor(offlineBrief)).toBeUndefined();
+    expect(creations.length).toBe(6); expect(generations.length).toBe(3);
+    for (const late of [false, true]) {
+      const original = `会话中断时保留架构图请求，${late ? "重连后" : "暂停期间"}完成准备。`;
+      const imageName = late ? "late.png" : "early.png";
+      const createCount = creations.length, generationCount = generations.length, uploadCount = uploads;
+      await prompt.fill(original);
+      expect(await failure.count()).toBe(0);
+      await page.locator('.generation-image-actions input[type="file"]').setInputFiles({ name: imageName, mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+      const remove = page.getByRole("button", { name: `Remove image ${imageName}`, exact: true });
+      await remove.waitFor();
+      holdContext = true; contextHeld = false;
+      await create.click(); await expect.poll(() => contextHeld).toBe(true);
+      await renderSession(true);
+      if (late) await renderSession(false);
+      releaseContext!(); releaseContext = undefined;
+      await expect.poll(async () => (await retainedFor(original))?.checkpoint.phase).toBe("prepared");
+      if (!late) await renderSession(false);
+      const card = recovery.getByRole("article", { name: `保留的提交：${original}`, exact: true });
+      const retry = card.getByRole("button", { name: "继续原提交", exact: true });
+      await expect.poll(() => create.isEnabled()).toBe(true);
+      await expect.poll(() => retry.isEnabled()).toBe(true);
+      expect(await card.getByRole("status").textContent()).toBe("原请求已保存在本机，尚未发送。");
+      const retained = await retainedFor(original);
+      expect(retained?.draft).toMatchObject({ prompt: original, images: [{ name: imageName, base64: png }] });
+      expect(await prompt.inputValue()).toBe(original); expect(await remove.isVisible()).toBe(true);
+      expect(creations.length).toBe(createCount); expect(generations.length).toBe(generationCount);
+      const reads = contextReads;
+      if (late) await create.click();
+      else { await prompt.fill(nextBrief); await retry.press("Enter"); }
+      await expect.poll(() => generations.length).toBe(generationCount + 1);
+      expect(creations.length).toBe(createCount + 1); expect(creations.at(-1)).toEqual(retained!.request["canvas"]);
+      expect(generations.at(-1)).toMatchObject({ idempotencyKey: retained!.id, intent: original, imageReferences: [{ name: imageName, revisionId: "uploaded-reference" }] });
+      expect(contextReads).toBe(reads); expect(uploads).toBe(uploadCount + 1);
+      releaseGeneration!();
+      await page.getByText("Created a durable diagram Draft.", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+      expect(await prompt.inputValue()).toBe(late ? original : nextBrief);
+      expect(await card.count()).toBe(0);
+      await remove.click();
+    }
     expect(failures).toEqual([]); expect(errors).toEqual([]);
     writeFileSync(resolve(output, "result.json"), JSON.stringify({ status: "passed", scope: "Actual App, real Chromium/IndexedDB, controlled HTTP fixtures; no database or live model", creations, generations, uploads, answers, preparedPrompts, rawOriginal, rawAfter, errors, failures }, null, 2));
   } catch (error) { await page.screenshot({ path: resolve(output, "failure.png") }); writeFileSync(resolve(output, "failure-dom.txt"), await page.locator("body").innerText()); throw error; }
