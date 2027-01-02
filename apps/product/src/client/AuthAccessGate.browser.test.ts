@@ -23,6 +23,7 @@ window.fetch = async (input, init) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
   if (url === '/api/auth/config') {
     window.requests.push('config');
+    if (window.authFault === 'config') throw new TypeError('Failed to fetch');
     return new Response(JSON.stringify({ googleEnabled: true, developmentAuth: false, accessRestricted: false }), {
       status: 200,
       headers: { 'content-type': 'application/json' },
@@ -30,6 +31,8 @@ window.fetch = async (input, init) => {
   }
   if (url === '/api/auth/me') {
     window.requests.push('me');
+    if (window.pendingSession) await window.pendingSession;
+    if (window.authFault === 'me') return new Response('<h1>Unavailable</h1>', { status: 503 });
     if (window.sessionReply) {
       const { body, status } = window.sessionReply;
       delete window.sessionReply;
@@ -155,6 +158,87 @@ describe("AuthGate and WorkspaceAccessGate network storm prevention", () => {
     await vite?.close();
     cleanupCache?.();
   }, 30_000);
+
+  it.each(["config", "me"])("offers one keyboard retry after a failed initial %s request", async (endpoint) => {
+    const page = await browser.newPage();
+    try {
+      await page.addInitScript((fault: string) => { (window as unknown as { authFault: string }).authFault = fault; }, endpoint);
+      await page.goto(url);
+      const card = page.locator(".auth-card");
+      const alert = card.getByRole("alert");
+      const retry = card.getByRole("button", { name: "Retry session check" });
+      await alert.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+      expect(await retry.count()).toBe(1);
+      expect(await card.innerText()).not.toMatch(/Sign in with|Failed to fetch|HTTP|JSON|Unexpected token/);
+      const requests = () => page.evaluate(() => (window as unknown as { requests: string[] }).requests);
+      const first = await requests();
+      expect(first).not.toContain("workspace-access");
+      const perRetry = endpoint === "config" ? ["config", "me"] : ["me"];
+      await retry.press("Enter");
+      await expect.poll(requests).toEqual([...first, ...perRetry]);
+      await alert.waitFor();
+      await expect.poll(() => retry.evaluate((button: HTMLElement) => button === document.activeElement)).toBe(true);
+      await page.evaluate(() => {
+        const harness = window as unknown as { authFault?: string; pendingSession: Promise<void>; releaseSession(): void };
+        delete harness.authFault;
+        harness.pendingSession = new Promise<void>(resolve => { harness.releaseSession = resolve; });
+      });
+      await page.keyboard.press("Space");
+      await page.getByText("Checking your session…").waitFor();
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event("focus"));
+        window.dispatchEvent(new Event("pageshow"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await page.keyboard.press("Enter");
+      expect(await card.locator("button:enabled").count()).toBe(0);
+      expect(await page.locator("#admitted").count()).toBe(0);
+      expect(await requests()).toEqual([...first, ...perRetry, ...perRetry]);
+      await page.evaluate(() => (window as unknown as { releaseSession(): void }).releaseSession());
+      await page.locator("#admitted").waitFor();
+      expect(await requests()).toEqual([...first, ...perRetry, ...perRetry, "workspace-access"]);
+    } finally {
+      await page.close();
+    }
+  }, 60_000);
+
+  it("keeps drafts hidden through a failed manual retry and the subsequent membership check", async () => {
+    const page = await browser.newPage();
+    try {
+      await page.clock.install();
+      await page.goto(url);
+      const draft = page.getByLabel("Draft");
+      await draft.waitFor({ timeout: BROWSER_TEST_MOUNT_TIMEOUT_MS });
+      await draft.fill("Keep this draft");
+      await page.clock.fastForward(2_000);
+      await page.evaluate(() => {
+        (window as unknown as { authState: { offline: boolean } }).authState.offline = true;
+        window.dispatchEvent(new Event("focus"));
+      });
+      const retry = page.getByRole("button", { name: "Retry session check" });
+      await page.getByRole("alert").waitFor();
+      expect(await retry.count()).toBe(1);
+      await retry.press("Enter");
+      await page.getByRole("alert").waitFor();
+      expect(await draft.isVisible()).toBe(false);
+      await page.evaluate(() => {
+        const harness = window as unknown as { authState: { offline: boolean }; pendingAccess: Promise<void>; releaseAccess(): void };
+        harness.authState.offline = false;
+        harness.pendingAccess = new Promise<void>(resolve => { harness.releaseAccess = resolve; });
+      });
+      await retry.press("Enter");
+      await page.getByText("Checking workspace access…").waitFor();
+      expect(await draft.isVisible()).toBe(false);
+      await page.evaluate(() => (window as unknown as { releaseAccess(): void }).releaseAccess());
+      await draft.waitFor();
+      expect(await draft.inputValue()).toBe("Keep this draft");
+      expect(await page.evaluate(() => (window as unknown as { requests: string[] }).requests)).toEqual([
+        "config", "me", "workspace-access", "me", "me", "me", "workspace-access",
+      ]);
+    } finally {
+      await page.close();
+    }
+  }, 60_000);
 
   it("pauses drafts during a connection failure and rechecks membership before showing them again", async () => {
     const page = await browser.newPage();

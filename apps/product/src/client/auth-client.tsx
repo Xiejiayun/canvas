@@ -1,6 +1,6 @@
 import { Activity, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { guardSessionSignOut, SessionDraftReporter, useWorkspaceDraftGuard, type SessionSignOut } from "./use-workspace-draft-guard";
-import { ArrowRight, LoaderCircle } from "lucide-react";
+import { ArrowRight, LoaderCircle, RefreshCw } from "lucide-react";
 import { CanvasBrandIcon } from "./CanvasBrandIcon";
 import { workspaceUrlAfterAccountChange } from "./workspace-browser-cache";
 
@@ -18,7 +18,7 @@ interface AuthConfig {
 }
 
 type AuthState =
-  | { status: "loading" }
+  | { status: "loading"; pausedUser?: AuthUser }
   | { status: "authenticated"; user: AuthUser }
   | { status: "anonymous"; config: AuthConfig; message?: string }
   | { status: "error"; message: string; pausedUser?: AuthUser };
@@ -65,7 +65,10 @@ class SessionUnavailable extends Error {}
 async function json(response: Response): Promise<unknown> {
   // A refusal is definitive even when the server sends a non-JSON error.
   // A broken success body cannot tell us whether the account changed.
-  if (!response.ok) throw new Error(`Authentication request failed with HTTP ${response.status}`);
+  if (response.status === 408 || response.status === 429 || response.status >= 500) {
+    throw new SessionUnavailable("Canvas is temporarily unavailable. Please try again in a moment.");
+  }
+  if (!response.ok) throw new Error("Canvas could not confirm access. If this continues, contact your administrator.");
   try {
     return await response.json() as unknown;
   } catch (cause) {
@@ -78,9 +81,6 @@ async function loadSessionUser(): Promise<AuthUser | undefined> {
     throw new SessionUnavailable("Could not reach Canvas to check your session.", { cause });
   });
   if (response.status === 401) return undefined;
-  if (response.status === 408 || response.status === 429 || response.status >= 500) {
-    throw new SessionUnavailable(`Authentication request failed with HTTP ${response.status}`);
-  }
   const user = authUser(await json(response));
   if (user === undefined) throw new SessionUnavailable("Canvas could not verify your account details. Please try again.");
   return user;
@@ -88,7 +88,7 @@ async function loadSessionUser(): Promise<AuthUser | undefined> {
 
 function workspaceUser(state: AuthState): AuthUser | undefined {
   if (state.status === "authenticated") return state.user;
-  if (state.status === "error") return state.pausedUser;
+  if (state.status === "error" || state.status === "loading") return state.pausedUser;
   return undefined;
 }
 
@@ -130,9 +130,12 @@ async function loadAuthConfig(forceRefresh = false): Promise<AuthConfig> {
   if (!forceRefresh && cachedAuthConfig !== undefined) return cachedAuthConfig;
   if (!forceRefresh && inFlightAuthConfig !== undefined) return inFlightAuthConfig;
   const request = fetch("/api/auth/config", { cache: "no-store", credentials: "same-origin" })
+    .catch((cause: unknown) => {
+      throw new SessionUnavailable("Could not load sign-in settings. Check your connection and try again.", { cause });
+    })
     .then(async (response) => {
       const config = authConfig(await json(response));
-      if (config === undefined) throw new Error("Authentication configuration is invalid");
+      if (config === undefined) throw new SessionUnavailable("Canvas could not read the sign-in settings. Please try again.");
       cachedAuthConfig = config;
       return config;
     })
@@ -182,12 +185,12 @@ export function AuthGate({ children, anonymous, retainWorkspaceOnDisconnect = fa
   }, []);
 
   const refreshSession = useCallback(async (options?: { force?: boolean }) => {
-    const force = options?.force === true;
-    if (!force) {
-      if (inFlightRefresh.current !== undefined) return inFlightRefresh.current;
-      if (Date.now() - lastRefreshAt.current < SESSION_REFRESH_COOLDOWN_MS) return;
-    }
+    if (inFlightRefresh.current !== undefined) return inFlightRefresh.current;
+    if (!options?.force && Date.now() - lastRefreshAt.current < SESSION_REFRESH_COOLDOWN_MS) return;
     const request = ++latestRequest.current;
+    // A retry must keep the paused workspace mounted until identity and
+    // membership have been checked, even when another attempt fails.
+    setState(previous => previous.status === "error" ? { status: "loading", pausedUser: previous.pausedUser } : previous);
     const operation = Promise.all([loadAuthConfig(), loadSessionUser()]).then(([config, user]) => {
       if (request !== latestRequest.current) return;
       lastRefreshAt.current = Date.now();
@@ -262,12 +265,19 @@ export function AuthGate({ children, anonymous, retainWorkspaceOnDisconnect = fa
   const screen = state.status === "authenticated" ? null : <main className="auth-shell">
     <section className="auth-card" aria-live="polite">
       <header><span><CanvasBrandIcon size={42} /></span><div><strong>Canvas</strong><small>Secure AI workspace</small></div></header>
-      {state.status === "loading" ? <div className="auth-loading"><LoaderCircle size={22} /><strong>Checking your session…</strong></div> : <>
+      {state.status === "loading" ? <div className="auth-loading" role="status"><LoaderCircle size={22} aria-hidden="true" /><strong>Checking your session…</strong></div> : state.status === "error" ? <>
+        <div className="auth-intro">
+          <h1>Session check failed</h1>
+          <p role="alert">{state.message}</p>
+          {state.pausedUser === undefined ? null : <p>Keep this tab open to preserve unsent changes.</p>}
+        </div>
+        <button autoFocus type="button" className="auth-retry" onClick={() => void refreshSession({ force: true })}>
+          <RefreshCw size={17} aria-hidden="true" />Retry session check
+        </button>
+      </> : <>
         <div className="auth-intro"><h1>Welcome back</h1><p>Sign in with your verified Google account to open projects, workflows, and Agent runs.</p></div>
-        {state.status === "error" ? <p className="auth-error" role="alert">{state.message}</p> : <>
-          {state.message === undefined ? null : <p className="auth-error" role="alert">{state.message}</p>}
-          {state.config.googleEnabled ? <><a className="google-sign-in" href="/api/auth/google/start"><span>G</span><strong>Continue with Google</strong><ArrowRight size={16} /></a><small className="auth-policy">{state.config.accessRestricted ? "Access is limited to approved Google accounts." : "Any verified Google account may sign in."}</small></> : <p className="auth-error" role="alert">Google sign-in is not configured. Ask an administrator to configure a Google Cloud OAuth Web client.</p>}
-        </>}
+        {state.message === undefined ? null : <p className="auth-error" role="alert">{state.message}</p>}
+        {state.config.googleEnabled ? <><a className="google-sign-in" href="/api/auth/google/start"><span>G</span><strong>Continue with Google</strong><ArrowRight size={16} /></a><small className="auth-policy">{state.config.accessRestricted ? "Access is limited to approved Google accounts." : "Any verified Google account may sign in."}</small></> : <p className="auth-error" role="alert">Google sign-in is not configured. Ask an administrator to configure a Google Cloud OAuth Web client.</p>}
       </>}
     </section>
   </main>;
