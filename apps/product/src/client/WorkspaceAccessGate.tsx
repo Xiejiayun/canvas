@@ -1,5 +1,5 @@
 import { Activity, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { HomeDraftReporter } from "./use-workspace-draft-guard";
+import { SessionDraftReporter, type SessionSignOut } from "./use-workspace-draft-guard";
 import { ArrowRight, CheckCircle2, Clock3, Eye, LoaderCircle, LockKeyhole, LogOut, MessageSquare, PencilLine, RefreshCw, XCircle } from "lucide-react";
 
 import type { AuthUser } from "./auth-client";
@@ -16,7 +16,7 @@ import {
 
 interface WorkspaceAccessGateProps {
   user: AuthUser;
-  onSignOut(): Promise<void>;
+  onSignOut: SessionSignOut;
   children(access: NonNullable<WorkspaceEntryAccess["membership"]>): ReactNode;
 }
 
@@ -282,18 +282,21 @@ function AccountWorkspaceAccessGate({ user, onSignOut, children }: WorkspaceAcce
   };
 
   const membership = state.status === "loading" ? undefined : state.access?.membership;
-  const reportHomeDraft = useContext(HomeDraftReporter);
+  const draftReporter = useContext(SessionDraftReporter);
   useLayoutEffect(() => {
     // A revoked membership removes the workspace. A transient error keeps it.
-    if (membership?.actor.actorId !== user.actorId) reportHomeDraft?.(false);
-  }, [membership, reportHomeDraft, user.actorId]);
+    if (membership?.actor.actorId !== user.actorId) {
+      draftReporter?.home(false);
+      draftReporter?.workspace(false);
+    }
+  }, [membership, draftReporter, user.actorId]);
   const workspace = membership?.actor.actorId !== user.actorId ? null : (
     <Activity key={membership.projectId} mode={checking || state.status === "error" ? "hidden" : "visible"}>
       {children(membership)}
     </Activity>
   );
   if (checking) return <>{workspace}<main className="access-shell"><div className="access-loading"><LoaderCircle size={23} className="spin" aria-hidden="true" /><strong>Checking workspace access…</strong></div></main></>;
-  if (state.status === "error") return <>{workspace}<main className="access-shell"><section className="access-card access-failure"><div className="access-intro"><span><XCircle size={22} aria-hidden="true" /></span><small>Access check unavailable</small><h1>Canvas could not verify membership</h1><p>{state.message}</p></div><footer><button type="button" className="access-refresh" disabled={busy} onClick={checkAccess}>{busy ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}Try again</button><button type="button" onClick={() => void onSignOut()}><LogOut size={15} aria-hidden="true" />Sign out</button></footer></section></main></>;
+  if (state.status === "error") return <>{workspace}<main className="access-shell"><section className="access-card access-failure"><div className="access-intro"><span><XCircle size={22} aria-hidden="true" /></span><small>Access check unavailable</small><h1>Canvas could not verify membership</h1><p>{state.message}</p></div><footer><button type="button" className="access-refresh" disabled={busy} onClick={checkAccess}>{busy ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}Try again</button><button type="button" onClick={() => void onSignOut("access-screen")}><LogOut size={15} aria-hidden="true" />Sign out</button></footer></section></main></>;
   if (state.access.membership !== undefined) {
     if (state.access.membership.actor.actorId !== user.actorId) {
       return <main className="access-shell"><section className="access-card access-failure"><div className="access-intro"><span><LockKeyhole size={22} aria-hidden="true" /></span><small>Session updated</small><h1>Account changed</h1><p role="alert">Your Canvas account changed. Reload to open its workspace.</p></div><footer><button type="button" className="access-submit" onClick={() => window.location.reload()}><RefreshCw size={15} aria-hidden="true" />Reload Canvas</button></footer></section></main>;

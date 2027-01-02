@@ -1,7 +1,7 @@
 import { getDeviceFrame } from "@societas/prototype-artifacts/light";
 import { DeviceFramePicker, DevicePreviewStage } from "./DeviceFrame";
-import { useWorkspaceDraftGuard } from "./use-workspace-draft-guard";
-import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
+import { SessionDraftReporter, useWorkspaceDraftGuard } from "./use-workspace-draft-guard";
+import { memo, useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { ArrowUp, ArrowUpRight, Bookmark, BookOpen, Check, ChevronDown, Circle, Copy, Cpu, Download, FolderPlus, GitBranch, History, Image, KeyRound, Layers3, LayoutDashboard, Link2, LoaderCircle, LocateFixed, LogOut, MessageSquareText, Minus, MousePointer2, Play, Plus, Radio, Redo2, RotateCcw, Save, Search, Settings2, Shapes, Share2, Trash2, TriangleAlert, Type, Undo2, UserRound, X } from "lucide-react";
@@ -1527,6 +1527,9 @@ export function WorkspaceShell({ leaveWorkspaceRef, submissionRecovery, nativeAr
     ? JSON.stringify([state.sessionId, nativeArtifacts.scope.actorId, nativeArtifacts.scope.projectId, nativeArtifacts.scope.boardId, nativeEditorPrototype.id, nativeEditorPrototype.artifactId]) : undefined;
   const [nativeEditorDirty, updateNativeEditorDirty] = useNativeEditorDirty(nativeEditorKey);
   const editorDirty = isHtmlPrototype(htmlEditorPrototype) && htmlEditorDirty || nativeEditorDirty;
+  const draftReporter = useContext(SessionDraftReporter);
+  const workspaceDirty = promptDirty || workflowDirty || memoryDirty || commentDirty || editorDirty;
+  useLayoutEffect(() => { draftReporter?.workspace(workspaceDirty); }, [draftReporter, workspaceDirty]);
   const badgeLabel = workspaceBadgeLabel(state);
   const openNativeStateRef = useRef({ htmlEditorDirty, htmlEditorPrototypeId, nativeArtifacts, nativeEditorPrototypeId });
   useLayoutEffect(() => {
