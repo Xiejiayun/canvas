@@ -4,16 +4,17 @@ import type { GenerationProgressUpdate, WorkspaceSnapshot } from "./model";
 import { createCanvasSessionsClient, type CanvasSession } from "./canvas-sessions";
 import { createHttpProductAdapter, type PrototypeGenerationResult } from "./product-adapter";
 import { localizeSubmissionError } from "./submission-error-locale";
-import { createHomeSubmissionRecovery, prepareHomeSubmission, readHomeSubmissionRequest, type HomeSubmissionRequest } from "./home-submission-recovery";
+import { createHomeSubmissionRecovery, prepareHomeSubmission, readHomeSubmissionRequest, type HomeSubmissionRecoveryOutcome, type HomeSubmissionRequest } from "./home-submission-recovery";
 import { useSubmissionActivity } from "./use-submission-activity";
 import { createSubmissionRecoveryStore, sameSubmissionDraft, submissionRecoveryScopeKey, type SubmissionRecoveryDraft, type SubmissionRecoveryRecord, type SubmissionRecoveryScope } from "./submission-recovery-store";
 
 export interface HomeRecoveryCallbacks {
   prepared(record: SubmissionRecoveryRecord, request: HomeSubmissionRequest): void;
   canvasReady(canvasId: string, record: SubmissionRecoveryRecord): void;
+  generating(request: HomeSubmissionRequest): void;
   progress(phase: GenerationProgressUpdate): void;
   interaction(value: GenerationInteraction): void;
-  completed(result: PrototypeGenerationResult | undefined, request: HomeSubmissionRequest, snapshot?: WorkspaceSnapshot): void | Promise<void>;
+  completed(outcome: HomeSubmissionRecoveryOutcome, request: HomeSubmissionRequest): void;
   unconfirmed(record: SubmissionRecoveryRecord, message: string, options?: { dismissed?: boolean }): void;
 }
 
@@ -21,6 +22,8 @@ interface RunningHomeSubmission {
   record: SubmissionRecoveryRecord;
   request: HomeSubmissionRequest;
   observer: HomeRecoveryCallbacks;
+  initialPauses: number;
+  missedUpdate?: boolean;
   result?: PrototypeGenerationResult;
   snapshot?: WorkspaceSnapshot;
   progress?: GenerationProgressUpdate;
@@ -29,10 +32,16 @@ interface RunningHomeSubmission {
 
 const deliveryKey = (record: SubmissionRecoveryRecord) => JSON.stringify([submissionRecoveryScopeKey(record.scope), record.id]);
 
+function replayUpdates(active: RunningHomeSubmission) {
+  active.missedUpdate = false;
+  if (active.progress !== undefined) active.observer.progress(active.progress);
+  for (const interaction of active.interactions.values()) active.observer.interaction(interaction);
+}
+
 /** The full original request is committed locally before the UI leaves Home. */
 export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit }: { enabled: boolean; actorId?: string; projectId: string; canEdit: boolean }) {
   const store = useMemo(() => createSubmissionRecoveryStore(), []);
-  const { current, pauses } = useSubmissionActivity({ enabled, actorId, projectId, canEdit }, store);
+  const { current, pauses, waitUntilActive } = useSubmissionActivity({ enabled, actorId, projectId, canEdit }, store);
   const authorize = useCallback((scope: SubmissionRecoveryScope) => {
     const active = current.current;
     if (!active.mounted || !active.enabled || !active.canEdit || active.actorId !== scope.actorId || active.projectId !== scope.projectId || scope.boardId !== undefined) throw new Error("请返回原账户与项目，并确认仍有编辑权限后重试。原请求保留在本机。");
@@ -76,8 +85,16 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
     return () => { window.removeEventListener("focus", onFocus); };
   }, [refresh]);
 
+  useLayoutEffect(() => {
+    for (const active of running.current.values()) {
+      if (active.missedUpdate && canEdit && visible(active.record)) replayUpdates(active);
+    }
+  }, [canEdit, scopeKey, visible]);
+
   const runner = useMemo(() => createHomeSubmissionRecovery(store, {
     authorize,
+    canSubmit: id => running.current.get(id)?.initialPauses === pauses.current,
+    waitForDelivery: waitUntilActive,
     createCanvas: request => createCanvasSessionsClient(current.current.projectId).create(request),
     loadWorkspace: canvasId => createHttpProductAdapter({ projectId: current.current.projectId, boardId: canvasId }).loadWorkspace(),
     canvasReady: (canvasId, record) => {
@@ -91,20 +108,23 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
     generate: (canvasId, frozen) => {
       const active = running.current.get(frozen.placeholderId);
       if (active === undefined) throw new Error("找不到原提交的运行记录，原请求仍保留。");
+      active.observer.generating(active.request);
       return createHttpProductAdapter({ projectId: active.record.scope.projectId, boardId: canvasId }).generate({
         ...frozen,
         onProgress(phase) {
           active.progress = phase;
-          if (visible(active.record)) active.observer.progress(phase);
+          if (visible(active.record) && current.current.canEdit) active.observer.progress(phase);
+          else active.missedUpdate = true;
         },
         onInteraction(value) {
           active.interactions.set(value.id, value);
-          if (current.current.mounted) setWaitingIds(ids => ids.includes(active.record.id) ? ids : [...ids, active.record.id]);
-          if (visible(active.record)) active.observer.interaction(value);
+          setWaitingIds(ids => ids.includes(active.record.id) ? ids : [...ids, active.record.id]);
+          if (visible(active.record) && current.current.canEdit) active.observer.interaction(value);
+          else active.missedUpdate = true;
         },
-      });
+      }).finally(() => { active.missedUpdate = false; });
     },
-  }), [authorize, current, store, visible]);
+  }), [authorize, current, pauses, store, visible, waitUntilActive]);
 
   const reconcileSessions = useCallback(async (sessions: readonly CanvasSession[]) => {
     if (scopeKey === undefined || listState.key !== scopeKey || !current.current.mounted || !current.current.canEdit || listState.records.length === 0) return;
@@ -131,7 +151,7 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
 
   const deliver = async (active: RunningHomeSubmission, observer: HomeRecoveryCallbacks) => {
     try {
-      await observer.completed(active.result, active.request, active.snapshot);
+      observer.completed(active, active.request);
       failedDeliveries.current.delete(deliveryKey(active.record));
     } catch (error) {
       // Server completion is already durable. A view/load failure must expose a
@@ -153,13 +173,13 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
       existing.observer = observer;
       observer.prepared(existing.record, existing.request);
       if (existing.record.checkpoint.canvasId !== undefined) observer.canvasReady(existing.record.checkpoint.canvasId, existing.record);
-      if (existing.progress !== undefined) observer.progress(existing.progress);
-      for (const interaction of existing.interactions.values()) observer.interaction(interaction);
-      if (existing.record.checkpoint.phase === "completed") await deliver(existing, observer);
+      replayUpdates(existing);
+      if (existing.snapshot !== undefined || existing.result !== undefined) await deliver(existing, observer);
       return;
     }
     const request = readHomeSubmissionRequest(record);
-    const active: RunningHomeSubmission = { record, request, observer, interactions: new Map() };
+    const active: RunningHomeSubmission = { record, request, observer, initialPauses: pauses.current, interactions: new Map() };
+    failedDeliveries.current.delete(deliveryKey(record));
     running.current.set(record.id, active);
     setRunningIds(ids => [...ids, record.id]);
     try {
@@ -168,20 +188,24 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
       active.record = outcome.record;
       active.result = outcome.result;
       active.snapshot = outcome.snapshot;
+      if (!current.current.mounted) await waitUntilActive();
       authorize(record.scope);
-      if (outcome.record.checkpoint.phase === "completed") await deliver(active, active.observer);
-      else if (outcome.error !== undefined) active.observer.unconfirmed(outcome.record, outcome.error, outcome.dismissed ? { dismissed: true } : undefined);
+      if (outcome.error !== undefined) active.observer.unconfirmed(outcome.record, outcome.error, outcome.dismissed ? { dismissed: true } : undefined);
+      else if (outcome.record.checkpoint.phase === "completed") await deliver(active, active.observer);
     } catch (error) {
       // Even a checkpoint-write failure must leave the locally frozen request
       // available. Never replace it with a newly allocated canvas identity.
-      if (visible(record)) active.observer.unconfirmed(active.record, localizeSubmissionError(error, "无法确认本次提交结果，原请求仍保留。"));
+      if (!current.current.mounted) await waitUntilActive();
+      if (visible(record)) {
+        const message = localizeSubmissionError(error, "无法确认本次提交结果，原请求仍保留。");
+        failedDeliveries.current.set(deliveryKey(record), message);
+        active.observer.unconfirmed(active.record, message);
+      }
     } finally {
       running.current.delete(record.id);
-      if (current.current.mounted) {
-        setRunningIds(ids => ids.filter(id => id !== record.id));
-        setWaitingIds(ids => ids.filter(id => id !== record.id));
-        await refreshCurrent.current();
-      }
+      setRunningIds(ids => ids.filter(id => id !== record.id));
+      setWaitingIds(ids => ids.filter(id => id !== record.id));
+      await refreshCurrent.current();
     }
   };
   return {

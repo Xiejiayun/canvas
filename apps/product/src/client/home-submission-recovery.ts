@@ -83,6 +83,10 @@ export function readHomeSubmissionRequest(record: SubmissionRecoveryRecord): Hom
 export interface HomeSubmissionRecoveryPorts {
   /** Check the current Web actor/project and editing permission before every call. */
   authorize(scope: SubmissionRecoveryScope): void;
+  /** A session interruption stops any POST that hasn't started yet. */
+  canSubmit?(id: string): boolean;
+  /** Wait for the same client instance before checking access for a read or delivery. */
+  waitForDelivery?(): Promise<void>;
   createCanvas(input: HomeSubmissionRequest["canvas"]): Promise<CanvasSession>;
   canvasReady?(canvasId: string, record: SubmissionRecoveryRecord): void;
   /** Read saved canvas runs before replay or after failure so admitted runs hand off cleanly. */
@@ -101,8 +105,10 @@ export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, por
   const receivedCanvas = new Map<string, string>();
   const keyFor = (scope: SubmissionRecoveryScope, id: string) => JSON.stringify([submissionRecoveryScopeKey(scope), text(id)]);
   const retainUnconfirmed = async (record: SubmissionRecoveryRecord, message: string): Promise<HomeSubmissionRecoveryOutcome> => {
+    await ports.waitForDelivery?.();
     ports.authorize(record.scope);
     const next = await store.advance(record.scope, record.id, record.revision, { ...record.checkpoint, phase: "unconfirmed", message });
+    await ports.waitForDelivery?.();
     ports.authorize(record.scope);
     return { record: next, error: message };
   };
@@ -118,12 +124,14 @@ export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, por
       snapshot = await ports.loadWorkspace(canvasId);
     } catch (error) {
       if (source === "submission" && isCanvasDeletedError(error)) {
+        await ports.waitForDelivery?.();
         ports.authorize(scope);
         await store.dismiss?.(scope, id, record.revision);
         return { status: "deleted", record, message: localizeSubmissionError(error, "原画布已被删除，请新建画布后重新生成。") };
       }
       return { status: "unavailable" };
     }
+    if (source === "submission") await ports.waitForDelivery?.();
     ports.authorize(scope);
     if (source === "catalog" && running.has(keyFor(scope, id))) return { status: "none" };
     if (snapshot.projectId !== scope.projectId || snapshot.boardId !== canvasId) throw new Error("恢复的画布与原提交不一致，请重新打开原画布。");
@@ -145,6 +153,7 @@ export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, por
     const next = record.checkpoint.phase === "completed"
       ? record
       : await store.advance(scope, id, record.revision, { ...record.checkpoint, canvasId, generationId, phase: "completed", message: undefined });
+    if (source === "submission") await ports.waitForDelivery?.();
     ports.authorize(scope);
     return { status: "admitted", record: next, snapshot };
   };
@@ -154,12 +163,21 @@ export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, por
     if (record === undefined || record.entry !== "home") throw new Error("找不到当前账户与项目的原创建请求。");
     const request = input(scope, record.request, record.draft);
     if (record.id !== request.generation.placeholderId || record.checkpoint.canvasId !== undefined && record.checkpoint.canvasId !== request.canvas.canvasId) throw new Error("原创建请求或画布回执身份不一致；没有发送请求。");
-    if (record.checkpoint.phase === "completed") return { record };
+    await ports.waitForDelivery?.();
+    if (record.checkpoint.phase === "completed") {
+      // A stored receipt is read-only. A reopened workspace must still match
+      // the original generation and pass access checks after the read.
+      const saved = await inspectAdmittedWorkspace(record, "submission");
+      if (saved.status === "admitted") return { record, snapshot: saved.snapshot };
+      if (saved.status === "deleted") return { record, dismissed: true, error: saved.message };
+      throw new Error("暂时无法读取原生成结果，请稍后重新打开。未重新生成。");
+    }
     const hadPersistedCanvas = record.checkpoint.canvasId !== undefined;
     let canvasId = record.checkpoint.canvasId ?? receivedCanvas.get(key);
     if (canvasId === undefined) {
       ports.authorize(scope);
       record = await store.advance(scope, id, record.revision, { ...record.checkpoint, phase: "sending" });
+      if (ports.canSubmit?.(id) === false) return retainUnconfirmed(record, "连接中断，请核对原提交后继续创建。");
       try {
         ports.authorize(scope);
         const canvas = await ports.createCanvas(structuredClone(request.canvas));
@@ -173,6 +191,10 @@ export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, por
     // cannot fall back to creating a different canvas for the original draft.
     record = await store.advance(scope, id, record.revision, { ...record.checkpoint, canvasId, phase: "sending", message: undefined });
     receivedCanvas.delete(key);
+    if (!hadPersistedCanvas && ports.canSubmit?.(id) === false) {
+      return retainUnconfirmed(record, "生成请求尚未发送。请点击「继续原提交」。");
+    }
+    if (hadPersistedCanvas) await ports.waitForDelivery?.();
     ports.authorize(scope);
     ports.canvasReady?.(canvasId, record);
     if (hadPersistedCanvas) {
@@ -182,12 +204,14 @@ export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, por
       if (prior.status === "unavailable") return retainUnconfirmed(record, "暂时无法读取原画布，未重新发送生成请求。请稍后重试。");
       if (record.checkpoint.generationId !== undefined) return retainUnconfirmed(record, "原生成已接收，暂时找不到进度或结果。未重新发送生成请求，请稍后重试。");
     }
+    if (ports.canSubmit?.(id) === false) return retainUnconfirmed(record, "连接中断，本次未重新发送生成请求。请继续原提交。");
     let result: PrototypeGenerationResult;
     try {
       ports.authorize(scope);
       result = await ports.generate(canvasId, structuredClone(request.generation));
       if (result.boardId !== canvasId || result.contextRevisionId !== request.generation.contextRevisionId || result.prototype.generationId === undefined || !Number.isSafeInteger(result.boardRevision)) throw new Error("生成回执与原画布或上下文不一致；原结果仍未确认。");
     } catch (error) {
+      await ports.waitForDelivery?.();
       if (isCanvasDeletedError(error)) {
         ports.authorize(scope);
         await store.dismiss?.(scope, id, record.revision);
@@ -199,6 +223,7 @@ export function createHomeSubmissionRecovery(store: SubmissionRecoveryStore, por
       return retainUnconfirmed(record, localizeSubmissionError(error, "画布已创建，但无法确认原生成结果。"));
     }
     record = await store.advance(scope, id, record.revision, { ...record.checkpoint, generationId: result.prototype.generationId, phase: "completed", message: undefined });
+    await ports.waitForDelivery?.();
     ports.authorize(scope);
     return { record, result };
   };

@@ -964,72 +964,98 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   }, [adapter, effectiveWorkspaceAccess, state.sessionId, state.projectId, state.boardId, state.editSequenceByPrototype, state.pendingSavePrototypeIds, state.prototypes, state.saveErrorPrototypeIds, state.saveInFlight]);
 
   const homeRecoveryCallbacks = (onPrepared?: () => void): HomeRecoveryCallbacks => {
-    let navigation = canvasNavigationRequest.current;
+    let visit = homeVisit.current;
     let foreground = false;
+    let inPlace = false;
+    let sending = false;
     let canvasId: string | undefined;
     let prepared: SubmissionRecoveryRecord;
-    const ownsNavigation = () => foreground && navigation === canvasNavigationRequest.current;
+    const ownsNavigation = () => foreground && visit === homeVisit.current && activeHomeSubmission.current === prepared.id;
     return {
       prepared(record, request) {
         prepared = record;
         // A navigation during local preparation must not reopen the old request.
-        if (navigation !== canvasNavigationRequest.current) return;
+        if (visit !== homeVisit.current) return;
         onPrepared?.();
-        navigation = invalidateCanvasNavigation();
         foreground = true;
         activeHomeSubmission.current = record.id;
         setNavigationMessage(undefined);
         setWorkspaceView("canvas");
+        // A recovery card can already be inside its own canvas. Keep that
+        // session's composer, selection and any other work mounted.
+        inPlace = state.stage === "workspace" && state.projectId === webProjectId && state.boardId !== undefined
+          && state.boardId === record.checkpoint.canvasId && state.boardId === request.canvas.canvasId;
+        if (inPlace) return;
+        invalidateCanvasNavigation();
+        visit = homeVisit.current;
         dispatch({ type: "setIntent", value: request.canvas.intent });
         dispatch({ type: "enterWorkspace", placeholderId: record.id, anchor: request.generation.anchor, kind: request.generation.artifactKind });
       },
       canvasReady(id, record) {
         canvasId = id;
         void reloadCanvasSessions();
-        if (!ownsNavigation()) return;
+        if (!ownsNavigation() || inPlace) return;
         setWebConnection({ adapter: createHttpProductAdapter({ projectId: webProjectId, boardId: id }), manualLoad: true });
         dispatch({ type: "canvasCreated", placeholderId: record.id, projectId: webProjectId, boardId: id });
         const url = new URL(window.location.href);
         url.searchParams.set("canvasId", id);
         window.history.replaceState(window.history.state, "", url);
       },
+      generating(request) {
+        if (!ownsNavigation() || !inPlace) return;
+        sending = true;
+        const { anchor, artifactKind } = request.generation;
+        const { label, size } = generationPlaceholderForKind(artifactKind, request.canvas.intent);
+        dispatch({ type: "generationStarted", placeholderId: prepared.id, anchor, label, size, kind: artifactKind, retryHomeOnBoard: request.canvas.canvasId });
+      },
       progress(phase) { if (ownsNavigation()) dispatch({ type: "generationProgressed", placeholderId: prepared.id, phase }); },
       interaction(value) { if (ownsNavigation()) receiveGenerationInteraction(prepared.id, value); },
-      async completed(result, request, observedSnapshot) {
+      completed({ record, result, snapshot: observedSnapshot }, request) {
         void reloadCanvasSessions();
         if (!ownsNavigation()) return;
-        const scoped = createHttpProductAdapter({ projectId: webProjectId, boardId: request.canvas.canvasId });
-        // Another tab or admitted server run may already own this submission.
-        // Retrieve its saved canvas without starting generation again.
-        const snapshot: WorkspaceSnapshot = observedSnapshot ?? (result === undefined ? await scoped.loadWorkspace() : {
+        const snapshot: WorkspaceSnapshot | undefined = result === undefined ? observedSnapshot : {
           projectId: webProjectId, boardId: result.boardId, boardRevision: result.boardRevision, contextRevisionId: result.contextRevisionId,
           projectName: request.canvas.title, intent: request.canvas.intent, prototypes: [result.prototype],
           conversations: [
             { id: `${result.prototype.generationId}:prompt`, role: "user", text: request.canvas.intent, createdAt: prepared.createdAt },
             { id: `${result.prototype.generationId}:result`, role: "assistant", text: isNativeGenerationKind(result.prototype.kind) ? `Created an editable ${result.prototype.kind === "scene" ? "3D Scene" : "Poster"}.` : `Created a durable ${result.prototype.kind} Draft.`, createdAt: new Date().toISOString() },
           ],
-        });
-        if (snapshot.projectId !== webProjectId || snapshot.boardId !== request.canvas.canvasId) throw new Error("恢复的画布与原提交不一致，请重新打开原画布。");
-        if (!ownsNavigation()) return;
+        };
+        if (snapshot?.projectId !== webProjectId || snapshot.boardId !== request.canvas.canvasId) throw new Error("恢复的画布与原提交不一致，请重新打开原画布。");
+        activeHomeSubmission.current = undefined;
+        if (inPlace) {
+          const generationId = record.checkpoint.generationId;
+          if (result === undefined) dispatch({ type: "generationSubmissionObserved", sessionId: state.sessionId, placeholderId: record.id, snapshot, basePrototypes: state.prototypes,
+            open: generationId === undefined ? undefined : { generationId, selectionAtStart: state.selection },
+          });
+          else dispatch({ type: "generationResolved", placeholderId: record.id, ...result, prompt: snapshot.conversations[0]!, response: snapshot.conversations[1]! });
+          return;
+        }
+        const scoped = createHttpProductAdapter({ projectId: webProjectId, boardId: request.canvas.canvasId });
         setWebConnection({ adapter: scoped, manualLoad: true });
         const url = new URL(window.location.href);
         url.searchParams.set("canvasId", request.canvas.canvasId);
         window.history.replaceState(window.history.state, "", url);
         const recovered = snapshot.prototypes.some((prototype) => prototype.generationRecovery !== undefined);
         dispatch({ type: recovered ? "homeSubmissionObserved" : "workspaceLoaded", placeholderId: prepared.id, snapshot });
-        activeHomeSubmission.current = undefined;
       },
       unconfirmed(record, message, options) {
         if (!ownsNavigation()) return;
         const completed = record.checkpoint.phase === "completed";
         const dismissed = options?.dismissed === true;
+        if (inPlace) {
+          activeHomeSubmission.current = undefined;
+          if (sending) dispatch({ type: "workspaceFailed", placeholderId: record.id, message });
+          if (dismissed) setNavigationMessage(message);
+          return;
+        }
         if (!completed && !dismissed) dispatch({ type: "workspaceFailed", placeholderId: record.id, message });
-        if (completed || dismissed || canvasId === undefined && record.checkpoint.canvasId === undefined) {
+        if (completed || dismissed || canvasId === undefined) {
           // A saved result that failed to open or a deleted canvas must return
           // cleanly to Home rather than stranding an empty workspace placeholder.
           activeHomeSubmission.current = undefined;
           dispatch({ type: "newSession" });
-          setNavigationMessage(message);
+          if (dismissed || record.checkpoint.message !== message) setNavigationMessage(message);
           const url = new URL(window.location.href);
           url.searchParams.delete("view");
           url.searchParams.delete("canvasId");
@@ -2004,9 +2030,9 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       // The durable request can finish in the background. Release only its
       // initial placeholder so it cannot block or replace a newer Home draft.
       invalidateCanvasNavigation();
-      activeHomeSubmission.current = undefined;
       url.searchParams.delete("canvasId");
     }
+    activeHomeSubmission.current = undefined;
     window.history.replaceState(window.history.state, "", url);
     if (usesWebCanvases) setSessionsLoading(true);
     setWorkspaceView("canvas");
