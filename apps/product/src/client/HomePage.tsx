@@ -40,6 +40,7 @@ export interface HomePageProps {
   nativeThumbnailSource?: HomeNativeThumbnailResolver;
   openingSession?: boolean;
   preparingSubmission?: boolean;
+  preparationError?: string;
   submissionRecovery?: ReactNode;
   images?: GenerationImageAttachment[];
   onImagesChange?(images: GenerationImageAttachment[]): void;
@@ -108,7 +109,7 @@ export function HomePage(props: HomePageProps) {
   return <HomeScreen key={scope} {...props} preferenceScope={scope} />;
 }
 
-function HomeScreen({ preparingSubmission = false, submissionRecovery, state, dispatch, onCreate, onOpenSession, onDeleteSession, authUser, onSignOut, sessions, activeSessionId, onNewSession, onOpenSettings, modelConfigured, onConnectGoogle, sessionsLoading = false, sessionsMessage, onReloadSessions, loadSessionPreview, nativeThumbnailSource, openingSession = false, images = [], onImagesChange, onImagesBusyChange, imageUpload, imagesBusy = false, purpose = "auto", onPurposeChange, preferenceScope }: HomePageProps & { preferenceScope: string }) {
+function HomeScreen({ preparingSubmission = false, preparationError, submissionRecovery, state, dispatch, onCreate, onOpenSession, onDeleteSession, authUser, onSignOut, sessions, activeSessionId, onNewSession, onOpenSettings, modelConfigured, onConnectGoogle, sessionsLoading = false, sessionsMessage, onReloadSessions, loadSessionPreview, nativeThumbnailSource, openingSession = false, images = [], onImagesChange, onImagesBusyChange, imageUpload, imagesBusy = false, purpose = "auto", onPurposeChange, preferenceScope }: HomePageProps & { preferenceScope: string }) {
   const [exampleOpen, setExampleOpen] = useState(false);
   const exampleButton = useRef<HTMLButtonElement>(null);
   const exampleFocus = useRef<"opener" | "composer" | undefined>(undefined);
@@ -441,6 +442,7 @@ function HomeScreen({ preparingSubmission = false, submissionRecovery, state, di
       {view !== "home" ? null : <section className="home-hero" aria-labelledby="home-title" hidden={searching}>
         <div className="home-intro"><CanvasFocusMark /><h1 id="home-title">今天，想做点什么？</h1></div>
         <form className="home-composer" onSubmit={submit} aria-busy={openingSession || imagesBusy || preparingSubmission}>
+          {preparationError === undefined ? null : <div className="home-catalog-error" role="alert">{preparationError}</div>}
           <textarea ref={composer} required name="creation-prompt" autoComplete="off" rows={3} value={state.intent} disabled={openingSession} onChange={event => dispatch({ type: "setIntent", value: event.target.value })} onKeyDown={event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); if (!imagesBusy && !openingSession) event.currentTarget.form?.requestSubmit(); } }} placeholder="描述你的想法，或添加一张参考图…" aria-label="Creation prompt" />
           <div className="home-composer-toolbar">
             {onImagesChange === undefined ? <span /> : <GenerationImageAttachments images={images} onChange={onImagesChange} onBusyChange={onImagesBusyChange} upload={imageUpload} disabled={openingSession} pasteTargetRef={composer} compact locale="zh" />}
