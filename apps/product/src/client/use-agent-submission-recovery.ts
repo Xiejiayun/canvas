@@ -109,6 +109,9 @@ export function useAgentSubmissionRecovery(options: AgentRecoveryOptions) {
       preparation.current = true;
       try {
         const record = await prepareAgentSubmission(store, scope, input, draft);
+        // A paused chat can resume this local record explicitly. Native editor
+        // callers supply their own scope and still require the full check.
+        if (!current.current.mounted && expectedScope === undefined) return;
         authorize(scope);
         // Only local durable preparation acknowledges the captured composer.
         // Any later network/observation failure belongs to this retained record.

@@ -137,6 +137,9 @@ export function useGenerationSubmissionRecovery(options: {
       authorize(scope); preparing.current = true;
       try {
         const record = await prepareGenerationSubmission(store, scope, request, draft);
+        // A suspended composer keeps its draft. Show the prepared record on
+        // reconnect and wait for an explicit continuation before sending.
+        if (!current.current.mounted) return;
         authorize(scope);
         void resume(record, observer);
         return { retained: true } as const;
