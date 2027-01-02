@@ -6,7 +6,7 @@ import { downloadGeneratedSourceFile } from "./GeneratedSourceFiles";
 import { firstUseExample } from "./first-use-example";
 import "./first-use-example.css";
 
-export function FirstUseExampleDialog({ onClose, onReturn }: { onClose(): void; onReturn(): void }) {
+export function FirstUseExampleDialog({ onClose, onReturn }: { onClose(): void; onReturn?(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -38,6 +38,6 @@ export function FirstUseExampleDialog({ onClose, onReturn }: { onClose(): void; 
         {downloadError === undefined ? null : <p className="first-use-error" role="alert">{downloadError}</p>}
       </section>
     </div>
-    <footer className="first-use-footer"><span>你的需求和参考图仍保留在首页。</span><button type="button" onClick={onReturn}>回到我的想法<ArrowRight size={16} aria-hidden="true" /></button></footer>
+    <footer className="first-use-footer">{onReturn ? <span>你的需求和参考图仍保留在首页。</span> : null}<button type="button" onClick={onReturn ?? onClose}>{onReturn ? "回到我的想法" : "返回首页"}<ArrowRight size={16} aria-hidden="true" /></button></footer>
   </dialog>;
 }
