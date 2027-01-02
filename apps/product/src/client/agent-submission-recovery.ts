@@ -54,6 +54,8 @@ export interface AgentSubmissionRecoveryPorts {
   /** Must check the current actor, canvas and editing permission every time called. */
   authorize(scope: SubmissionRecoveryScope): void;
   createTask(boardId: string, input: CreateTaskInput): Promise<DurableTaskAttempt>;
+  /** Wait only for a read of an admitted task. Never defer a create past its authorization. */
+  waitForObservation?(): Promise<void>;
   /** A superseded/aborted observer is not a terminal task. Never create/retry here. */
   observeTask(boardId: string, taskId: string): Promise<AgentTaskObservation>;
 }
@@ -79,6 +81,7 @@ export function createAgentSubmissionRecovery(store: SubmissionRecoveryStore, po
     if (record.checkpoint.phase === "completed") {
       if (record.checkpoint.taskId === undefined) throw new Error("原任务缺少已确认编号；记录仍保留。");
       try {
+        await ports.waitForObservation?.();
         ports.authorize(scope);
         const observation = await ports.observeTask(boardId, record.checkpoint.taskId);
         if (observation !== "terminal") throw new Error("原任务的结果尚未读取完成，请再次查看。");
@@ -106,6 +109,7 @@ export function createAgentSubmissionRecovery(store: SubmissionRecoveryStore, po
     record = await store.advance(scope, id, record.revision, { ...record.checkpoint, phase: "observing", taskId, message: undefined });
     received.delete(key);
     try {
+      await ports.waitForObservation?.();
       ports.authorize(scope);
       const observation = await ports.observeTask(boardId, taskId);
       if (observation !== "terminal") throw new Error("任务已接收，但观察已中断；可以继续查看原任务的进度。");

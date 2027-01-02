@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createAgentSubmissionRecovery, prepareAgentSubmission, type AgentTaskObservation } from "./agent-submission-recovery";
+import { useSubmissionActivity } from "./use-submission-activity";
 import { createSubmissionRecoveryStore, submissionRecoveryScopeKey, type SubmissionRecoveryDraft, type SubmissionRecoveryRecord, type SubmissionRecoveryScope } from "./submission-recovery-store";
 import type { CreateTaskInput, DurableTaskAttempt } from "./lifecycle-api";
 
@@ -10,24 +11,22 @@ interface AgentRecoveryOptions {
   createTask(boardId: string, input: CreateTaskInput): Promise<DurableTaskAttempt>;
   observeTask(boardId: string, taskId: string): Promise<AgentTaskObservation>;
   started(record: SubmissionRecoveryRecord): void;
-  retainedFailure(): void;
+  retainedFailure(taskId?: string): void;
   rejected(error: Error): void;
 }
 
 /** Retain admission separately from task observation, scoped to the open canvas. */
 export function useAgentSubmissionRecovery(options: AgentRecoveryOptions) {
   const store = useMemo(() => createSubmissionRecoveryStore(), []);
-  const current = useRef({ ...options, mounted: true });
-  useLayoutEffect(() => { current.current = { ...options, mounted: true }; });
-  useEffect(() => () => { current.current.mounted = false; store.close(); }, [store]);
+  const { current, pauses, waitUntilActive } = useSubmissionActivity(options, store);
   const scopeKey = options.scope === undefined ? undefined : submissionRecoveryScopeKey(options.scope);
   const visible = useCallback((scope: SubmissionRecoveryScope) => {
     const active = current.current;
     return active.mounted && active.enabled && active.scope !== undefined && submissionRecoveryScopeKey(active.scope) === submissionRecoveryScopeKey(scope);
-  }, []);
+  }, [current]);
   const authorize = useCallback((scope: SubmissionRecoveryScope) => {
     if (!visible(scope) || !current.current.canEdit) throw new Error("请返回原账户与画布，并确认仍有编辑权限。原任务请求保留在本机。");
-  }, [visible]);
+  }, [current, visible]);
   const [listing, setListing] = useState<{ key?: string; records: SubmissionRecoveryRecord[]; message?: string }>({ records: [] });
   const [runningIds, setRunningIds] = useState<string[]>([]);
   const [deliveryErrors, setDeliveryErrors] = useState<Record<string, { revision: number; message: string }>>({});
@@ -45,7 +44,7 @@ export function useAgentSubmissionRecovery(options: AgentRecoveryOptions) {
     } catch (error) {
       if (visible(scope) && read === reads.current) setListing(previous => ({ key, records: previous.key === key ? previous.records : [], message: error instanceof Error ? error.message : "无法读取本机原任务。" }));
     }
-  }, [store, visible]);
+  }, [current, store, visible]);
   useEffect(() => {
     void refresh();
     const onFocus = () => { void refresh(); };
@@ -54,9 +53,21 @@ export function useAgentSubmissionRecovery(options: AgentRecoveryOptions) {
   }, [options.enabled, scopeKey, refresh]);
   const runner = useMemo(() => createAgentSubmissionRecovery(store, {
     authorize,
+    waitForObservation: waitUntilActive,
     createTask: (boardId, input) => current.current.createTask(boardId, input),
-    observeTask: (boardId, taskId) => current.current.observeTask(boardId, taskId),
-  }), [authorize, store]);
+    async observeTask(boardId, taskId) {
+      const scope = current.current.scope;
+      for (;;) {
+        const before = pauses.current;
+        const status = await current.current.observeTask(boardId, taskId);
+        // The App aborts its task monitors on suspension. Only resume that
+        // read, never a superseded monitor, a failed request or a task write.
+        if (status !== "interrupted" || pauses.current === before || scope === undefined) return status;
+        await waitUntilActive();
+        authorize(scope);
+      }
+    },
+  }), [authorize, current, pauses, store, waitUntilActive]);
   const resume = async (record: SubmissionRecoveryRecord) => {
     authorize(record.scope);
     const key = JSON.stringify([submissionRecoveryScopeKey(record.scope), record.id]);
@@ -66,19 +77,24 @@ export function useAgentSubmissionRecovery(options: AgentRecoveryOptions) {
     try {
       current.current.started(record);
       const outcome = await runner.resume(record.scope, record.id);
+      if (!current.current.mounted) await waitUntilActive();
       if (outcome.error !== undefined && visible(record.scope)) {
         const failure = { revision: outcome.record.revision, message: outcome.error };
         setDeliveryErrors(previous => ({ ...previous, [key]: failure }));
-        current.current.retainedFailure();
+        current.current.retainedFailure(outcome.record.checkpoint.taskId);
       }
     } catch (error) {
+      if (!current.current.mounted) await waitUntilActive();
       if (visible(record.scope)) {
         const failure = error instanceof Error ? error : new Error("无法确认原任务结果，原请求仍保留。");
         current.current.rejected(failure);
       }
     } finally {
+      // Refresh before unlocking the card so the previous failure isn't
+      // announced again while the new checkpoint is being read.
+      await refresh();
       activeRuns.current.delete(key);
-      if (current.current.mounted) { setRunningIds(ids => ids.filter(id => id !== record.id)); await refresh(); }
+      setRunningIds(ids => ids.filter(id => id !== record.id));
     }
   };
   return {

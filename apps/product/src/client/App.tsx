@@ -1219,7 +1219,11 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
       dispatchOperator({ type: "context", boardId: record.scope.boardId! });
       dispatchOperator({ type: "busy", action: record.checkpoint.taskId === undefined ? "create" : "load" });
     },
-    retainedFailure: () => dispatchOperator({ type: "idle" }),
+    retainedFailure(taskId) {
+      if (taskId !== undefined && taskMonitors.current.has(taskId)) return;
+      if (taskId !== undefined) setGenerationInteractions(current => current.filter(pending => pending.taskId !== taskId));
+      dispatchOperator({ type: "idle", disconnectedTaskId: taskId });
+    },
     rejected: rejectLifecycle,
   });
 
