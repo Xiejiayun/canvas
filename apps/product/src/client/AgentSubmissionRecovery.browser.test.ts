@@ -12,7 +12,7 @@ const { chromium } = createRequire(new URL("../../../browser-runner/package.json
 const now = "2026-11-06T00:00:00.000Z";
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 interface AgentHarnessWindow extends Window {
-  renderAccess(edit?: boolean, actorId?: string): void;
+  renderAccess(edit?: boolean, actorId?: string, paused?: boolean): void;
   restoreSubmissionStorage?: () => void;
 }
 
@@ -29,7 +29,7 @@ it("recovers the original App Agent task across storage faults, lost receipts, r
   const revision = { revisionId: "revision-original", revisionNumber: 1, status: "draft", document: { schemaVersion: 1, kind: "diagram", prototypeId: "original-diagram", name: "原作品", diagramType: "architecture",
     nodeOrder: ["client"], nodes: { client: { id: "client", type: "service", label: "Client", x: 40, y: 40, width: 160, height: 80 } }, edgeOrder: [], edges: {}, createdAt: now, updatedAt: now } };
   const fixture = `import React from'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';import{App}from'/src/client/App.tsx';import'/src/client/styles.css';
-    const root=createRoot(document.getElementById('root'));window.renderAccess=(edit=true,actorId=${JSON.stringify(user.actorId)})=>flushSync(()=>root.render(React.createElement(App,{authUser:{...${JSON.stringify(user)},actorId},initialWorkspaceAccess:{...${JSON.stringify(access)},actor:{...${JSON.stringify(user)},actorId},capabilities:{...${JSON.stringify(access.capabilities)},edit}}})));window.renderAccess();`;
+    const root=createRoot(document.getElementById('root'));window.renderAccess=(edit=true,actorId=${JSON.stringify(user.actorId)},paused=false)=>flushSync(()=>root.render(React.createElement(React.Activity,{mode:paused?"hidden":"visible"},React.createElement(App,{authUser:{...${JSON.stringify(user)},actorId},initialWorkspaceAccess:{...${JSON.stringify(access)},actor:{...${JSON.stringify(user)},actorId},capabilities:{...${JSON.stringify(access.capabilities)},edit}}}))));window.renderAccess();`;
   const creates: CreateTaskInput[] = [], tasks = new Map<string, DurableTaskAttempt>(), observed: string[] = [], failures: string[] = [];
   let lostReceipt = true, failEvents = true, failCandidates = false, uploads = 0;
   const vite = await startWarmBrowserViteServer({ root, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
@@ -230,10 +230,34 @@ it("recovers the original App Agent task across storage faults, lost receipts, r
     await prompt.waitFor(); await expect.poll(async () => await recovery.count()).toBe(0);
     expect(creates.length).toBe(2);
     await page.evaluate(() => { (window as unknown as AgentHarnessWindow).renderAccess(); }); await view.waitFor();
-    // Revoke editing during the actual IndexedDB insertion, before its durable
-    // preparation promise resolves. The draft must remain and no POST may run.
     await page.getByLabel("Generation options", { exact: true }).click();
     await page.getByRole("combobox", { name: "Prompt scope", exact: true }).selectOption("prototype");
+    // Suspend during a real write and resume only once its transaction commits.
+    const pausedDraft = "准备原任务时会话检查暂停。";
+    await prompt.fill(pausedDraft);
+    await page.evaluate(() => {
+      const add = IDBObjectStore.prototype.add;
+      IDBObjectStore.prototype.add = function (value, key) {
+        IDBObjectStore.prototype.add = add;
+        const request = key === undefined ? add.call(this, value) : add.call(this, value, key);
+        const fixture = window as unknown as AgentHarnessWindow;
+        fixture.renderAccess(true, undefined, true);
+        this.transaction.addEventListener("complete", () => window.setTimeout(() => fixture.renderAccess(), 0));
+        return request;
+      };
+    });
+    await send.click();
+    const paused = recovery.getByRole("article", { name: `保留的提交：${pausedDraft}`, exact: true });
+    await paused.waitFor();
+    expect(await paused.getByRole("status").textContent()).toBe("原请求已保存在本机，尚未发送。");
+    expect(await page.locator(".canvas-chatbox [role=alert]").count()).toBe(0);
+    expect(await send.isEnabled()).toBe(true);
+    expect(await prompt.inputValue()).toBe(pausedDraft);
+    expect(creates.length).toBe(2);
+    await paused.getByRole("button", { name: "放弃此记录", exact: true }).click();
+    await paused.waitFor({ state: "detached" });
+    // Revoke editing during the actual IndexedDB insertion, before its durable
+    // preparation promise resolves. The draft must remain and no POST may run.
     const revokedDraft = "准备完成前撤销权限，保留这份输入。"; await prompt.fill(revokedDraft);
     await page.evaluate(() => {
       const add = IDBObjectStore.prototype.add;

@@ -316,9 +316,8 @@ export const CanvasChatbox = memo(function CanvasChatbox({ state, operator, proj
   const [submissionPending, setSubmissionPending] = useState(false);
   const [submissionError, setSubmissionError] = useState<string>();
   const submitting = useRef(false);
-  const draftState = useRef({ prompt, images, references, output, mounted: true });
-  useLayoutEffect(() => { draftState.current = { prompt, images, references, output, mounted: true }; }, [prompt, images, references, output]);
-  useEffect(() => () => { draftState.current.mounted = false; }, []);
+  const draftState = useRef({ prompt, images, references, output });
+  useLayoutEffect(() => { draftState.current = { prompt, images, references, output }; }, [prompt, images, references, output]);
   const optionsRef = useRef<HTMLDetailsElement>(null);
   const targetErrorId = useId();
   useEffect(() => {
@@ -424,7 +423,7 @@ export const CanvasChatbox = memo(function CanvasChatbox({ state, operator, proj
         })
         : await onPrompt({ prompt: prompt.trim(), artifactReferences: structuredClone(resolvedReferences), ...(artifactKind === undefined ? {} : { artifactKind }), ...(purpose === "auto" ? {} : { purpose }), ...(images.length === 0 ? {} : { referenceImages: structuredClone(images) }) });
       const latest = draftState.current;
-      if (!latest.mounted || acknowledgement?.retained !== true) return;
+      if (acknowledgement?.retained !== true) return;
       // The acknowledgement belongs to the captured draft, not whatever the
       // user has typed, attached or pinned while storage/network work was pending.
       if (latest.prompt === captured.prompt && latest.images === captured.images && latest.references === captured.references && latest.output === captured.output) {
@@ -432,10 +431,12 @@ export const CanvasChatbox = memo(function CanvasChatbox({ state, operator, proj
         if (optionsRef.current !== null) optionsRef.current.open = false;
       }
     } catch (error) {
-      if (draftState.current.mounted) setSubmissionError(error instanceof Error ? error.message : "未能确认提交，原输入仍保留。");
+      setSubmissionError(error instanceof Error ? error.message : "未能确认提交，原输入仍保留。");
     } finally {
       submitting.current = false;
-      if (draftState.current.mounted) setSubmissionPending(false);
+      // Activity can disconnect effects during a session check. This state
+      // belongs to the original composer even while it is hidden.
+      setSubmissionPending(false);
     }
   };
   return <form className="canvas-chatbox" onSubmit={submit}>

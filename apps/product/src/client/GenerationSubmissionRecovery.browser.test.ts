@@ -262,6 +262,7 @@ it("retains Canvas creation, reads admitted runs and reattaches original questio
     await send.click(); await page.getByText("请返回原账户和画布，并确认仍有编辑权限。原生成请求保留在本机。", { exact: true }).first().waitFor();
     const revoked = page.getByRole("article", { name: `保留的提交：${revokedDraft}`, exact: true }); await revoked.waitFor();
     expect(await revoked.getByRole("button", { name: "继续原提交", exact: true }).isDisabled()).toBe(true);
+    expect(await revoked.getByRole("status").textContent()).toBe("原请求已保存在本机，尚未发送。");
     expect(await prompt.inputValue()).toBe(revokedDraft); expect(requests.length).toBe(4);
     expect(await page.getByRole("button", { name: "Remove image revoked.png", exact: true }).isVisible()).toBe(true);
     expect(await page.getByRole("button", { name: "Remove 原作品", exact: true }).isVisible()).toBe(true);

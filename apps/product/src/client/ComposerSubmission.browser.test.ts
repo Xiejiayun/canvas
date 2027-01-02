@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { it } from "vitest";
 import { BROWSER_TEST_MOUNT_TIMEOUT_MS, createIsolatedBrowserViteCache, startWarmBrowserViteServer } from "../test/browser-vite-harness";
 
-interface ComposerFixtureWindow { setConditions(value: unknown): void; submissions: Array<{ prompt: string; referenceImages?: unknown[]; artifactReferences: unknown[] }>; submitMode: string; resolveSubmission(value: unknown): void }
+interface ComposerFixtureWindow { setConditions(value: unknown): void; submissions: Array<{ prompt: string; referenceImages?: unknown[]; artifactReferences: unknown[] }>; submitMode: string; resolveSubmission(value: unknown): void; rejectSubmission(reason: Error): void }
 
 it("protects composition and retains the draft while every submit path is unavailable", async () => {
 const root = fileURLToPath(new URL("../../../..", import.meta.url)), output = resolve(root, "output/composer-input/browser");
@@ -23,9 +23,9 @@ const reference={...createDiagramPrototype('reference','Reference',{x:0,y:0}),ti
 const initial=createInitialWorkspaceState({projectId:'project',projectName:'Input check',intent:'Input check',prototypes:[reference],conversations:[]}),noop=()=>{};
 window.submissions=[];window.submitMode='ack';
 function Fixture(){const[conditions,setConditions]=useState({}),inputRef=useRef(null);window.setConditions=setConditions;
-return React.createElement(CanvasAssistant,{state:{...initial,...conditions.state},operator:{...initialOperatorState,...conditions.operator},
+return React.createElement(React.Activity,{mode:conditions.paused?'hidden':'visible'},React.createElement(CanvasAssistant,{key:conditions.board,state:{...initial,...conditions.state},operator:{...initialOperatorState,...conditions.operator},
 workspaceAccess:{projectId:'project',role:'owner',actor:{actorId:'owner',displayName:'Owner'},capabilities:{edit:true,comment:false,manageMembers:false}},
-dispatch:noop,onPrompt:value=>{window.submissions.push(value);if(window.submitMode==='hold')return new Promise(resolve=>window.resolveSubmission=resolve);if(window.submitMode==='fail')throw Error('Controlled retention failure');if(window.submitMode==='void')return;return {retained:true};},onGenerateVariants:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop,inputRef});}
+dispatch:noop,onPrompt:value=>{window.submissions.push(value);if(window.submitMode==='hold')return new Promise((resolve,reject)=>{window.resolveSubmission=resolve;window.rejectSubmission=reject});if(window.submitMode==='fail')throw Error('Controlled retention failure');if(window.submitMode==='void')return;return {retained:true};},onGenerateVariants:noop,onPreviewCandidate:noop,onApplyCandidate:noop,onRetryAgentTask:noop,onCancelAgentTask:noop,onInspectAgentArtifact:noop,inputRef}));}
 createRoot(document.getElementById('root')).render(React.createElement(Fixture));`;
 const vite = await startWarmBrowserViteServer({ root: product, cacheDir, configFile: false, appType: "custom", logLevel: "error", esbuild: { jsx: "automatic" },
   plugins: [{ name: "composer-input-inspection", enforce: "pre", resolveId(id) { if (id === "virtual:composer-input") return "\0composer-input"; },
@@ -137,6 +137,49 @@ try {
   assert.equal(await prompt.inputValue(), ""); assert.equal(await newerImage.count(), 0);
   assert.equal(await warnsOnUnload(), false, "A retained submission no longer needs an unload warning");
   cases.push({ name: "acknowledged-unchanged-draft-clears-once", passed: true });
+  // A session check can hide the same composer while a local write settles.
+  const pause = async (paused: boolean, board?: string) => {
+    await page.evaluate((value: unknown) => (window as unknown as ComposerFixtureWindow).setConditions(value), { paused, board });
+    await prompt.waitFor({ state: paused ? "hidden" : "visible" });
+    await settle();
+  };
+  await page.evaluate("window.submissions = []");
+  await prompt.fill(original); await send.click(); await settle();
+  await prompt.fill(newer);
+  await pause(true);
+  await page.evaluate(() => (window as unknown as ComposerFixtureWindow).rejectSubmission(new Error("Retention interrupted")));
+  await pause(false);
+  assert.equal(await prompt.inputValue(), newer);
+  assert.equal(await send.isEnabled(), true, "A failed write during suspension releases the composer");
+  assert.equal(await page.getByRole("alert").innerText(), "Retention interrupted");
+  assert.equal(await warnsOnUnload(), true);
+  assert.equal(await page.evaluate("window.submissions.length"), 1);
+  cases.push({ name: "paused-failure-explains-and-unlocks-without-resubmission", passed: true });
+
+  for (const changed of [true, false]) {
+    await prompt.fill(original); await send.click(); await settle();
+    if (changed) await prompt.fill(newer);
+    await pause(true);
+    await page.evaluate(() => (window as unknown as ComposerFixtureWindow).resolveSubmission({ retained: true }));
+    await pause(false);
+    assert.equal(await prompt.inputValue(), changed ? newer : "");
+    assert.equal(await warnsOnUnload(), changed);
+    assert.equal(await page.getByRole("alert").count(), 0);
+    await prompt.fill(newer);
+    assert.equal(await send.isEnabled(), true);
+  }
+  assert.equal(await page.evaluate("window.submissions.length"), 3);
+  cases.push({ name: "paused-acknowledgement-only-clears-unchanged-draft", passed: true });
+
+  await send.click(); await settle(); await pause(true);
+  await pause(false, "another-board"); await prompt.fill("Another board");
+  await page.evaluate(() => (window as unknown as ComposerFixtureWindow).rejectSubmission(new Error("Previous board failed")));
+  await settle();
+  assert.equal(await prompt.inputValue(), "Another board");
+  assert.equal(await page.getByRole("alert").count(), 0);
+  assert.equal(await send.isEnabled(), true);
+  assert.equal(await page.evaluate("window.submissions.length"), 4);
+  cases.push({ name: "unmounted-composer-cannot-change-new-board", passed: true });
   const passed = errors.length === 0 && cases.every(value => value.passed === true);
   await page.screenshot({ path: resolve(output, "composer.png") });
   await writeFile(resolve(output, "result.json"), JSON.stringify({ status: passed ? "passed" : "failed", sourceHash, sourceIntegration: true, scope: "Actual CanvasAssistant and React/browser events with controlled state and submission observer; synthetic composition events, no OS IME or model/backend execution", cases, errors }, null, 2));
