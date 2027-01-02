@@ -8,6 +8,8 @@ import { createHomeSubmissionRecovery, prepareHomeSubmission, readHomeSubmission
 import { useSubmissionActivity } from "./use-submission-activity";
 import { createSubmissionRecoveryStore, sameSubmissionDraft, submissionRecoveryScopeKey, type SubmissionRecoveryDraft, type SubmissionRecoveryRecord, type SubmissionRecoveryScope } from "./submission-recovery-store";
 
+class HomeReadOnlyError extends Error {}
+
 export interface HomeRecoveryCallbacks {
   retained(record: SubmissionRecoveryRecord): void;
   prepared(record: SubmissionRecoveryRecord, request: HomeSubmissionRequest): void;
@@ -16,7 +18,7 @@ export interface HomeRecoveryCallbacks {
   progress(phase: GenerationProgressUpdate): void;
   interaction(value: GenerationInteraction): void;
   completed(outcome: HomeSubmissionRecoveryOutcome, request: HomeSubmissionRequest): void;
-  unconfirmed(record: SubmissionRecoveryRecord, message: string, options?: { dismissed?: boolean }): void;
+  unconfirmed(record: SubmissionRecoveryRecord, message: string, options?: { dismissed?: boolean; accessChanged?: boolean }): void;
 }
 
 interface RunningHomeSubmission {
@@ -45,7 +47,8 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
   const { current, pauses, waitUntilActive } = useSubmissionActivity({ enabled, actorId, projectId, canEdit }, store);
   const authorize = useCallback((scope: SubmissionRecoveryScope) => {
     const active = current.current;
-    if (!active.mounted || !active.enabled || !active.canEdit || active.actorId !== scope.actorId || active.projectId !== scope.projectId || scope.boardId !== undefined) throw new Error("请返回原账户与项目，并确认仍有编辑权限后重试。原请求保留在本机。");
+    if (!active.mounted || !active.enabled || active.actorId !== scope.actorId || active.projectId !== scope.projectId || scope.boardId !== undefined) throw new Error("请返回原账户与项目，并确认仍有编辑权限后重试。");
+    if (!active.canEdit) throw new HomeReadOnlyError("编辑权限发生变化，请核对本次提交的状态。");
   }, [current]);
   const scope = useMemo<SubmissionRecoveryScope | undefined>(() => enabled && actorId !== undefined ? { actorId, projectId } : undefined, [enabled, actorId, projectId]);
   const scopeKey = scope === undefined ? undefined : submissionRecoveryScopeKey(scope);
@@ -141,7 +144,7 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
         failedDeliveries.current.delete(deliveryKey(record));
         changed = true;
       } catch (error) {
-        if (visible(record)) setListState(previous => {
+        if (visible(record) && !(error instanceof HomeReadOnlyError)) setListState(previous => {
           if (previous.key !== scopeKey || !previous.records.some(item => item.id === record.id && item.revision === record.revision)) return previous;
           return { ...previous, message: previous.message ?? localizeSubmissionError(error, "暂时无法确认原生成，原提交仍保留。") };
         });
@@ -200,7 +203,7 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
       if (visible(record)) {
         const message = localizeSubmissionError(error, "无法确认本次提交结果，原请求仍保留。");
         failedDeliveries.current.set(deliveryKey(record), message);
-        active.observer.unconfirmed(active.record, message);
+        active.observer.unconfirmed(active.record, message, { accessChanged: error instanceof HomeReadOnlyError });
       }
     } finally {
       running.current.delete(record.id);
@@ -226,7 +229,7 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
     unreadable: listState.key === scopeKey ? listState.unreadable ?? 0 : 0,
     refresh,
     async start(draft: SubmissionRecoveryDraft, makeRequest: () => Promise<HomeSubmissionRequest>, observer: HomeRecoveryCallbacks, options?: { allowUnreadableHomeRecords?: boolean }) {
-      if (scope === undefined || preparation.current) return;
+      if (scope === undefined || preparation.current || !current.current.canEdit) return;
       authorize(scope);
       const initialPauses = pauses.current;
       preparation.current = true; setPreparing(true);
@@ -245,6 +248,10 @@ export function useHomeSubmissionRecovery({ enabled, actorId, projectId, canEdit
         if (pauses.current !== initialPauses) return;
         authorize(scope);
         void run(record, observer);
+      } catch (error) {
+        // Home already describes the current permission. Do not leave a stale
+        // preparation alert behind when editing becomes available again.
+        if (!(error instanceof HomeReadOnlyError)) throw error;
       } finally {
         preparation.current = false;
         setPreparing(false);

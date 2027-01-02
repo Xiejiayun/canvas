@@ -237,7 +237,7 @@
   font-size: var(--ui-text-base);
   color: var(--ui-ink-secondary);
 }
-.home-composer-toolbar .generation-purpose:hover { background: var(--ui-surface-hover); }
+.home-composer-toolbar .generation-purpose:hover:not(:has(select:disabled)) { background: var(--ui-surface-hover); }
 .home-composer-toolbar .generation-purpose select { width: 9em; color: inherit; padding: 6px 1px; }
 .home-composer-toolbar .generation-purpose select:has(option[value="auto"]:checked) { width: 6em; }
 .home-composer-toolbar .generation-purpose select:has(option[value="design"]:checked, option[value="prototype"]:checked) { width: 12em; }
@@ -253,6 +253,10 @@
   color: var(--ui-on-accent);
 }
 .home-create:disabled { opacity: 1; }
+.home-composer:has(textarea[readonly]) .home-create {
+  background: var(--ui-surface-hover);
+  color: var(--ui-muted);
+}
 .home-create:not(:disabled) { background: var(--ui-accent); box-shadow: 0 3px 9px var(--ui-focus-ring); }
 .home-create:hover:not(:disabled) { background: var(--ui-accent-hover); transform: translateY(-1px); }
 .home-create:active:not(:disabled) { transform: scale(.96); }

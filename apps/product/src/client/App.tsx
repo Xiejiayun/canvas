@@ -636,6 +636,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   }, [authUser, effectiveAuthUser, initialWorkspaceAccess, state.projectId, workspaceAccess]);
   const homeAccess = initialWorkspaceAccess?.projectId === webProjectId ? initialWorkspaceAccess : workspaceAccess;
   const homeCanEdit = homeAccess?.projectId === webProjectId && homeAccess.actor.actorId === accountActorId && homeAccess.capabilities.edit;
+  const homeReadOnly = usesWebCanvases && !homeCanEdit;
   const homeRecovery = useHomeSubmissionRecovery({ enabled: usesWebCanvases, actorId: accountActorId, projectId: webProjectId, canEdit: homeCanEdit });
   const reconcileHomeSessions = homeRecovery.reconcileSessions;
   useEffect(() => {
@@ -1080,7 +1081,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
           // cleanly to Home rather than stranding an empty workspace placeholder.
           activeHomeSubmission.current = undefined;
           dispatch({ type: "newSession" });
-          if (dismissed || record.checkpoint.message !== message) setNavigationMessage(message);
+          if (!options?.accessChanged && (dismissed || record.checkpoint.message !== message)) setNavigationMessage(message);
           const url = new URL(window.location.href);
           url.searchParams.delete("view");
           url.searchParams.delete("canvasId");
@@ -1108,7 +1109,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   };
 
   const startWorkspace = (intent: string, allowUnreadableHomeRecords = false) => {
-    if (openingSession || entryImagesBusy || homeRecovery.preparing || desktopRecoveryLock.current) return;
+    if (homeReadOnly || openingSession || entryImagesBusy || homeRecovery.preparing || desktopRecoveryLock.current) return;
     if (usesWebCanvases && pendingCanvasChanges) {
       setNavigationMessage("请先打开当前画布并完成保存，再创建新画布。");
       return;
@@ -2067,7 +2068,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
 
   const leaveWorkspaceRef = useRef<WorkspaceLeaveGuard | null>(null);
   const newSession = useCallback(() => {
-    if (openingSession || entryImagesBusy) return false;
+    if (homeReadOnly || openingSession || entryImagesBusy) return false;
     if (usesWebCanvases && pendingCanvasChanges) {
       setNavigationMessage("请先打开当前画布并完成保存，再创建新画布。");
       return false;
@@ -2116,7 +2117,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     }).catch((error: unknown) => {
       setNavigationMessage(error instanceof Error ? error.message : "保存当前画布失败，无法新建空白画布。");
     });
-  }, [flushDesktopSession, usesWebCanvases, openingSession, entryImagesBusy, entryAtRisk, pendingCanvasChanges, invalidateCanvasNavigation]);
+  }, [flushDesktopSession, usesWebCanvases, homeReadOnly, openingSession, entryImagesBusy, entryAtRisk, pendingCanvasChanges, invalidateCanvasNavigation]);
 
   useEffect(() => {
     const lifecycle = window.canvasDesktop?.lifecycle;
@@ -2467,7 +2468,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
     records={homeRecovery.records.filter(record => state.stage === "entry" || (record.checkpoint.canvasId === state.boardId || state.prototypes.some(prototype => prototype.id === record.id)) && !state.busyGenerationIds.includes(record.id))}
     runningIds={homeRecovery.runningIds} waitingIds={homeRecovery.waitingIds} disabled={!homeCanEdit || openingSession || homeRecovery.preparing || pendingCanvasChanges}
     message={homeRecovery.message} onRetry={retryHomeSubmission} onDismiss={dismissHomeSubmission} onRefresh={() => { void homeRecovery.refresh(); }}
-    onCreateWithUnreadableRecords={state.stage === "entry" && homeRecovery.unreadable > 0 ? () => { startWorkspace(entryIntent.trim(), true); } : undefined}
+    onCreateWithUnreadableRecords={!homeReadOnly && state.stage === "entry" && homeRecovery.unreadable > 0 ? () => { startWorkspace(entryIntent.trim(), true); } : undefined}
     createDisabled={entryImagesBusy || !entryIntent.trim()}
   /> : desktopRecoveryPanel;
   const workspaceRecoveryPanel = <>{homeRecoveryPanel}{usesWebCanvases ? <SubmissionRecoveryPanel
@@ -2496,7 +2497,7 @@ function AccountWorkspace({ adapter: injectedAdapter, lifecycleApi: injectedLife
   const homeSessions = isCanvasDesktop() ? desktopSessions : usesWebCanvases ? mappedWebSessions : undefined;
   const homeState = useMemo(() => ({ ...state, intent: entryIntent }), [entryIntent, state]);
   const content = state.stage === "entry"
-    ? <IntentEntry preparingSubmission={homeRecovery.preparing} preparationError={entryPreparationError} submissionRecovery={homeRecoveryPanel} nativeThumbnailSource={homeNativeThumbnails} libraryScope={isCanvasDesktop() ? "desktop" : webProjectId} loadSessionPreview={isCanvasDesktop() || usesWebCanvases ? loadSessionPreview : undefined} purpose={entryPurpose} onPurposeChange={changeEntryPurpose} images={entryImages} onImagesChange={setEntryImages} onImagesBusyChange={setEntryImagesBusy} imagesBusy={entryImagesBusy} imageUpload={usesWebCanvases ? uploadGenerationImage : undefined} state={homeState} dispatch={dispatchEntry} authUser={effectiveAuthUser} onSignOut={effectiveSignOut} sessions={homeSessions} activeSessionId={isCanvasDesktop() ? activeDesktopSessionId : state.boardId} sessionsLoading={usesWebCanvases && sessionsLoading} sessionsMessage={navigationMessage ?? sessionsMessage} onReloadSessions={usesWebCanvases ? () => { setSessionsLoading(true); setSessionsMessage(undefined); setNavigationMessage(undefined); void reloadCanvasSessions(); } : undefined} openingSession={openingSession} modelConfigured={effectiveModelConfigured} onConnectGoogle={isCanvasDesktop() ? openDesktopAccount : onConnectGoogle} onCreate={createWorkspace} onNewSession={newSession} onOpenSettings={openModelSettings} onOpenSession={openSession} onDeleteSession={isCanvasDesktop() || (usesWebCanvases && homeCanEdit) ? deleteSession : undefined} />
+    ? <IntentEntry readOnly={homeReadOnly} preparingSubmission={homeRecovery.preparing} preparationError={entryPreparationError} submissionRecovery={homeRecoveryPanel} nativeThumbnailSource={homeNativeThumbnails} libraryScope={isCanvasDesktop() ? "desktop" : webProjectId} loadSessionPreview={isCanvasDesktop() || usesWebCanvases ? loadSessionPreview : undefined} purpose={entryPurpose} onPurposeChange={changeEntryPurpose} images={entryImages} onImagesChange={setEntryImages} onImagesBusyChange={setEntryImagesBusy} imagesBusy={entryImagesBusy} imageUpload={usesWebCanvases ? uploadGenerationImage : undefined} state={homeState} dispatch={dispatchEntry} authUser={effectiveAuthUser} onSignOut={effectiveSignOut} sessions={homeSessions} activeSessionId={isCanvasDesktop() ? activeDesktopSessionId : state.boardId} sessionsLoading={usesWebCanvases && sessionsLoading} sessionsMessage={navigationMessage ?? sessionsMessage} onReloadSessions={usesWebCanvases ? () => { setSessionsLoading(true); setSessionsMessage(undefined); setNavigationMessage(undefined); void reloadCanvasSessions(); } : undefined} openingSession={openingSession} modelConfigured={effectiveModelConfigured} onConnectGoogle={isCanvasDesktop() ? openDesktopAccount : onConnectGoogle} onCreate={createWorkspace} onNewSession={newSession} onOpenSettings={openModelSettings} onOpenSession={openSession} onDeleteSession={isCanvasDesktop() || (usesWebCanvases && homeCanEdit) ? deleteSession : undefined} />
     : <ErrorBoundary title="工作台" dismissLabel="返回首页" onDismiss={returnHome}><Suspense fallback={<div className="session-loading" role="status">Opening Canvas…</div>}><WorkspaceShell leaveWorkspaceRef={isCanvasDesktop() ? leaveWorkspaceRef : undefined} submissionRecovery={workspaceRecoveryPanel} key={state.sessionId} nativeArtifacts={nativeArtifacts} boardHistory={boardHistory} onBoardHistoryAction={boardHistory === undefined ? undefined : mutateBoardHistory} resourceLibrary={resourceLibrary} resourceMutationPending={resourceMutationPending} onResourceAction={resourceLibrary === undefined ? undefined : mutateResource} generationImageUpload={usesWebCanvases ? uploadGenerationImage : undefined} generationInteractions={generationInteractions} onGenerationInteractionResponse={respondToGenerationInteraction} onResumeGeneration={adapter.resumeGeneration === undefined ? undefined : resumeGeneration} onTakeOverGeneration={adapter.takeOverGeneration === undefined ? undefined : takeOverGeneration} state={state} operator={operator} view={workspaceView} authUser={effectiveAuthUser} workspaceAccess={effectiveWorkspaceAccess} workspaceAccessMessage={workspaceAccessMessage} onSignOut={effectiveSignOut} onOpenDesktopAccount={isCanvasDesktop() ? openDesktopAccount : undefined} onOpenDesktopSettings={openModelSettings} projectContext={projectContext} projectMemoryStatus={projectMemoryStatus} projectMemoryMessage={projectMemoryMessage} canvasOrganizationPending={canvasOrganizationPending} canvasOrganizationMessage={canvasOrganizationMessage} workflowApi={workflows} dispatch={dispatch} onViewChange={setWorkspaceView} onHome={returnHome} onPrompt={submitPrompt} onSaveProjectContext={saveProjectContext} onReloadProjectContext={reloadProjectContext} onOrganizeCanvas={organizeCanvas} onLoadArtifactHistory={adapter.loadArtifactHistory} onRestoreArtifactRevision={restoreArtifactRevision} variantGenerationMessage={variantGenerationSession === state.sessionId ? "Generating variants…" : variantWorkPending ? "Wait for the current Canvas operation before creating variants." : undefined} onGenerateVariants={generateVariants} onKeep={keepSelected} onRevert={revertSelected} onPreviewCandidate={previewCandidate} onApplyCandidate={applyCandidate} onRetryAgentTask={retryAgentTask} onCancelAgentTask={cancelAgentTask} onInspectAgentArtifact={inspectAgentArtifact} /></Suspense></ErrorBoundary>;
   return <>{content}{!modelSettingsOpen ? null : <ErrorBoundary title="模型设置" onDismiss={() => setModelSettingsOpen(false)}><Suspense fallback={<div className="session-loading" role="status">正在加载模型设置…</div>}><ModelConnectionDialog key={effectiveAuthUser?.actorId ?? "anonymous"} open models={modelApi} accountAvailable={effectiveAuthUser !== undefined} accountOnly={!isCanvasDesktop() && authUser !== undefined} copilot={copilotApi} desktop={isCanvasDesktop()} accountId={effectiveAuthUser?.actorId} accountEmail={effectiveAuthUser?.email} onConnectAccount={isCanvasDesktop() ? openDesktopAccount : onConnectGoogle} copilotState={copilotState} copilotCallback={copilotCallback} onCopilotChanged={onCopilotChanged} onSaved={(settings) => { modelSettingsRequest.current += 1; setModelConfigured(settings.model.trim() !== "" && settings.baseUrl.trim() !== ""); }} onClose={() => { setModelSettingsOpen(false); if (!isCanvasDesktop()) { try { preserveGitHubCopilotSettingsIntent(window.sessionStorage, false); } catch { /* Storage can be disabled. */ } } }} /></Suspense></ErrorBoundary>}{!isCanvasDesktop() || !desktopAccountOpen ? null : <ErrorBoundary title="账号设置" onDismiss={() => setDesktopAccountOpen(false)}><Suspense fallback={<div className="session-loading" role="status">正在加载账号设置…</div>}><DesktopAccountDialog open onState={setDesktopAccountState} onClose={() => setDesktopAccountOpen(false)} /></Suspense></ErrorBoundary>}</>;
 }

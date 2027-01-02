@@ -128,6 +128,10 @@ and APIs for workflow and agent integrations.
   Home shows the four most recent canvases. Open **全部画布** for the full
   collection or **已收藏** for starred canvases. Press `Ctrl/Cmd+K` on Home to
   search, `Esc` to return to your draft, and `Ctrl/Cmd+Enter` to submit it.
+  If you lose project edit permission but retain access, you can still
+  search, star, and open existing canvases. On Home you can copy draft text
+  and see attached images. Keep the tab open to resume editing when your
+  permission returns. Creating a canvas and uploading images require edit access.
   In the Home menu, use `Tab` or `Shift+Tab` to choose an action and `Enter`
   to activate it. `Esc` returns focus to the menu button. **新建画布** places
   focus in the creation prompt once you confirm any draft discard.

@@ -149,7 +149,7 @@ function observeThumbnailSize(element: Element, onResize: SizeListener): () => v
 }
 
 /** A read-only cover, using the same source and renderers as the open Canvas. */
-export const CanvasThumbnail = memo(function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKind, prototypes, workspaceIdentity, nativeThumbnailSource, onNativePreviewRetry, loadSessionPreview, locale = "en", activityLabel }: {
+export const CanvasThumbnail = memo(function CanvasThumbnail({ sessionId, title, prototypeCount, prototypeKind, prototypes, workspaceIdentity, nativeThumbnailSource, onNativePreviewRetry, loadSessionPreview, locale = "en", activityLabel, readOnly = false }: {
   sessionId: string;
   title: string;
   prototypeCount: number;
@@ -160,6 +160,7 @@ export const CanvasThumbnail = memo(function CanvasThumbnail({ sessionId, title,
   onNativePreviewRetry?: NativePreviewRetryListener;
   locale?: "en" | "zh";
   activityLabel?: string;
+  readOnly?: boolean;
   loadSessionPreview?(sessionId: string): Promise<WorkspaceSnapshot | undefined>;
 }) {
   const container = useRef<HTMLSpanElement>(null);
@@ -258,9 +259,9 @@ export const CanvasThumbnail = memo(function CanvasThumbnail({ sessionId, title,
       : nativeKind !== undefined ? "native"
       : content === undefined || !visible || !active || (requiresRenderer && renderers === undefined) ? "loading" : "pending";
   const messages = locale === "zh"
-    ? { unavailable: "预览暂不可用", empty: "尚未生成 · 继续创作", loading: "正在加载预览…", pending: "预览准备中", activity: `${activityLabel} · 打开查看`, native: `${nativeKind === "poster" ? "海报" : "3D 场景"} · 打开查看` }
+    ? { unavailable: "预览暂不可用", empty: readOnly ? "尚未生成 · 打开查看" : "尚未生成 · 继续创作", loading: "正在加载预览…", pending: "预览准备中", activity: `${activityLabel} · 打开查看`, native: `${nativeKind === "poster" ? "海报" : "3D 场景"} · 打开查看` }
     : { unavailable: "Preview unavailable", empty: "Empty canvas", loading: "Loading preview…", pending: "No preview yet", activity: `${activityLabel} · Open to review`, native: `${nativeKind === "poster" ? "Poster" : "3D scene"} · Open to view` };
-  const StatusIcon = status === "unavailable" ? ImageOff : status === "loading" ? LoaderCircle : status === "empty" ? PenLine : LayoutDashboard;
+  const StatusIcon = status === "unavailable" ? ImageOff : status === "loading" ? LoaderCircle : status === "empty" && !readOnly ? PenLine : LayoutDashboard;
   return <span ref={container} className={`recent-card-preview recent-card-preview-${nativeKind ?? pages[0]?.kind ?? "empty"}`} aria-hidden="true">
     {nativeSource !== undefined && isNativePrototype(selected) ? <NativeCanvasThumbnail key={selected.artifactRevisionId} sessionId={sessionId} prototype={selected} source={nativeSource} locale={locale} onRetryAvailable={onNativePreviewRetry} />
       : pages.length === 0 || failedPages === pages ? <span className={`recent-card-preview-status recent-card-preview-status-${status}`}><StatusIcon size={24} /><span>{messages[status]}</span></span>
